@@ -211,6 +211,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::altTabCommit, this, &ShellController::onAltTabCommit);
     connect(m_hook, &HotkeyHook::altTabCancel, this, &ShellController::onAltTabCancel);
 
+    m_flyoutAutoHideTimer.setSingleShot(true);
+    m_flyoutAutoHideTimer.setInterval(1800);
+    connect(&m_flyoutAutoHideTimer, &QTimer::timeout, this, &ShellController::closeFlyout);
+
     m_themeTimer.setInterval(5000);
     connect(&m_themeTimer, &QTimer::timeout, this, [this]() {
         if (themeMode() == QStringLiteral("system"))
@@ -1087,11 +1091,14 @@ void ShellController::showFlyout(const QString &page)
     if (!m_flyoutWindow)
         return;
     hideContextMenu();
+    m_flyoutAutoHideTimer.stop();
+    m_flyoutQuick = false;
     m_flyoutPage = page;
     emit flyoutChanged();
     const QRect g = primaryGeometry();
+    const bool compact = page == QStringLiteral("volume") || page == QStringLiteral("brightness");
     const int w = 392;
-    const int h = 520;
+    const int h = compact ? 164 : 520;
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,
@@ -1100,9 +1107,40 @@ void ShellController::showFlyout(const QString &page)
     forceForeground(m_flyoutWindow);
 }
 
+void ShellController::showQuickFlyout(const QString &page)
+{
+    if (!m_flyoutWindow)
+        return;
+    const bool alreadyShown = m_flyoutWindow->isVisible() && m_flyoutPage == page;
+    if (alreadyShown && !m_flyoutQuick)
+        return;
+    if (!alreadyShown) {
+        hideContextMenu();
+        m_flyoutQuick = true;
+        m_flyoutPage = page;
+        emit flyoutChanged();
+        const QRect g = primaryGeometry();
+        const int w = 392;
+        const int h = 164;
+        const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+        m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
+                                    g.y() + g.height() - barH - h - 10,
+                                    w, h);
+        m_flyoutWindow->show();
+        m_flyoutWindow->raise();
+    }
+    m_flyoutAutoHideTimer.start();
+}
+
 void ShellController::toggleFlyout(const QString &page)
 {
     if (m_flyoutWindow && m_flyoutWindow->isVisible() && m_flyoutPage == page) {
+        if (m_flyoutQuick) {
+            m_flyoutQuick = false;
+            m_flyoutAutoHideTimer.stop();
+            forceForeground(m_flyoutWindow);
+            return;
+        }
         closeFlyout();
         return;
     }
@@ -1111,6 +1149,8 @@ void ShellController::toggleFlyout(const QString &page)
 
 void ShellController::closeFlyout()
 {
+    m_flyoutAutoHideTimer.stop();
+    m_flyoutQuick = false;
     if (m_flyoutWindow && m_flyoutWindow->isVisible())
         m_flyoutWindow->hide();
 }

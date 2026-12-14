@@ -36,6 +36,20 @@ Window {
                 { label: "电源和电池设置", action: "powerSettings", arg: "" }
             ]
         }
+        if (k === "volume") {
+            return [
+                { label: "打开音量面板", action: "page", arg: "volume" },
+                { label: Status.volumeMuted ? "取消静音" : "静音", action: "muteToggle", arg: "" },
+                { label: "声音设置", action: "soundSettings", arg: "" }
+            ]
+        }
+        if (k === "brightness") {
+            return [
+                { label: "打开亮度面板", action: "page", arg: "brightness" },
+                { label: "刷新亮度", action: "brightnessRefresh", arg: "" },
+                { label: "显示器设置", action: "displaySettings", arg: "" }
+            ]
+        }
         if (k === "pinned") {
             return [
                 { label: "打开", action: "openApp", arg: payload },
@@ -83,6 +97,14 @@ Window {
             Status.refreshBattery()
         else if (action === "powerSettings")
             Status.openPowerSettings()
+        else if (action === "muteToggle")
+            Status.toggleMute()
+        else if (action === "soundSettings")
+            Status.openSoundSettings()
+        else if (action === "brightnessRefresh")
+            Status.refreshBrightness()
+        else if (action === "displaySettings")
+            Status.openDisplaySettings()
         else if (action === "openApp")
             App.launchApp(arg)
         else if (action === "unpin")

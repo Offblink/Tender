@@ -25,6 +25,11 @@ class SystemStatus : public QObject
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(QString batteryStatus READ batteryStatus NOTIFY batteryChanged)
+    Q_PROPERTY(int volume READ volume NOTIFY volumeChanged)
+    Q_PROPERTY(bool volumeMuted READ volumeMuted NOTIFY volumeChanged)
+    Q_PROPERTY(bool volumeAvailable READ volumeAvailable NOTIFY volumeChanged)
+    Q_PROPERTY(int brightness READ brightness NOTIFY brightnessChanged)
+    Q_PROPERTY(bool brightnessSupported READ brightnessSupported NOTIFY brightnessChanged)
 
 public:
     explicit SystemStatus(QObject *parent = nullptr);
@@ -44,6 +49,11 @@ public:
     bool batteryCharging() const { return m_batteryCharging; }
     bool batteryPresent() const { return m_batteryPresent; }
     QString batteryStatus() const { return m_batteryStatus; }
+    int volume() const { return m_volume; }
+    bool volumeMuted() const { return m_volumeMuted; }
+    bool volumeAvailable() const { return m_volumeAvailable; }
+    int brightness() const { return m_brightness; }
+    bool brightnessSupported() const { return m_brightnessSupported; }
 
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void refreshWifi();
@@ -56,6 +66,15 @@ public:
     Q_INVOKABLE void openBluetoothSettings();
     Q_INVOKABLE void refreshBattery();
     Q_INVOKABLE void openPowerSettings();
+    Q_INVOKABLE void refreshVolume();
+    Q_INVOKABLE void setVolume(int percent);
+    Q_INVOKABLE void stepVolume(int delta);
+    Q_INVOKABLE void toggleMute();
+    Q_INVOKABLE void openSoundSettings();
+    Q_INVOKABLE void refreshBrightness();
+    Q_INVOKABLE void setBrightness(int percent);
+    Q_INVOKABLE void stepBrightness(int delta);
+    Q_INVOKABLE void openDisplaySettings();
 
     QString dumpJson() const;
 
@@ -63,6 +82,8 @@ signals:
     void wifiChanged();
     void bluetoothChanged();
     void batteryChanged();
+    void volumeChanged();
+    void brightnessChanged();
 
 private:
     void applyWifi(bool enabled, bool busy, const QString &ssid, const QString &message,
@@ -84,6 +105,12 @@ private:
     bool m_batteryCharging = false;
     bool m_batteryPresent = false;
     QString m_batteryStatus;
+
+    int m_volume = 0;
+    bool m_volumeMuted = false;
+    bool m_volumeAvailable = false;
+    int m_brightness = -1;
+    bool m_brightnessSupported = false;
 
     QTimer m_wifiTimer;
     QTimer m_bluetoothTimer;

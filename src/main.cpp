@@ -74,10 +74,10 @@ int main(int argc, char **argv)
                                       QStringLiteral("Write system status JSON to a file and exit"),
                                       QStringLiteral("file"));
     QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
-                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|battery)"),
+                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|battery|volume|brightness)"),
                                      QStringLiteral("page"));
     QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
-                                   QStringLiteral("Show tray context menu on launch (wifi|bluetooth|battery|start)"),
+                                   QStringLiteral("Show tray context menu on launch (wifi|bluetooth|battery|volume|brightness|start)"),
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
                                            QStringLiteral("Open the native tray overflow panel on launch"));

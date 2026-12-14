@@ -123,6 +123,7 @@ public:
     Q_INVOKABLE void togglePinnedApp(const QString &appId);
     Q_INVOKABLE void toggleFlyout(const QString &page);
     Q_INVOKABLE void showFlyout(const QString &page);
+    Q_INVOKABLE void showQuickFlyout(const QString &page);
     Q_INVOKABLE void closeFlyout();
     Q_INVOKABLE void showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY);
     Q_INVOKABLE void hideContextMenu();
@@ -202,6 +203,7 @@ private:
     AppBar *m_appBar = nullptr;
     QTimer m_guardTimer;
     QTimer m_themeTimer;
+    QTimer m_flyoutAutoHideTimer;
     bool m_appliedDark = true;
 
     HWND m_prevForeground = nullptr;
@@ -211,6 +213,7 @@ private:
     QString m_flyoutPage;
     QString m_trayMenuKind;
     QString m_trayMenuPayload;
+    bool m_flyoutQuick = false;
     QVariantList m_switcherItems;
     int m_switcherIndex = 0;
     QList<HTHUMBNAIL> m_thumbnails;

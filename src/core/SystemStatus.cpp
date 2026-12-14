@@ -5,6 +5,10 @@
 #include <bluetoothapis.h>
 #include <shellapi.h>
 #include <wlanapi.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <wbemidl.h>
+#include <wrl/client.h>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -294,6 +298,195 @@ QVariantList queryBluetoothDevices(QString *message)
     return devices;
 }
 
+struct VolumeSnapshot {
+    int percent = 0;
+    bool muted = false;
+    bool available = false;
+};
+
+Microsoft::WRL::ComPtr<IAudioEndpointVolume> defaultEndpointVolume()
+{
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(enumerator.GetAddressOf()))))
+        return nullptr;
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.GetAddressOf())))
+        return nullptr;
+    Microsoft::WRL::ComPtr<IAudioEndpointVolume> volume;
+    if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                reinterpret_cast<void **>(volume.GetAddressOf()))))
+        return nullptr;
+    return volume;
+}
+
+VolumeSnapshot queryVolumeState()
+{
+    VolumeSnapshot snap;
+    const auto volume = defaultEndpointVolume();
+    if (!volume)
+        return snap;
+    float level = 0.0f;
+    BOOL muted = FALSE;
+    if (FAILED(volume->GetMasterVolumeLevelScalar(&level)) || FAILED(volume->GetMute(&muted)))
+        return snap;
+    snap.percent = qBound(0, qRound(level * 100.0f), 100);
+    snap.muted = muted != FALSE;
+    snap.available = true;
+    return snap;
+}
+
+bool applyVolumeScalar(int percent)
+{
+    const auto volume = defaultEndpointVolume();
+    if (!volume)
+        return false;
+    const float level = float(qBound(0, percent, 100)) / 100.0f;
+    if (FAILED(volume->SetMasterVolumeLevelScalar(level, nullptr)))
+        return false;
+    BOOL muted = FALSE;
+    if (percent > 0 && SUCCEEDED(volume->GetMute(&muted)) && muted)
+        volume->SetMute(FALSE, nullptr);
+    return true;
+}
+
+bool applyVolumeMute(bool muted)
+{
+    const auto volume = defaultEndpointVolume();
+    if (!volume)
+        return false;
+    return SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, nullptr));
+}
+
+HRESULT connectWmiRootWmi(Microsoft::WRL::ComPtr<IWbemServices> &services)
+{
+    Microsoft::WRL::ComPtr<IWbemLocator> locator;
+    HRESULT hr = CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(locator.GetAddressOf()));
+    if (FAILED(hr))
+        return hr;
+    const BSTR ns = SysAllocString(L"ROOT\\WMI");
+    hr = locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr,
+                                services.GetAddressOf());
+    SysFreeString(ns);
+    if (FAILED(hr) || !services)
+        return FAILED(hr) ? hr : E_FAIL;
+    return CoSetProxyBlanket(services.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                             RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr,
+                             EOAC_NONE);
+}
+
+int queryBrightnessState()
+{
+    Microsoft::WRL::ComPtr<IWbemServices> services;
+    if (FAILED(connectWmiRootWmi(services)))
+        return -1;
+    Microsoft::WRL::ComPtr<IEnumWbemClassObject> enumerator;
+    const BSTR lang = SysAllocString(L"WQL");
+    const BSTR query = SysAllocString(L"SELECT CurrentBrightness FROM WmiMonitorBrightness");
+    const HRESULT hr = services->ExecQuery(lang, query,
+                                           WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                                           nullptr, enumerator.GetAddressOf());
+    SysFreeString(lang);
+    SysFreeString(query);
+    if (FAILED(hr) || !enumerator)
+        return -1;
+    IWbemClassObject *obj = nullptr;
+    ULONG returned = 0;
+    if (FAILED(enumerator->Next(WBEM_INFINITE, 1, &obj, &returned)) || returned == 0 || !obj)
+        return -1;
+    int percent = -1;
+    VARIANT value;
+    VariantInit(&value);
+    if (SUCCEEDED(obj->Get(L"CurrentBrightness", 0, &value, nullptr, nullptr))) {
+        if (value.vt == VT_UI1)
+            percent = int(value.bVal);
+        else if (value.vt == VT_I4)
+            percent = value.lVal;
+        else if (value.vt == VT_UI4)
+            percent = int(value.ulVal);
+        VariantClear(&value);
+    }
+    obj->Release();
+    return percent >= 0 ? qBound(0, percent, 100) : -1;
+}
+
+bool applyBrightness(int percent)
+{
+    Microsoft::WRL::ComPtr<IWbemServices> services;
+    if (FAILED(connectWmiRootWmi(services)))
+        return false;
+
+    Microsoft::WRL::ComPtr<IEnumWbemClassObject> enumerator;
+    const BSTR lang = SysAllocString(L"WQL");
+    const BSTR query = SysAllocString(L"SELECT * FROM WmiMonitorBrightnessMethods");
+    const HRESULT queryHr = services->ExecQuery(lang, query,
+                                                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                                                nullptr, enumerator.GetAddressOf());
+    SysFreeString(lang);
+    SysFreeString(query);
+    if (FAILED(queryHr) || !enumerator)
+        return false;
+
+    IWbemClassObject *instanceRaw = nullptr;
+    ULONG returned = 0;
+    if (FAILED(enumerator->Next(WBEM_INFINITE, 1, &instanceRaw, &returned)) || returned == 0
+        || !instanceRaw)
+        return false;
+    Microsoft::WRL::ComPtr<IWbemClassObject> instance;
+    instance.Attach(instanceRaw);
+
+    VARIANT pathVar;
+    VariantInit(&pathVar);
+    if (FAILED(instance->Get(L"__PATH", 0, &pathVar, nullptr, nullptr)) || pathVar.vt != VT_BSTR
+        || !pathVar.bstrVal) {
+        VariantClear(&pathVar);
+        return false;
+    }
+    const BSTR objectPath = SysAllocString(pathVar.bstrVal);
+    VariantClear(&pathVar);
+
+    Microsoft::WRL::ComPtr<IWbemClassObject> cls;
+    const BSTR classPath = SysAllocString(L"WmiMonitorBrightnessMethods");
+    const HRESULT classHr = services->GetObject(classPath, 0, nullptr, cls.GetAddressOf(), nullptr);
+    SysFreeString(classPath);
+    if (FAILED(classHr) || !cls) {
+        SysFreeString(objectPath);
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IWbemClassObject> methodDef;
+    if (FAILED(cls->GetMethod(L"WmiSetBrightness", 0, methodDef.GetAddressOf(), nullptr))
+        || !methodDef) {
+        SysFreeString(objectPath);
+        return false;
+    }
+    Microsoft::WRL::ComPtr<IWbemClassObject> inParams;
+    if (FAILED(methodDef->SpawnInstance(0, inParams.GetAddressOf())) || !inParams) {
+        SysFreeString(objectPath);
+        return false;
+    }
+
+    VARIANT timeout;
+    VariantInit(&timeout);
+    timeout.vt = VT_I4;
+    timeout.lVal = 0;
+    VARIANT level;
+    VariantInit(&level);
+    level.vt = VT_UI1;
+    level.bVal = BYTE(qBound(0, percent, 100));
+    inParams->Put(L"Timeout", 0, &timeout, 0);
+    inParams->Put(L"Brightness", 0, &level, 0);
+
+    const BSTR methodName = SysAllocString(L"WmiSetBrightness");
+    Microsoft::WRL::ComPtr<IWbemClassObject> outParams;
+    const HRESULT execHr = services->ExecMethod(objectPath, methodName, 0, nullptr,
+                                                inParams.Get(), outParams.GetAddressOf(), nullptr);
+    SysFreeString(methodName);
+    SysFreeString(objectPath);
+    return SUCCEEDED(execHr);
+}
+
 } // namespace
 
 SystemStatus::SystemStatus(QObject *parent)
@@ -312,6 +505,8 @@ void SystemStatus::start()
     refreshBattery();
     refreshWifi();
     refreshBluetooth();
+    refreshVolume();
+    refreshBrightness();
     m_wifiTimer.start();
     m_bluetoothTimer.start();
     m_batteryTimer.start();
@@ -322,6 +517,8 @@ void SystemStatus::refreshAll()
     refreshBattery();
     refreshWifi();
     refreshBluetooth();
+    refreshVolume();
+    refreshBrightness();
 }
 
 void SystemStatus::applyWifi(bool enabled, bool busy, const QString &ssid,
@@ -478,6 +675,99 @@ void SystemStatus::openPowerSettings()
     ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void SystemStatus::refreshVolume()
+{
+    const VolumeSnapshot snap = queryVolumeState();
+    if (snap.available == m_volumeAvailable && snap.percent == m_volume
+        && snap.muted == m_volumeMuted)
+        return;
+    m_volumeAvailable = snap.available;
+    m_volume = snap.available ? snap.percent : 0;
+    m_volumeMuted = snap.muted;
+    emit volumeChanged();
+}
+
+void SystemStatus::setVolume(int percent)
+{
+    if (!m_volumeAvailable)
+        refreshVolume();
+    if (!m_volumeAvailable)
+        return;
+    percent = qBound(0, percent, 100);
+    if (percent == m_volume && !(m_volumeMuted && percent > 0))
+        return;
+    if (applyVolumeScalar(percent))
+        refreshVolume();
+}
+
+void SystemStatus::stepVolume(int delta)
+{
+    if (delta == 0)
+        return;
+    if (!m_volumeAvailable)
+        refreshVolume();
+    if (!m_volumeAvailable)
+        return;
+    setVolume(m_volume + delta);
+}
+
+void SystemStatus::toggleMute()
+{
+    if (!m_volumeAvailable)
+        refreshVolume();
+    if (!m_volumeAvailable)
+        return;
+    if (applyVolumeMute(!m_volumeMuted))
+        refreshVolume();
+}
+
+void SystemStatus::openSoundSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:sound", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SystemStatus::refreshBrightness()
+{
+    const int percent = queryBrightnessState();
+    const bool supported = percent >= 0;
+    if (percent == m_brightness && supported == m_brightnessSupported)
+        return;
+    m_brightness = percent;
+    m_brightnessSupported = supported;
+    emit brightnessChanged();
+}
+
+void SystemStatus::setBrightness(int percent)
+{
+    if (!m_brightnessSupported)
+        refreshBrightness();
+    if (!m_brightnessSupported)
+        return;
+    percent = qBound(0, percent, 100);
+    if (percent == m_brightness)
+        return;
+    if (!applyBrightness(percent))
+        return;
+    m_brightness = percent;
+    emit brightnessChanged();
+}
+
+void SystemStatus::stepBrightness(int delta)
+{
+    if (delta == 0)
+        return;
+    if (!m_brightnessSupported)
+        refreshBrightness();
+    if (!m_brightnessSupported)
+        return;
+    setBrightness(m_brightness + delta);
+}
+
+void SystemStatus::openDisplaySettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:display", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 QString SystemStatus::dumpJson() const
 {
     QJsonObject root;
@@ -513,5 +803,10 @@ QString SystemStatus::dumpJson() const
     root.insert(QStringLiteral("batteryCharging"), m_batteryCharging);
     root.insert(QStringLiteral("batteryPresent"), m_batteryPresent);
     root.insert(QStringLiteral("batteryStatus"), m_batteryStatus);
+    root.insert(QStringLiteral("volume"), m_volume);
+    root.insert(QStringLiteral("volumeMuted"), m_volumeMuted);
+    root.insert(QStringLiteral("volumeAvailable"), m_volumeAvailable);
+    root.insert(QStringLiteral("brightness"), m_brightness);
+    root.insert(QStringLiteral("brightnessSupported"), m_brightnessSupported);
     return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }

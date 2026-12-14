@@ -22,6 +22,10 @@ Window {
                 Status.refreshBluetooth()
             } else if (page === "battery") {
                 Status.refreshBattery()
+            } else if (page === "volume") {
+                Status.refreshVolume()
+            } else if (page === "brightness") {
+                Status.refreshBrightness()
             }
             root.forceActiveFocus()
         }
@@ -78,6 +82,62 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 onClicked: btn.clicked()
+            }
+        }
+
+        component LevelSlider: Item {
+            id: levelSlider
+            property real value: 0
+            property bool available: true
+            signal valueRequested(real ratio)
+            signal stepRequested(int direction)
+            height: 28
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width
+                height: 8
+                radius: Expressive.shapeFull
+                color: Expressive.withAlpha(Expressive.content, 0.16)
+
+                Rectangle {
+                    width: parent.width * Math.max(0, Math.min(1, levelSlider.value))
+                    height: parent.height
+                    radius: parent.radius
+                    color: levelSlider.available
+                        ? App.accentColor
+                        : Expressive.withAlpha(Expressive.content, 0.3)
+                }
+            }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                height: 20
+                radius: Expressive.shapeFull
+                x: Math.max(0, Math.min(levelSlider.width - width,
+                    levelSlider.value * levelSlider.width - width / 2))
+                color: levelSlider.available
+                    ? App.accentColor
+                    : Expressive.withAlpha(Expressive.content, 0.35)
+                border.width: 2
+                border.color: Expressive.surface
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: levelSlider.available
+                preventStealing: true
+                onPressed: (ev) => levelSlider.valueRequested(Math.max(0, Math.min(1, ev.x / levelSlider.width)))
+                onPositionChanged: (ev) => {
+                    if (pressed)
+                        levelSlider.valueRequested(Math.max(0, Math.min(1, ev.x / levelSlider.width)))
+                }
+                onWheel: (wheel) => {
+                    levelSlider.stepRequested(wheel.angleDelta.y > 0 ? 1 : -1)
+                    wheel.accepted = true
+                }
             }
         }
 
@@ -575,6 +635,145 @@ Window {
                 PillButton {
                     label: "电源设置"
                     onClicked: Status.openPowerSettings()
+                }
+            }
+        }
+
+        // ================= Volume =================
+        Item {
+            visible: win.page === "volume"
+            anchors.fill: parent
+
+            Item {
+                id: volHeader
+                x: 20
+                y: 16
+                width: parent.width - 40
+                height: 40
+
+                Text {
+                    id: volGlyph
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Status.volumeMuted ? "\uE74F" : "\uE767"
+                    color: Expressive.content
+                    opacity: Status.volumeAvailable ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 18
+                }
+
+                Text {
+                    anchors.left: volGlyph.right
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "音量"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: Expressive.type.titleMedium.weight
+                }
+
+                Text {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: !Status.volumeAvailable ? "不可用"
+                        : (Status.volumeMuted ? "已静音" : Status.volume + "%")
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+            }
+
+            LevelSlider {
+                x: 20
+                y: 64
+                width: parent.width - 40
+                available: Status.volumeAvailable
+                value: Status.volume / 100
+                onValueRequested: (ratio) => Status.setVolume(Math.round(ratio * 100))
+                onStepRequested: (direction) => Status.stepVolume(direction * 2)
+            }
+
+            Row {
+                x: 20
+                y: 112
+                spacing: 8
+
+                PillButton {
+                    label: Status.volumeMuted ? "取消静音" : "静音"
+                    onClicked: Status.toggleMute()
+                }
+                PillButton {
+                    label: "声音设置"
+                    onClicked: Status.openSoundSettings()
+                }
+            }
+        }
+
+        // ================= Brightness =================
+        Item {
+            visible: win.page === "brightness"
+            anchors.fill: parent
+
+            Item {
+                id: brightHeader
+                x: 20
+                y: 16
+                width: parent.width - 40
+                height: 40
+
+                Text {
+                    id: brightGlyph
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\uE706"
+                    color: Expressive.content
+                    opacity: Status.brightnessSupported ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 18
+                }
+
+                Text {
+                    anchors.left: brightGlyph.right
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "亮度"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: Expressive.type.titleMedium.weight
+                }
+
+                Text {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Status.brightnessSupported ? Status.brightness + "%" : "不可用"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+            }
+
+            LevelSlider {
+                x: 20
+                y: 64
+                width: parent.width - 40
+                available: Status.brightnessSupported
+                value: Status.brightnessSupported ? Status.brightness / 100 : 0
+                onValueRequested: (ratio) => Status.setBrightness(Math.round(ratio * 100))
+                onStepRequested: (direction) => Status.stepBrightness(direction * 5)
+            }
+
+            Row {
+                x: 20
+                y: 112
+                spacing: 8
+
+                PillButton {
+                    label: "显示器设置"
+                    onClicked: Status.openDisplaySettings()
                 }
             }
         }

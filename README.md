@@ -13,7 +13,7 @@
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
 - **替代任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，贴底显示玻璃任务栏并预留工作区：
   - 开始按钮（左键开始屏，右键任务栏菜单）、**固定应用**（右键开始屏 / 搜索结果 / 全部应用可固定或取消固定；**拖动可重排，相邻图标会像磁铁一样让位**）、运行窗口按钮（图标 + 点击最小化/激活 + 滚轮交替切换 + 右键菜单 + **拖动可重排，相邻按钮磁吸让位**）；
-  - 右侧托盘：**Wi-Fi / 蓝牙 / 电池**，左键打开面板（Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、电池状态），右键弹出各自的菜单；溢出箭头调用原生通知区溢出面板（含微信/QQ 等第三方托盘图标），左键点击与右键菜单均由各应用原生处理；
+  - 右侧托盘：**Wi-Fi / 蓝牙 / 音量 / 亮度 / 电池**；音量与亮度图标上悬停滚轮可直接调节并弹出滑块面板（约 1.8 秒后自动收起），左键打开面板（Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、音量/亮度滑块、电池状态），右键弹出各自的菜单；溢出箭头调用原生通知区溢出面板（含微信/QQ 等第三方托盘图标），左键点击与右键菜单均由各应用原生处理；
   - 退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
 - **主题**：`system`（默认，跟随 Windows 应用主题）/ `light` / `dark`，设置页可切换；`Expressive.qml` 全部颜色角色与玻璃配方随主题实时联动。
 - **内置页面**：设置（20 色强调色、减少动效、热键/切换器/任务栏开关、开机自启、关于）、全部应用列表、搜索。
@@ -52,8 +52,8 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-start` / `--show-charms` | 启动时显示开始屏幕 / charms |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-page settings\|applist` | 启动时打开设置 / 全部应用页 |
-| `--show-flyout wifi\|bluetooth\|battery` | 启动时打开 Wi-Fi/蓝牙/电池面板（验收用） |
-| `--show-menu wifi\|bluetooth\|battery\|start` | 启动时打开托盘右键菜单（验收用） |
+| `--show-flyout wifi\|bluetooth\|battery\|volume\|brightness` | 启动时打开对应系统面板（验收用） |
+| `--show-menu wifi\|bluetooth\|battery\|volume\|brightness\|start` | 启动时打开托盘右键菜单（验收用） |
 | `--show-tray-overflow` | 启动时打开原生通知区溢出面板（验收用） |
 | `--status-probe <file>` | 写出 Wi-Fi / 蓝牙 / 电池状态 JSON 后退出 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志（含 swallow/action/inject） |
