@@ -1,0 +1,78 @@
+#pragma once
+
+#include <QObject>
+#include <QSettings>
+#include <QString>
+
+class Settings : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(QString hotkeyStart READ hotkeyStart WRITE setHotkeyStart NOTIFY hotkeyStartChanged)
+    Q_PROPERTY(QString hotkeyCharms READ hotkeyCharms WRITE setHotkeyCharms NOTIFY hotkeyCharmsChanged)
+    Q_PROPERTY(QString taskbarMode READ taskbarMode WRITE setTaskbarMode NOTIFY taskbarModeChanged)
+    Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
+    Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch WRITE setCloseOnLaunch NOTIFY closeOnLaunchChanged)
+    Q_PROPERTY(bool showAllApps READ showAllApps WRITE setShowAllApps NOTIFY showAllAppsChanged)
+    Q_PROPERTY(bool switcherAltTab READ switcherAltTab WRITE setSwitcherAltTab NOTIFY switcherAltTabChanged)
+    Q_PROPERTY(bool switcherWinTab READ switcherWinTab WRITE setSwitcherWinTab NOTIFY switcherWinTabChanged)
+    Q_PROPERTY(bool switcherThumbnails READ switcherThumbnails WRITE setSwitcherThumbnails NOTIFY switcherThumbnailsChanged)
+
+public:
+    explicit Settings(QObject *parent = nullptr);
+
+    static QString configDir();
+    static QString configFile();
+
+    QString accent() const;
+    void setAccent(const QString &value);
+
+    bool reducedMotion() const;
+    void setReducedMotion(bool value);
+
+    QString hotkeyStart() const;
+    void setHotkeyStart(const QString &value);
+
+    QString hotkeyCharms() const;
+    void setHotkeyCharms(const QString &value);
+
+    QString taskbarMode() const;
+    void setTaskbarMode(const QString &value);
+
+    bool autostart() const;
+    void setAutostart(bool value);
+
+    bool closeOnLaunch() const;
+    void setCloseOnLaunch(bool value);
+
+    bool showAllApps() const;
+    void setShowAllApps(bool value);
+
+    bool switcherAltTab() const;
+    void setSwitcherAltTab(bool value);
+
+    bool switcherWinTab() const;
+    void setSwitcherWinTab(bool value);
+
+    bool switcherThumbnails() const;
+    void setSwitcherThumbnails(bool value);
+
+signals:
+    void accentChanged();
+    void reducedMotionChanged();
+    void hotkeyStartChanged();
+    void hotkeyCharmsChanged();
+    void taskbarModeChanged();
+    void autostartChanged();
+    void closeOnLaunchChanged();
+    void showAllAppsChanged();
+    void switcherAltTabChanged();
+    void switcherWinTabChanged();
+    void switcherThumbnailsChanged();
+
+private:
+    void writeAutostartRegistry(bool enabled);
+
+    QSettings m_settings;
+};

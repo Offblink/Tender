@@ -1,0 +1,135 @@
+#include "core/Win32Util.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <QDir>
+#include <QFileInfo>
+
+namespace winutil {
+
+QString hwndToString(HWND hwnd)
+{
+    return QStringLiteral("0x%1").arg(reinterpret_cast<quintptr>(hwnd), 0, 16);
+}
+
+HWND stringToHwnd(const QString &value)
+{
+    QString v = value.trimmed();
+    if (v.startsWith(QStringLiteral("0x")) || v.startsWith(QStringLiteral("0X")))
+        v = v.mid(2);
+    bool ok = false;
+    const qulonglong id = v.toULongLong(&ok, 16);
+    return ok ? reinterpret_cast<HWND>(static_cast<quintptr>(id)) : nullptr;
+}
+
+QString processPath(DWORD pid)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h)
+        return {};
+    wchar_t buf[MAX_PATH * 4];
+    DWORD size = static_cast<DWORD>(std::size(buf));
+    QString path;
+    if (QueryFullProcessImageNameW(h, 0, buf, &size))
+        path = QString::fromWCharArray(buf, static_cast<int>(size));
+    CloseHandle(h);
+    return path;
+}
+
+QString windowClass(HWND hwnd)
+{
+    wchar_t buf[256];
+    const int n = GetClassNameW(hwnd, buf, static_cast<int>(std::size(buf)));
+    return QString::fromWCharArray(buf, n);
+}
+
+QImage imageFromHBitmap(HBITMAP bitmap)
+{
+    if (!bitmap)
+        return {};
+    BITMAP bm{};
+    if (!GetObjectW(bitmap, sizeof(bm), &bm))
+        return {};
+    const int w = bm.bmWidth;
+    const int h = qAbs(bm.bmHeight);
+    if (w <= 0 || h <= 0)
+        return {};
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+
+    HDC dc = GetDC(nullptr);
+    const int rows = GetDIBits(dc, bitmap, 0, static_cast<UINT>(h), image.bits(), &bmi,
+                               DIB_RGB_COLORS);
+    ReleaseDC(nullptr, dc);
+    if (rows == 0)
+        return {};
+
+    // Some icon bitmaps carry no alpha channel; treat them as opaque rather
+    // than returning an invisible image.
+    bool hasAlpha = false;
+    for (int y = 0; y < h && !hasAlpha; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (qAlpha(line[x]) != 0) {
+                hasAlpha = true;
+                break;
+            }
+        }
+    }
+    if (!hasAlpha)
+        image.fill(Qt::white);
+    return image;
+}
+
+QImage imageFromHIcon(HICON icon)
+{
+    if (!icon)
+        return {};
+    ICONINFO info{};
+    if (!GetIconInfo(icon, &info))
+        return {};
+    QImage image = imageFromHBitmap(info.hbmColor);
+    if (image.isNull())
+        image = imageFromHBitmap(info.hbmMask);
+    if (info.hbmColor)
+        DeleteObject(info.hbmColor);
+    if (info.hbmMask)
+        DeleteObject(info.hbmMask);
+    return image;
+}
+
+QImage exeIcon(const QString &exePath, int size)
+{
+    if (exePath.isEmpty())
+        return {};
+    SHFILEINFOW sfi{};
+    const QString nativePath = QDir::toNativeSeparators(exePath);
+    const DWORD_PTR res = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(nativePath.utf16()), 0, &sfi,
+                                         sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON);
+    if (res == 0 || !sfi.hIcon)
+        return {};
+    QImage image = imageFromHIcon(sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    if (!image.isNull() && size > 0 && (image.width() != size || image.height() != size))
+        image = image.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
+}
+
+bool isWindowOurs(HWND hwnd)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+} // namespace winutil

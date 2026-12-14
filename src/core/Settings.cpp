@@ -1,0 +1,204 @@
+#include "core/Settings.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
+
+namespace {
+const QString kAccent = QStringLiteral("cobalt");
+const QString kHotkeyStart = QStringLiteral("win");
+const QString kHotkeyCharms = QStringLiteral("win+c");
+const QString kTaskbarNative = QStringLiteral("native");
+const QString kTaskbarMetro = QStringLiteral("metro");
+} // namespace
+
+Settings::Settings(QObject *parent)
+    : QObject(parent)
+    , m_settings(configFile(), QSettings::IniFormat)
+{
+}
+
+QString Settings::configDir()
+{
+    const QString overrideDir = qEnvironmentVariable("ELEVENTOEIGHT_CONFIG_DIR");
+    QString dir;
+    if (!overrideDir.isEmpty()) {
+        dir = overrideDir;
+    } else {
+        const QString appData = qEnvironmentVariable("APPDATA");
+        if (!appData.isEmpty())
+            dir = QDir(appData).filePath(QStringLiteral("11To8"));
+        else
+            dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    }
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString Settings::configFile()
+{
+    return QDir(configDir()).filePath(QStringLiteral("config.ini"));
+}
+
+QString Settings::accent() const
+{
+    return m_settings.value(QStringLiteral("accent"), kAccent).toString();
+}
+
+void Settings::setAccent(const QString &value)
+{
+    if (value.isEmpty() || accent() == value)
+        return;
+    m_settings.setValue(QStringLiteral("accent"), value);
+    emit accentChanged();
+}
+
+bool Settings::reducedMotion() const
+{
+    return m_settings.value(QStringLiteral("motion.reduced"), false).toBool();
+}
+
+void Settings::setReducedMotion(bool value)
+{
+    if (reducedMotion() == value)
+        return;
+    m_settings.setValue(QStringLiteral("motion.reduced"), value);
+    emit reducedMotionChanged();
+}
+
+QString Settings::hotkeyStart() const
+{
+    return m_settings.value(QStringLiteral("hotkey.start"), kHotkeyStart).toString();
+}
+
+void Settings::setHotkeyStart(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win");
+    if (hotkeyStart() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.start"), v);
+    emit hotkeyStartChanged();
+}
+
+QString Settings::hotkeyCharms() const
+{
+    return m_settings.value(QStringLiteral("hotkey.charms"), kHotkeyCharms).toString();
+}
+
+void Settings::setHotkeyCharms(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+c");
+    if (hotkeyCharms() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.charms"), v);
+    emit hotkeyCharmsChanged();
+}
+
+QString Settings::taskbarMode() const
+{
+    const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarNative).toString();
+    return v == kTaskbarMetro ? kTaskbarMetro : kTaskbarNative;
+}
+
+void Settings::setTaskbarMode(const QString &value)
+{
+    const QString v = (value == kTaskbarMetro) ? kTaskbarMetro : kTaskbarNative;
+    if (taskbarMode() == v)
+        return;
+    m_settings.setValue(QStringLiteral("taskbar.mode"), v);
+    emit taskbarModeChanged();
+}
+
+bool Settings::autostart() const
+{
+    return m_settings.value(QStringLiteral("autostart"), false).toBool();
+}
+
+void Settings::setAutostart(bool value)
+{
+    if (autostart() == value)
+        return;
+    m_settings.setValue(QStringLiteral("autostart"), value);
+    writeAutostartRegistry(value);
+    emit autostartChanged();
+}
+
+void Settings::writeAutostartRegistry(bool enabled)
+{
+    if (!QCoreApplication::instance())
+        return;
+    QSettings run(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                  QSettings::NativeFormat);
+    if (enabled) {
+        const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        run.setValue(QStringLiteral("11To8"), QStringLiteral("\"%1\"").arg(exe));
+    } else {
+        run.remove(QStringLiteral("11To8"));
+    }
+}
+
+bool Settings::closeOnLaunch() const
+{
+    return m_settings.value(QStringLiteral("start.closeOnLaunch"), true).toBool();
+}
+
+void Settings::setCloseOnLaunch(bool value)
+{
+    if (closeOnLaunch() == value)
+        return;
+    m_settings.setValue(QStringLiteral("start.closeOnLaunch"), value);
+    emit closeOnLaunchChanged();
+}
+
+bool Settings::showAllApps() const
+{
+    return m_settings.value(QStringLiteral("start.showAllApps"), true).toBool();
+}
+
+void Settings::setShowAllApps(bool value)
+{
+    if (showAllApps() == value)
+        return;
+    m_settings.setValue(QStringLiteral("start.showAllApps"), value);
+    emit showAllAppsChanged();
+}
+
+bool Settings::switcherAltTab() const
+{
+    return m_settings.value(QStringLiteral("switcher.altTab"), true).toBool();
+}
+
+void Settings::setSwitcherAltTab(bool value)
+{
+    if (switcherAltTab() == value)
+        return;
+    m_settings.setValue(QStringLiteral("switcher.altTab"), value);
+    emit switcherAltTabChanged();
+}
+
+bool Settings::switcherWinTab() const
+{
+    return m_settings.value(QStringLiteral("switcher.winTab"), true).toBool();
+}
+
+void Settings::setSwitcherWinTab(bool value)
+{
+    if (switcherWinTab() == value)
+        return;
+    m_settings.setValue(QStringLiteral("switcher.winTab"), value);
+    emit switcherWinTabChanged();
+}
+
+bool Settings::switcherThumbnails() const
+{
+    return m_settings.value(QStringLiteral("switcher.thumbnails"), true).toBool();
+}
+
+void Settings::setSwitcherThumbnails(bool value)
+{
+    if (switcherThumbnails() == value)
+        return;
+    m_settings.setValue(QStringLiteral("switcher.thumbnails"), value);
+    emit switcherThumbnailsChanged();
+}

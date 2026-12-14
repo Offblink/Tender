@@ -1,0 +1,362 @@
+#include "core/AppRegistry.h"
+
+#include "core/IconProvider.h"
+#include "core/SearchService.h"
+#include "core/Win32Util.h"
+
+#include <objbase.h>
+#include <propkey.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <shellapi.h>
+
+#include <QCollator>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QMetaObject>
+#include <QThread>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <atomic>
+#include <thread>
+#include <vector>
+
+namespace {
+
+QImage shellIconForItem(IShellItem *item, int size)
+{
+    if (!item)
+        return {};
+    IShellItemImageFactory *factory = nullptr;
+    if (FAILED(item->QueryInterface(IID_PPV_ARGS(&factory))))
+        return {};
+    SIZE sz{size, size};
+    HBITMAP hbmp = nullptr;
+    QImage result;
+    if (SUCCEEDED(factory->GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbmp)) && hbmp) {
+        result = winutil::imageFromHBitmap(hbmp);
+        DeleteObject(hbmp);
+    }
+    factory->Release();
+    return result;
+}
+
+QString shellItemName(IShellItem *item)
+{
+    if (!item)
+        return {};
+    PWSTR display = nullptr;
+    QString name;
+    if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)) && display) {
+        name = QString::fromWCharArray(display);
+        CoTaskMemFree(display);
+    }
+    return name;
+}
+
+} // namespace
+
+AppRegistry::AppRegistry(IconStore *icons, QObject *parent)
+    : QObject(parent)
+    , m_icons(icons)
+{
+}
+
+AppRegistry::~AppRegistry()
+{
+    if (m_worker) {
+        m_worker->wait();
+        delete m_worker;
+        m_worker = nullptr;
+    }
+}
+
+AppRegistry::ScanResult AppRegistry::scan()
+{
+    ScanResult result;
+    QSet<QString> seenLaunchKeys;
+    QSet<QString> seenNames;
+    int iconCounter = 0;
+    auto nextIconKey = [&iconCounter]() {
+        return QStringLiteral("i%1").arg(++iconCounter);
+    };
+
+    struct IconTask {
+        QString iconKey;
+        QString source;
+    };
+    QVector<IconTask> iconTasks;
+
+    auto addEntry = [&](Entry entry) {
+        entry.iconKey = nextIconKey();
+        result.byId.insert(entry.appId, entry);
+        QVariantMap map;
+        map.insert(QStringLiteral("appId"), entry.appId);
+        map.insert(QStringLiteral("name"), entry.name);
+        map.insert(QStringLiteral("group"), entry.group);
+        map.insert(QStringLiteral("iconKey"), entry.iconKey);
+        map.insert(QStringLiteral("kind"), entry.kind);
+        result.apps.push_back(map);
+    };
+
+    auto scanStartMenu = [&](const QString &rootDir) {
+        if (rootDir.isEmpty() || !QDir(rootDir).exists())
+            return;
+        QDirIterator it(rootDir, {QStringLiteral("*.lnk")}, QDir::Files,
+                        QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString lnkPath = it.next();
+            const QFileInfo info(lnkPath);
+            const QString relDir = QDir(rootDir).relativeFilePath(info.absolutePath());
+            const QString group = (relDir.isEmpty() || relDir == QStringLiteral("."))
+                ? QStringLiteral("应用") : relDir;
+
+            const QString name = info.completeBaseName().trimmed();
+            if (name.isEmpty())
+                continue;
+
+            QString target;
+            QString arguments;
+            IShellLinkW *link = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&link)))) {
+                IPersistFile *file = nullptr;
+                if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
+                    const QString native = QDir::toNativeSeparators(info.absoluteFilePath());
+                    if (SUCCEEDED(file->Load(reinterpret_cast<LPCOLESTR>(native.utf16()),
+                                             STGM_READ))) {
+                        wchar_t buf[MAX_PATH * 2]{};
+                        if (SUCCEEDED(link->GetPath(buf, static_cast<int>(std::size(buf)), nullptr,
+                                                    SLGP_RAWPATH)))
+                            target = QString::fromWCharArray(buf);
+                        wchar_t abuf[1024]{};
+                        if (SUCCEEDED(link->GetArguments(abuf, static_cast<int>(std::size(abuf)))))
+                            arguments = QString::fromWCharArray(abuf);
+                    }
+                    file->Release();
+                }
+                link->Release();
+            }
+
+            const QString launchKey = (target.isEmpty() ? info.absoluteFilePath()
+                                                       : target + QLatin1Char('|') + arguments)
+                                          .toLower();
+            if (seenLaunchKeys.contains(launchKey))
+                continue;
+            seenLaunchKeys.insert(launchKey);
+
+            Entry entry;
+            entry.kind = QStringLiteral("lnk");
+            entry.launchTarget = info.absoluteFilePath();
+            entry.name = name;
+            entry.group = group;
+            entry.appId = QStringLiteral("lnk:") + info.absoluteFilePath();
+
+            seenNames.insert(name.toLower());
+            addEntry(entry);
+            iconTasks.append({result.byId.value(entry.appId).iconKey,
+                              QDir::toNativeSeparators(info.absoluteFilePath())});
+        }
+    };
+
+    const QString appData = qEnvironmentVariable("APPDATA");
+    const QString programData = qEnvironmentVariable("ProgramData");
+    if (!appData.isEmpty())
+        scanStartMenu(QDir(appData).filePath(
+            QStringLiteral("Microsoft/Windows/Start Menu/Programs")));
+    if (!programData.isEmpty())
+        scanStartMenu(QDir(programData).filePath(
+            QStringLiteral("Microsoft/Windows/Start Menu/Programs")));
+
+    // ---- UWP apps ----
+    IShellItem *appsFolder = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr,
+                                       IID_PPV_ARGS(&appsFolder)))) {
+        IEnumShellItems *enumerator = nullptr;
+        if (SUCCEEDED(appsFolder->BindToHandler(nullptr, BHID_EnumItems,
+                                                IID_PPV_ARGS(&enumerator)))) {
+            IShellItem *item = nullptr;
+            while (enumerator->Next(1, &item, nullptr) == S_OK) {
+                IShellItem2 *item2 = nullptr;
+                PWSTR aumidRaw = nullptr;
+                if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&item2))))
+                    item2->GetString(PKEY_AppUserModel_ID, &aumidRaw);
+                if (aumidRaw && aumidRaw[0] != L'\0') {
+                    const QString aumid = QString::fromWCharArray(aumidRaw);
+                    const QString name = shellItemName(item).trimmed();
+                    if (!name.isEmpty() && !seenNames.contains(name.toLower())) {
+                        Entry entry;
+                        entry.kind = QStringLiteral("uwp");
+                        entry.aumid = aumid;
+                        entry.name = name;
+                        entry.group = QStringLiteral("应用");
+                        entry.appId = QStringLiteral("uwp:") + aumid;
+                        seenNames.insert(name.toLower());
+                        addEntry(entry);
+                        iconTasks.append({result.byId.value(entry.appId).iconKey,
+                                          QStringLiteral("shell:AppsFolder\\") + aumid});
+                    }
+                }
+                if (aumidRaw)
+                    CoTaskMemFree(aumidRaw);
+                if (item2)
+                    item2->Release();
+                item->Release();
+            }
+            enumerator->Release();
+        }
+        appsFolder->Release();
+    }
+
+    // Extract icons in parallel (shell image factories are slow, one by one).
+    const int taskCount = iconTasks.size();
+    QVector<QImage> images(taskCount);
+    if (taskCount > 0) {
+        const int threadCount = qBound(1, QThread::idealThreadCount(), 6);
+        std::atomic<int> next{0};
+        std::vector<std::thread> threads;
+        threads.reserve(static_cast<size_t>(threadCount));
+        for (int t = 0; t < threadCount; ++t) {
+            threads.emplace_back([&]() {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                for (;;) {
+                    const int i = next.fetch_add(1);
+                    if (i >= taskCount)
+                        break;
+                    IShellItem *item = nullptr;
+                    const QString native = QDir::toNativeSeparators(iconTasks[i].source);
+                    if (SUCCEEDED(SHCreateItemFromParsingName(
+                            reinterpret_cast<LPCWSTR>(native.utf16()), nullptr,
+                            IID_PPV_ARGS(&item)))) {
+                        images[i] = shellIconForItem(item, 32);
+                        item->Release();
+                    }
+                }
+                CoUninitialize();
+            });
+        }
+        for (auto &thread : threads)
+            thread.join();
+        for (int i = 0; i < taskCount; ++i) {
+            if (!images[i].isNull())
+                result.icons.append({iconTasks[i].iconKey, images[i]});
+        }
+    }
+
+    // Drop icon keys that produced no image so QML falls back to the glyph.
+    QSet<QString> validIconKeys;
+    for (const auto &icon : result.icons)
+        validIconKeys.insert(icon.first);
+    for (QVariant &value : result.apps) {
+        QVariantMap map = value.toMap();
+        const QString key = map.value(QStringLiteral("iconKey")).toString();
+        if (!validIconKeys.contains(key)) {
+            map.insert(QStringLiteral("iconKey"), QString());
+            value = map;
+            const QString appId = map.value(QStringLiteral("appId")).toString();
+            auto it = result.byId.find(appId);
+            if (it != result.byId.end())
+                it->iconKey.clear();
+        }
+    }
+
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(result.apps.begin(), result.apps.end(),
+                     [&collator](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        const int g = collator.compare(ma.value(QStringLiteral("group")).toString(),
+                                       mb.value(QStringLiteral("group")).toString());
+        if (g != 0)
+            return g < 0;
+        return collator.compare(ma.value(QStringLiteral("name")).toString(),
+                                mb.value(QStringLiteral("name")).toString()) < 0;
+    });
+    return result;
+}
+
+void AppRegistry::applyScan(ScanResult result)
+{
+    for (const auto &icon : result.icons)
+        m_icons->setImage(icon.first, icon.second);
+    m_byId = std::move(result.byId);
+    m_apps = std::move(result.apps);
+    emit appsChanged();
+}
+
+void AppRegistry::reload()
+{
+    applyScan(scan());
+}
+
+void AppRegistry::reloadAsync()
+{
+    if (m_worker)
+        return;
+    m_worker = QThread::create([this]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ScanResult result = scan();
+        CoUninitialize();
+        QMetaObject::invokeMethod(
+            this, [this, result = std::move(result)]() { applyScan(std::move(result)); },
+            Qt::QueuedConnection);
+    });
+    connect(m_worker, &QThread::finished, this, [this]() {
+        if (m_worker) {
+            m_worker->deleteLater();
+            m_worker = nullptr;
+        }
+    });
+    m_worker->start();
+}
+
+QVariantList AppRegistry::search(const QString &query) const
+{
+    return SearchService::search(m_apps, query);
+}
+
+bool AppRegistry::launchUwp(const QString &aumid)
+{
+    IApplicationActivationManager *manager = nullptr;
+    const HRESULT hr = CoCreateInstance(CLSID_ApplicationActivationManager, nullptr,
+                                        CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager));
+    if (FAILED(hr) || !manager)
+        return false;
+    DWORD pid = 0;
+    const HRESULT activate = manager->ActivateApplication(
+        reinterpret_cast<LPCWSTR>(aumid.toStdWString().c_str()), nullptr, AO_NONE, &pid);
+    manager->Release();
+    return SUCCEEDED(activate);
+}
+
+bool AppRegistry::launch(const QString &appId)
+{
+    const auto it = m_byId.constFind(appId);
+    if (it == m_byId.constEnd())
+        return false;
+    const Entry &entry = it.value();
+    if (entry.kind == QStringLiteral("uwp")) {
+        if (launchUwp(entry.aumid))
+            return true;
+        const QString param = QStringLiteral("shell:AppsFolder\\") + entry.aumid;
+        const HINSTANCE res = ShellExecuteW(
+            nullptr, L"open", L"explorer.exe",
+            reinterpret_cast<LPCWSTR>(param.toStdWString().c_str()), nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) > 32)
+            return true;
+        emit launchFailed(QStringLiteral("无法启动：") + entry.name);
+        return false;
+    }
+    const QString target = QDir::toNativeSeparators(entry.launchTarget);
+    const HINSTANCE res = ShellExecuteW(
+        nullptr, nullptr, reinterpret_cast<LPCWSTR>(target.toStdWString().c_str()),
+        nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(res) > 32)
+        return true;
+    emit launchFailed(QStringLiteral("无法启动：") + entry.name);
+    return false;
+}
