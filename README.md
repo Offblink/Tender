@@ -7,7 +7,7 @@
 
 ## 功能
 
-- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
+- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名，结果下方常驻「在互联网搜索」用默认浏览器打开 Bing）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
 - **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。两者都支持 `DwmRegisterThumbnail` 实时缩略图，统一由 `switcher.thumbnails` 开关控制（关闭时显示应用图标）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。

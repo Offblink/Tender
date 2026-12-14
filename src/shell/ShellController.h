@@ -96,6 +96,7 @@ public:
     Q_INVOKABLE void toggleStart();
     Q_INVOKABLE void launchApp(const QString &appId);
     Q_INVOKABLE QVariantList searchApps(const QString &query);
+    Q_INVOKABLE void openWebSearch(const QString &query);
     Q_INVOKABLE void charmsAction(const QString &action);
     Q_INVOKABLE void dismissCharms() { hideCharms(true); }
     Q_INVOKABLE void closePage();

@@ -88,6 +88,8 @@ Window {
         var r = App.searchApps(q)
         if (r.length > 0)
             App.launchApp(r[0].appId)
+        else if (q.trim().length > 0)
+            App.openWebSearch(q)
     }
 
     Rectangle {
@@ -407,7 +409,7 @@ Window {
             x: win.marginPx
             y: header.y + header.height + 16
             width: win.width - 2 * win.marginPx
-            height: win.height - y - win.marginPx - 48 - 16
+            height: win.height - y - win.marginPx - 48 - 16 - 64
             clip: true
             model: win.query.length > 0 ? App.searchApps(win.query) : []
 
@@ -432,6 +434,19 @@ Window {
                 font.pixelSize: Expressive.type.subtitle.size
                 font.weight: Expressive.type.subtitle.weight
             }
+        }
+
+        ListRow {
+            id: webSearchRow
+            visible: win.query.length > 0
+            x: win.marginPx
+            y: results.y + results.height + 8
+            width: win.width - 2 * win.marginPx
+            onAccent: true
+            glyph: "\uE774"
+            title: "在互联网搜索「" + win.query + "」"
+            subtitle: "使用默认浏览器打开 Bing 搜索"
+            onClicked: App.openWebSearch(win.query)
         }
 
         Rectangle {

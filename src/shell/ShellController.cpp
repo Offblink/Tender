@@ -18,6 +18,7 @@
 #include <QAbstractAnimation>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEasingCurve>
 #include <QFileInfo>
@@ -33,6 +34,7 @@
 #include <QSettings>
 #include <QScreen>
 #include <QSystemTrayIcon>
+#include <QUrl>
 #include <QVariantMap>
 
 #include <functional>
@@ -446,6 +448,24 @@ void ShellController::launchApp(const QString &appId)
 QVariantList ShellController::searchApps(const QString &query)
 {
     return m_registry->search(query);
+}
+
+void ShellController::openWebSearch(const QString &query)
+{
+    const QString q = query.trimmed();
+    if (q.isEmpty())
+        return;
+    const QUrl url(QStringLiteral("https://www.bing.com/search?q=")
+                   + QString::fromLatin1(QUrl::toPercentEncoding(q)));
+    QDesktopServices::openUrl(url);
+    if (m_settings->closeOnLaunch()) {
+        if (m_startWindow && m_startWindow->isVisible())
+            m_startWindow->hide();
+        if (m_pageWindow && m_pageWindow->isVisible())
+            closePage();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
 }
 
 // ---------------- Charms ----------------
