@@ -24,12 +24,12 @@ Window {
     }
 
     // Win+Tab grid geometry: centered both horizontally and vertically.
-    readonly property real winPitchX: 132
-    readonly property real winPitchY: 152
-    readonly property int winCols: Math.max(1, Math.min(items.length, Math.floor((width - 2 * 48 + 12) / winPitchX)))
+    readonly property real winPitchX: 236
+    readonly property real winPitchY: 204
+    readonly property int winCols: Math.max(1, Math.min(items.length, Math.floor((width - 2 * 48 + 16) / winPitchX)))
     readonly property int winRows: Math.max(1, Math.ceil(Math.max(1, items.length) / winCols))
-    readonly property real winStartX: Math.round((width - (winCols * winPitchX - 12)) / 2)
-    readonly property real winStartY: Math.round((height - (winRows * winPitchY - 12)) / 2)
+    readonly property real winStartX: Math.round((width - (winCols * winPitchX - 16)) / 2)
+    readonly property real winStartY: Math.round((height - (winRows * winPitchY - 16)) / 2)
 
     Item {
         id: rootItem
@@ -202,10 +202,10 @@ Window {
 
                     x: win.winStartX + (index % win.winCols) * win.winPitchX
                     y: win.winStartY + Math.floor(index / win.winCols) * win.winPitchY
-                    width: 120
-                    height: 140
+                    width: 220
+                    height: 188
 
-                    scale: tile.selected ? 1.04 : 1.0
+                    scale: tile.selected ? 1.03 : 1.0
                     Behavior on scale {
                         NumberAnimation {
                             duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
@@ -216,7 +216,7 @@ Window {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: tile.selected ? Expressive.shapeXl : Expressive.shapeLgInc
+                        radius: tile.selected ? Expressive.shapeXl : Expressive.shapeLg
                         color: tile.selected
                             ? App.accentColor
                             : (tileMouse.containsMouse
@@ -232,25 +232,47 @@ Window {
                         }
                     }
 
+                    // DWM thumbnail destination (synced with ShellController::updateThumbnails):
+                    // tile-local (12,12) size 196x110, logical pixels.
+                    Rectangle {
+                        id: thumbBox
+                        x: 12
+                        y: 12
+                        width: 196
+                        height: 110
+                        radius: Expressive.shapeMd
+                        color: Expressive.surfaceContainerHighest
+                        clip: true
+
+                        Image {
+                            visible: !App.switcherThumbnailsEnabled
+                            anchors.centerIn: parent
+                            width: 48
+                            height: 48
+                            fillMode: Image.PreserveAspectFit
+                            source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                        }
+                    }
+
                     Image {
-                        x: (parent.width - 48) / 2
-                        y: 16
-                        width: 48
-                        height: 48
+                        visible: modelData.iconKey.length > 0
+                        x: 12
+                        y: 132
+                        width: 20
+                        height: 20
                         fillMode: Image.PreserveAspectFit
                         source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
                     }
 
                     Text {
-                        x: 8
-                        y: 78
-                        width: parent.width - 16
-                        height: 44
+                        x: 40
+                        y: 130
+                        width: parent.width - 52
+                        height: 46
                         text: modelData.title
                         elide: Text.ElideRight
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
                         color: tile.selected ? App.onAccentColor : Expressive.content
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelMedium.size

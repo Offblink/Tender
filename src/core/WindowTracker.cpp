@@ -214,6 +214,22 @@ void WindowTracker::refreshNow()
     refresh();
 }
 
+void WindowTracker::moveWindow(const QString &hwndStr, int toIndex)
+{
+    const HWND hwnd = winutil::stringToHwnd(hwndStr);
+    if (!hwnd)
+        return;
+    refresh();
+    const int from = m_order.indexOf(hwnd);
+    if (from < 0)
+        return;
+    toIndex = qBound(0, toIndex, m_order.size() - 1);
+    if (from == toIndex)
+        return;
+    m_order.move(from, toIndex);
+    refresh();
+}
+
 void WindowTracker::startWatching()
 {
     m_timer.start();

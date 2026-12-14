@@ -16,6 +16,8 @@ Window {
     property string query: ""
     property string selectedAppId: ""
     property string toastText: ""
+    property bool powerMenuOpen: false
+    property string powerActionName: ""
     property var appsModel: App.apps
     property var groups: groupApps(appsModel)
     property var flatApps: flattenApps(appsModel)
@@ -189,6 +191,103 @@ Window {
             onAccepted: (value) => { win.launchFirstResult(value) }
         }
 
+        // Power menu (shutdown / restart with confirmation).
+        Item {
+            id: powerButton
+            width: 48
+            height: 48
+            x: searchBox.x - width - 8
+            anchors.verticalCenter: header.verticalCenter
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Expressive.shapeFull
+                color: powerMouse.containsMouse || win.powerMenuOpen
+                    ? Expressive.withAlpha(Expressive.content, 0.12)
+                    : "transparent"
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                text: "\uE7E8"
+                color: Expressive.content
+                font.family: "Segoe MDL2 Assets"
+                font.pixelSize: 18
+            }
+
+            MouseArea {
+                id: powerMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: win.powerMenuOpen = !win.powerMenuOpen
+            }
+        }
+
+        Rectangle {
+            id: powerMenu
+            visible: win.powerMenuOpen
+            z: 50
+            width: 160
+            height: 104
+            radius: Expressive.shapeLgInc
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
+            x: powerButton.x + powerButton.width - width
+            y: header.y + header.height + 8
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 2
+
+                Repeater {
+                    model: [
+                        { label: "关机", action: "shutdown" },
+                        { label: "重启", action: "restart" }
+                    ]
+                    delegate: Rectangle {
+                        width: parent.width
+                        height: 42
+                        radius: Expressive.shapeFull
+                        color: pm.containsMouse
+                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                            : "transparent"
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: Expressive.type.labelLarge.weight
+                        }
+
+                        MouseArea {
+                            id: pm
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                win.powerMenuOpen = false
+                                win.powerActionName = modelData.action
+                                powerDialog.show(modelData.label + "电脑",
+                                    modelData.label === "关机"
+                                        ? "将关闭所有应用并关闭电脑，是否继续？"
+                                        : "将关闭所有应用并重新启动电脑，是否继续？",
+                                    modelData.label, "取消")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Flickable {
             id: flick
             visible: win.query.length === 0
@@ -339,6 +438,13 @@ Window {
                 font.pixelSize: Expressive.type.labelLarge.size
                 font.weight: Expressive.type.labelLarge.weight
             }
+        }
+
+        Dialog {
+            id: powerDialog
+            anchors.fill: parent
+            hasCancel: true
+            onAccepted: App.powerAction(win.powerActionName)
         }
     }
 

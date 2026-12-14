@@ -23,6 +23,18 @@ Window {
         }
     }
 
+    function dropIndex(row, localX, draggedSlot) {
+        var count = 0
+        for (var i = 0; i < row.children.length; ++i) {
+            var c = row.children[i]
+            if (c === draggedSlot || c.delegateIndex === undefined)
+                continue
+            if (c.x + c.width / 2 < localX)
+                count++
+        }
+        return count
+    }
+
     Rectangle {
         anchors.fill: parent
         topLeftRadius: Expressive.shapeLg
@@ -93,7 +105,7 @@ Window {
             }
         }
 
-        // Pinned apps (right-click a Start/AppList item to pin/unpin).
+        // Pinned apps (drag to reorder; right-click a Start/AppList item to pin/unpin).
         Row {
             id: pinnedRow
             anchors.left: startButton.right
@@ -104,41 +116,50 @@ Window {
             Repeater {
                 model: App.pinnedApps
                 delegate: Item {
+                    id: pinSlot
+                    property int delegateIndex: index
                     width: 40
                     height: pinnedRow.height
 
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 34
-                        height: 34
-                        radius: Expressive.shapeSm
-                        color: pinMouse.containsMouse
-                            ? Expressive.withAlpha(Expressive.content, 0.12)
-                            : "transparent"
+                    Item {
+                        id: pinChip
+                        width: pinSlot.width
+                        height: pinSlot.height
+                        z: pinMouse.drag.active ? 20 : 0
 
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 34
+                            height: 34
+                            radius: Expressive.shapeSm
+                            color: pinMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.content, 0.12)
+                                : "transparent"
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                }
                             }
                         }
-                    }
 
-                    Image {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                        source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
-                    }
+                        Image {
+                            anchors.centerIn: parent
+                            width: 22
+                            height: 22
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                        }
 
-                    Text {
-                        visible: modelData.iconKey.length === 0
-                        anchors.centerIn: parent
-                        text: modelData.name.substring(0, 1)
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
+                        Text {
+                            visible: modelData.iconKey.length === 0
+                            anchors.centerIn: parent
+                            text: modelData.name.substring(0, 1)
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                        }
                     }
 
                     MouseArea {
@@ -146,7 +167,23 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: (event) => {
+                        property bool didDrag: false
+                        drag.target: pinChip
+                        drag.axis: Drag.XAxis
+                        drag.threshold: 4
+                        onPressed: didDrag = false
+                        onPositionChanged: if (drag.active) didDrag = true
+                        onReleased: (event) => {
+                            if (didDrag) {
+                                var p = pinChip.mapToItem(pinnedRow, pinChip.width / 2, pinChip.height / 2)
+                                var target = win.dropIndex(pinnedRow, p.x, pinSlot)
+                                pinChip.x = 0
+                                pinChip.y = 0
+                                if (event.button === Qt.LeftButton)
+                                    App.movePinnedApp(modelData.appId, target)
+                                didDrag = false
+                                return
+                            }
                             if (event.button === Qt.RightButton) {
                                 var gp = mapToGlobal(event.x, event.y)
                                 App.showContextMenu("pinned", modelData.appId, Math.round(gp.x), Math.round(gp.y))
@@ -181,75 +218,84 @@ Window {
             Repeater {
                 model: App.windows
                 delegate: Item {
+                    id: winSlot
+                    property int delegateIndex: index
                     width: Math.min(200, Math.max(96, titleText.implicitWidth + 48))
                     height: windowButtons.height
 
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.leftMargin: 1
-                        anchors.rightMargin: 1
-                        anchors.topMargin: 3
-                        anchors.bottomMargin: 3
-                        radius: Expressive.shapeSm
-                        color: modelData.active
-                            ? Expressive.withAlpha(Expressive.content, 0.12)
-                            : (mouse.containsMouse
-                               ? Expressive.withAlpha(Expressive.content, 0.07)
-                               : "transparent")
+                    Item {
+                        id: winChip
+                        width: winSlot.width
+                        height: winSlot.height
+                        z: mouse.drag.active ? 20 : 0
 
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.leftMargin: 1
+                            anchors.rightMargin: 1
+                            anchors.topMargin: 3
+                            anchors.bottomMargin: 3
+                            radius: Expressive.shapeSm
+                            color: modelData.active
+                                ? Expressive.withAlpha(Expressive.content, 0.12)
+                                : (mouse.containsMouse
+                                   ? Expressive.withAlpha(Expressive.content, 0.07)
+                                   : "transparent")
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                }
                             }
                         }
-                    }
 
-                    Rectangle {
-                        visible: modelData.active
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 2
-                        width: 24
-                        height: 3
-                        radius: Expressive.shapeFull
-                        color: App.accentColor
-                    }
+                        Rectangle {
+                            visible: modelData.active
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            width: 24
+                            height: 3
+                            radius: Expressive.shapeFull
+                            color: App.accentColor
+                        }
 
-                    Image {
-                        id: iconImage
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
-                        fillMode: Image.PreserveAspectFit
-                        source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
-                    }
+                        Image {
+                            id: iconImage
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            fillMode: Image.PreserveAspectFit
+                            source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                        }
 
-                    Text {
-                        visible: modelData.iconKey.length === 0
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.title.substring(0, 1)
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                    }
+                        Text {
+                            visible: modelData.iconKey.length === 0
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.title.substring(0, 1)
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                        }
 
-                    Text {
-                        id: titleText
-                        anchors.left: iconImage.right
-                        anchors.leftMargin: 8
-                        anchors.right: parent.right
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.title
-                        elide: Text.ElideRight
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
+                        Text {
+                            id: titleText
+                            anchors.left: iconImage.right
+                            anchors.leftMargin: 8
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.title
+                            elide: Text.ElideRight
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: Expressive.type.labelLarge.weight
+                        }
                     }
 
                     MouseArea {
@@ -257,7 +303,23 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: (event) => {
+                        property bool didDrag: false
+                        drag.target: winChip
+                        drag.axis: Drag.XAxis
+                        drag.threshold: 4
+                        onPressed: didDrag = false
+                        onPositionChanged: if (drag.active) didDrag = true
+                        onReleased: (event) => {
+                            if (didDrag) {
+                                var p = winChip.mapToItem(windowButtons, winChip.width / 2, winChip.height / 2)
+                                var target = win.dropIndex(windowButtons, p.x, winSlot)
+                                winChip.x = 0
+                                winChip.y = 0
+                                if (event.button === Qt.LeftButton)
+                                    App.moveTaskbarWindow(modelData.hwnd, target)
+                                didDrag = false
+                                return
+                            }
                             if (event.button === Qt.RightButton) {
                                 var gp = mapToGlobal(event.x, event.y)
                                 App.showContextMenu("window", modelData.hwnd, Math.round(gp.x), Math.round(gp.y))

@@ -24,6 +24,7 @@ public:
     QVariantList snapshotForSwitcher();   // active first, then z-order
     void startWatching();
     Q_INVOKABLE void refreshNow();
+    void moveWindow(const QString &hwndStr, int toIndex);
 
     static void activateWindow(HWND hwnd);
     static void minimizeWindow(HWND hwnd);

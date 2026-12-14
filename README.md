@@ -7,12 +7,12 @@
 
 ## 功能
 
-- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
+- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
-- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片 + `DwmRegisterThumbnail` 实时缩略图（按住 Alt 循环、Shift 反向、Esc 取消、松开 Alt 激活）；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
+- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。两者都支持 `DwmRegisterThumbnail` 实时缩略图，统一由 `switcher.thumbnails` 开关控制（关闭时显示应用图标）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
 - **替代任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，贴底显示玻璃任务栏并预留工作区：
-  - 开始按钮（左键开始屏，右键任务栏菜单）、**固定应用**（右键开始屏 / 搜索结果 / 全部应用可固定或取消固定）、运行窗口按钮（图标 + 点击最小化/激活 + 滚轮交替切换 + 右键菜单）；
+  - 开始按钮（左键开始屏，右键任务栏菜单）、**固定应用**（右键开始屏 / 搜索结果 / 全部应用可固定或取消固定；**拖动可重排**）、运行窗口按钮（图标 + 点击最小化/激活 + 滚轮交替切换 + 右键菜单 + **拖动可重排**）；
   - 右侧托盘：**Wi-Fi / 蓝牙 / 电池**，左键打开面板（Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、电池状态），右键弹出各自的菜单；溢出箭头调用原生通知区溢出面板（含微信/QQ 等第三方托盘图标），左键点击与右键菜单均由各应用原生处理；
   - 退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
 - **主题**：`system`（默认，跟随 Windows 应用主题）/ `light` / `dark`，设置页可切换；`Expressive.qml` 全部颜色角色与玻璃配方随主题实时联动。

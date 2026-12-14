@@ -64,6 +64,25 @@ QEasingCurve metroCurve()
     return curve;
 }
 
+bool enableShutdownPrivilege()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token))
+        return false;
+    LUID luid{};
+    bool ok = false;
+    if (LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &luid)) {
+        TOKEN_PRIVILEGES tp{};
+        tp.PrivilegeCount = 1;
+        tp.Privileges[0].Luid = luid;
+        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        ok = AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr) != FALSE
+            && GetLastError() == ERROR_SUCCESS;
+    }
+    CloseHandle(token);
+    return ok;
+}
+
 QString bstrText(BSTR value)
 {
     if (!value)
@@ -382,7 +401,9 @@ void ShellController::showStart()
     }
     if (!m_startWindow->isVisible())
         rememberForeground();
-    m_startWindow->setGeometry(primaryGeometry());
+    const QRect g = primaryGeometry();
+    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
+    m_startWindow->setGeometry(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
     m_startWindow->show();
     forceForeground(m_startWindow);
 }
@@ -707,7 +728,7 @@ void ShellController::switcherMove(int dx, int dy)
         return;
     }
     const QRect g = primaryGeometry();
-    const int cols = qMax(1, (g.width() - 96 + 12) / 132);
+    const int cols = qMax(1, qMin(n, (g.width() - 2 * 48 + 16) / 236));
     int idx = m_switcherIndex + dx + dy * cols;
     idx = qBound(0, idx, n - 1);
     if (idx != m_switcherIndex) {
@@ -767,7 +788,7 @@ void ShellController::unregisterThumbnails()
 void ShellController::updateThumbnails()
 {
     unregisterThumbnails();
-    if (!m_switcherWindow || m_switcherMode != QStringLiteral("alt"))
+    if (!m_switcherWindow || m_switcherMode.isEmpty())
         return;
     if (!m_settings->switcherThumbnails())
         return;
@@ -779,33 +800,57 @@ void ShellController::updateThumbnails()
     if (n <= 0)
         return;
     const QRect g = primaryGeometry();
-    const int slotCount = switcherSlots(n, g.height());
-    const int visibleStart = n <= slotCount ? 0 : qMax(0, qMin(m_switcherIndex - 3, n - slotCount));
     const qreal dpr = m_switcherWindow->screen() ? m_switcherWindow->screen()->devicePixelRatio() : 1.0;
 
-    for (int slot = 0; slot < slotCount; ++slot) {
-        const int itemIndex = visibleStart + slot;
-        if (itemIndex >= n)
-            break;
+    auto registerAt = [&](int itemIndex, qreal xLogical, qreal yLogical, qreal wLogical, qreal hLogical) {
         const HWND src = winutil::stringToHwnd(
             m_switcherItems.at(itemIndex).toMap().value(QStringLiteral("hwnd")).toString());
         if (!src || !IsWindow(src))
-            continue;
+            return;
         HTHUMBNAIL thumb = nullptr;
         if (SUCCEEDED(DwmRegisterThumbnail(dest, src, &thumb)) && thumb) {
             DWM_THUMBNAIL_PROPERTIES props{};
             props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY
                 | DWM_TNP_SOURCECLIENTAREAONLY;
-            props.rcDestination.left = qRound(24 * dpr);
-            props.rcDestination.top = qRound((18 + slot * 114) * dpr);
-            props.rcDestination.right = props.rcDestination.left + qRound(172 * dpr);
-            props.rcDestination.bottom = props.rcDestination.top + qRound(96 * dpr);
+            props.rcDestination.left = qRound(xLogical * dpr);
+            props.rcDestination.top = qRound(yLogical * dpr);
+            props.rcDestination.right = props.rcDestination.left + qRound(wLogical * dpr);
+            props.rcDestination.bottom = props.rcDestination.top + qRound(hLogical * dpr);
             props.fVisible = TRUE;
             props.opacity = 255;
             props.fSourceClientAreaOnly = TRUE;
             DwmUpdateThumbnailProperties(thumb, &props);
             m_thumbnails.append(thumb);
         }
+    };
+
+    if (m_switcherMode == QStringLiteral("alt")) {
+        const int slotCount = switcherSlots(n, g.height());
+        const int visibleStart = n <= slotCount ? 0 : qMax(0, qMin(m_switcherIndex - 3, n - slotCount));
+        for (int slot = 0; slot < slotCount; ++slot) {
+            const int itemIndex = visibleStart + slot;
+            if (itemIndex >= n)
+                break;
+            registerAt(itemIndex, 24, 18 + slot * 114, 172, 96);
+        }
+        return;
+    }
+
+    // Win+Tab: centered grid of 220x188 tiles (pitch 236x204) with a 196x110
+    // thumbnail at (12,12) in each tile — keep in sync with Switcher.qml.
+    const int pitchX = 236;
+    const int pitchY = 204;
+    const int gap = 16;
+    const int cols = qMax(1, qMin(n, (g.width() - 2 * 48 + gap) / pitchX));
+    const int rows = qMax(1, (n + cols - 1) / cols);
+    const double totalW = cols * pitchX - gap;
+    const double totalH = rows * pitchY - gap;
+    const int startX = qRound((g.width() - totalW) / 2.0);
+    const int startY = qRound((g.height() - totalH) / 2.0);
+    for (int i = 0; i < n; ++i) {
+        const int col = i % cols;
+        const int row = i / cols;
+        registerAt(i, startX + col * pitchX + 12, startY + row * pitchY + 12, 196, 110);
     }
 }
 
@@ -950,6 +995,47 @@ void ShellController::togglePinnedApp(const QString &appId)
     m_settings->setPinnedAppIds(ids);
 }
 
+void ShellController::movePinnedApp(const QString &appId, int toIndex)
+{
+    const QVariantList visible = pinnedApps();
+    QStringList order;
+    for (const QVariant &v : visible)
+        order.append(v.toMap().value(QStringLiteral("appId")).toString());
+    const int from = order.indexOf(appId);
+    if (from < 0 || order.isEmpty())
+        return;
+    toIndex = qBound(0, toIndex, order.size() - 1);
+    if (from == toIndex)
+        return;
+    order.move(from, toIndex);
+    const QStringList all = m_settings->pinnedAppIds();
+    for (const QString &id : all) {
+        if (!order.contains(id))
+            order.append(id);
+    }
+    m_settings->setPinnedAppIds(order);
+}
+
+void ShellController::moveTaskbarWindow(const QString &hwndStr, int toIndex)
+{
+    m_tracker->moveWindow(hwndStr, toIndex);
+}
+
+bool ShellController::powerAction(const QString &action)
+{
+    if (action != QStringLiteral("shutdown") && action != QStringLiteral("restart"))
+        return false;
+    if (!enableShutdownPrivilege())
+        return false;
+    UINT flags = (action == QStringLiteral("restart"))
+        ? (EWX_REBOOT | EWX_FORCEIFHUNG)
+        : (EWX_SHUTDOWN | EWX_POWEROFF | EWX_FORCEIFHUNG);
+    const BOOL ok = ExitWindowsEx(flags, SHTDN_REASON_MAJOR_APPLICATION
+                                              | SHTDN_REASON_MINOR_OTHER
+                                              | SHTDN_REASON_FLAG_PLANNED);
+    return ok != FALSE;
+}
+
 void ShellController::seedPinnedDefaults()
 {
     if (m_settings->hasPinnedKey())
@@ -980,6 +1066,7 @@ void ShellController::seedPinnedDefaults()
     add(findExact({QStringLiteral("Microsoft Edge")}, false));
     add(findExact({QStringLiteral("设置"), QStringLiteral("Settings")}, true));
     add(findExact({QStringLiteral("Notepad"), QStringLiteral("记事本")}, false));
+    add(findExact({QStringLiteral("Everything")}, false));
     if (ids.isEmpty()) {
         // Fallback: exact "设置" even when the UWP entry is missing.
         add(findExact({QStringLiteral("设置"), QStringLiteral("Settings")}, false));

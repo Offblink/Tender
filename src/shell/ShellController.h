@@ -129,6 +129,9 @@ public:
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
     Q_INVOKABLE void toggleTrayOverflow();
+    Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
+    Q_INVOKABLE void moveTaskbarWindow(const QString &hwndStr, int toIndex);
+    Q_INVOKABLE bool powerAction(const QString &action);
     QRect primaryGeometryPublic() const { return primaryGeometry(); }
     Q_INVOKABLE void requestQuit();
 
