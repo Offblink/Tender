@@ -173,7 +173,7 @@ Window {
             PageHeader {
                 id: headerTitle
                 title: "开始"
-                width: parent.width - 384
+                width: parent.width
                 textColor: App.onAccentColor
                 arrowColor: App.onAccentColor
                 anchors.verticalCenter: parent.verticalCenter
@@ -182,9 +182,11 @@ Window {
 
         SearchBox {
             id: searchBox
+            z: 20
             width: 360
+            height: 48
             x: win.width - win.marginPx - width
-            anchors.verticalCenter: header.verticalCenter
+            y: win.height - win.marginPx - height
             placeholderText: "搜索应用"
             onAccent: true
             onEdited: (value) => { win.query = value }
@@ -194,10 +196,11 @@ Window {
         // Power menu (shutdown / restart with confirmation).
         Item {
             id: powerButton
+            z: 20
             width: 48
             height: 48
             x: searchBox.x - width - 8
-            anchors.verticalCenter: header.verticalCenter
+            y: searchBox.y
 
             Rectangle {
                 anchors.fill: parent
@@ -238,7 +241,7 @@ Window {
             border.width: 1
             border.color: Expressive.glassBorder
             x: powerButton.x + powerButton.width - width
-            y: header.y + header.height + 8
+            y: powerButton.y - height - 8
 
             Column {
                 anchors.fill: parent
@@ -294,7 +297,7 @@ Window {
             x: win.marginPx
             y: header.y + header.height + 16
             width: win.width - 2 * win.marginPx
-            height: win.height - y - win.marginPx
+            height: win.height - y - win.marginPx - 48 - 16
             contentHeight: col.height
             clip: true
 
@@ -390,7 +393,7 @@ Window {
             x: win.marginPx
             y: header.y + header.height + 16
             width: win.width - 2 * win.marginPx
-            height: win.height - y - win.marginPx
+            height: win.height - y - win.marginPx - 48 - 16
             clip: true
             model: win.query.length > 0 ? App.searchApps(win.query) : []
 
@@ -421,7 +424,7 @@ Window {
             visible: win.toastText.length > 0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 32
+            anchors.bottomMargin: win.marginPx + 48 + 12
             width: toastLabel.implicitWidth + 36
             height: 44
             radius: Expressive.shapeFull
