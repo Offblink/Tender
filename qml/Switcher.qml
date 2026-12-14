@@ -194,6 +194,13 @@ Window {
             anchors.fill: parent
             color: Expressive.scrim
 
+            // Clicking the empty scrim area (outside any tile) exits Win+Tab.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onClicked: App.switcherCancel()
+            }
+
             Repeater {
                 model: win.items
                 delegate: Item {
