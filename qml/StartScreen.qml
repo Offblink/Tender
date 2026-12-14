@@ -1,0 +1,323 @@
+import QtQuick
+import QtQuick.Window
+import ElevenToEight
+
+Window {
+    id: win
+    objectName: "startWindow"
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    color: Qt.darker(App.accentColor, 1.35)
+    visibility: Window.Hidden
+
+    readonly property int marginPx: 48
+    readonly property int gap: Metro.grid.gutter
+    readonly property int tileSize: Metro.grid.tile
+
+    property string query: ""
+    property string selectedAppId: ""
+    property var appsModel: App.apps
+    property var groups: groupApps(appsModel)
+    property var flatApps: flattenApps(appsModel)
+    property int cols: Math.max(1, Math.floor((flick.width + gap) / (tileSize + gap)))
+    property string clockText: Qt.formatTime(new Date(), "HH:mm")
+    property string dateText: Qt.formatDate(new Date(), "dddd yyyy-MM-dd")
+    property string screenInfo: win.screen
+        ? (Math.round(win.screen.width) + " × " + Math.round(win.screen.height)
+           + "  @" + Math.round(win.screen.devicePixelRatio * 100) + "%")
+        : ""
+
+    Timer {
+        interval: 1000
+        repeat: true
+        running: win.visible
+        onTriggered: {
+            var d = new Date()
+            win.clockText = Qt.formatTime(d, "HH:mm")
+            win.dateText = Qt.formatDate(d, "dddd yyyy-MM-dd")
+        }
+    }
+
+    function groupApps(list) {
+        var order = []
+        var map = {}
+        if (list) {
+            for (var i = 0; i < list.length; i++) {
+                var a = list[i]
+                var g = a.group && a.group.length > 0 ? a.group : "应用"
+                if (!map[g]) {
+                    map[g] = []
+                    order.push(g)
+                }
+                map[g].push(a)
+            }
+        }
+        order.sort()
+        var out = []
+        for (var j = 0; j < order.length; j++)
+            out.push({ group: order[j], items: map[order[j]] })
+        return out
+    }
+
+    function flattenApps(list) {
+        return list ? list : []
+    }
+
+    function indexOfApp(appId) {
+        for (var i = 0; i < flatApps.length; i++)
+            if (flatApps[i].appId === appId)
+                return i
+        return -1
+    }
+
+    function launchFirstResult(q) {
+        var r = App.searchApps(q)
+        if (r.length > 0)
+            App.launchApp(r[0].appId)
+    }
+
+    Rectangle {
+        id: root
+        anchors.fill: parent
+        color: Qt.darker(App.accentColor, 1.35)
+        focus: true
+
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Escape) {
+                if (win.query.length > 0) {
+                    win.query = ""
+                    searchBox.clear()
+                } else {
+                    App.hideStart()
+                }
+                event.accepted = true
+                return
+            }
+            if (searchBox.inputActiveFocus) {
+                if (event.key === Qt.Key_Down && win.flatApps.length > 0) {
+                    root.forceActiveFocus()
+                    win.selectedAppId = win.flatApps[0].appId
+                    event.accepted = true
+                }
+                return
+            }
+            var t = event.text || ""
+            if (t.length === 1 && t.charCodeAt(0) >= 32
+                    && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                win.query = t
+                searchBox.setText(t)
+                searchBox.forceFocus()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Tab) {
+                searchBox.forceFocus()
+                event.accepted = true
+                return
+            }
+            if (win.query.length > 0) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    launchFirstResult(win.query)
+                    event.accepted = true
+                }
+                return
+            }
+            var apps = win.flatApps
+            if (apps.length === 0)
+                return
+            var idx = indexOfApp(win.selectedAppId)
+            var c = win.cols
+            var handled = true
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_A) {
+                idx = idx < 0 ? 0 : Math.max(0, idx - 1)
+            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_D) {
+                idx = idx < 0 ? 0 : Math.min(apps.length - 1, idx + 1)
+            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_W) {
+                idx = idx < 0 ? 0 : Math.max(0, idx - c)
+            } else if (event.key === Qt.Key_Down || event.key === Qt.Key_S) {
+                idx = idx < 0 ? 0 : Math.min(apps.length - 1, idx + c)
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                if (idx >= 0)
+                    App.launchApp(apps[idx].appId)
+            } else {
+                handled = false
+            }
+            if (handled) {
+                if (idx >= 0 && idx < apps.length)
+                    win.selectedAppId = apps[idx].appId
+                event.accepted = true
+            }
+        }
+
+        Item {
+            id: header
+            x: win.marginPx
+            y: 32
+            width: parent.width - 2 * win.marginPx
+            height: 60
+
+            PageHeader {
+                id: headerTitle
+                title: "开始"
+                width: parent.width - 384
+                textColor: App.onAccentColor
+                arrowColor: App.onAccentColor
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        SearchBox {
+            id: searchBox
+            width: 360
+            x: win.width - win.marginPx - width
+            anchors.verticalCenter: header.verticalCenter
+            placeholderText: "搜索应用"
+            onAccent: true
+            onEdited: (value) => { win.query = value }
+            onAccepted: (value) => { win.launchFirstResult(value) }
+        }
+
+        Flickable {
+            id: flick
+            visible: win.query.length === 0
+            x: win.marginPx
+            y: header.y + header.height + 16
+            width: win.width - 2 * win.marginPx
+            height: win.height - y - win.marginPx
+            contentHeight: col.height
+            clip: true
+
+            Column {
+                id: col
+                width: flick.width
+                spacing: 24
+
+                Item {
+                    width: flick.width
+                    height: Metro.grid.tileLarge
+
+                    Tile {
+                        x: 0
+                        y: 0
+                        tileSize: "large"
+                        flipable: true
+                        title: "时钟"
+                        centerText: win.clockText
+                        backTitle: "日期"
+                        backText: win.dateText
+                    }
+
+                    Tile {
+                        x: Metro.grid.tileWide + win.gap
+                        y: 0
+                        tileSize: "wide"
+                        flipable: true
+                        title: "显示器"
+                        centerText: win.screenInfo
+                        backTitle: "系统"
+                        backText: "Windows 11 · 11To8 0.1.0"
+                    }
+
+                    Tile {
+                        visible: App.showAllApps
+                        x: 2 * (Metro.grid.tileWide + win.gap)
+                        y: 0
+                        tileSize: "small"
+                        title: "全部应用"
+                        glyph: "\uE71D"
+                        glyphIsIcon: true
+                        onClicked: App.openAppList()
+                    }
+                }
+
+                Repeater {
+                    model: win.groups
+                    delegate: Column {
+                        width: flick.width
+                        spacing: 8
+
+                        Text {
+                            text: modelData.group
+                            color: Metro.paper
+                            font.family: Metro.fontFamily
+                            font.pixelSize: 15
+                            font.weight: 600
+                        }
+
+                        Item {
+                            width: flick.width
+                            height: Math.max(1, Math.ceil(modelData.items.length / win.cols))
+                                * (win.tileSize + win.gap) - win.gap
+
+                            Repeater {
+                                model: modelData.items
+                                delegate: Tile {
+                                    x: (index % win.cols) * (win.tileSize + win.gap)
+                                    y: Math.floor(index / win.cols) * (win.tileSize + win.gap)
+                                    tileSize: "small"
+                                    title: modelData.name
+                                    iconSource: modelData.iconKey.length > 0
+                                        ? "image://icon/" + modelData.iconKey : ""
+                                    selected: win.selectedAppId === modelData.appId
+                                    onClicked: App.launchApp(modelData.appId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ListView {
+            id: results
+            visible: win.query.length > 0
+            x: win.marginPx
+            y: header.y + header.height + 16
+            width: win.width - 2 * win.marginPx
+            height: win.height - y - win.marginPx
+            clip: true
+            model: win.query.length > 0 ? App.searchApps(win.query) : []
+
+            delegate: ListRow {
+                width: ListView.view ? ListView.view.width : 0
+                onAccent: true
+                title: modelData.name
+                subtitle: modelData.group
+                iconSource: modelData.iconKey.length > 0
+                    ? "image://icon/" + modelData.iconKey : ""
+                onClicked: App.launchApp(modelData.appId)
+            }
+
+            Text {
+                visible: results.count === 0
+                anchors.top: parent.top
+                anchors.topMargin: 24
+                text: "没有找到应用"
+                color: Metro.paper
+                font.family: Metro.fontFamily
+                font.pixelSize: Metro.type.subtitle.size
+                font.weight: Metro.type.subtitle.weight
+            }
+        }
+    }
+
+    Connections {
+        target: App
+        function onFocusSearchRequested() {
+            searchBox.forceFocus()
+        }
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            win.query = ""
+            searchBox.clear()
+            win.selectedAppId = ""
+            root.forceActiveFocus()
+        }
+    }
+
+    onActiveChanged: {
+        if (active)
+            root.forceActiveFocus()
+    }
+}
