@@ -1,0 +1,197 @@
+#include "core/AppRegistry.h"
+#include "core/IconProvider.h"
+#include "core/Settings.h"
+#include "core/WindowTracker.h"
+#include "shell/HotkeyHook.h"
+#include "shell/NativeTaskbar.h"
+#include "shell/ShellController.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+
+#include <QApplication>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
+#include <QImage>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQuickWindow>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QTimer>
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QApplication::setQuitOnLastWindowClosed(false);
+    QCoreApplication::setApplicationName(QStringLiteral("11To8"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setOrganizationName(QStringLiteral("11To8"));
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("11To8 — Metro shell for Windows 11"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+
+    QCommandLineOption restoreOpt(QStringLiteral("restore-taskbar"),
+                                  QStringLiteral("Restore the Windows taskbar and exit"));
+    QCommandLineOption galleryOpt(QStringLiteral("gallery"),
+                                  QStringLiteral("Open the Metro component gallery"));
+    QCommandLineOption showStartOpt(QStringLiteral("show-start"),
+                                    QStringLiteral("Show the Start screen on launch"));
+    QCommandLineOption showCharmsOpt(QStringLiteral("show-charms"),
+                                     QStringLiteral("Show charms on launch"));
+    QCommandLineOption switcherOpt(QStringLiteral("show-switcher"),
+                                   QStringLiteral("Show switcher on launch (alt|win)"),
+                                   QStringLiteral("mode"));
+    QCommandLineOption pageOpt(QStringLiteral("show-page"),
+                               QStringLiteral("Show page on launch (settings|applist)"),
+                               QStringLiteral("page"));
+    QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
+                                QStringLiteral("Log hook decisions to a file"),
+                                QStringLiteral("file"));
+    QCommandLineOption noHookOpt(QStringLiteral("no-hook"),
+                                 QStringLiteral("Do not install the keyboard hook"));
+    QCommandLineOption quitAfterOpt(QStringLiteral("quit-after"),
+                                    QStringLiteral("Quit after N ms (smoke tests)"),
+                                    QStringLiteral("ms"));
+    QCommandLineOption allowMultiOpt(QStringLiteral("allow-multiple"),
+                                     QStringLiteral("Skip the single-instance guard"));
+    QCommandLineOption grabWindowOpt(QStringLiteral("grab-window"),
+                                     QStringLiteral("Grab a QML window by objectName and exit"),
+                                     QStringLiteral("name"));
+    QCommandLineOption grabFileOpt(QStringLiteral("grab-file"),
+                                   QStringLiteral("Output PNG path for --grab-window"),
+                                   QStringLiteral("path"));
+    QCommandLineOption grabDelayOpt(QStringLiteral("grab-delay"),
+                                    QStringLiteral("Delay before grab in ms"),
+                                    QStringLiteral("ms"));
+
+    parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
+                       pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
+                       grabWindowOpt, grabFileOpt, grabDelayOpt});
+    parser.process(app);
+
+    if (parser.isSet(restoreOpt)) {
+        NativeTaskbar::restore();
+        return 0;
+    }
+
+    const bool galleryOnly = parser.isSet(galleryOpt);
+    const bool allowMultiple = parser.isSet(allowMultiOpt);
+
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    if (!allowMultiple && !galleryOnly) {
+        QLocalSocket probe;
+        probe.connectToServer(QStringLiteral("11To8.SingleInstance"));
+        if (probe.waitForConnected(200)) {
+            probe.write("show\n");
+            probe.flush();
+            probe.waitForBytesWritten(200);
+            return 0;
+        }
+        QLocalServer::removeServer(QStringLiteral("11To8.SingleInstance"));
+        server.listen(QStringLiteral("11To8.SingleInstance"));
+    }
+
+    auto *icons = new IconStore();
+
+    Settings settings;
+    AppRegistry registry(icons);
+    WindowTracker tracker(icons);
+    HotkeyHook hook(&settings);
+    if (parser.isSet(probeOpt))
+        hook.setProbeFile(parser.value(probeOpt));
+
+    ShellController controller(&settings, &registry, &tracker, &hook);
+
+    // Declared after the controller so QML windows are destroyed first.
+    QQmlApplicationEngine engine;
+    controller.setEngine(&engine);
+    engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
+
+    if (!parser.isSet(noHookOpt))
+        hook.install();
+
+    QObject::connect(&controller, &ShellController::quitRequested, &app, [&controller, &app]() {
+        controller.shutdown();
+        app.quit();
+    });
+
+    if (galleryOnly) {
+        engine.loadFromModule(QStringLiteral("ElevenToEight"), QStringLiteral("Gallery"));
+        if (engine.rootObjects().isEmpty())
+            return 1;
+        controller.initWindows(true);
+    } else {
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "PageWindow"})
+            engine.loadFromModule(QStringLiteral("ElevenToEight"), QString::fromLatin1(name));
+        if (engine.rootObjects().isEmpty()) {
+            qWarning("11To8: failed to load QML windows");
+            return 1;
+        }
+        controller.initWindows(false);
+
+        QObject::connect(&server, &QLocalServer::newConnection, &controller, [&server, &controller]() {
+            while (QLocalSocket *sock = server.nextPendingConnection()) {
+                sock->waitForReadyRead(150);
+                const QString cmd = QString::fromUtf8(sock->readAll()).trimmed();
+                controller.handleSecondInstance(cmd);
+                sock->deleteLater();
+            }
+        });
+
+        controller.start(!parser.isSet(noHookOpt));
+        registry.reloadAsync();
+
+        if (parser.isSet(showStartOpt))
+            controller.showStart();
+        if (parser.isSet(showCharmsOpt))
+            controller.showCharms();
+        if (parser.isSet(switcherOpt))
+            controller.showSwitcher(parser.value(switcherOpt), false);
+        if (parser.isSet(pageOpt))
+            controller.openPage(parser.value(pageOpt));
+    }
+
+    if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {
+        const QString winName = parser.value(grabWindowOpt);
+        const QString file = parser.value(grabFileOpt);
+        const int delay = parser.isSet(grabDelayOpt) ? parser.value(grabDelayOpt).toInt() : 1200;
+        QTimer::singleShot(delay > 0 ? delay : 500, &app,
+                           [&controller, &engine, &app, winName, file]() {
+            QQuickWindow *target = nullptr;
+            for (QObject *o : engine.rootObjects()) {
+                auto *w = qobject_cast<QQuickWindow *>(o);
+                if (w && w->objectName() == winName) {
+                    target = w;
+                    break;
+                }
+            }
+            if (target) {
+                const QImage img = target->grabWindow();
+                if (!img.isNull())
+                    img.save(file);
+            }
+            controller.shutdown();
+            app.quit();
+        });
+    }
+
+    if (parser.isSet(quitAfterOpt)) {
+        const int ms = parser.value(quitAfterOpt).toInt();
+        QTimer::singleShot(ms > 0 ? ms : 2000, &app, [&controller, &app]() {
+            controller.shutdown();
+            app.quit();
+        });
+    }
+
+    const int rc = app.exec();
+    controller.shutdown();
+    CoUninitialize();
+    return rc;
+}
