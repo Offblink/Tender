@@ -3,7 +3,7 @@ import ElevenToEight
 
 Rectangle {
     id: page
-    color: Metro.paper
+    color: Expressive.paper
 
     component ToggleRow: Item {
         id: row
@@ -12,33 +12,35 @@ Rectangle {
         signal toggled(bool checked)
 
         width: parent ? parent.width : 0
-        height: 56
+        height: 60
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Expressive.shapeLg
+            color: Expressive.surfaceContainerLowLight
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+        }
 
         Text {
             anchors.left: parent.left
+            anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 80
+            width: parent.width - 96
             text: row.label
             wrapMode: Text.Wrap
-            color: Metro.ink
-            font.family: Metro.fontFamily
-            font.pixelSize: Metro.type.body.size
-            font.weight: Metro.type.body.weight
+            color: Expressive.contentLight
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.bodyMedium.size
+            font.weight: Expressive.type.bodyMedium.weight
         }
 
         Toggle {
             anchors.right: parent.right
+            anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             checked: row.checked
             onToggled: (c) => row.toggled(c)
-        }
-
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: Metro.line
         }
     }
 
@@ -66,10 +68,10 @@ Rectangle {
 
             Text {
                 text: "强调色"
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
             }
 
             Flow {
@@ -87,10 +89,10 @@ Rectangle {
                             y: 0
                             width: 48
                             height: 48
-                            radius: 0
+                            radius: Expressive.shapeFull
                             color: modelData.color
                             border.width: modelData.name === App.accentName ? 3 : 0
-                            border.color: Metro.ink
+                            border.color: Expressive.contentLight
                         }
 
                         Text {
@@ -99,9 +101,9 @@ Rectangle {
                             width: 72
                             horizontalAlignment: Text.AlignHCenter
                             text: modelData.name
-                            color: Metro.muted
-                            font.family: Metro.fontFamily
-                            font.pixelSize: Metro.type.caption.size
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
                         }
 
                         MouseArea {
@@ -116,10 +118,10 @@ Rectangle {
 
             Text {
                 text: "外观与行为"
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
             }
 
             ToggleRow {
@@ -147,10 +149,10 @@ Rectangle {
 
             Text {
                 text: "热键与切换器"
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
             }
 
             ToggleRow {
@@ -183,14 +185,14 @@ Rectangle {
 
             Text {
                 text: "任务栏"
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
             }
 
             ToggleRow {
-                label: "使用 Metro 任务栏（隐藏 Windows 原生任务栏）"
+                label: "使用替代任务栏（隐藏 Windows 原生任务栏）"
                 checked: App.taskbarMode === "metro"
                 onToggled: (c) => {
                     if (c)
@@ -206,26 +208,26 @@ Rectangle {
 
             Text {
                 text: "关于"
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
             }
 
             Text {
                 width: parent.width
                 text: "11To8 " + App.version
-                color: Metro.ink
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.body.size
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.body.size
             }
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "设计规格：Metro.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）\n本程序仅使用用户态覆盖层，不注入任何进程。"
-                color: Metro.muted
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.caption.size
+                text: "设计规格：Expressive.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）\n本程序仅使用用户态覆盖层，不注入任何进程。"
+                color: Expressive.muted
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
             }
         }
     }

@@ -8,7 +8,7 @@ Window {
     width: 1200
     height: 860
     visible: true
-    color: Metro.paper
+    color: Expressive.paper
     title: "11To8 · Metro 组件"
 
     property bool toggleOn: true
@@ -18,7 +18,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: Metro.paper
+        color: Expressive.paper
 
         Flickable {
             id: flick
@@ -36,14 +36,14 @@ Window {
                 PageHeader {
                     width: parent.width
                     title: "11To8 · Metro 组件"
-                    subtitle: "token 来自 Metro.css · 直角 / 纯色 / 排版即层级"
+                    subtitle: "token 来自 Expressive.css · 直角 / 纯色 / 排版即层级"
                 }
 
                 Text {
                     text: "按钮"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Row {
                     spacing: 12
@@ -55,9 +55,9 @@ Window {
 
                 Text {
                     text: "开关 / 搜索"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Row {
                     spacing: 24
@@ -79,9 +79,9 @@ Window {
 
                 Text {
                     text: "进度与徽标"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Row {
                     spacing: 24
@@ -101,9 +101,9 @@ Window {
 
                 Text {
                     text: "列表行"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Column {
                     width: 560
@@ -114,12 +114,12 @@ Window {
 
                 Text {
                     text: "磁贴（小 / 宽 / 大，可翻面）"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Row {
-                    spacing: Metro.grid.gutter
+                    spacing: Expressive.grid.gutter
                     Tile {
                         tileSize: "small"
                         title: "邮件"
@@ -146,9 +146,9 @@ Window {
 
                 Text {
                     text: "应用栏"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 AppBar {
                     width: 640
@@ -161,9 +161,9 @@ Window {
 
                 Text {
                     text: "对话框"
-                    color: Metro.muted
-                    font.family: Metro.fontFamily
-                    font.pixelSize: Metro.type.caption.size
+                    color: Expressive.muted
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
                 Button {
                     text: "打开对话框"

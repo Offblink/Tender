@@ -4,8 +4,8 @@ import ElevenToEight
 Item {
     id: root
     property string tileSize: "small"   // small | wide | large
-    property color tileColor: App.accentColor
-    property color foreground: App.onAccentColor
+    property color tileColor: Expressive.surfaceContainerHigh
+    property color foreground: Expressive.content
     property string title: ""
     property string subtitle: ""
     property string glyph: ""
@@ -22,31 +22,38 @@ Item {
 
     signal clicked()
 
-    width: tileSize === "small" ? Metro.grid.tile : Metro.grid.tileWide
-    height: tileSize === "large" ? Metro.grid.tileLarge : Metro.grid.tile
+    width: tileSize === "small" ? Expressive.grid.tile : Expressive.grid.tileWide
+    height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
 
     property real flipAngle: flipped ? 180 : 0
 
     Behavior on flipAngle {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Metro.motion.flip
+            duration: App.reducedMotion ? 1 : Expressive.motion.flip
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: Metro.curveMain
+            easing.bezierCurve: Expressive.curveMain
         }
     }
 
     Rectangle {
         anchors.fill: parent
-        radius: 0
+        radius: root.tileSize === "small" ? Expressive.shapeLgInc : Expressive.shapeXl
         color: root.tileColor
-        border.width: root.selected ? 3 : 0
-        border.color: Metro.paper
+        border.width: root.selected ? 2 : 0
+        border.color: App.accentColor
+
+        Behavior on color {
+            ColorAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+            }
+        }
     }
 
     Rectangle {
         visible: mouse.containsMouse && !mouse.pressed
         anchors.fill: parent
-        color: Metro.hover
+        radius: root.tileSize === "small" ? Expressive.shapeLgInc : Expressive.shapeXl
+        color: Expressive.withAlpha(Expressive.content, 0.08)
     }
 
     Item {
@@ -67,9 +74,9 @@ Item {
             y: 12
             text: root.glyph.length > 0 ? root.glyph : root.title.substring(0, 1)
             color: root.foreground
-            font.family: root.glyphIsIcon ? "Segoe MDL2 Assets" : Metro.fontFamily
+            font.family: root.glyphIsIcon ? "Segoe MDL2 Assets" : Expressive.fontFamily
             font.pixelSize: root.tileSize === "small" ? 32 : 44
-            font.weight: 300
+            font.weight: 400
         }
 
         Image {
@@ -88,9 +95,9 @@ Item {
             anchors.centerIn: parent
             text: root.centerText
             color: root.foreground
-            font.family: Metro.fontFamily
-            font.pixelSize: root.tileSize === "large" ? Metro.type.display.size : Metro.type.subtitle.size
-            font.weight: root.tileSize === "large" ? Metro.type.display.weight : Metro.type.subtitle.weight
+            font.family: Expressive.fontFamily
+            font.pixelSize: root.tileSize === "large" ? Expressive.type.display.size : Expressive.type.subtitle.size
+            font.weight: root.tileSize === "large" ? Expressive.type.display.weight : Expressive.type.subtitle.weight
         }
 
         Text {
@@ -100,9 +107,9 @@ Item {
             text: root.title
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Metro.fontFamily
-            font.pixelSize: Metro.type.body.size
-            font.weight: Metro.type.body.weight
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.body.size
+            font.weight: Expressive.type.body.weight
         }
 
         Badge {
@@ -132,22 +139,22 @@ Item {
             text: root.backTitle
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Metro.fontFamily
-            font.pixelSize: Metro.type.subtitle.size
-            font.weight: Metro.type.subtitle.weight
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.subtitle.size
+            font.weight: Expressive.type.subtitle.weight
         }
         Text {
             x: 12
-            y: 16 + Metro.type.subtitle.lineHeight
+            y: 16 + Expressive.type.subtitle.lineHeight
             width: root.width - 24
-            height: root.height - (16 + Metro.type.subtitle.lineHeight) - 12
+            height: root.height - (16 + Expressive.type.subtitle.lineHeight) - 12
             text: root.backText
             wrapMode: Text.Wrap
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Metro.fontFamily
-            font.pixelSize: Metro.type.body.size
-            font.weight: Metro.type.body.weight
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.body.size
+            font.weight: Expressive.type.body.weight
         }
     }
 
@@ -160,13 +167,13 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 8
-        radius: 0
-        color: Metro.scrim
+        radius: Expressive.shapeFull
+        color: Expressive.scrim
 
         Text {
             anchors.centerIn: parent
             text: "\uE946"
-            color: Metro.paper
+            color: Expressive.content
             font.family: "Segoe MDL2 Assets"
             font.pixelSize: 14
         }
@@ -184,12 +191,12 @@ Item {
         onClicked: root.clicked()
     }
 
-    scale: mouse.pressed ? 0.975 : 1.0
+    scale: mouse.pressed ? 0.96 : 1.0
     Behavior on scale {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Metro.motion.quick
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Metro.curveMain
+            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+            easing.type: Easing.OutBack
+            easing.overshoot: Expressive.springOvershoot
         }
     }
 }

@@ -13,13 +13,15 @@ Rectangle {
     signal clicked()
 
     height: 56
-    radius: 0
+    radius: Expressive.shapeMd
     color: selected
-        ? (onAccent ? Metro.paper : App.accentColor)
-        : (mouse.containsMouse ? (onAccent ? Qt.rgba(1, 1, 1, 0.12) : Metro.hover) : "transparent")
+        ? App.accentColor
+        : (mouse.containsMouse
+           ? Expressive.withAlpha(root.onAccent ? Expressive.content : Expressive.contentLight, 0.08)
+           : "transparent")
 
     Behavior on color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Metro.motion.quick }
+        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
     }
 
     Image {
@@ -47,11 +49,11 @@ Rectangle {
         text: root.title
         elide: Text.ElideRight
         color: root.selected
-            ? (root.onAccent ? Metro.ink : App.onAccentColor)
-            : (root.onAccent ? Metro.paper : Metro.ink)
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.body.size
-        font.weight: Metro.type.body.weight
+            ? App.onAccentColor
+            : (root.onAccent ? Expressive.content : Expressive.contentLight)
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.body.size
+        font.weight: Expressive.type.body.weight
     }
 
     Text {
@@ -64,21 +66,24 @@ Rectangle {
         text: root.subtitle
         elide: Text.ElideRight
         color: root.selected
-            ? (root.onAccent ? Metro.muted : App.onAccentColor)
-            : (root.onAccent ? Metro.paper : Metro.muted)
-        opacity: root.onAccent && !root.selected ? 0.75 : 1.0
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.caption.size
-        font.weight: Metro.type.caption.weight
+            ? App.onAccentColor
+            : (root.onAccent ? Expressive.contentVariant : Expressive.contentVariantLight)
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.caption.size
+        font.weight: Expressive.type.caption.weight
     }
 
     Rectangle {
-        visible: root.showDivider && !root.selected
+        visible: root.showDivider && !root.selected && !mouse.containsMouse
         anchors.left: parent.left
+        anchors.leftMargin: 16
         anchors.right: parent.right
+        anchors.rightMargin: 16
         anchors.bottom: parent.bottom
         height: 1
-        color: root.onAccent ? Qt.rgba(1, 1, 1, 0.25) : Metro.line
+        color: root.onAccent
+            ? Expressive.withAlpha(Expressive.content, 0.12)
+            : Expressive.outlineVariantLight
     }
 
     MouseArea {

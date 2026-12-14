@@ -1,8 +1,5 @@
 #include "shell/AppBar.h"
 
-#include <shellapi.h>
-
-#include <QCoreApplication>
 #include <QWindow>
 
 AppBar::AppBar(QWindow *window, QObject *parent)
@@ -24,18 +21,14 @@ bool AppBar::registerBottom(int heightPhysicalPx)
     if (!m_hwnd)
         return false;
     m_heightPx = heightPhysicalPx;
-    if (!m_callbackMsg)
-        m_callbackMsg = RegisterWindowMessageW(L"11To8AppBarCallback");
 
     if (!m_registered) {
-        APPBARDATA abd{};
-        abd.cbSize = sizeof(abd);
-        abd.hWnd = m_hwnd;
-        abd.uCallbackMessage = m_callbackMsg;
-        SHAppBarMessage(ABM_NEW, &abd);
+        RECT saved{};
+        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &saved, 0)) {
+            m_savedWork = saved;
+            m_hasSavedWork = true;
+        }
         m_registered = true;
-        if (QCoreApplication::instance())
-            QCoreApplication::instance()->installNativeEventFilter(this);
     }
     reposition();
     return true;
@@ -45,13 +38,12 @@ void AppBar::unregister()
 {
     if (!m_registered)
         return;
-    if (QCoreApplication::instance())
-        QCoreApplication::instance()->removeNativeEventFilter(this);
-    APPBARDATA abd{};
-    abd.cbSize = sizeof(abd);
-    abd.hWnd = m_hwnd;
-    SHAppBarMessage(ABM_REMOVE, &abd);
     m_registered = false;
+    if (m_hasSavedWork) {
+        SystemParametersInfoW(SPI_SETWORKAREA, 0, &m_savedWork, 0);
+        m_hasSavedWork = false;
+    }
+    m_hwnd = nullptr;
 }
 
 void AppBar::reposition()
@@ -64,36 +56,21 @@ void AppBar::reposition()
     if (!monitor || !GetMonitorInfoW(monitor, &mi))
         return;
 
-    APPBARDATA abd{};
-    abd.cbSize = sizeof(abd);
-    abd.hWnd = m_hwnd;
-    abd.uEdge = ABE_BOTTOM;
-    abd.rc.left = mi.rcMonitor.left;
-    abd.rc.right = mi.rcMonitor.right;
-    abd.rc.bottom = mi.rcMonitor.bottom;
-    abd.rc.top = mi.rcMonitor.bottom - m_heightPx;
-
-    SHAppBarMessage(ABM_QUERYPOS, &abd);
-    abd.rc.top = abd.rc.bottom - m_heightPx;
-    SHAppBarMessage(ABM_SETPOS, &abd);
-
+    // Flush with the physical monitor bottom, even though the hidden native
+    // taskbar still owns a stale 72px work-area reservation.
+    const RECT target{mi.rcMonitor.left,
+                      mi.rcMonitor.bottom - m_heightPx,
+                      mi.rcMonitor.right,
+                      mi.rcMonitor.bottom};
     SetWindowPos(m_hwnd, HWND_TOPMOST,
-                 abd.rc.left, abd.rc.top,
-                 abd.rc.right - abd.rc.left, abd.rc.bottom - abd.rc.top,
+                 target.left, target.top,
+                 target.right - target.left, target.bottom - target.top,
                  SWP_NOACTIVATE);
-}
 
-bool AppBar::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result)
-{
-    Q_UNUSED(result);
-    if (!m_registered || !message)
-        return false;
-    if (eventType != "windows_generic_MSG" && eventType != "windows_dispatcher_MSG")
-        return false;
-    const MSG *msg = static_cast<const MSG *>(message);
-    if (msg->message == m_callbackMsg && reinterpret_cast<HWND>(msg->hwnd) == m_hwnd) {
-        if (msg->wParam == ABN_POSCHANGED)
-            reposition();
-    }
-    return false;
+    // Reserve the work area above the bar. Do not pass SPIF_SENDCHANGE: the
+    // hidden shell taskbar listens to WM_SETTINGCHANGE and re-asserts its old
+    // work area, which would push maximized windows back under our bar.
+    RECT work = mi.rcMonitor;
+    work.bottom = target.top;
+    SystemParametersInfoW(SPI_SETWORKAREA, 0, &work, 0);
 }

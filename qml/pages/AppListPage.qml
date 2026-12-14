@@ -3,7 +3,7 @@ import ElevenToEight
 
 Rectangle {
     id: page
-    color: Metro.paper
+    color: Expressive.surfaceLight
 
     ListView {
         id: list

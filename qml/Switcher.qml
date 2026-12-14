@@ -53,11 +53,31 @@ Window {
             }
         }
 
-        // ---------- Alt+Tab: left vertical card list ----------
-        Rectangle {
+        // ---------- Alt+Tab: floating glass panel with vertical card list ----------
+        Item {
             visible: win.altMode
             anchors.fill: parent
-            color: Metro.chrome
+
+            Rectangle {
+                id: altPanel
+                anchors.fill: parent
+                radius: Expressive.shapeXl
+                color: Expressive.glassRegularBg
+                border.width: 1
+                border.color: Expressive.glassBorder
+
+                // Top hairline (glass highlight).
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 1
+                    height: 1
+                    radius: 1
+                    color: Expressive.glassHairline
+                    opacity: 0.6
+                }
+            }
 
             Item {
                 anchors.fill: parent
@@ -77,23 +97,45 @@ Window {
                         width: 360
                         height: 108
 
+                        scale: slot.selected ? 1.0 : 0.97
+                        Behavior on scale {
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+                                easing.type: Easing.OutBack
+                                easing.overshoot: Expressive.springOvershoot
+                            }
+                        }
+
                         Rectangle {
                             anchors.fill: parent
-                            radius: 0
-                            color: slot.selected ? Metro.chrome2 : Metro.chrome
-                            border.width: slot.selected ? 2 : 0
-                            border.color: App.accentColor
+                            radius: Expressive.shapeLg
+                            color: slot.selected
+                                ? Expressive.withAlpha(App.accentColor, 0.30)
+                                : (slotMouse.containsMouse
+                                   ? Expressive.withAlpha(Expressive.content, 0.08)
+                                   : "transparent")
+                            border.width: slot.selected ? 1.5 : 0
+                            border.color: slot.selected
+                                ? Expressive.withAlpha(App.accentColor, 0.85)
+                                : "transparent"
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+                                }
+                            }
                         }
 
                         // DWM thumbnail is composited by the system into this rectangle.
+                        // Geometry matches updateThumbnails(): x=24, y=18+slot*114, 172x96.
                         Rectangle {
                             id: thumbPlaceholder
                             x: 12
                             y: 6
                             width: 172
                             height: 96
-                            radius: 0
-                            color: Metro.chrome2
+                            radius: Expressive.shapeMd
+                            color: Expressive.surfaceContainerHighest
                         }
 
                         Image {
@@ -118,14 +160,16 @@ Window {
                             elide: Text.ElideRight
                             maximumLineCount: 2
                             wrapMode: Text.Wrap
-                            color: Metro.paper
-                            font.family: Metro.fontFamily
-                            font.pixelSize: Metro.type.body.size
-                            font.weight: Metro.type.body.weight
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.titleMedium.size
+                            font.weight: Expressive.type.titleMedium.weight
                         }
 
                         MouseArea {
+                            id: slotMouse
                             anchors.fill: parent
+                            hoverEnabled: true
                             onClicked: {
                                 App.switcherSelect(slot.itemIndex)
                                 App.switcherCommit()
@@ -136,11 +180,11 @@ Window {
             }
         }
 
-        // ---------- Win+Tab: full-screen application switcher ----------
+        // ---------- Win+Tab: translucent scrim + expressive glass tiles ----------
         Rectangle {
             visible: !win.altMode
             anchors.fill: parent
-            color: Metro.chrome
+            color: Expressive.scrim
 
             Repeater {
                 model: win.items
@@ -154,11 +198,31 @@ Window {
                     width: 120
                     height: 140
 
+                    scale: tile.selected ? 1.04 : 1.0
+                    Behavior on scale {
+                        NumberAnimation {
+                            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+                            easing.type: Easing.OutBack
+                            easing.overshoot: Expressive.springOvershoot
+                        }
+                    }
+
                     Rectangle {
                         anchors.fill: parent
-                        radius: 0
-                        color: tile.selected ? App.accentColor : Metro.chrome
-                        border.width: tile.selected ? 0 : 0
+                        radius: tile.selected ? Expressive.shapeXl : Expressive.shapeLgInc
+                        color: tile.selected
+                            ? App.accentColor
+                            : (tileMouse.containsMouse
+                               ? Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.86)
+                               : Expressive.withAlpha(Expressive.surfaceContainer, 0.72))
+                        border.width: tile.selected ? 0 : 1
+                        border.color: Expressive.glassBorder
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+                            }
+                        }
                     }
 
                     Image {
@@ -180,13 +244,14 @@ Window {
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
-                        color: tile.selected ? App.onAccentColor : Metro.paper
-                        font.family: Metro.fontFamily
-                        font.pixelSize: Metro.type.caption.size
-                        font.weight: Metro.type.caption.weight
+                        color: tile.selected ? App.onAccentColor : Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: Expressive.type.labelMedium.weight
                     }
 
                     MouseArea {
+                        id: tileMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         onClicked: {

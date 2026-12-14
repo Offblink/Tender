@@ -724,9 +724,9 @@ void ShellController::applyTaskbarMode()
         }
         if (!m_appBar)
             m_appBar = new AppBar(m_taskbarWindow, this);
+        NativeTaskbar::hide();
         const qreal dpr = m_taskbarWindow->screen() ? m_taskbarWindow->screen()->devicePixelRatio() : 1.0;
         m_appBar->registerBottom(qRound(40 * dpr));
-        NativeTaskbar::hide();
         if (!m_guardTimer.isActive()) {
             m_guardTimer.setInterval(1000);
             connect(&m_guardTimer, &QTimer::timeout, this, [this]() {

@@ -1,28 +1,26 @@
 # 11To8
 
-用 Windows 8 Metro（Microsoft Design Language）重写 Windows 11 外壳的桌面实验。
-原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，不注入任何进程、不改系统文件、不需要管理员权限。
+11To8 —— 自己的 Windows 11 外壳实验：M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。
+原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，不注入任何进程、不改系统文件、不需要管理员权限；不引入 WebView。
 
 ![开始屏幕](docs/shots/start.png)
 
 ## 功能
 
-- **开始屏幕（Win 键）**：全屏磁贴网格（120/252、缝 12、按压 `.975`、可翻面时钟/显示器磁贴）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
+- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
-- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 左侧竖排卡片 + `DwmRegisterThumbnail` 实时缩略图（按住 Alt 循环、Shift 反向、Esc 取消、松开 Alt 激活）；Win+Tab 全屏应用切换器（方向键 / 回车 / Esc）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
-- **Metro 任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，用 `SHAppBarMessage` 占底边，显示开始按钮、运行窗口按钮和时钟；退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
+- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片 + `DwmRegisterThumbnail` 实时缩略图（按住 Alt 循环、Shift 反向、Esc 取消、松开 Alt 激活）；Win+Tab 55% 半透明遮罩 + M3 Expressive 玻璃卡片全屏切换器（方向键 / 回车 / Esc）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
+- **替代任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，贴底显示玻璃任务栏并预留工作区，含开始按钮、运行窗口按钮和时钟；退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
 - **内置页面**：设置（20 色强调色、减少动效、热键/切换器/任务栏开关、开机自启、关于）、全部应用列表、搜索。
 - **键盘钩子**：`WH_KEYBOARD_LL` 吞掉 Win/Alt，需要系统组合时用 `SendInput` 合成（Win+E / Win+R 等原生命令不受影响）；所有开关可在设置页关闭或改为放行原生行为。
 
 ## 设计规格
 
-设计数值来自本机仓库 `Metro.css`（`shared/tokens.css` + `skills/metro-design/SKILL.md`）。
-`tools/gen_metro_qml.py` 将其生成到：
+视觉主体采用 **Mobile-Design 的 M3 Expressive**（弹簧 / 形状 / 圆角 / 玻璃）：
 
-- `qml/Metro.qml`（QML token 单例）
-- `src/core/MetroTokens.h`（C++ accent 表）
-
-`python tools/check_tokens.py` 校验生成物与 tokens.css 一致（已接入 CTest）。
+- `qml/Expressive.qml`：M3 形状 10 级圆角、暗/亮色角色、Expressive 弹簧时长（350/500/650 ms）、类型阶、玻璃配方（35% 压暗、70% 玻璃底、边缘高光）。
+- 强调色盘（20 色）仍来自本机仓库 `Metro.css`，`tools/gen_metro_qml.py` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`；`python tools/check_tokens.py` 校验（已接入 CTest）。
+- 全程原生 Qt Quick/QML，不引入 WebView。
 
 ## 构建
 
@@ -45,7 +43,7 @@ powershell -NoProfile -File tools/package.ps1
 | 选项 | 说明 |
 |---|---|
 | `--restore-taskbar` | 恢复原生任务栏并退出 |
-| `--gallery` | 打开 Metro 组件画廊（视觉验收用） |
+| `--gallery` | 打开组件画廊（视觉验收用） |
 | `--show-start` / `--show-charms` | 启动时显示开始屏幕 / charms |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-page settings\|applist` | 启动时打开设置 / 全部应用页 |
@@ -84,7 +82,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | ![设置](docs/shots/settings.png) | ![全部应用](docs/shots/applist.png) |
 
-| Charms | Metro 任务栏 |
+| Charms | 替代任务栏 |
 |---|---|
 | ![Charms](docs/shots/charms.png) | ![任务栏](docs/shots/taskbar.png) |
 
@@ -114,4 +112,4 @@ powershell -NoProfile -File tools/package.ps1
 
 - 本项目：MIT。
 - Qt 6：LGPLv3（动态链接，`dist/` 内为 Qt 运行时 DLL；如再分发请保留 Qt 许可声明与可替换说明）。
-- 设计规格：Metro.css（MIT）。
+- 设计规格：Mobile-Design · M3 Expressive（MIT）；强调色盘数值取自 Metro.css（MIT）。

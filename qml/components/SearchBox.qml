@@ -10,13 +10,12 @@ Item {
     signal edited(string value)
     signal accepted(string value)
 
-    readonly property color foregroundColor: onAccent ? Metro.paper : Metro.ink
-    readonly property color placeholderColor: onAccent ? Metro.paper : Metro.muted
-    readonly property color underlineColor: input.activeFocus
-        ? (onAccent ? Metro.paper : App.accentColor)
-        : (onAccent ? Qt.rgba(1, 1, 1, 0.5) : Metro.line)
+    readonly property color foregroundColor: onAccent ? Expressive.content : Expressive.contentLight
+    readonly property color placeholderColor: onAccent
+        ? Expressive.withAlpha(Expressive.content, 0.65)
+        : Expressive.contentVariantLight
 
-    implicitHeight: 40
+    implicitHeight: 48
 
     function forceFocus() {
         input.forceActiveFocus()
@@ -30,14 +29,29 @@ Item {
         input.text = ""
     }
 
+    Rectangle {
+        anchors.fill: parent
+        radius: Expressive.shapeFull
+        color: root.onAccent
+            ? Expressive.withAlpha(Expressive.content, 0.12)
+            : Expressive.surfaceContainerHighLight
+        border.width: input.activeFocus ? 1.5 : 0
+        border.color: root.onAccent ? Expressive.withAlpha(Expressive.content, 0.55) : App.accentColor
+
+        Behavior on color {
+            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        }
+    }
+
     // Magnifier: pure geometry, no image assets.
     Item {
         id: magnifier
         width: 18
         height: 18
         anchors.left: parent.left
+        anchors.leftMargin: 16
         anchors.verticalCenter: parent.verticalCenter
-        opacity: input.activeFocus ? 1.0 : 0.55
+        opacity: input.activeFocus ? 1.0 : 0.7
 
         Rectangle {
             width: 11
@@ -45,12 +59,12 @@ Item {
             radius: 5.5
             color: "transparent"
             border.width: 2
-            border.color: input.activeFocus ? (root.onAccent ? Metro.paper : App.accentColor) : root.placeholderColor
+            border.color: input.activeFocus ? root.foregroundColor : root.placeholderColor
         }
         Rectangle {
             width: 2
             height: 7
-            color: input.activeFocus ? (root.onAccent ? Metro.paper : App.accentColor) : root.placeholderColor
+            color: input.activeFocus ? root.foregroundColor : root.placeholderColor
             x: 10
             y: 10
             rotation: -45
@@ -63,15 +77,16 @@ Item {
         anchors.left: magnifier.right
         anchors.leftMargin: 10
         anchors.right: parent.right
+        anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
         clip: true
         selectByMouse: true
         color: root.foregroundColor
         selectionColor: App.accentColor
         selectedTextColor: App.onAccentColor
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.body.size
-        font.weight: Metro.type.body.weight
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.body.size
+        font.weight: Expressive.type.body.weight
         verticalAlignment: TextInput.AlignVCenter
         onTextChanged: root.edited(text)
         onAccepted: root.accepted(text)
@@ -83,17 +98,8 @@ Item {
         visible: input.text.length === 0
         text: root.placeholderText
         color: root.placeholderColor
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.body.size
-        font.weight: Metro.type.body.weight
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 2
-        radius: 0
-        color: root.underlineColor
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.body.size
+        font.weight: Expressive.type.body.weight
     }
 }

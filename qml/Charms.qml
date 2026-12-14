@@ -6,7 +6,7 @@ Window {
     id: win
     objectName: "charmsWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: Metro.chrome
+    color: "transparent"
     visibility: Window.Hidden
 
     readonly property int widthLogical: 86
@@ -24,15 +24,18 @@ Window {
         x: win.visible ? 0 : width
         Behavior on x {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Metro.motion.fast
+                duration: App.reducedMotion ? 1 : Expressive.motion.fast
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Metro.curveMain
+                easing.bezierCurve: Expressive.curveMain
             }
         }
 
         Rectangle {
             anchors.fill: parent
-            color: Metro.chrome
+            radius: Expressive.shapeXl
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
 
             Column {
             anchors.right: parent.right
@@ -53,7 +56,16 @@ Window {
 
                     Rectangle {
                         anchors.fill: parent
-                        color: mouse.containsMouse ? Metro.chrome2 : "transparent"
+                        anchors.margins: 4
+                        radius: Expressive.shapeLg
+                        color: mouse.containsMouse
+                            ? Expressive.withAlpha(Expressive.content, 0.10)
+                            : "transparent"
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                            }
+                        }
                     }
 
                     Column {
@@ -62,17 +74,17 @@ Window {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: modelData.glyph
-                            color: Metro.paper
+                            color: Expressive.content
                             font.family: "Segoe MDL2 Assets"
                             font.pixelSize: 20
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: modelData.label
-                            color: Metro.paper
-                            font.family: Metro.fontFamily
-                            font.pixelSize: Metro.type.caption.size
-                            font.weight: Metro.type.caption.weight
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                            font.weight: Expressive.type.labelMedium.weight
                         }
                     }
 

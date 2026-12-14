@@ -6,9 +6,9 @@ Item {
     property string title: ""
     property string subtitle: ""
     property bool showBack: false
-    property color textColor: Metro.ink
-    property color subtitleColor: Metro.muted
-    property color arrowColor: Metro.ink
+    property color textColor: Expressive.contentLight
+    property color subtitleColor: Expressive.contentVariantLight
+    property color arrowColor: Expressive.contentLight
     signal backClicked()
 
     implicitHeight: subtitle.length > 0 ? 76 : 60
@@ -20,11 +20,14 @@ Item {
         height: 44
         anchors.left: parent.left
         anchors.top: parent.top
-        anchors.topMargin: 10
+        anchors.topMargin: 6
 
         Rectangle {
             anchors.fill: parent
-            color: backMouse.containsMouse ? Metro.hover : "transparent"
+            radius: Expressive.shapeFull
+            color: backMouse.containsMouse
+                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                : "transparent"
         }
 
         Item {
@@ -36,6 +39,7 @@ Item {
             Rectangle {
                 width: 14
                 height: 2
+                radius: 1
                 color: root.arrowColor
                 x: 0
                 y: 0
@@ -43,6 +47,7 @@ Item {
             Rectangle {
                 width: 2
                 height: 14
+                radius: 1
                 color: root.arrowColor
                 x: 0
                 y: 0
@@ -63,13 +68,13 @@ Item {
         anchors.leftMargin: root.showBack ? 12 : 0
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.topMargin: root.showBack ? 2 : -4
+        anchors.topMargin: root.showBack ? 0 : -6
         text: root.title
         elide: Text.ElideRight
         color: root.textColor
-        font.family: Metro.fontFamily
-        font.pixelSize: 42
-        font.weight: 300
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.headline.size
+        font.weight: Expressive.type.headline.weight
     }
 
     Text {
@@ -81,8 +86,8 @@ Item {
         text: root.subtitle
         elide: Text.ElideRight
         color: root.subtitleColor
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.body.size
-        font.weight: Metro.type.body.weight
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.bodyMedium.size
+        font.weight: Expressive.type.bodyMedium.weight
     }
 }

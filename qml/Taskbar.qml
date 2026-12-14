@@ -6,7 +6,7 @@ Window {
     id: win
     objectName: "taskbarWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: Metro.chrome
+    color: "transparent"
     visibility: Window.Hidden
 
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
@@ -25,29 +25,56 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: Metro.chrome
+        topLeftRadius: Expressive.shapeLg
+        topRightRadius: Expressive.shapeLg
+        bottomLeftRadius: 0
+        bottomRightRadius: 0
+        color: Expressive.glassRegularBg
 
-        // Start button: four squares, pure geometry.
+        // Top hairline highlight (glass edge).
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            height: 1
+            color: Expressive.glassHairline
+            opacity: 0.6
+        }
+
+        // Start button: four rounded squares, expressive hover pill.
         Item {
             id: startButton
-            width: 40
+            width: 44
             height: parent.height
             anchors.left: parent.left
             anchors.top: parent.top
 
             Rectangle {
-                anchors.fill: parent
-                color: startMouse.containsMouse ? Metro.chrome2 : "transparent"
+                anchors.centerIn: parent
+                width: 36
+                height: 36
+                radius: Expressive.shapeFull
+                color: startMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.content, 0.10)
+                    : "transparent"
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                    }
+                }
             }
 
             Grid {
                 anchors.centerIn: parent
                 columns: 2
                 spacing: 2
-                Rectangle { width: 7; height: 7; color: Metro.paper }
-                Rectangle { width: 7; height: 7; color: Metro.paper }
-                Rectangle { width: 7; height: 7; color: Metro.paper }
-                Rectangle { width: 7; height: 7; color: Metro.paper }
+                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
+                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
+                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
+                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
             }
 
             MouseArea {
@@ -75,15 +102,32 @@ Window {
 
                     Rectangle {
                         anchors.fill: parent
-                        color: modelData.active ? Metro.chrome2 : (mouse.containsMouse ? Metro.chrome2 : "transparent")
+                        anchors.leftMargin: 1
+                        anchors.rightMargin: 1
+                        anchors.topMargin: 3
+                        anchors.bottomMargin: 3
+                        radius: Expressive.shapeSm
+                        color: modelData.active
+                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                            : (mouse.containsMouse
+                               ? Expressive.withAlpha(Expressive.content, 0.07)
+                               : "transparent")
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                            }
+                        }
                     }
 
                     Rectangle {
                         visible: modelData.active
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 2
+                        width: 24
                         height: 3
+                        radius: Expressive.shapeFull
                         color: App.accentColor
                     }
 
@@ -107,10 +151,10 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.title
                         elide: Text.ElideRight
-                        color: Metro.paper
-                        font.family: Metro.fontFamily
-                        font.pixelSize: Metro.type.caption.size
-                        font.weight: Metro.type.caption.weight
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: Expressive.type.labelLarge.weight
                     }
 
                     MouseArea {
@@ -126,13 +170,13 @@ Window {
         Text {
             id: clock
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             text: win.clockText
-            color: Metro.paper
-            font.family: Metro.fontFamily
-            font.pixelSize: Metro.type.body.size
-            font.weight: Metro.type.body.weight
+            color: Expressive.content
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.labelLarge.size
+            font.weight: Expressive.type.labelLarge.weight
         }
     }
 }

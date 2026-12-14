@@ -5,17 +5,18 @@ Rectangle {
     id: root
     property string text: "1"
 
-    width: 20
+    width: Math.max(20, badgeText.implicitWidth + 12)
     height: 20
-    radius: 0
-    color: Metro.scrim
+    radius: Expressive.shapeFull
+    color: App.accentColor
 
     Text {
+        id: badgeText
         anchors.centerIn: parent
         text: root.text
-        color: Metro.paper
-        font.family: Metro.fontFamily
-        font.pixelSize: Metro.type.caption.size
-        font.weight: Metro.type.caption.weight
+        color: App.onAccentColor
+        font.family: Expressive.fontFamily
+        font.pixelSize: Expressive.type.labelMedium.size
+        font.weight: Expressive.type.labelMedium.weight
     }
 }

@@ -2,13 +2,17 @@
 
 #include "core/Win32Util.h"
 
-#include <QAbstractNativeEventFilter>
 #include <QObject>
+
+#include <windows.h>
 
 class QWindow;
 
-/// Registers a bottom screen-edge AppBar for the Metro taskbar window.
-class AppBar : public QObject, public QAbstractNativeEventFilter
+/// Pins the replacement taskbar to the monitor bottom and reserves the work
+/// area above it. The hidden native taskbar keeps its registration, so
+/// SHAppBarMessage(ABM_QUERYPOS/SETPOS) would clamp the bar above the real
+/// monitor edge; position the window and set SPI_SETWORKAREA directly instead.
+class AppBar : public QObject
 {
     Q_OBJECT
 
@@ -21,13 +25,11 @@ public:
     void reposition();
     bool isRegistered() const { return m_registered; }
 
-protected:
-    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
-
 private:
     QWindow *m_window = nullptr;
     HWND m_hwnd = nullptr;
-    UINT m_callbackMsg = 0;
     bool m_registered = false;
     int m_heightPx = 0;
+    RECT m_savedWork{};
+    bool m_hasSavedWork = false;
 };

@@ -6,12 +6,12 @@ Window {
     id: win
     objectName: "startWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: Qt.darker(App.accentColor, 1.35)
+    color: "transparent"
     visibility: Window.Hidden
 
     readonly property int marginPx: 48
-    readonly property int gap: Metro.grid.gutter
-    readonly property int tileSize: Metro.grid.tile
+    readonly property int gap: Expressive.grid.gutter
+    readonly property int tileSize: Expressive.grid.tile
 
     property string query: ""
     property string selectedAppId: ""
@@ -78,7 +78,7 @@ Window {
     Rectangle {
         id: root
         anchors.fill: parent
-        color: Qt.darker(App.accentColor, 1.35)
+        color: Expressive.withAlpha(Expressive.surface, 0.84)
         focus: true
 
         Keys.onPressed: (event) => {
@@ -193,13 +193,15 @@ Window {
 
                 Item {
                     width: flick.width
-                    height: Metro.grid.tileLarge
+                    height: Expressive.grid.tileLarge
 
                     Tile {
                         x: 0
                         y: 0
                         tileSize: "large"
                         flipable: true
+                        tileColor: App.accentColor
+                        foreground: App.onAccentColor
                         title: "时钟"
                         centerText: win.clockText
                         backTitle: "日期"
@@ -207,10 +209,12 @@ Window {
                     }
 
                     Tile {
-                        x: Metro.grid.tileWide + win.gap
+                        x: Expressive.grid.tileWide + win.gap
                         y: 0
                         tileSize: "wide"
                         flipable: true
+                        tileColor: Expressive.secondaryContainer
+                        foreground: Expressive.contentSecondaryContainer
                         title: "显示器"
                         centerText: win.screenInfo
                         backTitle: "系统"
@@ -219,7 +223,7 @@ Window {
 
                     Tile {
                         visible: App.showAllApps
-                        x: 2 * (Metro.grid.tileWide + win.gap)
+                        x: 2 * (Expressive.grid.tileWide + win.gap)
                         y: 0
                         tileSize: "small"
                         title: "全部应用"
@@ -237,10 +241,10 @@ Window {
 
                         Text {
                             text: modelData.group
-                            color: Metro.paper
-                            font.family: Metro.fontFamily
-                            font.pixelSize: 15
-                            font.weight: 600
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         Item {
@@ -292,10 +296,10 @@ Window {
                 anchors.top: parent.top
                 anchors.topMargin: 24
                 text: "没有找到应用"
-                color: Metro.paper
-                font.family: Metro.fontFamily
-                font.pixelSize: Metro.type.subtitle.size
-                font.weight: Metro.type.subtitle.weight
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.subtitle.size
+                font.weight: Expressive.type.subtitle.weight
             }
         }
     }

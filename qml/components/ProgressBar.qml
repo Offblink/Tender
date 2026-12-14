@@ -6,19 +6,20 @@ Item {
     property real value: -1   // < 0 means indeterminate
     property color color: App.accentColor
 
-    implicitHeight: 4
+    implicitHeight: 8
     clip: true
 
     Rectangle {
         anchors.fill: parent
-        radius: 0
-        color: Metro.line
+        radius: Expressive.shapeFull
+        color: Expressive.surfaceContainerHighLight
     }
 
     Rectangle {
         visible: root.value >= 0
         height: parent.height
         width: Math.max(0, Math.min(1, root.value)) * parent.width
+        radius: Expressive.shapeFull
         color: root.color
     }
 
@@ -27,6 +28,7 @@ Item {
         visible: root.value < 0
         height: parent.height
         width: parent.width * 0.38
+        radius: Expressive.shapeFull
         color: root.color
         x: -width
 

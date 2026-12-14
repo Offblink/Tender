@@ -26,9 +26,9 @@ Item {
             model: 5
             delegate: Rectangle {
                 id: dot
-                width: 9
-                height: 9
-                radius: 4.5
+                width: 8
+                height: 8
+                radius: Expressive.shapeFull
                 color: root.color
                 x: root.width / 2 + Math.sin(index * 72 * Math.PI / 180) * 23 - width / 2
                 y: root.height / 2 - Math.cos(index * 72 * Math.PI / 180) * 23 - height / 2

@@ -14,16 +14,18 @@ Item {
 
     Behavior on y {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Metro.motion.fast
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Metro.curveMain
+            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+            easing.type: Easing.OutBack
+            easing.overshoot: Expressive.springOvershoot
         }
     }
 
     Rectangle {
         anchors.fill: parent
-        radius: 0
-        color: Metro.chrome
+        radius: Expressive.shapeXl
+        color: Expressive.surfaceContainer
+        border.width: 1
+        border.color: Expressive.glassBorder
     }
 
     Row {
@@ -38,7 +40,11 @@ Item {
                 height: 88
                 Rectangle {
                     anchors.fill: parent
-                    color: mouse.containsMouse ? Metro.chrome2 : "transparent"
+                    anchors.margins: 6
+                    radius: Expressive.shapeLg
+                    color: mouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.10)
+                        : "transparent"
                 }
                 Column {
                     anchors.centerIn: parent
@@ -46,17 +52,17 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: modelData.glyph || ""
-                        color: Metro.paper
+                        color: Expressive.content
                         font.family: "Segoe MDL2 Assets"
                         font.pixelSize: 20
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: modelData.label || ""
-                        color: Metro.paper
-                        font.family: Metro.fontFamily
-                        font.pixelSize: Metro.type.caption.size
-                        font.weight: Metro.type.caption.weight
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: Expressive.type.labelMedium.weight
                     }
                 }
                 MouseArea {

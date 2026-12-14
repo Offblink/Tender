@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     QCommandLineOption restoreOpt(QStringLiteral("restore-taskbar"),
                                   QStringLiteral("Restore the Windows taskbar and exit"));
     QCommandLineOption galleryOpt(QStringLiteral("gallery"),
-                                  QStringLiteral("Open the Metro component gallery"));
+                                  QStringLiteral("Open the component gallery"));
     QCommandLineOption showStartOpt(QStringLiteral("show-start"),
                                     QStringLiteral("Show the Start screen on launch"));
     QCommandLineOption showCharmsOpt(QStringLiteral("show-charms"),

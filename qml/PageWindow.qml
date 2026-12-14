@@ -6,12 +6,12 @@ Window {
     id: win
     objectName: "pageWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: Metro.paper
+    color: Expressive.surfaceLight
     visibility: Window.Hidden
 
     Rectangle {
         anchors.fill: parent
-        color: Metro.paper
+        color: Expressive.surfaceLight
 
         Loader {
             id: loader

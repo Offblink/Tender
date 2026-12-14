@@ -37,6 +37,7 @@ set(APP_SOURCES
 
 set(QML_FILES
     qml/Metro.qml
+    qml/Expressive.qml
     qml/StartScreen.qml
     qml/Charms.qml
     qml/Switcher.qml
@@ -59,6 +60,7 @@ set(QML_FILES
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_executable(ElevenToEight WIN32 src/main.cpp)
 set_target_properties(ElevenToEight PROPERTIES OUTPUT_NAME "11To8")
