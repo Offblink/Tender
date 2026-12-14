@@ -183,6 +183,11 @@ private:
     void updateTrayIcon();
     QIcon makeTrayIcon() const;
     static int switcherSlots(int count, int screenHeight);
+    static LRESULT CALLBACK mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
+    void installClickAwayHook();
+    void uninstallClickAwayHook();
+    void handleGlobalMouseDown(int x, int y);
+    static ShellController *s_clickAwayTarget;
 
     Settings *m_settings = nullptr;
     AppRegistry *m_registry = nullptr;
@@ -201,6 +206,7 @@ private:
 
     QSystemTrayIcon *m_tray = nullptr;
     AppBar *m_appBar = nullptr;
+    void *m_clickAwayHook = nullptr;
     QTimer m_guardTimer;
     QTimer m_themeTimer;
     QTimer m_flyoutAutoHideTimer;

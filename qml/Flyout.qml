@@ -32,8 +32,11 @@ Window {
     }
 
     onActiveChanged: {
-        if (active)
+        if (active) {
             root.forceActiveFocus()
+        } else if (visible) {
+            App.closeFlyout()
+        }
     }
 
     Item {

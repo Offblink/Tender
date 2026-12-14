@@ -43,6 +43,16 @@ Window {
         bottomRightRadius: 0
         color: Expressive.glassRegularBg
 
+        // Click on empty taskbar space dismisses open popups.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onClicked: {
+                App.closeFlyout()
+                App.hideContextMenu()
+            }
+        }
+
         // Top hairline highlight (glass edge).
         Rectangle {
             anchors.left: parent.left

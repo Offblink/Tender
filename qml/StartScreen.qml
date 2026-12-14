@@ -98,6 +98,11 @@ Window {
 
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
+                if (win.powerMenuOpen) {
+                    win.powerMenuOpen = false
+                    event.accepted = true
+                    return
+                }
                 if (win.query.length > 0) {
                     win.query = ""
                     searchBox.clear()
@@ -228,6 +233,15 @@ Window {
                 hoverEnabled: true
                 onClicked: win.powerMenuOpen = !win.powerMenuOpen
             }
+        }
+
+        MouseArea {
+            id: powerMenuDismiss
+            anchors.fill: parent
+            z: 40
+            visible: win.powerMenuOpen
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onClicked: win.powerMenuOpen = false
         }
 
         Rectangle {
@@ -463,6 +477,7 @@ Window {
             win.query = ""
             searchBox.clear()
             win.selectedAppId = ""
+            win.powerMenuOpen = false
             root.forceActiveFocus()
         }
     }

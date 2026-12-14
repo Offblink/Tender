@@ -1286,10 +1286,85 @@ void ShellController::start(bool enableHookAndTray)
 {
     m_tracker->startWatching();
     applyTaskbarMode();
+    installClickAwayHook();
     if (enableHookAndTray) {
         m_hook->install();
         createTray();
     }
+}
+
+ShellController *ShellController::s_clickAwayTarget = nullptr;
+
+void ShellController::installClickAwayHook()
+{
+    if (m_clickAwayHook)
+        return;
+    s_clickAwayTarget = this;
+    m_clickAwayHook = SetWindowsHookExW(WH_MOUSE_LL, &ShellController::mouseHookProc,
+                                        GetModuleHandleW(nullptr), 0);
+    if (!m_clickAwayHook)
+        s_clickAwayTarget = nullptr;
+}
+
+void ShellController::uninstallClickAwayHook()
+{
+    if (m_clickAwayHook) {
+        UnhookWindowsHookEx(static_cast<HHOOK>(m_clickAwayHook));
+        m_clickAwayHook = nullptr;
+    }
+    if (s_clickAwayTarget == this)
+        s_clickAwayTarget = nullptr;
+}
+
+LRESULT CALLBACK ShellController::mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
+{
+    ShellController *self = s_clickAwayTarget;
+    if (nCode < 0 || !self)
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN
+        || wParam == WM_XBUTTONDOWN) {
+        const auto *mouse = reinterpret_cast<const MSLLHOOKSTRUCT *>(lParam);
+        const int x = mouse->pt.x;
+        const int y = mouse->pt.y;
+        const bool flyoutOpen = self->m_flyoutWindow && self->m_flyoutWindow->isVisible();
+        const bool menuOpen = self->m_trayMenuWindow && self->m_trayMenuWindow->isVisible();
+        if (flyoutOpen || menuOpen) {
+            QMetaObject::invokeMethod(
+                self, [self, x, y]() { self->handleGlobalMouseDown(x, y); },
+                Qt::QueuedConnection);
+        }
+    }
+    return CallNextHookEx(static_cast<HHOOK>(self->m_clickAwayHook), nCode, wParam, lParam);
+}
+
+void ShellController::handleGlobalMouseDown(int x, int y)
+{
+    if (m_shutdown)
+        return;
+    const bool flyoutVisible = m_flyoutWindow && m_flyoutWindow->isVisible();
+    const bool menuVisible = m_trayMenuWindow && m_trayMenuWindow->isVisible();
+    if (!flyoutVisible && !menuVisible)
+        return;
+
+    const auto physicalRect = [](QQuickWindow *window) -> QRect {
+        if (!window || !window->isVisible())
+            return {};
+        RECT rect{};
+        const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+        if (!hwnd || !GetWindowRect(hwnd, &rect))
+            return {};
+        return QRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    };
+
+    const QPoint pos(x, y);
+    const QRect taskbarRect = physicalRect(m_taskbarWindow);
+    if (taskbarRect.contains(pos))
+        return; // Taskbar QML handles blank clicks and tray toggles itself.
+
+    if (flyoutVisible && !physicalRect(m_flyoutWindow).contains(pos))
+        closeFlyout();
+    if (menuVisible && !physicalRect(m_trayMenuWindow).contains(pos))
+        hideContextMenu();
 }
 
 void ShellController::shutdown()
@@ -1297,6 +1372,7 @@ void ShellController::shutdown()
     if (m_shutdown)
         return;
     m_shutdown = true;
+    uninstallClickAwayHook();
     m_guardTimer.stop();
     unregisterThumbnails();
     if (m_appBar)
