@@ -1,0 +1,37 @@
+import QtQuick
+import ElevenToEight
+
+Rectangle {
+    id: page
+    color: Metro.paper
+
+    ListView {
+        id: list
+        anchors.fill: parent
+        clip: true
+        topMargin: 32
+        bottomMargin: 32
+        leftMargin: 48
+        rightMargin: 48
+        model: App.apps
+        spacing: 0
+
+        header: PageHeader {
+            width: list.width
+            title: "全部应用"
+            subtitle: App.apps.length + " 个应用"
+            showBack: true
+            onBackClicked: App.closePage()
+            Item { width: 1; height: 12 }
+        }
+
+        delegate: ListRow {
+            width: list.width
+            title: modelData.name
+            subtitle: modelData.group
+            iconSource: modelData.iconKey.length > 0
+                ? "image://icon/" + modelData.iconKey : ""
+            onClicked: App.launchApp(modelData.appId)
+        }
+    }
+}
