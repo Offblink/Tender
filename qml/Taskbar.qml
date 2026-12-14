@@ -105,27 +105,58 @@ Window {
             }
         }
 
-        // Pinned apps (drag to reorder; right-click a Start/AppList item to pin/unpin).
+        // Pinned apps (drag to reorder; siblings slide aside magnet-style).
         Row {
             id: pinnedRow
             anchors.left: startButton.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             spacing: 2
+            property int dragIndex: -1
+            property int targetIndex: -1
+            property real pointerX: 0
+            property real dragOffset: 0
+            property real pressX: 0
+            readonly property real pitch: 42
 
             Repeater {
                 model: App.pinnedApps
                 delegate: Item {
                     id: pinSlot
                     property int delegateIndex: index
+                    property bool isDragging: pinnedRow.dragIndex === index
+                    readonly property real shift: {
+                        var D = pinnedRow.dragIndex
+                        var H = pinnedRow.targetIndex
+                        if (D < 0 || index === D)
+                            return 0
+                        var w = pinnedRow.pitch
+                        if (D < H && index > D && index <= H)
+                            return -w
+                        if (D > H && index >= H && index < D)
+                            return w
+                        return 0
+                    }
                     width: 40
                     height: pinnedRow.height
+                    z: isDragging ? 20 : 0
 
                     Item {
                         id: pinChip
                         width: pinSlot.width
                         height: pinSlot.height
-                        z: pinMouse.drag.active ? 20 : 0
+                        x: pinSlot.isDragging
+                            ? (pinnedRow.pointerX - pinnedRow.dragOffset - pinSlot.x)
+                            : pinSlot.shift
+
+                        Behavior on x {
+                            enabled: !pinSlot.isDragging && pinnedRow.dragIndex >= 0
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
 
                         Rectangle {
                             anchors.centerIn: parent
@@ -168,28 +199,53 @@ Window {
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         property bool didDrag: false
-                        drag.target: pinChip
-                        drag.axis: Drag.XAxis
-                        drag.threshold: 4
-                        onPressed: didDrag = false
-                        onPositionChanged: if (drag.active) didDrag = true
-                        onReleased: (event) => {
-                            if (didDrag) {
-                                var p = pinChip.mapToItem(pinnedRow, pinChip.width / 2, pinChip.height / 2)
-                                var target = win.dropIndex(pinnedRow, p.x, pinSlot)
-                                pinChip.x = 0
-                                pinChip.y = 0
-                                if (event.button === Qt.LeftButton)
-                                    App.movePinnedApp(modelData.appId, target)
-                                didDrag = false
+
+                        onPressed: (ev) => {
+                            var p = mapToItem(pinnedRow, ev.x, ev.y)
+                            pinnedRow.dragIndex = index
+                            pinnedRow.targetIndex = index
+                            pinnedRow.pointerX = p.x
+                            pinnedRow.pressX = p.x
+                            pinnedRow.dragOffset = p.x - pinSlot.x
+                            didDrag = false
+                        }
+                        onPositionChanged: (ev) => {
+                            if (pinnedRow.dragIndex !== index)
                                 return
+                            var p = mapToItem(pinnedRow, ev.x, ev.y)
+                            pinnedRow.pointerX = p.x
+                            var center = p.x - pinnedRow.dragOffset + pinSlot.width / 2
+                            var maxIdx = Math.max(0, App.pinnedApps.length - 1)
+                            pinnedRow.targetIndex = Math.max(0, Math.min(maxIdx,
+                                Math.round((center - 20) / pinnedRow.pitch)))
+                            if (Math.abs(p.x - pinnedRow.pressX) > 4)
+                                didDrag = true
+                        }
+                        onReleased: (ev) => {
+                            if (pinnedRow.dragIndex === index) {
+                                var from = index
+                                var to = pinnedRow.targetIndex
+                                var dragged = didDrag
+                                pinnedRow.dragIndex = -1
+                                pinnedRow.targetIndex = -1
+                                didDrag = false
+                                if (dragged) {
+                                    if (from !== to)
+                                        App.movePinnedApp(modelData.appId, to)
+                                    return
+                                }
                             }
-                            if (event.button === Qt.RightButton) {
-                                var gp = mapToGlobal(event.x, event.y)
+                            if (ev.button === Qt.RightButton) {
+                                var gp = mapToGlobal(ev.x, ev.y)
                                 App.showContextMenu("pinned", modelData.appId, Math.round(gp.x), Math.round(gp.y))
                             } else {
                                 App.launchApp(modelData.appId)
                             }
+                        }
+                        onCanceled: {
+                            pinnedRow.dragIndex = -1
+                            pinnedRow.targetIndex = -1
+                            didDrag = false
                         }
                     }
                 }
@@ -214,20 +270,51 @@ Window {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             clip: true
+            property int dragIndex: -1
+            property int targetIndex: -1
+            property real pointerX: 0
+            property real dragOffset: 0
+            property real pressX: 0
+            property real dragWidth: 0
 
             Repeater {
                 model: App.windows
                 delegate: Item {
                     id: winSlot
                     property int delegateIndex: index
+                    property bool isDragging: windowButtons.dragIndex === index
+                    readonly property real shift: {
+                        var D = windowButtons.dragIndex
+                        var H = windowButtons.targetIndex
+                        if (D < 0 || index === D)
+                            return 0
+                        var w = windowButtons.dragWidth + 2
+                        if (D < H && index > D && index <= H)
+                            return -w
+                        if (D > H && index >= H && index < D)
+                            return w
+                        return 0
+                    }
                     width: Math.min(200, Math.max(96, titleText.implicitWidth + 48))
                     height: windowButtons.height
+                    z: isDragging ? 20 : 0
 
                     Item {
                         id: winChip
                         width: winSlot.width
                         height: winSlot.height
-                        z: mouse.drag.active ? 20 : 0
+                        x: winSlot.isDragging
+                            ? (windowButtons.pointerX - windowButtons.dragOffset - winSlot.x)
+                            : winSlot.shift
+
+                        Behavior on x {
+                            enabled: !winSlot.isDragging && windowButtons.dragIndex >= 0
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
 
                         Rectangle {
                             anchors.fill: parent
@@ -238,7 +325,7 @@ Window {
                             radius: Expressive.shapeSm
                             color: modelData.active
                                 ? Expressive.withAlpha(Expressive.content, 0.12)
-                                : (mouse.containsMouse
+                                : (winMouse.containsMouse
                                    ? Expressive.withAlpha(Expressive.content, 0.07)
                                    : "transparent")
 
@@ -299,33 +386,65 @@ Window {
                     }
 
                     MouseArea {
-                        id: mouse
+                        id: winMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         property bool didDrag: false
-                        drag.target: winChip
-                        drag.axis: Drag.XAxis
-                        drag.threshold: 4
-                        onPressed: didDrag = false
-                        onPositionChanged: if (drag.active) didDrag = true
-                        onReleased: (event) => {
-                            if (didDrag) {
-                                var p = winChip.mapToItem(windowButtons, winChip.width / 2, winChip.height / 2)
-                                var target = win.dropIndex(windowButtons, p.x, winSlot)
-                                winChip.x = 0
-                                winChip.y = 0
-                                if (event.button === Qt.LeftButton)
-                                    App.moveTaskbarWindow(modelData.hwnd, target)
-                                didDrag = false
+
+                        onPressed: (ev) => {
+                            var p = mapToItem(windowButtons, ev.x, ev.y)
+                            windowButtons.dragIndex = index
+                            windowButtons.targetIndex = index
+                            windowButtons.pointerX = p.x
+                            windowButtons.pressX = p.x
+                            windowButtons.dragOffset = p.x - winSlot.x
+                            windowButtons.dragWidth = winSlot.width
+                            didDrag = false
+                        }
+                        onPositionChanged: (ev) => {
+                            if (windowButtons.dragIndex !== index)
                                 return
+                            var p = mapToItem(windowButtons, ev.x, ev.y)
+                            windowButtons.pointerX = p.x
+                            var center = p.x - windowButtons.dragOffset + winSlot.width / 2
+                            var count = 0
+                            for (var i = 0; i < windowButtons.children.length; ++i) {
+                                var c = windowButtons.children[i]
+                                if (c === winSlot || c.delegateIndex === undefined)
+                                    continue
+                                if (c.x + c.width / 2 < center)
+                                    count++
                             }
-                            if (event.button === Qt.RightButton) {
-                                var gp = mapToGlobal(event.x, event.y)
+                            windowButtons.targetIndex = count
+                            if (Math.abs(p.x - windowButtons.pressX) > 4)
+                                didDrag = true
+                        }
+                        onReleased: (ev) => {
+                            if (windowButtons.dragIndex === index) {
+                                var from = index
+                                var to = windowButtons.targetIndex
+                                var dragged = didDrag
+                                windowButtons.dragIndex = -1
+                                windowButtons.targetIndex = -1
+                                didDrag = false
+                                if (dragged) {
+                                    if (from !== to)
+                                        App.moveTaskbarWindow(modelData.hwnd, to)
+                                    return
+                                }
+                            }
+                            if (ev.button === Qt.RightButton) {
+                                var gp = mapToGlobal(ev.x, ev.y)
                                 App.showContextMenu("window", modelData.hwnd, Math.round(gp.x), Math.round(gp.y))
                             } else {
                                 App.taskbarWindowClicked(modelData.hwnd)
                             }
+                        }
+                        onCanceled: {
+                            windowButtons.dragIndex = -1
+                            windowButtons.targetIndex = -1
+                            didDrag = false
                         }
                         onWheel: (wheel) => {
                             App.cycleTaskbarWindow(wheel.angleDelta.y < 0 ? 1 : -1)
