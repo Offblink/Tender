@@ -1,5 +1,5 @@
 import QtQuick
-import ElevenToEight
+import Wag
 
 Rectangle {
     id: page
@@ -242,7 +242,7 @@ Rectangle {
                 onToggled: (c) => {
                     if (c)
                         confirmDialog.show("切换任务栏",
-                            "将隐藏 Windows 原生任务栏并由 11To8 接管。退出 11To8 或用 --restore-taskbar 会恢复原生任务栏。",
+                            "将隐藏 Windows 原生任务栏并由 Wag 接管。退出 Wag 或用 --restore-taskbar 会恢复原生任务栏。",
                             "切换", "取消")
                     else
                         App.setTaskbarMode("native")
@@ -261,7 +261,7 @@ Rectangle {
 
             Text {
                 width: parent.width
-                text: "11To8 " + App.version
+                text: "Wag " + App.version
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.body.size

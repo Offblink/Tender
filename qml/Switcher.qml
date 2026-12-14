@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import ElevenToEight
+import Wag
 
 Window {
     id: win

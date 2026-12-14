@@ -12,10 +12,10 @@ try {
     cmake --build --preset windows-msvc-release --parallel 8
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
-    Copy-Item -Force "build/release/Release/11To8.exe" "$Out/11To8.exe"
-    & "$Qt/bin/windeployqt.exe" --release --no-translations --qmldir "qml" "$Out/11To8.exe"
+    Copy-Item -Force "build/release/Release/Wag.exe" "$Out/Wag.exe"
+    & "$Qt/bin/windeployqt.exe" --release --no-translations --qmldir "qml" "$Out/Wag.exe"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    Write-Host "Packaged: $root/$Out/11To8.exe"
+    Write-Host "Packaged: $root/$Out/Wag.exe"
 } finally {
     Pop-Location
 }

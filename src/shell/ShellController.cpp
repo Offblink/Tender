@@ -673,7 +673,7 @@ void ShellController::applyTheme()
     if (!m_engine)
         return;
     if (QObject *expressive = m_engine->singletonInstance<QObject *>(
-            QStringLiteral("ElevenToEight"), QStringLiteral("Expressive"))) {
+            QStringLiteral("Wag"), QStringLiteral("Expressive"))) {
         if (expressive->property("dark").toBool() != d)
             expressive->setProperty("dark", d);
     }
@@ -1292,7 +1292,7 @@ void ShellController::createTray()
     menu->addAction(QStringLiteral("退出"), this, [this]() { emit quitRequested(); });
 
     m_tray = new QSystemTrayIcon(this);
-    m_tray->setToolTip(QStringLiteral("11To8"));
+    m_tray->setToolTip(QStringLiteral("Wag"));
     m_tray->setContextMenu(menu);
     m_tray->setIcon(makeTrayIcon());
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {

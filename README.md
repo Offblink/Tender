@@ -1,6 +1,6 @@
-# 11To8
+# Wag
 
-11To8 —— 自己的 Windows 11 外壳实验：M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。
+Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。
 原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，不注入任何进程、不改系统文件、不需要管理员权限；不引入 WebView。
 
 ![开始屏幕](docs/shots/start.png)
@@ -39,7 +39,7 @@ ctest --preset windows-msvc-release --output-on-failure
 powershell -NoProfile -File tools/package.ps1
 ```
 
-打包产物在 `dist/`（windeployqt 复制 Qt 运行时与 QML 插件），直接运行 `dist\11To8.exe`。
+打包产物在 `dist/`（windeployqt 复制 Qt 运行时与 QML 插件），直接运行 `dist\Wag.exe`。
 
 ## 运行与命令行
 
@@ -65,7 +65,7 @@ powershell -NoProfile -File tools/package.ps1
 
 ## 配置
 
-`%APPDATA%\11To8\config.ini`（可用环境变量 `ELEVENTOEIGHT_CONFIG_DIR` 覆盖目录）。QSettings INI 键：
+`%APPDATA%\Wag\config.ini`（可用环境变量 `WAG_CONFIG_DIR` 覆盖目录）。QSettings INI 键：
 
 | key | 默认 | 说明 |
 |---|---|---|

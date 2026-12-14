@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import ElevenToEight
+import Wag
 
 Window {
     id: win
@@ -349,7 +349,7 @@ Window {
                         title: "显示器"
                         centerText: win.screenInfo
                         backTitle: "系统"
-                        backText: "Windows 11 · 11To8 0.1.0"
+                        backText: "Windows 11 · Wag 0.1.0"
                     }
 
                     Tile {

@@ -1,4 +1,4 @@
-// 11To8 design tokens — M3 Expressive (springs, shapes, radii, glass).
+// Wag design tokens — M3 Expressive (springs, shapes, radii, glass).
 // Values follow Mobile-Design's M3 Expressive tokens:
 //   shared/tokens.css (shape scale, spring durations, type scale, color roles)
 //   shared/glass.css  (glass recipe: dim 35%, regular bg, border/hairline)

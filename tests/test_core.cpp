@@ -53,7 +53,7 @@ void TestCore::settingsDefaultsAndPersistence()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    qputenv("ELEVENTOEIGHT_CONFIG_DIR", dir.path().toUtf8());
+    qputenv("WAG_CONFIG_DIR", dir.path().toUtf8());
 
     {
         Settings s;
@@ -83,7 +83,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.hotkeyStart(), QStringLiteral("off"));
         QCOMPARE(s2.switcherThumbnails(), false);
     }
-    qunsetenv("ELEVENTOEIGHT_CONFIG_DIR");
+    qunsetenv("WAG_CONFIG_DIR");
 }
 
 void TestCore::searchRanking()

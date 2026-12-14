@@ -26,14 +26,14 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
-    QCoreApplication::setApplicationName(QStringLiteral("11To8"));
+    QCoreApplication::setApplicationName(QStringLiteral("Wag"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
-    QCoreApplication::setOrganizationName(QStringLiteral("11To8"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Wag"));
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("11To8 — Metro shell for Windows 11"));
+    parser.setApplicationDescription(QStringLiteral("Wag — Metro shell for Windows 11"));
     parser.addHelpOption();
     parser.addVersionOption();
 
@@ -112,15 +112,15 @@ int main(int argc, char **argv)
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!allowMultiple && !galleryOnly) {
         QLocalSocket probe;
-        probe.connectToServer(QStringLiteral("11To8.SingleInstance"));
+        probe.connectToServer(QStringLiteral("Wag.SingleInstance"));
         if (probe.waitForConnected(200)) {
             probe.write("show\n");
             probe.flush();
             probe.waitForBytesWritten(200);
             return 0;
         }
-        QLocalServer::removeServer(QStringLiteral("11To8.SingleInstance"));
-        server.listen(QStringLiteral("11To8.SingleInstance"));
+        QLocalServer::removeServer(QStringLiteral("Wag.SingleInstance"));
+        server.listen(QStringLiteral("Wag.SingleInstance"));
     }
 
     auto *icons = new IconStore();
@@ -151,15 +151,15 @@ int main(int argc, char **argv)
     });
 
     if (galleryOnly) {
-        engine.loadFromModule(QStringLiteral("ElevenToEight"), QStringLiteral("Gallery"));
+        engine.loadFromModule(QStringLiteral("Wag"), QStringLiteral("Gallery"));
         if (engine.rootObjects().isEmpty())
             return 1;
         controller.initWindows(true);
     } else {
         for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "PageWindow"})
-            engine.loadFromModule(QStringLiteral("ElevenToEight"), QString::fromLatin1(name));
+            engine.loadFromModule(QStringLiteral("Wag"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
-            qWarning("11To8: failed to load QML windows");
+            qWarning("Wag: failed to load QML windows");
             return 1;
         }
         controller.initWindows(false);

@@ -1,5 +1,5 @@
 import QtQuick
-import ElevenToEight
+import Wag
 
 Rectangle {
     id: page

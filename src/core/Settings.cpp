@@ -21,14 +21,14 @@ Settings::Settings(QObject *parent)
 
 QString Settings::configDir()
 {
-    const QString overrideDir = qEnvironmentVariable("ELEVENTOEIGHT_CONFIG_DIR");
+    const QString overrideDir = qEnvironmentVariable("WAG_CONFIG_DIR");
     QString dir;
     if (!overrideDir.isEmpty()) {
         dir = overrideDir;
     } else {
         const QString appData = qEnvironmentVariable("APPDATA");
         if (!appData.isEmpty())
-            dir = QDir(appData).filePath(QStringLiteral("11To8"));
+            dir = QDir(appData).filePath(QStringLiteral("Wag"));
         else
             dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     }
@@ -171,10 +171,11 @@ void Settings::writeAutostartRegistry(bool enabled)
                   QSettings::NativeFormat);
     if (enabled) {
         const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        run.setValue(QStringLiteral("11To8"), QStringLiteral("\"%1\"").arg(exe));
+        run.setValue(QStringLiteral("Wag"), QStringLiteral("\"%1\"").arg(exe));
     } else {
-        run.remove(QStringLiteral("11To8"));
+        run.remove(QStringLiteral("Wag"));
     }
+    run.remove(QStringLiteral("11To8"));
 }
 
 bool Settings::closeOnLaunch() const
