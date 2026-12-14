@@ -393,6 +393,7 @@ Window {
                         property bool didDrag: false
 
                         onPressed: (ev) => {
+                            App.setTaskbarDrag(true)
                             var p = mapToItem(windowButtons, ev.x, ev.y)
                             windowButtons.dragIndex = index
                             windowButtons.targetIndex = index
@@ -428,11 +429,14 @@ Window {
                                 windowButtons.dragIndex = -1
                                 windowButtons.targetIndex = -1
                                 didDrag = false
+                                App.setTaskbarDrag(false)
                                 if (dragged) {
                                     if (from !== to)
                                         App.moveTaskbarWindow(modelData.hwnd, to)
                                     return
                                 }
+                            } else {
+                                App.setTaskbarDrag(false)
                             }
                             if (ev.button === Qt.RightButton) {
                                 var gp = mapToGlobal(ev.x, ev.y)
@@ -442,6 +446,7 @@ Window {
                             }
                         }
                         onCanceled: {
+                            App.setTaskbarDrag(false)
                             windowButtons.dragIndex = -1
                             windowButtons.targetIndex = -1
                             didDrag = false

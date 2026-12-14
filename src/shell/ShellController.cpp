@@ -1021,6 +1021,11 @@ void ShellController::moveTaskbarWindow(const QString &hwndStr, int toIndex)
     m_tracker->moveWindow(hwndStr, toIndex);
 }
 
+void ShellController::setTaskbarDrag(bool active)
+{
+    m_tracker->setSuspended(active);
+}
+
 bool ShellController::powerAction(const QString &action)
 {
     if (action != QStringLiteral("shutdown") && action != QStringLiteral("restart"))

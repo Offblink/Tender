@@ -211,7 +211,13 @@ QVariantList WindowTracker::snapshotForSwitcher()
 
 void WindowTracker::refreshNow()
 {
-    refresh();
+    if (!m_suspended)
+        refresh();
+}
+
+void WindowTracker::setSuspended(bool suspended)
+{
+    m_suspended = suspended;
 }
 
 void WindowTracker::moveWindow(const QString &hwndStr, int toIndex)

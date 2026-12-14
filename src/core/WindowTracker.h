@@ -24,6 +24,7 @@ public:
     QVariantList snapshotForSwitcher();   // active first, then z-order
     void startWatching();
     Q_INVOKABLE void refreshNow();
+    void setSuspended(bool suspended);
     void moveWindow(const QString &hwndStr, int toIndex);
 
     static void activateWindow(HWND hwnd);
@@ -50,5 +51,6 @@ private:
     QList<HWND> m_order; // stable taskbar order
     mutable QHash<QString, QString> m_iconKeys;
     QTimer m_timer;
+    bool m_suspended = false;
     void *m_eventHook = nullptr;
 };

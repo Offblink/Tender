@@ -132,6 +132,7 @@ public:
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveTaskbarWindow(const QString &hwndStr, int toIndex);
     Q_INVOKABLE bool powerAction(const QString &action);
+    Q_INVOKABLE void setTaskbarDrag(bool active);
     QRect primaryGeometryPublic() const { return primaryGeometry(); }
     Q_INVOKABLE void requestQuit();
 
