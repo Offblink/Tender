@@ -1,0 +1,838 @@
+#include "shell/ShellController.h"
+
+#include "core/AppRegistry.h"
+#include "core/MetroTokens.h"
+#include "core/Settings.h"
+#include "core/WindowTracker.h"
+#include "shell/AppBar.h"
+#include "shell/HotkeyHook.h"
+#include "shell/NativeTaskbar.h"
+
+#include <combaseapi.h>
+#include <roapi.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <winstring.h>
+
+#include <QAbstractAnimation>
+#include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QEasingCurve>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QMenu>
+#include <QPainter>
+#include <QPixmap>
+#include <QPropertyAnimation>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QSystemTrayIcon>
+#include <QVariantMap>
+
+namespace {
+
+void forceForeground(QWindow *window)
+{
+    if (!window)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    ShowWindow(hwnd, SW_SHOW);
+    const HWND fg = GetForegroundWindow();
+    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD curThread = GetCurrentThreadId();
+    const bool attached = fgThread && fgThread != curThread
+        && AttachThreadInput(curThread, fgThread, TRUE);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if (attached)
+        AttachThreadInput(curThread, fgThread, FALSE);
+    window->requestActivate();
+}
+
+QEasingCurve metroCurve()
+{
+    QEasingCurve curve(QEasingCurve::BezierSpline);
+    curve.addCubicBezierSegment(QPointF(0.1, 0.9), QPointF(0.2, 1.0), QPointF(1.0, 1.0));
+    return curve;
+}
+
+} // namespace
+
+ShellController::ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
+                                 HotkeyHook *hook, QObject *parent)
+    : QObject(parent)
+    , m_settings(settings)
+    , m_registry(registry)
+    , m_tracker(tracker)
+    , m_hook(hook)
+{
+    connect(m_settings, &Settings::accentChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::reducedMotionChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::applyTaskbarMode);
+    connect(m_settings, &Settings::autostartChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::closeOnLaunchChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::showAllAppsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::switcherAltTabChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
+
+    connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
+    connect(m_tracker, &WindowTracker::windowsChanged, this, &ShellController::windowsChanged);
+
+    connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
+    connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
+    connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
+    connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
+    connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
+    connect(m_hook, &HotkeyHook::altTabCommit, this, &ShellController::onAltTabCommit);
+    connect(m_hook, &HotkeyHook::altTabCancel, this, &ShellController::onAltTabCancel);
+}
+
+ShellController::~ShellController()
+{
+    shutdown();
+}
+
+// ---------------- properties ----------------
+
+QString ShellController::accentName() const
+{
+    return m_settings->accent();
+}
+
+QString ShellController::accentColor() const
+{
+    return metrotokens::colorFor(m_settings->accent());
+}
+
+QString ShellController::onAccentColor() const
+{
+    return metrotokens::onAccentFor(m_settings->accent());
+}
+
+bool ShellController::reducedMotion() const
+{
+    return m_settings->reducedMotion();
+}
+
+QVariantList ShellController::accentList() const
+{
+    QVariantList list;
+    for (const auto &a : metrotokens::accents()) {
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), QString::fromLatin1(a.name));
+        map.insert(QStringLiteral("color"), QString::fromLatin1(a.color));
+        map.insert(QStringLiteral("onAccent"), QString::fromLatin1(a.onAccent));
+        list.push_back(map);
+    }
+    return list;
+}
+
+QVariantList ShellController::apps() const
+{
+    return m_registry->apps();
+}
+
+QVariantList ShellController::windows() const
+{
+    return m_tracker->windows();
+}
+
+bool ShellController::closeOnLaunch() const
+{
+    return m_settings->closeOnLaunch();
+}
+
+bool ShellController::showAllApps() const
+{
+    return m_settings->showAllApps();
+}
+
+bool ShellController::autostart() const
+{
+    return m_settings->autostart();
+}
+
+bool ShellController::hotkeyStartEnabled() const
+{
+    return m_settings->hotkeyStart() == QStringLiteral("win");
+}
+
+bool ShellController::hotkeyCharmsEnabled() const
+{
+    return m_settings->hotkeyCharms() == QStringLiteral("win+c");
+}
+
+bool ShellController::switcherAltTabEnabled() const
+{
+    return m_settings->switcherAltTab();
+}
+
+bool ShellController::switcherWinTabEnabled() const
+{
+    return m_settings->switcherWinTab();
+}
+
+bool ShellController::switcherThumbnailsEnabled() const
+{
+    return m_settings->switcherThumbnails();
+}
+
+QString ShellController::taskbarMode() const
+{
+    return m_settings->taskbarMode();
+}
+
+QString ShellController::version() const
+{
+    return QStringLiteral("0.1.0");
+}
+
+QString ShellController::qtVersion() const
+{
+    return QString::fromLatin1(qVersion());
+}
+
+// ---------------- window discovery ----------------
+
+QQuickWindow *ShellController::findWindow(const QString &objectName) const
+{
+    if (!m_engine)
+        return nullptr;
+    for (QObject *obj : m_engine->rootObjects()) {
+        if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+            if (win->objectName() == objectName)
+                return win;
+        }
+    }
+    return nullptr;
+}
+
+void ShellController::initWindows(bool galleryOnly)
+{
+    m_startWindow = findWindow(QStringLiteral("startWindow"));
+    m_charmsWindow = findWindow(QStringLiteral("charmsWindow"));
+    m_switcherWindow = findWindow(QStringLiteral("switcherWindow"));
+    m_pageWindow = findWindow(QStringLiteral("pageWindow"));
+    m_taskbarWindow = findWindow(QStringLiteral("taskbarWindow"));
+    m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
+
+    if (galleryOnly) {
+        if (m_galleryWindow) {
+            m_galleryWindow->show();
+            m_galleryWindow->raise();
+            m_galleryWindow->requestActivate();
+        }
+        return;
+    }
+}
+
+QRect ShellController::primaryGeometry() const
+{
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        return screen->geometry();
+    return QRect(0, 0, 1920, 1080);
+}
+
+void ShellController::rememberForeground()
+{
+    const HWND fg = GetForegroundWindow();
+    if (fg && IsWindow(fg) && !winutil::isWindowOurs(fg))
+        m_prevForeground = fg;
+}
+
+void ShellController::restorePreviousForeground()
+{
+    if (!m_prevForeground || !IsWindow(m_prevForeground))
+        return;
+    const HWND fg = GetForegroundWindow();
+    if (!fg || winutil::isWindowOurs(fg))
+        WindowTracker::activateWindow(m_prevForeground);
+}
+
+// ---------------- Start screen ----------------
+
+void ShellController::showStart()
+{
+    if (!m_startWindow)
+        return;
+    if (m_switcherWindow && m_switcherWindow->isVisible())
+        hideSwitcher();
+    if (m_pageWindow && m_pageWindow->isVisible()) {
+        m_pageWindow->hide();
+        m_page.clear();
+        emit pageChanged();
+    }
+    if (!m_startWindow->isVisible())
+        rememberForeground();
+    m_startWindow->setGeometry(primaryGeometry());
+    m_startWindow->show();
+    forceForeground(m_startWindow);
+}
+
+void ShellController::hideStart()
+{
+    if (!m_startWindow || !m_startWindow->isVisible())
+        return;
+    m_startWindow->hide();
+    restorePreviousForeground();
+}
+
+void ShellController::toggleStart()
+{
+    if (m_startWindow && m_startWindow->isVisible())
+        hideStart();
+    else
+        showStart();
+}
+
+void ShellController::launchApp(const QString &appId)
+{
+    const bool ok = m_registry->launch(appId);
+    if (!ok)
+        return;
+    if (m_settings->closeOnLaunch()) {
+        if (m_startWindow && m_startWindow->isVisible())
+            m_startWindow->hide();
+        if (m_pageWindow && m_pageWindow->isVisible())
+            closePage();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
+}
+
+QVariantList ShellController::searchApps(const QString &query)
+{
+    return m_registry->search(query);
+}
+
+// ---------------- Charms ----------------
+
+void ShellController::showCharms()
+{
+    if (!m_charmsWindow)
+        return;
+    const QRect g = primaryGeometry();
+    const int w = 86;
+    if (!m_charmsWindow->isVisible()) {
+        rememberForeground();
+        m_charmsWindow->setGeometry(g.x() + g.width() - w, g.y(), w, g.height());
+        m_charmsWindow->show();
+        forceForeground(m_charmsWindow);
+    }
+}
+
+void ShellController::hideCharms(bool restoreForeground)
+{
+    if (!m_charmsWindow || !m_charmsWindow->isVisible())
+        return;
+    m_charmsWindow->hide();
+    if (restoreForeground)
+        restorePreviousForeground();
+}
+
+void ShellController::performShare(HWND target)
+{
+    if (!target || !IsWindow(target))
+        target = GetDesktopWindow();
+
+    const wchar_t *className = L"Windows.ApplicationModel.DataTransfer.DataTransferManager";
+    HSTRING cls = nullptr;
+    if (FAILED(WindowsCreateString(className, static_cast<UINT32>(wcslen(className)), &cls)))
+        return;
+    IDataTransferManagerInterop *interop = nullptr;
+    const HRESULT hr = RoGetActivationFactory(cls, IID_PPV_ARGS(&interop));
+    WindowsDeleteString(cls);
+    if (FAILED(hr) || !interop)
+        return;
+
+    IUnknown *dtm = nullptr;
+    if (SUCCEEDED(interop->GetForWindow(target, IID_PPV_ARGS(&dtm)))) {
+        interop->ShowShareUIForWindow(target);
+        if (dtm)
+            dtm->Release();
+    }
+    interop->Release();
+}
+
+void ShellController::charmsAction(const QString &action)
+{
+    if (action == QStringLiteral("search")) {
+        hideCharms(false);
+        showStart();
+        emit focusSearchRequested();
+    } else if (action == QStringLiteral("start")) {
+        hideCharms(false);
+        toggleStart();
+    } else if (action == QStringLiteral("settings")) {
+        hideCharms(false);
+        openPage(QStringLiteral("settings"));
+    } else if (action == QStringLiteral("share")) {
+        HWND target = m_prevForeground;
+        if (!target || !IsWindow(target)) {
+            const HWND fg = GetForegroundWindow();
+            target = winutil::isWindowOurs(fg) ? GetDesktopWindow() : fg;
+        }
+        hideCharms(true);
+        if (target && target != GetDesktopWindow())
+            WindowTracker::activateWindow(target);
+        performShare(target);
+    } else if (action == QStringLiteral("device")) {
+        hideCharms(true);
+        ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr,
+                      SW_SHOWNORMAL);
+    }
+}
+
+// ---------------- Pages ----------------
+
+void ShellController::openPage(const QString &name)
+{
+    if (!m_pageWindow)
+        return;
+    if (m_page == name && m_pageWindow->isVisible()) {
+        closePage();
+        return;
+    }
+    if (!m_pageWindow->isVisible())
+        rememberForeground();
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
+    m_page = name;
+    emit pageChanged();
+    m_pageWindow->setGeometry(primaryGeometry());
+    m_pageWindow->show();
+    forceForeground(m_pageWindow);
+}
+
+void ShellController::closePage()
+{
+    if (!m_pageWindow || !m_pageWindow->isVisible())
+        return;
+    m_pageWindow->hide();
+    m_page.clear();
+    emit pageChanged();
+    restorePreviousForeground();
+}
+
+// ---------------- Settings setters (QML) ----------------
+
+void ShellController::setAccent(const QString &name)
+{
+    m_settings->setAccent(name);
+}
+
+void ShellController::setReducedMotion(bool value)
+{
+    m_settings->setReducedMotion(value);
+}
+
+void ShellController::setCloseOnLaunch(bool value)
+{
+    m_settings->setCloseOnLaunch(value);
+}
+
+void ShellController::setShowAllApps(bool value)
+{
+    m_settings->setShowAllApps(value);
+}
+
+void ShellController::setAutostart(bool value)
+{
+    m_settings->setAutostart(value);
+}
+
+void ShellController::setHotkeyStartEnabled(bool value)
+{
+    m_settings->setHotkeyStart(value ? QStringLiteral("win") : QStringLiteral("off"));
+}
+
+void ShellController::setHotkeyCharmsEnabled(bool value)
+{
+    m_settings->setHotkeyCharms(value ? QStringLiteral("win+c") : QStringLiteral("off"));
+}
+
+void ShellController::setSwitcherAltTab(bool value)
+{
+    m_settings->setSwitcherAltTab(value);
+}
+
+void ShellController::setSwitcherWinTab(bool value)
+{
+    m_settings->setSwitcherWinTab(value);
+}
+
+void ShellController::setSwitcherThumbnails(bool value)
+{
+    m_settings->setSwitcherThumbnails(value);
+}
+
+void ShellController::setTaskbarMode(const QString &mode)
+{
+    m_settings->setTaskbarMode(mode);
+}
+
+void ShellController::onSettingsChanged()
+{
+    emit settingsChanged();
+    updateTrayIcon();
+}
+
+// ---------------- Switcher ----------------
+
+int ShellController::switcherSlots(int count, int screenHeight)
+{
+    const int maxByScreen = qMax(1, (screenHeight - 24) / 114);
+    return qMin(count, qMin(8, maxByScreen));
+}
+
+void ShellController::showSwitcher(const QString &mode, bool backward)
+{
+    if (!m_switcherWindow)
+        return;
+    if (m_startWindow && m_startWindow->isVisible())
+        hideStart();
+    if (m_pageWindow && m_pageWindow->isVisible())
+        closePage();
+
+    const QVariantList items = m_tracker->snapshotForSwitcher();
+    if (items.isEmpty())
+        return;
+
+    rememberForeground();
+    m_switcherMode = mode;
+    m_switcherItems = items;
+    const int n = items.size();
+    if (mode == QStringLiteral("alt"))
+        m_switcherIndex = n > 1 ? (backward ? n - 1 : 1) : 0;
+    else
+        m_switcherIndex = 0;
+    emit switcherChanged();
+
+    const QRect g = primaryGeometry();
+    if (mode == QStringLiteral("alt")) {
+        const int slotCount = switcherSlots(n, g.height());
+        const int h = 18 + slotCount * 114;
+        const int w = 384;
+        m_switcherWindow->setGeometry(g.x() + 32, g.y() + (g.height() - h) / 2, w, h);
+    } else {
+        m_switcherWindow->setGeometry(g);
+    }
+    m_switcherWindow->show();
+    forceForeground(m_switcherWindow);
+    updateThumbnails();
+}
+
+void ShellController::switcherStep(int delta)
+{
+    const int n = m_switcherItems.size();
+    if (n <= 0)
+        return;
+    m_switcherIndex = ((m_switcherIndex + delta) % n + n) % n;
+    emit switcherChanged();
+    updateThumbnails();
+}
+
+void ShellController::switcherMove(int dx, int dy)
+{
+    const int n = m_switcherItems.size();
+    if (n <= 0)
+        return;
+    if (m_switcherMode == QStringLiteral("alt")) {
+        const int delta = dx != 0 ? dx : dy;
+        switcherStep(delta);
+        return;
+    }
+    const QRect g = primaryGeometry();
+    const int cols = qMax(1, (g.width() - 96 + 12) / 132);
+    int idx = m_switcherIndex + dx + dy * cols;
+    idx = qBound(0, idx, n - 1);
+    if (idx != m_switcherIndex) {
+        m_switcherIndex = idx;
+        emit switcherChanged();
+    }
+}
+
+void ShellController::switcherSelect(int index)
+{
+    const int n = m_switcherItems.size();
+    if (index < 0 || index >= n)
+        return;
+    m_switcherIndex = index;
+    emit switcherChanged();
+}
+
+void ShellController::switcherCommit()
+{
+    const int n = m_switcherItems.size();
+    HWND target = nullptr;
+    if (n > 0 && m_switcherIndex >= 0 && m_switcherIndex < n) {
+        target = winutil::stringToHwnd(
+            m_switcherItems.at(m_switcherIndex).toMap().value(QStringLiteral("hwnd")).toString());
+    }
+    hideSwitcher();
+    if (target && IsWindow(target))
+        WindowTracker::activateWindow(target);
+}
+
+void ShellController::switcherCancel()
+{
+    hideSwitcher();
+    restorePreviousForeground();
+}
+
+void ShellController::hideSwitcher()
+{
+    unregisterThumbnails();
+    if (m_switcherWindow && m_switcherWindow->isVisible())
+        m_switcherWindow->hide();
+    m_switcherMode.clear();
+    m_switcherItems.clear();
+    m_switcherIndex = 0;
+    emit switcherChanged();
+}
+
+void ShellController::unregisterThumbnails()
+{
+    for (HTHUMBNAIL thumb : m_thumbnails) {
+        if (thumb)
+            DwmUnregisterThumbnail(thumb);
+    }
+    m_thumbnails.clear();
+}
+
+void ShellController::updateThumbnails()
+{
+    unregisterThumbnails();
+    if (!m_switcherWindow || m_switcherMode != QStringLiteral("alt"))
+        return;
+    if (!m_settings->switcherThumbnails())
+        return;
+    if (!m_switcherWindow->isVisible())
+        return;
+
+    const HWND dest = reinterpret_cast<HWND>(m_switcherWindow->winId());
+    const int n = m_switcherItems.size();
+    if (n <= 0)
+        return;
+    const QRect g = primaryGeometry();
+    const int slotCount = switcherSlots(n, g.height());
+    const int visibleStart = n <= slotCount ? 0 : qMax(0, qMin(m_switcherIndex - 3, n - slotCount));
+    const qreal dpr = m_switcherWindow->screen() ? m_switcherWindow->screen()->devicePixelRatio() : 1.0;
+
+    for (int slot = 0; slot < slotCount; ++slot) {
+        const int itemIndex = visibleStart + slot;
+        if (itemIndex >= n)
+            break;
+        const HWND src = winutil::stringToHwnd(
+            m_switcherItems.at(itemIndex).toMap().value(QStringLiteral("hwnd")).toString());
+        if (!src || !IsWindow(src))
+            continue;
+        HTHUMBNAIL thumb = nullptr;
+        if (SUCCEEDED(DwmRegisterThumbnail(dest, src, &thumb)) && thumb) {
+            DWM_THUMBNAIL_PROPERTIES props{};
+            props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY
+                | DWM_TNP_SOURCECLIENTAREAONLY;
+            props.rcDestination.left = qRound(24 * dpr);
+            props.rcDestination.top = qRound((18 + slot * 114) * dpr);
+            props.rcDestination.right = props.rcDestination.left + qRound(172 * dpr);
+            props.rcDestination.bottom = props.rcDestination.top + qRound(96 * dpr);
+            props.fVisible = TRUE;
+            props.opacity = 255;
+            props.fSourceClientAreaOnly = TRUE;
+            DwmUpdateThumbnailProperties(thumb, &props);
+            m_thumbnails.append(thumb);
+        }
+    }
+}
+
+// ---------------- Hotkey handlers ----------------
+
+void ShellController::onHotkeyStart()
+{
+    toggleStart();
+}
+
+void ShellController::onHotkeyCharms()
+{
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(true);
+    else
+        showCharms();
+}
+
+void ShellController::onWinTabShow()
+{
+    showSwitcher(QStringLiteral("win"), false);
+}
+
+void ShellController::onAltTabShow(bool backward)
+{
+    showSwitcher(QStringLiteral("alt"), backward);
+}
+
+void ShellController::onAltTabStep(int delta)
+{
+    if (m_switcherMode == QStringLiteral("alt"))
+        switcherStep(delta);
+}
+
+void ShellController::onAltTabCommit()
+{
+    if (m_switcherMode == QStringLiteral("alt"))
+        switcherCommit();
+}
+
+void ShellController::onAltTabCancel()
+{
+    if (m_switcherMode == QStringLiteral("alt"))
+        switcherCancel();
+}
+
+// ---------------- Taskbar ----------------
+
+void ShellController::taskbarWindowClicked(const QString &hwndStr)
+{
+    const HWND hwnd = winutil::stringToHwnd(hwndStr);
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+    if (IsIconic(hwnd) || GetForegroundWindow() != hwnd)
+        WindowTracker::activateWindow(hwnd);
+    else
+        WindowTracker::minimizeWindow(hwnd);
+}
+
+void ShellController::applyTaskbarMode()
+{
+    if (!m_taskbarWindow || m_shutdown)
+        return;
+    const bool metro = m_settings->taskbarMode() == QStringLiteral("metro");
+    if (metro) {
+        const QRect g = primaryGeometry();
+        m_taskbarWindow->setGeometry(g.x(), g.y() + g.height() - 40, g.width(), 40);
+        if (!m_taskbarWindow->isVisible()) {
+            m_taskbarWindow->show();
+            m_taskbarWindow->raise();
+        }
+        if (!m_appBar)
+            m_appBar = new AppBar(m_taskbarWindow, this);
+        const qreal dpr = m_taskbarWindow->screen() ? m_taskbarWindow->screen()->devicePixelRatio() : 1.0;
+        m_appBar->registerBottom(qRound(40 * dpr));
+        NativeTaskbar::hide();
+        if (!m_guardTimer.isActive()) {
+            m_guardTimer.setInterval(1000);
+            connect(&m_guardTimer, &QTimer::timeout, this, [this]() {
+                if (m_settings->taskbarMode() == QStringLiteral("metro"))
+                    NativeTaskbar::hide();
+            });
+            m_guardTimer.start();
+        }
+    } else {
+        m_guardTimer.stop();
+        if (m_appBar)
+            m_appBar->unregister();
+        if (m_taskbarWindow->isVisible())
+            m_taskbarWindow->hide();
+        NativeTaskbar::restore();
+    }
+}
+
+// ---------------- Tray / lifecycle ----------------
+
+QIcon ShellController::makeTrayIcon() const
+{
+    QPixmap pm(32, 32);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.fillRect(QRect(2, 2, 28, 28), QColor(accentColor()));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(onAccentColor()));
+    p.drawRect(QRect(6, 6, 8, 8));
+    p.drawRect(QRect(18, 6, 8, 8));
+    p.drawRect(QRect(6, 18, 8, 8));
+    p.drawRect(QRect(18, 18, 8, 8));
+    p.end();
+    return QIcon(pm);
+}
+
+void ShellController::updateTrayIcon()
+{
+    if (m_tray)
+        m_tray->setIcon(makeTrayIcon());
+}
+
+void ShellController::createTray()
+{
+    if (m_tray)
+        return;
+    auto *menu = new QMenu();
+    menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
+    menu->addAction(QStringLiteral("全部应用"), this, [this]() { openPage(QStringLiteral("applist")); });
+    menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("退出"), this, [this]() { emit quitRequested(); });
+
+    m_tray = new QSystemTrayIcon(this);
+    m_tray->setToolTip(QStringLiteral("11To8"));
+    m_tray->setContextMenu(menu);
+    m_tray->setIcon(makeTrayIcon());
+    connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger)
+            toggleStart();
+    });
+    m_tray->show();
+}
+
+void ShellController::start(bool enableHookAndTray)
+{
+    m_tracker->startWatching();
+    applyTaskbarMode();
+    if (enableHookAndTray) {
+        m_hook->install();
+        createTray();
+    }
+}
+
+void ShellController::shutdown()
+{
+    if (m_shutdown)
+        return;
+    m_shutdown = true;
+    m_guardTimer.stop();
+    unregisterThumbnails();
+    if (m_appBar)
+        m_appBar->unregister();
+    NativeTaskbar::restore();
+    if (m_hook)
+        m_hook->uninstall();
+    if (m_tray) {
+        m_tray->hide();
+        m_tray->deleteLater();
+        m_tray = nullptr;
+    }
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow}) {
+        if (w && w->isVisible())
+            w->hide();
+    }
+}
+
+void ShellController::handleSecondInstance(const QString &command)
+{
+    if (command.contains(QStringLiteral("settings")))
+        openPage(QStringLiteral("settings"));
+    else
+        showStart();
+}
+
+void ShellController::requestQuit()
+{
+    emit quitRequested();
+}

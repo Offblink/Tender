@@ -1,0 +1,75 @@
+#pragma once
+
+#include <QSet>
+#include <QString>
+#include <QVector>
+
+/// Pure key state machine for Win / Win+C / Win+Tab / Alt+Tab.
+///
+/// The hook swallows Win and Alt entirely (so the OS never gets stuck
+/// modifiers or opens its own Start menu) and synthesizes combinations via
+/// injected input when the key is not one we handle ourselves.
+class HotkeyState
+{
+public:
+    static constexpr int KeyTab = 0x09;
+    static constexpr int KeyEscape = 0x1B;
+    static constexpr int KeyC = 0x43;
+    static constexpr int KeyLWin = 0x5B;
+    static constexpr int KeyRWin = 0x5C;
+    static constexpr int KeyShift = 0x10;
+    static constexpr int KeyLShift = 0xA0;
+    static constexpr int KeyRShift = 0xA1;
+    static constexpr int KeyControl = 0x11;
+    static constexpr int KeyLControl = 0xA2;
+    static constexpr int KeyRControl = 0xA3;
+    static constexpr int KeyMenu = 0x12;
+    static constexpr int KeyLMenu = 0xA4;
+    static constexpr int KeyRMenu = 0xA5;
+
+    struct Inject {
+        int vk = 0;
+        bool down = false;
+    };
+
+    struct Result {
+        bool swallow = false;
+        QString action;
+        QVector<Inject> inject;
+    };
+
+    void setEnabled(bool start, bool charms, bool winTab, bool altTab);
+    Result onKey(int vk, bool down, bool injected);
+
+    bool winDown() const { return m_winDown; }
+    bool altDown() const { return m_altDown; }
+    bool altTabActive() const { return m_altTabActive; }
+
+    static bool isWinKey(int vk);
+    static bool isAltKey(int vk);
+    static bool isShiftKey(int vk);
+    static bool isCtrlKey(int vk);
+
+private:
+    bool m_startEnabled = true;
+    bool m_charmsEnabled = true;
+    bool m_winTabEnabled = true;
+    bool m_altTabEnabled = true;
+
+    bool m_winDown = false;
+    bool m_winCombo = false;
+    bool m_winInjected = false;
+    bool m_winTabEngaged = false;
+    bool m_charmsKeyDown = false;
+
+    bool m_altDown = false;
+    bool m_altCombo = false;
+    bool m_altInjected = false;
+    bool m_altTabActive = false;
+
+    bool m_shiftDown = false;
+    bool m_ctrlDown = false;
+
+    QSet<int> m_forwardedKeys;
+    QSet<int> m_swallowUps;
+};

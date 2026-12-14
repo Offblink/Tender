@@ -1,0 +1,228 @@
+#include "shell/HotkeyState.h"
+
+bool HotkeyState::isWinKey(int vk)
+{
+    return vk == KeyLWin || vk == KeyRWin;
+}
+
+bool HotkeyState::isAltKey(int vk)
+{
+    return vk == KeyLMenu || vk == KeyRMenu || vk == KeyMenu;
+}
+
+bool HotkeyState::isShiftKey(int vk)
+{
+    return vk == KeyLShift || vk == KeyRShift || vk == KeyShift;
+}
+
+bool HotkeyState::isCtrlKey(int vk)
+{
+    return vk == KeyLControl || vk == KeyRControl || vk == KeyControl;
+}
+
+void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab)
+{
+    m_startEnabled = start;
+    m_charmsEnabled = charms;
+    m_winTabEnabled = winTab;
+    m_altTabEnabled = altTab;
+}
+
+HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
+{
+    Result r;
+    if (injected)
+        return r;
+
+    const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled;
+
+    // Shift and Ctrl are passed through untouched; only tracked for modifiers.
+    if (isShiftKey(vk)) {
+        m_shiftDown = down;
+        return r;
+    }
+    if (isCtrlKey(vk)) {
+        m_ctrlDown = down;
+        return r;
+    }
+
+    // ---------------- Win key ----------------
+    if (isWinKey(vk)) {
+        if (!winFeature)
+            return r; // pass through untouched
+        r.swallow = true;
+        if (down) {
+            m_winDown = true;
+            m_winCombo = false;
+            m_winInjected = false;
+            m_winTabEngaged = false;
+            m_charmsKeyDown = false;
+            m_forwardedKeys.clear();
+            m_swallowUps.clear();
+        } else {
+            if (m_winCombo) {
+                if (m_winInjected)
+                    r.inject.push_back({KeyLWin, false});
+            } else {
+                if (m_startEnabled) {
+                    r.action = QStringLiteral("start");
+                } else {
+                    r.inject.push_back({KeyLWin, true});
+                    r.inject.push_back({KeyLWin, false});
+                }
+            }
+            m_winDown = false;
+            m_winInjected = false;
+            m_swallowUps.clear();
+        }
+        return r;
+    }
+
+    // ---------------- Alt key ----------------
+    if (isAltKey(vk)) {
+        if (!m_altTabEnabled)
+            return r; // pass through untouched
+        r.swallow = true;
+        if (down) {
+            m_altDown = true;
+            m_altCombo = false;
+            m_altInjected = false;
+            m_altTabActive = false;
+        } else {
+            if (m_altTabActive) {
+                m_altTabActive = false;
+                r.action = QStringLiteral("altTabCommit");
+                m_altCombo = true;
+            } else if (m_altCombo) {
+                if (m_altInjected)
+                    r.inject.push_back({KeyLMenu, false});
+            }
+            m_altDown = false;
+            m_altInjected = false;
+            m_swallowUps.clear();
+        }
+        return r;
+    }
+
+    // ---------------- Non-modifier keys ----------------
+
+    // Key-up for a handled key that must be swallowed even after its
+    // modifier was released.
+    if (!down && m_swallowUps.contains(vk)) {
+        m_swallowUps.remove(vk);
+        r.swallow = true;
+        return r;
+    }
+
+    // Key-up for a key we forwarded as a synthesized combo.
+    if (!down && m_forwardedKeys.contains(vk)) {
+        m_forwardedKeys.remove(vk);
+        r.swallow = true;
+        r.inject.push_back({vk, false});
+        return r;
+    }
+
+    // While the Alt+Tab switcher is up.
+    if (m_altTabActive) {
+        r.swallow = true;
+        if (vk == KeyTab && down)
+            r.action = m_shiftDown ? QStringLiteral("altTabPrev") : QStringLiteral("altTabNext");
+        else if (vk == KeyEscape && down) {
+            r.action = QStringLiteral("altTabCancel");
+            m_altTabActive = false;
+        }
+        return r;
+    }
+
+    // Alt+Tab start (plain Alt, no Ctrl/Win).
+    if (m_altDown && !m_winDown && vk == KeyTab && down && !m_ctrlDown) {
+        m_altTabActive = true;
+        m_altCombo = true;
+        m_swallowUps.insert(KeyTab);
+        r.swallow = true;
+        r.action = m_shiftDown ? QStringLiteral("altTabShowBack")
+                               : QStringLiteral("altTabShowFwd");
+        return r;
+    }
+
+    const bool swallowedModifier = m_winDown || m_altDown;
+    if (!swallowedModifier)
+        return r; // ordinary key, pass through
+
+    // Win+Tab
+    if (m_winDown && vk == KeyTab) {
+        r.swallow = true;
+        if (down) {
+            if (m_winTabEnabled) {
+                m_swallowUps.insert(KeyTab);
+                if (!m_winTabEngaged) {
+                    m_winTabEngaged = true;
+                    m_winCombo = true;
+                    r.action = QStringLiteral("winTabShow");
+                }
+            } else {
+                // Forward the native Win+Tab to the shell.
+                m_winCombo = true;
+                if (!m_winInjected) {
+                    r.inject.push_back({KeyLWin, true});
+                    m_winInjected = true;
+                }
+                if (!m_forwardedKeys.contains(vk)) {
+                    m_forwardedKeys.insert(vk);
+                    r.inject.push_back({vk, true});
+                }
+            }
+        }
+        return r;
+    }
+
+    // Win+Tab session: let Esc reach the focused switcher window.
+    if (m_winDown && vk == KeyEscape && m_winTabEngaged) {
+        r.swallow = false;
+        return r;
+    }
+
+    // Win+C -> charms (handled, not forwarded).
+    if (m_winDown && !m_altDown && vk == KeyC && m_charmsEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyC);
+            if (!m_charmsKeyDown) {
+                m_charmsKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("charms");
+            }
+        } else {
+            m_charmsKeyDown = false;
+        }
+        return r;
+    }
+
+    // Generic combo forwarding (Win+X, Alt+X, Win+Alt+X, Ctrl+Alt+Tab ...).
+    if (down) {
+        if (m_winDown) {
+            m_winCombo = true;
+            if (!m_winInjected) {
+                r.inject.push_back({KeyLWin, true});
+                m_winInjected = true;
+            }
+        }
+        if (m_altDown) {
+            m_altCombo = true;
+            if (!m_altInjected) {
+                r.inject.push_back({KeyLMenu, true});
+                m_altInjected = true;
+            }
+        }
+        if (!m_forwardedKeys.contains(vk)) {
+            m_forwardedKeys.insert(vk);
+            r.inject.push_back({vk, true});
+        }
+        r.swallow = true;
+        return r;
+    }
+
+    // Modifier is held but this key-up was not forwarded: swallow to avoid leaks.
+    r.swallow = true;
+    return r;
+}
