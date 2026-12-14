@@ -1,0 +1,11 @@
+build/
+/dist/
+*.user
+*.log
+*.tmp
+__pycache__/
+.qt/
+CMakeUserPresets.json
+_tmp/
+testcfg/
+testcfg_metro/

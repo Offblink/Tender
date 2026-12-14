@@ -1,0 +1,102 @@
+cmake_minimum_required(VERSION 3.21)
+project(ElevenToEight VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick)
+qt_standard_project_setup(REQUIRES 6.5)
+
+set(APP_SOURCES
+    src/core/Settings.h
+    src/core/Settings.cpp
+    src/core/SearchService.h
+    src/core/SearchService.cpp
+    src/core/WindowFilter.h
+    src/core/WindowFilter.cpp
+    src/core/AppRegistry.h
+    src/core/AppRegistry.cpp
+    src/core/WindowTracker.h
+    src/core/WindowTracker.cpp
+    src/core/Win32Util.h
+    src/core/Win32Util.cpp
+    src/core/IconProvider.h
+    src/core/IconProvider.cpp
+    src/shell/HotkeyState.h
+    src/shell/HotkeyState.cpp
+    src/shell/HotkeyHook.h
+    src/shell/HotkeyHook.cpp
+    src/shell/NativeTaskbar.h
+    src/shell/NativeTaskbar.cpp
+    src/shell/AppBar.h
+    src/shell/AppBar.cpp
+    src/shell/ShellController.h
+    src/shell/ShellController.cpp
+)
+
+set(QML_FILES
+    qml/Metro.qml
+    qml/StartScreen.qml
+    qml/Charms.qml
+    qml/Switcher.qml
+    qml/Taskbar.qml
+    qml/PageWindow.qml
+    qml/Gallery.qml
+    qml/components/Button.qml
+    qml/components/Toggle.qml
+    qml/components/SearchBox.qml
+    qml/components/ListRow.qml
+    qml/components/Dialog.qml
+    qml/components/ProgressRing5.qml
+    qml/components/ProgressBar.qml
+    qml/components/Badge.qml
+    qml/components/PageHeader.qml
+    qml/components/AppBar.qml
+    qml/components/Tile.qml
+    qml/pages/SettingsPage.qml
+    qml/pages/AppListPage.qml
+)
+
+set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_executable(ElevenToEight WIN32 src/main.cpp)
+set_target_properties(ElevenToEight PROPERTIES OUTPUT_NAME "11To8")
+target_include_directories(ElevenToEight PRIVATE src)
+
+qt_add_qml_module(ElevenToEight
+    URI ElevenToEight
+    VERSION 1.0
+    QML_FILES ${QML_FILES}
+    SOURCES ${APP_SOURCES}
+)
+
+target_link_libraries(ElevenToEight PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
+    dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
+    runtimeobject windowsapp
+)
+
+# ---- tests ----
+option(BUILD_TESTING "Build tests" ON)
+if(BUILD_TESTING)
+    enable_testing()
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    qt_add_executable(ElevenToEightTests
+        tests/test_core.cpp
+        src/core/Settings.h src/core/Settings.cpp
+        src/core/SearchService.h src/core/SearchService.cpp
+        src/core/WindowFilter.h src/core/WindowFilter.cpp
+        src/shell/HotkeyState.h src/shell/HotkeyState.cpp
+    )
+    target_include_directories(ElevenToEightTests PRIVATE src)
+    target_link_libraries(ElevenToEightTests PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME core COMMAND ElevenToEightTests)
+    set_tests_properties(core PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME tokens
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_tokens.py)
+    endif()
+endif()
