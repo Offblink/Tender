@@ -1,8 +1,10 @@
-# 11To8 — 用 Metro 语言重写 Windows 11 外壳
+# Wag — 用 Metro 语言重写 Windows 11 外壳
+
+Wag = Windows + Apple + Google。
 
 - 状态：v0.2（2026-12-14，已定范围）
-- 名称：**11To8**（Win11 → Win8；CMake 项目名 `ElevenToEight`，可执行文件 `11To8.exe`）
-- 当前落点：`C:\tmp\scratch\11To8\`（临时；用户自建仓库，转正由用户处理）
+- 名称：**Wag**（Win11 → Win8；CMake 项目名 `Wag`，可执行文件 `Wag.exe`）
+- 当前落点：`C:\tmp\scratch\Wag\`（临时；用户自建仓库，转正由用户处理）
 - 设计规格唯一来源：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Metro.css`（`shared/tokens.css` + `skills/metro-design/SKILL.md`）
 - 技术栈：C++20 + Qt 6（Qt Quick / QML）+ Win32 + CMake + Ninja + MSVC 2022 Build Tools
 - 平台：Windows 11（本机 10.0.26300，x64）
@@ -81,7 +83,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 
 用户选的范围包含任务栏，但起步深度是**覆盖层**。规格按两阶段落：
 
-- **默认**（`taskbar.mode = native`）：保留 Win11 原生任务栏，11To8 只做 Start 屏 / charms / 内置页 / 切换器。
+- **默认**（`taskbar.mode = native`）：保留 Win11 原生任务栏，Wag 只做 Start 屏 / charms / 内置页 / 切换器。
 - **可选**（`taskbar.mode = metro`）：隐藏 `Shell_TrayWnd`（及多屏 `Shell_SecondaryTrayWnd`），自绘 Metro 任务栏并用 `SHAppBarMessage` 占底边。本质是「组件替代」，放在 M4，带一键回退（退出/崩溃/`--restore-taskbar` 都恢复原生任务栏）。
 
 ## 4. 架构
@@ -91,7 +93,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 单进程；不注入任何目标进程；全部用户态、当前用户权限（UAC 不要求）。常驻托盘（`QSystemTrayIcon`：打开设置、退出）。
 
 ```
-                 +---------------------- 11To8.exe (单进程, C++20 + Qt6) ----------------------+
+                 +---------------------- Wag.exe (单进程, C++20 + Qt6) ----------------------+
   Win / Win+C -->| HotkeyHook (WH_KEYBOARD_LL, 主线程消息泵)                                  |
   Alt+Tab       |      │ Start / charms / Alt+Tab / Win+Tab 状态机                             |
   Win+Tab       |      v                                                                     |
@@ -115,7 +117,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 ### 4.2 目录结构
 
 ```
-C:\tmp\scratch\11To8\
+C:\tmp\scratch\Wag\
 ├─ SPEC.md                      本文件
 ├─ CMakeLists.txt
 ├─ CMakePresets.json            windows-msvc-debug / windows-msvc-release
@@ -178,7 +180,7 @@ C:\tmp\scratch\11To8\
 ### 5.2 Charms（M3）
 
 - 形态：右侧 86px 宽，纯 chrome 黑底，5 个动作（宽 66，图标 20 + 文字 12，竖排）：搜索、共享、开始、设备、设置；250ms 左滑入，再按 `Win+C` / `Esc` / 点外部关闭。
-- 触发：`Win+C`（本机实测无系统响应，**默认拦截**），或从 11To8 自己的窗口内打开。
+- 触发：`Win+C`（本机实测无系统响应，**默认拦截**），或从 Wag 自己的窗口内打开。
 - 动作（全部真实调用，不做占位）：
   - 搜索 → 打开 Start 屏并聚焦搜索框。
   - 开始 → 切换 Start 屏。
@@ -188,7 +190,7 @@ C:\tmp\scratch\11To8\
 
 ### 5.3 内置页面（M3）
 
-所有 11To8 自己的窗口遵守 Metro「无窗口容器」：无边框、无标题栏，用 `PageHeader` 的返回箭头返回；`Esc` 返回/关闭。
+所有 Wag 自己的窗口遵守 Metro「无窗口容器」：无边框、无标题栏，用 `PageHeader` 的返回箭头返回；`Esc` 返回/关闭。
 
 - **SettingsPage**：
   - 外观：20 色 accent 色板（点击切换，立即生效并持久化）；减少动效开关（reduced motion 时所有时长→1ms）。
@@ -205,7 +207,7 @@ C:\tmp\scratch\11To8\
 - 窗口列表：`EnumWindows` + 可见 + 非 cloaked（`DwmGetWindowAttribute(DWMWA_CLOAKED)`）+ 有标题 + 非 toolwindow；事件驱动 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_CREATE / DESTROY / NAMECHANGE)` + 500ms 兜底轮询。
 - 交互：点击窗口按钮 → `SetForegroundWindow`（失败时 `AttachThreadInput` 兜底）；点击当前活动按钮 → 最小化。
 - 多显示器：v1 仅主屏任务栏。
-- 退出/崩溃恢复：退出时 `ShowWindow(native, SW_SHOW)` + `ABM_REMOVE`；提供 `11To8.exe --restore-taskbar` 无条件恢复。
+- 退出/崩溃恢复：退出时 `ShowWindow(native, SW_SHOW)` + `ABM_REMOVE`；提供 `Wag.exe --restore-taskbar` 无条件恢复。
 
 ### 5.5 切换器（M5）
 
@@ -219,7 +221,7 @@ C:\tmp\scratch\11To8\
 
 **窗口列表（复用 WindowTracker）**
 
-- 候选：可见、非 cloaked、有标题、非 toolwindow、非 11To8 自己的窗口；排除「无 app 资格」窗口。
+- 候选：可见、非 cloaked、有标题、非 toolwindow、非 Wag 自己的窗口；排除「无 app 资格」窗口。
 - UWP 归并：`ApplicationFrameHost.exe` 的空壳窗口替换为其实际内容窗口，取真实标题与图标（按进程/AUMID）。
 - 每个顶层窗口一项；稳定的 z 序（最近使用在前：前台窗口放首项，其余按 z 序）。
 
@@ -238,7 +240,7 @@ C:\tmp\scratch\11To8\
 
 - `SetForegroundWindow`（必要时 `ShowWindow(SW_RESTORE)` + `AttachThreadInput` 兜底）；失败记日志并保留选择器，不静默丢键。
 
-### 5.6 配置（`%APPDATA%\11To8\config.ini`，QSettings IniFormat）
+### 5.6 配置（`%APPDATA%\Wag\config.ini`，QSettings IniFormat）
 
 | key | 默认 | 说明 |
 |---|---|---|
@@ -250,8 +252,8 @@ C:\tmp\scratch\11To8\
 | `autostart` | `false` | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 | `start.closeOnLaunch` | `true` | 启动应用后收起 Start 屏 |
 | `start.showAllApps` | `true` | 显示「全部应用」入口 |
-| `switcher.altTab` | `true` | Alt+Tab 由 11To8 接管 |
-| `switcher.winTab` | `true` | Win+Tab 由 11To8 接管 |
+| `switcher.altTab` | `true` | Alt+Tab 由 Wag 接管 |
+| `switcher.winTab` | `true` | Win+Tab 由 Wag 接管 |
 | `switcher.thumbnails` | `true` | Alt+Tab 卡片显示 DWM 实时缩略图 |
 
 ### 5.7 快捷键总表
@@ -281,7 +283,7 @@ C:\tmp\scratch\11To8\
 | 隐藏原生任务栏 | `FindWindowW(L"Shell_TrayWnd")` / `Shell_SecondaryTrayWnd` + `ShowWindow` | explorer 重启恢复 → 守护重隐藏；退出必恢复 |
 | AppBar | `SHAppBarMessage(ABM_NEW/QUERYPOS/SETPOS/REMOVE)` | 需非提权；`ABN_POSCHANGED` 走 `nativeEventFilter` |
 | 自启动 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | 用户可关 |
-| 单实例 | 命名互斥体 `Local\11To8.SingleInstance` + `QLocalServer` 转发 | 第二实例仅唤起并退出 |
+| 单实例 | 命名互斥体 `Local\Wag.SingleInstance` + `QLocalServer` 转发 | 第二实例仅唤起并退出 |
 
 ## 7. Token → QML 映射（Metro.qml）
 
@@ -293,7 +295,7 @@ C:\tmp\scratch\11To8\
 
 | 里程碑 | 交付物 | 验收 |
 |---|---|---|
-| M0 工具链 | 装 Qt 6.x（MSVC 2022 64-bit）+ CMake；CMakePresets；空 QML 窗口可跑 | `cmake --preset windows-msvc-release && cmake --build --preset windows-msvc-release` 成功；`11To8.exe` 起窗不崩 |
+| M0 工具链 | 装 Qt 6.x（MSVC 2022 64-bit）+ CMake；CMakePresets；空 QML 窗口可跑 | `cmake --preset windows-msvc-release && cmake --build --preset windows-msvc-release` 成功；`Wag.exe` 起窗不崩 |
 | M1 Token + 控件 | `Metro.qml`（生成）+ 全部通用控件 + 控件画廊窗口 | `check_tokens.py` 通过；截图对照 Metro.css 组件 demo 逐组件复核；IME 中文输入实测记录 |
 | M2 Start 屏 | 覆盖层 + Win 键钩子 + 快捷方式/UWP 枚举 + 搜索 + 启动 | 真机：单击 Win 显/隐、组合键不劫持、搜索启动真实应用、Esc 关闭；记录唤起延迟 |
 | M3 Charms + 页面 | charms 5 动作 + SettingsPage + AppListPage | 逐动作真机触发；accent 切换持久化；重启后配置生效 |
