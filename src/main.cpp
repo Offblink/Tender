@@ -1,6 +1,7 @@
 #include "core/AppRegistry.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
+#include "core/SystemStatus.h"
 #include "core/WindowTracker.h"
 #include "shell/HotkeyHook.h"
 #include "shell/NativeTaskbar.h"
@@ -12,6 +13,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QFile>
 #include <QImage>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -68,15 +70,36 @@ int main(int argc, char **argv)
     QCommandLineOption grabDelayOpt(QStringLiteral("grab-delay"),
                                     QStringLiteral("Delay before grab in ms"),
                                     QStringLiteral("ms"));
+    QCommandLineOption statusProbeOpt(QStringLiteral("status-probe"),
+                                      QStringLiteral("Write system status JSON to a file and exit"),
+                                      QStringLiteral("file"));
+    QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
+                                     QStringLiteral("Show system flyout on launch (tray|wifi|bluetooth|battery)"),
+                                     QStringLiteral("page"));
+    QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
+                                   QStringLiteral("Show tray context menu on launch (wifi|bluetooth|battery|start)"),
+                                   QStringLiteral("kind"));
 
     parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
-                       grabWindowOpt, grabFileOpt, grabDelayOpt});
+                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, showFlyoutOpt, showMenuOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
         NativeTaskbar::restore();
         return 0;
+    }
+
+    if (parser.isSet(statusProbeOpt)) {
+        SystemStatus probe;
+        probe.refreshAll();
+        QFile out(parser.value(statusProbeOpt));
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            const QByteArray data = probe.dumpJson().toUtf8();
+            out.write(data);
+            return 0;
+        }
+        return 1;
     }
 
     const bool galleryOnly = parser.isSet(galleryOpt);
@@ -107,12 +130,14 @@ int main(int argc, char **argv)
         hook.setProbeFile(parser.value(probeOpt));
 
     ShellController controller(&settings, &registry, &tracker, &hook);
+    SystemStatus systemStatus;
 
     // Declared after the controller so QML windows are destroyed first.
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
+    engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -128,7 +153,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "PageWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "PageWindow"})
             engine.loadFromModule(QStringLiteral("ElevenToEight"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("11To8: failed to load QML windows");
@@ -146,6 +171,7 @@ int main(int argc, char **argv)
         });
 
         controller.start(!parser.isSet(noHookOpt));
+        systemStatus.start();
         registry.reloadAsync();
 
         if (parser.isSet(showStartOpt))
@@ -156,6 +182,12 @@ int main(int argc, char **argv)
             controller.showSwitcher(parser.value(switcherOpt), false);
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
+        if (parser.isSet(showFlyoutOpt))
+            controller.toggleFlyout(parser.value(showFlyoutOpt));
+        if (parser.isSet(showMenuOpt)) {
+            const QRect g = controller.primaryGeometryPublic();
+            controller.showContextMenu(parser.value(showMenuOpt), QString(), g.x() + g.width() - 120, g.y() + g.height() - 60);
+        }
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

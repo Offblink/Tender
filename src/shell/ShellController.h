@@ -25,6 +25,8 @@ class ShellController : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString accentName READ accentName NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeMode READ themeMode NOTIFY themeChanged)
+    Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY themeChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
     Q_PROPERTY(QString onAccentColor READ onAccentColor NOTIFY settingsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY settingsChanged)
@@ -44,6 +46,10 @@ class ShellController : public QObject
     Q_PROPERTY(bool switcherWinTabEnabled READ switcherWinTabEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherThumbnailsEnabled READ switcherThumbnailsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantList pinnedApps READ pinnedApps NOTIFY pinnedAppsChanged)
+    Q_PROPERTY(QString flyoutPage READ flyoutPage NOTIFY flyoutChanged)
+    Q_PROPERTY(QString trayMenuKind READ trayMenuKind NOTIFY trayMenuChanged)
+    Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 
@@ -58,6 +64,8 @@ public:
     void shutdown();
 
     QString accentName() const;
+    QString themeMode() const;
+    bool darkTheme() const;
     QString accentColor() const;
     QString onAccentColor() const;
     bool reducedMotion() const;
@@ -77,6 +85,10 @@ public:
     bool switcherWinTabEnabled() const;
     bool switcherThumbnailsEnabled() const;
     QString taskbarMode() const;
+    QVariantList pinnedApps() const;
+    QString flyoutPage() const { return m_flyoutPage; }
+    QString trayMenuKind() const { return m_trayMenuKind; }
+    QString trayMenuPayload() const { return m_trayMenuPayload; }
     QString version() const;
     QString qtVersion() const;
 
@@ -89,6 +101,7 @@ public:
     Q_INVOKABLE void closePage();
     Q_INVOKABLE void openAppList() { openPage(QStringLiteral("applist")); }
     Q_INVOKABLE void setAccent(const QString &name);
+    Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setReducedMotion(bool value);
     Q_INVOKABLE void setCloseOnLaunch(bool value);
     Q_INVOKABLE void setShowAllApps(bool value);
@@ -105,6 +118,17 @@ public:
     Q_INVOKABLE void switcherCommit();
     Q_INVOKABLE void switcherCancel();
     Q_INVOKABLE void taskbarWindowClicked(const QString &hwndStr);
+    Q_INVOKABLE void cycleTaskbarWindow(int delta);
+    Q_INVOKABLE bool isPinnedApp(const QString &appId) const;
+    Q_INVOKABLE void togglePinnedApp(const QString &appId);
+    Q_INVOKABLE void toggleFlyout(const QString &page);
+    Q_INVOKABLE void showFlyout(const QString &page);
+    Q_INVOKABLE void closeFlyout();
+    Q_INVOKABLE void showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY);
+    Q_INVOKABLE void hideContextMenu();
+    Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
+    Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
+    QRect primaryGeometryPublic() const { return primaryGeometry(); }
     Q_INVOKABLE void requestQuit();
 
     void showStart();
@@ -116,8 +140,12 @@ public:
 
 signals:
     void settingsChanged();
+    void themeChanged();
     void appsChanged();
     void windowsChanged();
+    void pinnedAppsChanged();
+    void flyoutChanged();
+    void trayMenuChanged();
     void switcherChanged();
     void pageChanged();
     void focusSearchRequested();
@@ -127,6 +155,8 @@ private slots:
     void onHotkeyStart();
     void onHotkeyCharms();
     void onWinTabShow();
+    void onWinTabStep(int delta);
+    void onWinTabCommit();
     void onAltTabShow(bool backward);
     void onAltTabStep(int delta);
     void onAltTabCommit();
@@ -143,6 +173,8 @@ private:
     void updateThumbnails();
     void unregisterThumbnails();
     void performShare(HWND target);
+    void seedPinnedDefaults();
+    void applyTheme();
     void createTray();
     void updateTrayIcon();
     QIcon makeTrayIcon() const;
@@ -160,15 +192,22 @@ private:
     QQuickWindow *m_pageWindow = nullptr;
     QQuickWindow *m_taskbarWindow = nullptr;
     QQuickWindow *m_galleryWindow = nullptr;
+    QQuickWindow *m_flyoutWindow = nullptr;
+    QQuickWindow *m_trayMenuWindow = nullptr;
 
     QSystemTrayIcon *m_tray = nullptr;
     AppBar *m_appBar = nullptr;
     QTimer m_guardTimer;
+    QTimer m_themeTimer;
+    bool m_appliedDark = true;
 
     HWND m_prevForeground = nullptr;
 
     QString m_page;
     QString m_switcherMode;
+    QString m_flyoutPage;
+    QString m_trayMenuKind;
+    QString m_trayMenuPayload;
     QVariantList m_switcherItems;
     int m_switcherIndex = 0;
     QList<HTHUMBNAIL> m_thumbnails;

@@ -44,7 +44,7 @@ Item {
     Rectangle {
         id: card
         width: 460
-        height: Math.max(180, 64 + (messageText.implicitHeight > 0 ? messageText.implicitHeight + 24 : 0))
+        height: Math.max(180, content.implicitHeight + 24 + 16 + 40 + 24)
         anchors.centerIn: parent
         radius: Expressive.shapeXl
         color: Expressive.surfaceContainerHighLight
@@ -58,74 +58,105 @@ Item {
             }
         }
 
-        Text {
-            id: titleText
+        Column {
+            id: content
             x: 24
             y: 24
-            width: card.width - 140 - 48
-            text: root.title
-            wrapMode: Text.Wrap
-            color: Expressive.contentLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.subtitle.size
-            font.weight: Expressive.type.subtitle.weight
+            width: card.width - 48
+            spacing: 12
+
+            Text {
+                width: parent.width
+                text: root.title
+                wrapMode: Text.Wrap
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.subtitle.size
+                font.weight: Expressive.type.subtitle.weight
+            }
+
+            Text {
+                width: parent.width
+                text: root.message
+                visible: text.length > 0
+                wrapMode: Text.Wrap
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+                font.weight: Expressive.type.bodyMedium.weight
+            }
         }
 
-        Text {
-            id: messageText
-            x: 24
-            y: titleText.y + titleText.implicitHeight + 12
-            width: card.width - 140 - 48
-            text: root.message
-            visible: text.length > 0
-            wrapMode: Text.Wrap
-            color: Expressive.contentVariantLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-            font.weight: Expressive.type.bodyMedium.weight
-        }
-
-        Column {
+        Row {
             anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.rightMargin: 8
-            anchors.topMargin: 8
-            width: 132
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 24
+            anchors.bottomMargin: 24
+            spacing: 8
 
-            Repeater {
-                model: root.hasCancel ? [
-                    { label: root.acceptText, primary: true, act: "accept" },
-                    { label: root.cancelText, primary: false, act: "cancel" }
-                ] : [
-                    { label: root.acceptText, primary: true, act: "accept" }
-                ]
-                delegate: Rectangle {
-                    width: 132
-                    height: 48
-                    radius: Expressive.shapeFull
-                    color: mouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.contentLight, 0.08)
-                        : "transparent"
-                    border.width: 0
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: modelData.primary ? Expressive.primaryLight : Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
+            Rectangle {
+                visible: root.hasCancel
+                width: cancelLabel.implicitWidth + 32
+                height: 40
+                radius: Expressive.shapeFull
+                color: cancelMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                    : "transparent"
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Text {
+                    id: cancelLabel
+                    anchors.centerIn: parent
+                    text: root.cancelText
+                    color: Expressive.primaryLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+
+                MouseArea {
+                    id: cancelMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        root.open = false
+                        root.cancelled()
                     }
-                    MouseArea {
-                        id: mouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: {
-                            root.open = false
-                            if (modelData.act === "accept")
-                                root.accepted()
-                            else
-                                root.cancelled()
-                        }
+                }
+            }
+
+            Rectangle {
+                width: acceptLabel.implicitWidth + 32
+                height: 40
+                radius: Expressive.shapeFull
+                color: acceptMouse.containsMouse
+                    ? Qt.darker(Expressive.primaryLight, 1.12)
+                    : Expressive.primaryLight
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Text {
+                    id: acceptLabel
+                    anchors.centerIn: parent
+                    text: root.acceptText
+                    color: Expressive.contentPrimaryLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+
+                MouseArea {
+                    id: acceptMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        root.open = false
+                        root.accepted()
                     }
                 }
             }

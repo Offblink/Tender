@@ -28,6 +28,8 @@
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QQmlEngine>
+#include <QSettings>
 #include <QScreen>
 #include <QSystemTrayIcon>
 #include <QVariantMap>
@@ -70,6 +72,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     , m_hook(hook)
 {
     connect(m_settings, &Settings::accentChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::themeModeChanged, this, [this]() {
+        applyTheme();
+        emit themeChanged();
+    });
     connect(m_settings, &Settings::reducedMotionChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
@@ -81,17 +87,31 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherAltTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
+    connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
+        seedPinnedDefaults();
+        emit pinnedAppsChanged();
+    });
     connect(m_tracker, &WindowTracker::windowsChanged, this, &ShellController::windowsChanged);
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
+    connect(m_hook, &HotkeyHook::winTabStep, this, &ShellController::onWinTabStep);
+    connect(m_hook, &HotkeyHook::winTabCommit, this, &ShellController::onWinTabCommit);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
     connect(m_hook, &HotkeyHook::altTabCommit, this, &ShellController::onAltTabCommit);
     connect(m_hook, &HotkeyHook::altTabCancel, this, &ShellController::onAltTabCancel);
+
+    m_themeTimer.setInterval(5000);
+    connect(&m_themeTimer, &QTimer::timeout, this, [this]() {
+        if (themeMode() == QStringLiteral("system"))
+            applyTheme();
+    });
+    m_themeTimer.start();
 }
 
 ShellController::~ShellController()
@@ -222,6 +242,9 @@ void ShellController::initWindows(bool galleryOnly)
     m_pageWindow = findWindow(QStringLiteral("pageWindow"));
     m_taskbarWindow = findWindow(QStringLiteral("taskbarWindow"));
     m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
+    m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
+    m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
+    applyTheme();
 
     if (galleryOnly) {
         if (m_galleryWindow) {
@@ -262,6 +285,8 @@ void ShellController::showStart()
 {
     if (!m_startWindow)
         return;
+    closeFlyout();
+    hideContextMenu();
     if (m_switcherWindow && m_switcherWindow->isVisible())
         hideSwitcher();
     if (m_pageWindow && m_pageWindow->isVisible()) {
@@ -322,7 +347,11 @@ void ShellController::showCharms()
     const int w = 86;
     if (!m_charmsWindow->isVisible()) {
         rememberForeground();
-        m_charmsWindow->setGeometry(g.x() + g.width() - w, g.y(), w, g.height());
+        const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+        const int topMargin = 48;
+        const int bottomGap = barH + 24;
+        const int h = qMax(240, g.height() - topMargin - bottomGap);
+        m_charmsWindow->setGeometry(g.x() + g.width() - w - 8, g.y() + topMargin, w, h);
         m_charmsWindow->show();
         forceForeground(m_charmsWindow);
     }
@@ -480,6 +509,45 @@ void ShellController::setTaskbarMode(const QString &mode)
     m_settings->setTaskbarMode(mode);
 }
 
+QString ShellController::themeMode() const
+{
+    return m_settings->themeMode();
+}
+
+bool ShellController::darkTheme() const
+{
+    const QString mode = m_settings->themeMode();
+    if (mode == QStringLiteral("dark"))
+        return true;
+    if (mode == QStringLiteral("light"))
+        return false;
+    QSettings reg(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+                  QSettings::NativeFormat);
+    const int light = reg.value(QStringLiteral("AppsUseLightTheme"), 1).toInt();
+    return light == 0;
+}
+
+void ShellController::setThemeMode(const QString &mode)
+{
+    m_settings->setThemeMode(mode);
+}
+
+void ShellController::applyTheme()
+{
+    const bool d = darkTheme();
+    if (d != m_appliedDark) {
+        m_appliedDark = d;
+        emit themeChanged();
+    }
+    if (!m_engine)
+        return;
+    if (QObject *expressive = m_engine->singletonInstance<QObject *>(
+            QStringLiteral("ElevenToEight"), QStringLiteral("Expressive"))) {
+        if (expressive->property("dark").toBool() != d)
+            expressive->setProperty("dark", d);
+    }
+}
+
 void ShellController::onSettingsChanged()
 {
     emit settingsChanged();
@@ -498,6 +566,7 @@ void ShellController::showSwitcher(const QString &mode, bool backward)
 {
     if (!m_switcherWindow)
         return;
+    closeFlyout();
     if (m_startWindow && m_startWindow->isVisible())
         hideStart();
     if (m_pageWindow && m_pageWindow->isVisible())
@@ -674,6 +743,18 @@ void ShellController::onWinTabShow()
     showSwitcher(QStringLiteral("win"), false);
 }
 
+void ShellController::onWinTabStep(int delta)
+{
+    if (m_switcherMode == QStringLiteral("win"))
+        switcherStep(delta);
+}
+
+void ShellController::onWinTabCommit()
+{
+    if (m_switcherMode == QStringLiteral("win"))
+        switcherCommit();
+}
+
 void ShellController::onAltTabShow(bool backward)
 {
     showSwitcher(QStringLiteral("alt"), backward);
@@ -708,6 +789,173 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
         WindowTracker::activateWindow(hwnd);
     else
         WindowTracker::minimizeWindow(hwnd);
+    m_tracker->refreshNow();
+}
+
+void ShellController::cycleTaskbarWindow(int delta)
+{
+    const QVariantList list = m_tracker->windows();
+    const int n = list.size();
+    if (n < 2 || delta == 0)
+        return;
+    int activeIdx = -1;
+    for (int i = 0; i < n; ++i) {
+        if (list.at(i).toMap().value(QStringLiteral("active")).toBool()) {
+            activeIdx = i;
+            break;
+        }
+    }
+    int idx = activeIdx < 0 ? 0 : ((activeIdx + delta) % n + n) % n;
+    const HWND hwnd = winutil::stringToHwnd(
+        list.at(idx).toMap().value(QStringLiteral("hwnd")).toString());
+    if (hwnd && IsWindow(hwnd))
+        WindowTracker::activateWindow(hwnd);
+    m_tracker->refreshNow();
+}
+
+// ---------------- Pinned apps ----------------
+
+QVariantList ShellController::pinnedApps() const
+{
+    QVariantList out;
+    const QVariantList apps = m_registry->apps();
+    for (const QString &id : m_settings->pinnedAppIds()) {
+        for (const QVariant &v : apps) {
+            const QVariantMap map = v.toMap();
+            if (map.value(QStringLiteral("appId")).toString() == id) {
+                out.push_back(map);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+bool ShellController::isPinnedApp(const QString &appId) const
+{
+    return m_settings->pinnedAppIds().contains(appId);
+}
+
+void ShellController::togglePinnedApp(const QString &appId)
+{
+    if (appId.isEmpty())
+        return;
+    QStringList ids = m_settings->pinnedAppIds();
+    if (ids.contains(appId))
+        ids.removeAll(appId);
+    else
+        ids.append(appId);
+    m_settings->setPinnedAppIds(ids);
+}
+
+void ShellController::seedPinnedDefaults()
+{
+    if (m_settings->hasPinnedKey())
+        return;
+    const QVariantList apps = m_registry->apps();
+    if (apps.isEmpty())
+        return;
+    auto findExact = [&apps](const QStringList &names, bool requireUwp) -> QString {
+        for (const QVariant &v : apps) {
+            const QVariantMap map = v.toMap();
+            const QString name = map.value(QStringLiteral("name")).toString();
+            const QString id = map.value(QStringLiteral("appId")).toString();
+            if (requireUwp && !id.startsWith(QStringLiteral("uwp:")))
+                continue;
+            for (const QString &needle : names) {
+                if (name.compare(needle, Qt::CaseInsensitive) == 0 && !id.isEmpty())
+                    return id;
+            }
+        }
+        return {};
+    };
+    QStringList ids;
+    auto add = [&ids](const QString &id) {
+        if (!id.isEmpty() && !ids.contains(id))
+            ids.append(id);
+    };
+    add(findExact({QStringLiteral("File Explorer"), QStringLiteral("文件资源管理器")}, false));
+    add(findExact({QStringLiteral("Microsoft Edge")}, false));
+    add(findExact({QStringLiteral("设置"), QStringLiteral("Settings")}, true));
+    add(findExact({QStringLiteral("Notepad"), QStringLiteral("记事本")}, false));
+    if (ids.isEmpty()) {
+        // Fallback: exact "设置" even when the UWP entry is missing.
+        add(findExact({QStringLiteral("设置"), QStringLiteral("Settings")}, false));
+    }
+    if (!ids.isEmpty())
+        m_settings->setPinnedAppIds(ids);
+}
+
+// ---------------- System flyout ----------------
+
+void ShellController::showFlyout(const QString &page)
+{
+    if (!m_flyoutWindow)
+        return;
+    hideContextMenu();
+    m_flyoutPage = page;
+    emit flyoutChanged();
+    const QRect g = primaryGeometry();
+    const int w = 392;
+    const int h = 520;
+    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+    m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
+                                g.y() + g.height() - barH - h - 10,
+                                w, h);
+    m_flyoutWindow->show();
+    forceForeground(m_flyoutWindow);
+}
+
+void ShellController::toggleFlyout(const QString &page)
+{
+    if (m_flyoutWindow && m_flyoutWindow->isVisible() && m_flyoutPage == page) {
+        closeFlyout();
+        return;
+    }
+    showFlyout(page);
+}
+
+void ShellController::closeFlyout()
+{
+    if (m_flyoutWindow && m_flyoutWindow->isVisible())
+        m_flyoutWindow->hide();
+}
+
+void ShellController::showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY)
+{
+    if (!m_trayMenuWindow)
+        return;
+    m_trayMenuKind = kind;
+    m_trayMenuPayload = payload;
+    emit trayMenuChanged();
+    int items = 3;
+    if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window") || kind == QStringLiteral("start"))
+        items = 2;
+    const int w = 224;
+    const int h = 16 + items * 44;
+    const QRect g = primaryGeometry();
+    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+    int x = globalX - w / 2;
+    x = qBound(g.x() + 8, x, g.x() + g.width() - w - 8);
+    const int y = g.y() + g.height() - barH - h - 8;
+    m_trayMenuWindow->setGeometry(x, y, w, h);
+    m_trayMenuWindow->show();
+    forceForeground(m_trayMenuWindow);
+}
+
+void ShellController::hideContextMenu()
+{
+    if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
+        m_trayMenuWindow->hide();
+}
+
+void ShellController::closeTaskbarWindow(const QString &hwndStr)
+{
+    const HWND hwnd = winutil::stringToHwnd(hwndStr);
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    m_tracker->refreshNow();
 }
 
 void ShellController::applyTaskbarMode()
@@ -818,7 +1066,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

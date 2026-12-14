@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QTimer>
+
+/// Wi-Fi / Bluetooth / battery status for the taskbar tray and flyout.
+/// Wi-Fi networks are enumerated through the native WLAN API; radio on/off is
+/// driven by Windows.Devices.Radios (C++/WinRT); Bluetooth devices come from
+/// BluetoothFindFirstDevice (remembered / authenticated / connected).
+class SystemStatus : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY wifiChanged)
+    Q_PROPERTY(bool wifiBusy READ wifiBusy NOTIFY wifiChanged)
+    Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY wifiChanged)
+    Q_PROPERTY(QString wifiMessage READ wifiMessage NOTIFY wifiChanged)
+    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiChanged)
+    Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool bluetoothBusy READ bluetoothBusy NOTIFY bluetoothChanged)
+    Q_PROPERTY(QString bluetoothMessage READ bluetoothMessage NOTIFY bluetoothChanged)
+    Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothChanged)
+    Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
+    Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
+    Q_PROPERTY(QString batteryStatus READ batteryStatus NOTIFY batteryChanged)
+
+public:
+    explicit SystemStatus(QObject *parent = nullptr);
+
+    void start();
+
+    bool wifiEnabled() const { return m_wifiEnabled; }
+    bool wifiBusy() const { return m_wifiBusy; }
+    QString wifiSsid() const { return m_wifiSsid; }
+    QString wifiMessage() const { return m_wifiMessage; }
+    QVariantList wifiNetworks() const { return m_wifiNetworks; }
+    bool bluetoothEnabled() const { return m_bluetoothEnabled; }
+    bool bluetoothBusy() const { return m_bluetoothBusy; }
+    QString bluetoothMessage() const { return m_bluetoothMessage; }
+    QVariantList bluetoothDevices() const { return m_bluetoothDevices; }
+    int batteryPercent() const { return m_batteryPercent; }
+    bool batteryCharging() const { return m_batteryCharging; }
+    bool batteryPresent() const { return m_batteryPresent; }
+    QString batteryStatus() const { return m_batteryStatus; }
+
+    Q_INVOKABLE void refreshAll();
+    Q_INVOKABLE void refreshWifi();
+    Q_INVOKABLE void scanWifi();
+    Q_INVOKABLE void setWifiEnabled(bool enabled);
+    Q_INVOKABLE void connectWifi(const QString &ssid);
+    Q_INVOKABLE void openWifiSettings();
+    Q_INVOKABLE void refreshBluetooth();
+    Q_INVOKABLE void setBluetoothEnabled(bool enabled);
+    Q_INVOKABLE void openBluetoothSettings();
+    Q_INVOKABLE void refreshBattery();
+    Q_INVOKABLE void openPowerSettings();
+
+    QString dumpJson() const;
+
+signals:
+    void wifiChanged();
+    void bluetoothChanged();
+    void batteryChanged();
+
+private:
+    void applyWifi(bool enabled, bool busy, const QString &ssid, const QString &message,
+                   const QVariantList &networks);
+    void applyBluetooth(bool enabled, bool busy, const QString &message, const QVariantList &devices);
+
+    bool m_wifiEnabled = false;
+    bool m_wifiBusy = false;
+    QString m_wifiSsid;
+    QString m_wifiMessage;
+    QVariantList m_wifiNetworks;
+
+    bool m_bluetoothEnabled = false;
+    bool m_bluetoothBusy = false;
+    QString m_bluetoothMessage;
+    QVariantList m_bluetoothDevices;
+
+    int m_batteryPercent = -1;
+    bool m_batteryCharging = false;
+    bool m_batteryPresent = false;
+    QString m_batteryStatus;
+
+    QTimer m_wifiTimer;
+    QTimer m_bluetoothTimer;
+    QTimer m_batteryTimer;
+};

@@ -3,11 +3,13 @@
 #include <QObject>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 
 class Settings : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString accent READ accent WRITE setAccent NOTIFY accentChanged)
+    Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString hotkeyStart READ hotkeyStart WRITE setHotkeyStart NOTIFY hotkeyStartChanged)
     Q_PROPERTY(QString hotkeyCharms READ hotkeyCharms WRITE setHotkeyCharms NOTIFY hotkeyCharmsChanged)
@@ -18,6 +20,7 @@ class Settings : public QObject
     Q_PROPERTY(bool switcherAltTab READ switcherAltTab WRITE setSwitcherAltTab NOTIFY switcherAltTabChanged)
     Q_PROPERTY(bool switcherWinTab READ switcherWinTab WRITE setSwitcherWinTab NOTIFY switcherWinTabChanged)
     Q_PROPERTY(bool switcherThumbnails READ switcherThumbnails WRITE setSwitcherThumbnails NOTIFY switcherThumbnailsChanged)
+    Q_PROPERTY(QStringList pinnedAppIds READ pinnedAppIds WRITE setPinnedAppIds NOTIFY pinnedAppsChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -27,6 +30,9 @@ public:
 
     QString accent() const;
     void setAccent(const QString &value);
+
+    QString themeMode() const;
+    void setThemeMode(const QString &value);
 
     bool reducedMotion() const;
     void setReducedMotion(bool value);
@@ -58,8 +64,13 @@ public:
     bool switcherThumbnails() const;
     void setSwitcherThumbnails(bool value);
 
+    QStringList pinnedAppIds() const;
+    void setPinnedAppIds(const QStringList &ids);
+    bool hasPinnedKey() const;
+
 signals:
     void accentChanged();
+    void themeModeChanged();
     void reducedMotionChanged();
     void hotkeyStartChanged();
     void hotkeyCharmsChanged();
@@ -70,6 +81,7 @@ signals:
     void switcherAltTabChanged();
     void switcherWinTabChanged();
     void switcherThumbnailsChanged();
+    void pinnedAppsChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

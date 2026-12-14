@@ -4,6 +4,7 @@ import ElevenToEight
 Item {
     id: root
     property bool checked: false
+    property bool dark: false
     signal toggled(bool checked)
 
     implicitWidth: 52
@@ -13,9 +14,11 @@ Item {
         id: track
         anchors.fill: parent
         radius: Expressive.shapeFull
-        color: root.checked ? App.accentColor : Expressive.surfaceContainerHighLight
+        color: root.checked
+            ? App.accentColor
+            : (root.dark ? Expressive.surfaceContainerHighest : Expressive.surfaceContainerHighLight)
         border.width: root.checked ? 0 : 2
-        border.color: Expressive.outlineLight
+        border.color: root.dark ? Expressive.outline : Expressive.outlineLight
 
         Behavior on color {
             ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects }
@@ -29,7 +32,7 @@ Item {
         y: (root.height - height) / 2
         x: root.checked ? root.width - width - 4 : 8
         radius: Expressive.shapeFull
-        color: root.checked ? App.onAccentColor : Expressive.outlineLight
+        color: root.checked ? App.onAccentColor : (root.dark ? Expressive.contentVariant : Expressive.outlineLight)
 
         Behavior on x {
             NumberAnimation {

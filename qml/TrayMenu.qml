@@ -1,0 +1,173 @@
+import QtQuick
+import QtQuick.Window
+import ElevenToEight
+
+Window {
+    id: win
+    objectName: "trayMenuWindow"
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    color: "transparent"
+    visibility: Window.Hidden
+    width: 224
+    height: 148
+
+    readonly property string kind: App.trayMenuKind
+    readonly property string payload: App.trayMenuPayload
+    readonly property var menuModel: {
+        var k = kind
+        if (k === "wifi") {
+            return [
+                { label: "打开 Wi-Fi 面板", action: "page", arg: "wifi" },
+                { label: Status.wifiEnabled ? "关闭 Wi-Fi" : "开启 Wi-Fi", action: "wifiToggle", arg: "" },
+                { label: "网络和 Internet 设置", action: "wifiSettings", arg: "" }
+            ]
+        }
+        if (k === "bluetooth") {
+            return [
+                { label: "打开蓝牙面板", action: "page", arg: "bluetooth" },
+                { label: Status.bluetoothEnabled ? "关闭蓝牙" : "开启蓝牙", action: "btToggle", arg: "" },
+                { label: "蓝牙设置", action: "btSettings", arg: "" }
+            ]
+        }
+        if (k === "battery") {
+            return [
+                { label: "打开电池面板", action: "page", arg: "battery" },
+                { label: "刷新电池状态", action: "batteryRefresh", arg: "" },
+                { label: "电源和电池设置", action: "powerSettings", arg: "" }
+            ]
+        }
+        if (k === "pinned") {
+            return [
+                { label: "打开", action: "openApp", arg: payload },
+                { label: "从任务栏取消固定", action: "unpin", arg: payload }
+            ]
+        }
+        if (k === "window") {
+            return [
+                { label: "切换窗口（最小化/还原）", action: "winToggle", arg: payload },
+                { label: "关闭窗口", action: "winClose", arg: payload }
+            ]
+        }
+        if (k === "start") {
+            return [
+                { label: "设置", action: "settings", arg: "" },
+                { label: "全部应用", action: "applist", arg: "" }
+            ]
+        }
+        return []
+    }
+
+    onActiveChanged: {
+        if (!active && visible)
+            App.hideContextMenu()
+    }
+
+    onVisibleChanged: {
+        if (visible)
+            root.forceActiveFocus()
+    }
+
+    function run(action, arg) {
+        App.hideContextMenu()
+        if (action === "page")
+            App.showFlyout(arg)
+        else if (action === "wifiToggle")
+            Status.setWifiEnabled(!Status.wifiEnabled)
+        else if (action === "wifiSettings")
+            Status.openWifiSettings()
+        else if (action === "btToggle")
+            Status.setBluetoothEnabled(!Status.bluetoothEnabled)
+        else if (action === "btSettings")
+            Status.openBluetoothSettings()
+        else if (action === "batteryRefresh")
+            Status.refreshBattery()
+        else if (action === "powerSettings")
+            Status.openPowerSettings()
+        else if (action === "openApp")
+            App.launchApp(arg)
+        else if (action === "unpin")
+            App.togglePinnedApp(arg)
+        else if (action === "winToggle")
+            App.taskbarWindowClicked(arg)
+        else if (action === "winClose")
+            App.closeTaskbarWindow(arg)
+        else if (action === "settings")
+            App.openSettings()
+        else if (action === "applist")
+            App.openAppList()
+    }
+
+    Item {
+        id: root
+        anchors.fill: parent
+        focus: true
+
+        Keys.onEscapePressed: App.hideContextMenu()
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Expressive.shapeLgInc
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 1
+                height: 1
+                color: Expressive.glassHairline
+                opacity: 0.6
+            }
+        }
+
+        Column {
+            id: menuColumn
+            anchors.fill: parent
+            anchors.margins: 8
+            spacing: 2
+
+            Repeater {
+                model: win.menuModel
+                delegate: Rectangle {
+                    width: menuColumn.width
+                    height: 40
+                    radius: Expressive.shapeFull
+                    color: rowMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                        }
+                    }
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 16
+                        text: modelData.label
+                        elide: Text.ElideRight
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: Expressive.type.labelLarge.weight
+                    }
+
+                    MouseArea {
+                        id: rowMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: win.run(modelData.action, modelData.arg)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,517 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bluetoothapis.h>
+#include <shellapi.h>
+#include <wlanapi.h>
+
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Devices.Radios.h>
+
+#include "core/SystemStatus.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <optional>
+
+namespace {
+
+using winrt::Windows::Devices::Radios::Radio;
+using winrt::Windows::Devices::Radios::RadioAccessStatus;
+using winrt::Windows::Devices::Radios::RadioKind;
+using winrt::Windows::Devices::Radios::RadioState;
+
+std::optional<bool> radioIsOn(RadioKind kind)
+{
+    try {
+        const auto radios = Radio::GetRadiosAsync().get();
+        for (const auto &radio : radios) {
+            if (radio.Kind() == kind)
+                return radio.State() == RadioState::On;
+        }
+    } catch (...) {
+    }
+    return std::nullopt;
+}
+
+bool setRadioState(RadioKind kind, bool on, QString *message)
+{
+    try {
+        const auto radios = Radio::GetRadiosAsync().get();
+        for (const auto &radio : radios) {
+            if (radio.Kind() != kind)
+                continue;
+            const auto status = radio.SetStateAsync(on ? RadioState::On : RadioState::Off).get();
+            if (status == RadioAccessStatus::Allowed)
+                return true;
+            if (status == RadioAccessStatus::DeniedByUser)
+                *message = QStringLiteral("系统权限拒绝（请在“设置 > 隐私和安全性 > 常规/无线电”中允许）");
+            else if (status == RadioAccessStatus::DeniedBySystem)
+                *message = QStringLiteral("系统策略禁止切换");
+            else
+                *message = QStringLiteral("切换失败（权限不足）");
+            return false;
+        }
+        *message = QStringLiteral("此设备没有可用的无线电");
+    } catch (const winrt::hresult_error &e) {
+        *message = QStringLiteral("无线电接口错误: %1").arg(QString::fromWCharArray(e.message().c_str()));
+    } catch (...) {
+        *message = QStringLiteral("无线电接口错误");
+    }
+    return false;
+}
+
+QString ssidString(const DOT11_SSID &ssid)
+{
+    if (ssid.uSSIDLength == 0 || ssid.uSSIDLength > sizeof(ssid.ucSSID))
+        return {};
+    return QString::fromUtf8(reinterpret_cast<const char *>(ssid.ucSSID), int(ssid.uSSIDLength));
+}
+
+struct WifiSnapshot {
+    bool enabled = false;
+    QString ssid;
+    QString message;
+    QVariantList networks;
+};
+
+WifiSnapshot queryWifi()
+{
+    WifiSnapshot snap;
+    const auto radio = radioIsOn(RadioKind::WiFi);
+    snap.enabled = radio.value_or(false);
+
+    HANDLE handle = nullptr;
+    DWORD negotiated = 0;
+    DWORD rc = WlanOpenHandle(2, nullptr, &negotiated, &handle);
+    if (rc != ERROR_SUCCESS) {
+        snap.message = QStringLiteral("无法访问 WLAN 服务（错误 %1）").arg(rc);
+        return snap;
+    }
+
+    PWLAN_INTERFACE_INFO_LIST interfaces = nullptr;
+    rc = WlanEnumInterfaces(handle, nullptr, &interfaces);
+    if (rc != ERROR_SUCCESS || !interfaces || interfaces->dwNumberOfItems == 0) {
+        if (interfaces)
+            WlanFreeMemory(interfaces);
+        WlanCloseHandle(handle, nullptr);
+        if (!radio.has_value())
+            snap.enabled = false;
+        snap.message = QStringLiteral("未找到无线网卡");
+        return snap;
+    }
+
+    const WLAN_INTERFACE_INFO info = interfaces->InterfaceInfo[0];
+    if (!radio.has_value())
+        snap.enabled = info.isState != wlan_interface_state_not_ready;
+
+    if (snap.enabled) {
+        DWORD size = 0;
+        void *data = nullptr;
+        if (WlanQueryInterface(handle, &info.InterfaceGuid, wlan_intf_opcode_current_connection,
+                               nullptr, &size, &data, nullptr) == ERROR_SUCCESS && data) {
+            auto *attrs = reinterpret_cast<PWLAN_CONNECTION_ATTRIBUTES>(data);
+            if (attrs->isState == wlan_interface_state_connected)
+                snap.ssid = ssidString(attrs->wlanAssociationAttributes.dot11Ssid);
+            WlanFreeMemory(data);
+        }
+
+        PWLAN_AVAILABLE_NETWORK_LIST list = nullptr;
+        rc = WlanGetAvailableNetworkList(handle, &info.InterfaceGuid,
+                                         WLAN_AVAILABLE_NETWORK_INCLUDE_ALL_MANUAL_HIDDEN_PROFILES,
+                                         nullptr, &list);
+        if (rc == ERROR_SUCCESS && list) {
+            struct Row {
+                QString ssid;
+                int signal = 0;
+                bool secure = false;
+                bool connected = false;
+                bool hasProfile = false;
+            };
+            std::vector<Row> rows;
+            for (DWORD i = 0; i < list->dwNumberOfItems; ++i) {
+                const WLAN_AVAILABLE_NETWORK &net = list->Network[i];
+                const QString ssid = ssidString(net.dot11Ssid);
+                if (ssid.isEmpty())
+                    continue;
+                const bool connected = (net.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+                const bool hasProfile = (net.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0;
+                const int signal = int(net.wlanSignalQuality);
+                auto it = std::find_if(rows.begin(), rows.end(),
+                                       [&ssid](const Row &r) { return r.ssid == ssid; });
+                if (it == rows.end()) {
+                    rows.push_back({ssid, signal, net.bSecurityEnabled != FALSE, connected, hasProfile});
+                } else {
+                    it->signal = std::max(it->signal, signal);
+                    it->connected = it->connected || connected;
+                    it->hasProfile = it->hasProfile || hasProfile;
+                    it->secure = it->secure || (net.bSecurityEnabled != FALSE);
+                }
+            }
+            std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+                if (a.connected != b.connected)
+                    return a.connected;
+                return a.signal > b.signal;
+            });
+            for (const Row &row : rows) {
+                QVariantMap map;
+                map.insert(QStringLiteral("ssid"), row.ssid);
+                map.insert(QStringLiteral("signal"), row.signal);
+                map.insert(QStringLiteral("secure"), row.secure);
+                map.insert(QStringLiteral("connected"), row.connected);
+                map.insert(QStringLiteral("hasProfile"), row.hasProfile);
+                snap.networks.push_back(map);
+            }
+            WlanFreeMemory(list);
+        }
+    } else {
+        snap.message = QStringLiteral("Wi-Fi 已关闭");
+    }
+
+    WlanFreeMemory(interfaces);
+    WlanCloseHandle(handle, nullptr);
+    return snap;
+}
+
+void triggerWifiScan()
+{
+    HANDLE handle = nullptr;
+    DWORD negotiated = 0;
+    if (WlanOpenHandle(2, nullptr, &negotiated, &handle) != ERROR_SUCCESS)
+        return;
+    PWLAN_INTERFACE_INFO_LIST interfaces = nullptr;
+    if (WlanEnumInterfaces(handle, nullptr, &interfaces) == ERROR_SUCCESS && interfaces) {
+        for (DWORD i = 0; i < interfaces->dwNumberOfItems; ++i)
+            WlanScan(handle, &interfaces->InterfaceInfo[i].InterfaceGuid, nullptr, nullptr, nullptr);
+    }
+    if (interfaces)
+        WlanFreeMemory(interfaces);
+    WlanCloseHandle(handle, nullptr);
+}
+
+bool connectWifiProfile(const QString &ssid, QString *message)
+{
+    HANDLE handle = nullptr;
+    DWORD negotiated = 0;
+    if (WlanOpenHandle(2, nullptr, &negotiated, &handle) != ERROR_SUCCESS) {
+        *message = QStringLiteral("无法访问 WLAN 服务");
+        return false;
+    }
+    PWLAN_INTERFACE_INFO_LIST interfaces = nullptr;
+    if (WlanEnumInterfaces(handle, nullptr, &interfaces) != ERROR_SUCCESS || !interfaces
+        || interfaces->dwNumberOfItems == 0) {
+        if (interfaces)
+            WlanFreeMemory(interfaces);
+        WlanCloseHandle(handle, nullptr);
+        *message = QStringLiteral("未找到无线网卡");
+        return false;
+    }
+    const WLAN_INTERFACE_INFO info = interfaces->InterfaceInfo[0];
+    const std::wstring profile = ssid.toStdWString();
+    DWORD flags = 0;
+    DWORD granted = 0;
+    LPWSTR xml = nullptr;
+    const DWORD hasProfile = WlanGetProfile(handle, &info.InterfaceGuid, profile.c_str(),
+                                            nullptr, &xml, &flags, &granted);
+    if (xml)
+        WlanFreeMemory(xml);
+    if (hasProfile != ERROR_SUCCESS) {
+        WlanFreeMemory(interfaces);
+        WlanCloseHandle(handle, nullptr);
+        *message = QStringLiteral("该网络尚未保存；请先在系统设置中输入密码连接");
+        return false;
+    }
+    WLAN_CONNECTION_PARAMETERS params{};
+    params.wlanConnectionMode = wlan_connection_mode_profile;
+    params.strProfile = profile.c_str();
+    params.pDot11Ssid = nullptr;
+    params.pDesiredBssidList = nullptr;
+    params.dot11BssType = dot11_BSS_type_any;
+    params.dwFlags = 0;
+    const DWORD rc = WlanConnect(handle, &info.InterfaceGuid, &params, nullptr);
+    WlanFreeMemory(interfaces);
+    WlanCloseHandle(handle, nullptr);
+    if (rc != ERROR_SUCCESS) {
+        *message = QStringLiteral("连接失败（错误 %1）").arg(rc);
+        return false;
+    }
+    *message = QStringLiteral("正在连接 %1 …").arg(ssid);
+    return true;
+}
+
+QVariantList queryBluetoothDevices(QString *message)
+{
+    BLUETOOTH_DEVICE_SEARCH_PARAMS params{};
+    params.dwSize = sizeof(params);
+    params.fReturnAuthenticated = TRUE;
+    params.fReturnRemembered = TRUE;
+    params.fReturnUnknown = FALSE;
+    params.fReturnConnected = TRUE;
+    params.fIssueInquiry = FALSE;
+    params.cTimeoutMultiplier = 1;
+    params.hRadio = nullptr;
+
+    BLUETOOTH_DEVICE_INFO device{};
+    device.dwSize = sizeof(device);
+    const HBLUETOOTH_DEVICE_FIND find = BluetoothFindFirstDevice(&params, &device);
+    if (!find) {
+        const DWORD err = GetLastError();
+        if (err != ERROR_NO_MORE_ITEMS)
+            *message = QStringLiteral("未找到已配对设备（错误 %1）").arg(err);
+        return {};
+    }
+
+    QVariantList devices;
+    do {
+        const auto &b = device.Address.rgBytes;
+        const QString address = QStringLiteral("%1:%2:%3:%4:%5:%6")
+            .arg(b[5], 2, 16, QLatin1Char('0'))
+            .arg(b[4], 2, 16, QLatin1Char('0'))
+            .arg(b[3], 2, 16, QLatin1Char('0'))
+            .arg(b[2], 2, 16, QLatin1Char('0'))
+            .arg(b[1], 2, 16, QLatin1Char('0'))
+            .arg(b[0], 2, 16, QLatin1Char('0'))
+            .toUpper();
+        QString name = QString::fromWCharArray(device.szName).trimmed();
+        if (name.isEmpty())
+            name = address;
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("address"), address);
+        map.insert(QStringLiteral("connected"), device.fConnected != FALSE);
+        map.insert(QStringLiteral("remembered"), device.fRemembered != FALSE);
+        map.insert(QStringLiteral("authenticated"), device.fAuthenticated != FALSE);
+        devices.push_back(map);
+    } while (BluetoothFindNextDevice(find, &device));
+    BluetoothFindDeviceClose(find);
+    return devices;
+}
+
+} // namespace
+
+SystemStatus::SystemStatus(QObject *parent)
+    : QObject(parent)
+{
+    m_wifiTimer.setInterval(15000);
+    connect(&m_wifiTimer, &QTimer::timeout, this, &SystemStatus::refreshWifi);
+    m_bluetoothTimer.setInterval(15000);
+    connect(&m_bluetoothTimer, &QTimer::timeout, this, &SystemStatus::refreshBluetooth);
+    m_batteryTimer.setInterval(15000);
+    connect(&m_batteryTimer, &QTimer::timeout, this, &SystemStatus::refreshBattery);
+}
+
+void SystemStatus::start()
+{
+    refreshBattery();
+    refreshWifi();
+    refreshBluetooth();
+    m_wifiTimer.start();
+    m_bluetoothTimer.start();
+    m_batteryTimer.start();
+}
+
+void SystemStatus::refreshAll()
+{
+    refreshBattery();
+    refreshWifi();
+    refreshBluetooth();
+}
+
+void SystemStatus::applyWifi(bool enabled, bool busy, const QString &ssid,
+                             const QString &message, const QVariantList &networks)
+{
+    if (m_wifiEnabled == enabled && m_wifiBusy == busy && m_wifiSsid == ssid
+        && m_wifiMessage == message && m_wifiNetworks == networks)
+        return;
+    m_wifiEnabled = enabled;
+    m_wifiBusy = busy;
+    m_wifiSsid = ssid;
+    m_wifiMessage = message;
+    m_wifiNetworks = networks;
+    emit wifiChanged();
+}
+
+void SystemStatus::refreshWifi()
+{
+    const WifiSnapshot snap = queryWifi();
+    applyWifi(snap.enabled, false, snap.ssid, snap.message, snap.networks);
+}
+
+void SystemStatus::scanWifi()
+{
+    m_wifiBusy = true;
+    emit wifiChanged();
+    triggerWifiScan();
+    QTimer::singleShot(1800, this, &SystemStatus::refreshWifi);
+    QTimer::singleShot(4000, this, &SystemStatus::refreshWifi);
+}
+
+void SystemStatus::setWifiEnabled(bool enabled)
+{
+    QString message;
+    if (!setRadioState(RadioKind::WiFi, enabled, &message)) {
+        m_wifiMessage = message;
+        emit wifiChanged();
+        return;
+    }
+    m_wifiEnabled = enabled;
+    m_wifiMessage.clear();
+    emit wifiChanged();
+    if (enabled) {
+        QTimer::singleShot(1200, this, &SystemStatus::scanWifi);
+    } else {
+        QVariantList empty;
+        applyWifi(false, false, QString(), QStringLiteral("Wi-Fi 已关闭"), empty);
+    }
+}
+
+void SystemStatus::connectWifi(const QString &ssid)
+{
+    QString message;
+    if (connectWifiProfile(ssid, &message)) {
+        m_wifiMessage = message;
+        emit wifiChanged();
+        QTimer::singleShot(1500, this, &SystemStatus::refreshWifi);
+        QTimer::singleShot(3500, this, &SystemStatus::refreshWifi);
+    } else {
+        m_wifiMessage = message;
+        emit wifiChanged();
+    }
+}
+
+void SystemStatus::openWifiSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SystemStatus::applyBluetooth(bool enabled, bool busy, const QString &message,
+                                  const QVariantList &devices)
+{
+    if (m_bluetoothEnabled == enabled && m_bluetoothBusy == busy
+        && m_bluetoothMessage == message && m_bluetoothDevices == devices)
+        return;
+    m_bluetoothEnabled = enabled;
+    m_bluetoothBusy = busy;
+    m_bluetoothMessage = message;
+    m_bluetoothDevices = devices;
+    emit bluetoothChanged();
+}
+
+void SystemStatus::refreshBluetooth()
+{
+    const auto radio = radioIsOn(RadioKind::Bluetooth);
+    const bool enabled = radio.value_or(false);
+    QString message;
+    if (!enabled) {
+        message = QStringLiteral("蓝牙已关闭");
+        applyBluetooth(false, false, message, QVariantList());
+        return;
+    }
+    const QVariantList devices = queryBluetoothDevices(&message);
+    applyBluetooth(true, false, message, devices);
+}
+
+void SystemStatus::setBluetoothEnabled(bool enabled)
+{
+    QString message;
+    if (!setRadioState(RadioKind::Bluetooth, enabled, &message)) {
+        m_bluetoothMessage = message;
+        emit bluetoothChanged();
+        return;
+    }
+    m_bluetoothEnabled = enabled;
+    m_bluetoothMessage.clear();
+    emit bluetoothChanged();
+    if (enabled)
+        QTimer::singleShot(800, this, &SystemStatus::refreshBluetooth);
+    else
+        applyBluetooth(false, false, QStringLiteral("蓝牙已关闭"), QVariantList());
+}
+
+void SystemStatus::openBluetoothSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SystemStatus::refreshBattery()
+{
+    SYSTEM_POWER_STATUS sps{};
+    int percent = -1;
+    bool charging = false;
+    bool present = false;
+    QString status;
+    if (GetSystemPowerStatus(&sps)) {
+        const bool ac = sps.ACLineStatus == 1;
+        percent = sps.BatteryLifePercent == 255 ? -1 : int(sps.BatteryLifePercent);
+        present = sps.BatteryFlag != 128 && percent >= 0;
+        charging = (sps.BatteryFlag & 8) != 0 || (ac && present && percent < 100);
+        if (!present)
+            status = ac ? QStringLiteral("已接通电源 · 无电池") : QStringLiteral("无电池信息");
+        else if (charging)
+            status = QStringLiteral("正在充电 · %1%").arg(percent);
+        else if (ac)
+            status = QStringLiteral("已接通电源 · %1%").arg(percent);
+        else
+            status = QStringLiteral("使用电池 · %1%").arg(percent);
+    } else {
+        status = QStringLiteral("无法读取电池状态");
+    }
+    if (percent == m_batteryPercent && charging == m_batteryCharging
+        && present == m_batteryPresent && status == m_batteryStatus)
+        return;
+    m_batteryPercent = percent;
+    m_batteryCharging = charging;
+    m_batteryPresent = present;
+    m_batteryStatus = status;
+    emit batteryChanged();
+}
+
+void SystemStatus::openPowerSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+QString SystemStatus::dumpJson() const
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("wifiEnabled"), m_wifiEnabled);
+    root.insert(QStringLiteral("wifiSsid"), m_wifiSsid);
+    root.insert(QStringLiteral("wifiMessage"), m_wifiMessage);
+    QJsonArray nets;
+    for (const QVariant &v : m_wifiNetworks) {
+        const QVariantMap m = v.toMap();
+        QJsonObject o;
+        o.insert(QStringLiteral("ssid"), m.value(QStringLiteral("ssid")).toString());
+        o.insert(QStringLiteral("signal"), m.value(QStringLiteral("signal")).toInt());
+        o.insert(QStringLiteral("secure"), m.value(QStringLiteral("secure")).toBool());
+        o.insert(QStringLiteral("connected"), m.value(QStringLiteral("connected")).toBool());
+        o.insert(QStringLiteral("hasProfile"), m.value(QStringLiteral("hasProfile")).toBool());
+        nets.push_back(o);
+    }
+    root.insert(QStringLiteral("wifiNetworks"), nets);
+    root.insert(QStringLiteral("bluetoothEnabled"), m_bluetoothEnabled);
+    root.insert(QStringLiteral("bluetoothMessage"), m_bluetoothMessage);
+    QJsonArray devs;
+    for (const QVariant &v : m_bluetoothDevices) {
+        const QVariantMap m = v.toMap();
+        QJsonObject o;
+        o.insert(QStringLiteral("name"), m.value(QStringLiteral("name")).toString());
+        o.insert(QStringLiteral("address"), m.value(QStringLiteral("address")).toString());
+        o.insert(QStringLiteral("connected"), m.value(QStringLiteral("connected")).toBool());
+        o.insert(QStringLiteral("remembered"), m.value(QStringLiteral("remembered")).toBool());
+        devs.push_back(o);
+    }
+    root.insert(QStringLiteral("bluetoothDevices"), devs);
+    root.insert(QStringLiteral("batteryPercent"), m_batteryPercent);
+    root.insert(QStringLiteral("batteryCharging"), m_batteryCharging);
+    root.insert(QStringLiteral("batteryPresent"), m_batteryPresent);
+    root.insert(QStringLiteral("batteryStatus"), m_batteryStatus);
+    return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
+}

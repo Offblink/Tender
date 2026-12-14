@@ -81,15 +81,99 @@ Window {
                 id: startMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: App.toggleStart()
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (event) => {
+                    if (event.button === Qt.RightButton) {
+                        var gp = mapToGlobal(event.x, event.y)
+                        App.showContextMenu("start", "", Math.round(gp.x), Math.round(gp.y))
+                    } else {
+                        App.toggleStart()
+                    }
+                }
             }
         }
 
-        // Window buttons.
+        // Pinned apps (right-click a Start/AppList item to pin/unpin).
+        Row {
+            id: pinnedRow
+            anchors.left: startButton.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            spacing: 2
+
+            Repeater {
+                model: App.pinnedApps
+                delegate: Item {
+                    width: 40
+                    height: pinnedRow.height
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 34
+                        height: 34
+                        radius: Expressive.shapeSm
+                        color: pinMouse.containsMouse
+                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                            : "transparent"
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                            }
+                        }
+                    }
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: 22
+                        height: 22
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                    }
+
+                    Text {
+                        visible: modelData.iconKey.length === 0
+                        anchors.centerIn: parent
+                        text: modelData.name.substring(0, 1)
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                    }
+
+                    MouseArea {
+                        id: pinMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (event) => {
+                            if (event.button === Qt.RightButton) {
+                                var gp = mapToGlobal(event.x, event.y)
+                                App.showContextMenu("pinned", modelData.appId, Math.round(gp.x), Math.round(gp.y))
+                            } else {
+                                App.launchApp(modelData.appId)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: pinDivider
+            visible: App.pinnedApps.length > 0
+            x: pinnedRow.x + pinnedRow.width + 4
+            width: 1
+            height: 20
+            anchors.verticalCenter: parent.verticalCenter
+            color: Expressive.withAlpha(Expressive.content, 0.15)
+        }
+
+        // Window buttons + tray.
         Row {
             id: windowButtons
-            anchors.left: startButton.right
-            anchors.right: clock.left
+            anchors.left: pinDivider.visible ? pinDivider.right : pinnedRow.right
+            anchors.right: tray.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             clip: true
@@ -143,6 +227,17 @@ Window {
                     }
 
                     Text {
+                        visible: modelData.iconKey.length === 0
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.title.substring(0, 1)
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                    }
+
+                    Text {
                         id: titleText
                         anchors.left: iconImage.right
                         anchors.leftMargin: 8
@@ -161,22 +256,239 @@ Window {
                         id: mouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: App.taskbarWindowClicked(modelData.hwnd)
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (event) => {
+                            if (event.button === Qt.RightButton) {
+                                var gp = mapToGlobal(event.x, event.y)
+                                App.showContextMenu("window", modelData.hwnd, Math.round(gp.x), Math.round(gp.y))
+                            } else {
+                                App.taskbarWindowClicked(modelData.hwnd)
+                            }
+                        }
+                        onWheel: (wheel) => {
+                            App.cycleTaskbarWindow(wheel.angleDelta.y < 0 ? 1 : -1)
+                        }
                     }
                 }
             }
         }
 
-        Text {
-            id: clock
+        // System tray: Wi-Fi / Bluetooth / battery / clock.
+        Row {
+            id: tray
             anchors.right: parent.right
-            anchors.rightMargin: 14
+            anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
-            text: win.clockText
-            color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelLarge.size
-            font.weight: Expressive.type.labelLarge.weight
+            spacing: 2
+
+            Item {
+                width: 30
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    radius: Expressive.shapeFull
+                    color: chevronMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "\uE70D"
+                    color: Expressive.content
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: chevronMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: App.toggleFlyout("tray")
+                }
+            }
+
+            Item {
+                width: 34
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: wifiMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "\uE701"
+                    color: Expressive.content
+                    opacity: Status.wifiEnabled ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 15
+                }
+
+                Rectangle {
+                    visible: Status.wifiEnabled && Status.wifiSsid.length > 0
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.rightMargin: 7
+                    anchors.bottomMargin: 8
+                    width: 6
+                    height: 6
+                    radius: Expressive.shapeFull
+                    color: App.accentColor
+                }
+
+                MouseArea {
+                    id: wifiMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("wifi", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("wifi")
+                        }
+                    }
+                }
+            }
+
+            Item {
+                width: 34
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: btMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "\uE702"
+                    color: Expressive.content
+                    opacity: Status.bluetoothEnabled ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 15
+                }
+
+                MouseArea {
+                    id: btMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("bluetooth", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("bluetooth")
+                        }
+                    }
+                }
+            }
+
+            Item {
+                width: 68
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: batteryMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 5
+
+                    // Battery outline + fill.
+                    Item {
+                        width: 22
+                        height: 12
+                        anchors.verticalCenter: parent.verticalCenter
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20
+                            height: 11
+                            radius: 3
+                            color: "transparent"
+                            border.width: 1.5
+                            border.color: Expressive.content
+                        }
+
+                        Rectangle {
+                            x: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Status.batteryPercent >= 0
+                                ? Math.max(1, 14 * Math.min(1, Status.batteryPercent / 100))
+                                : 0
+                            height: 6
+                            radius: 1.5
+                            color: Status.batteryCharging ? App.accentColor : Expressive.content
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 20
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 2
+                            height: 5
+                            radius: 1
+                            color: Expressive.content
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "—"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: 11
+                        font.weight: 500
+                    }
+                }
+
+                MouseArea {
+                    id: batteryMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("battery", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("battery")
+                        }
+                    }
+                }
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 6
+                text: win.clockText
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.labelLarge.size
+                font.weight: Expressive.type.labelLarge.weight
+            }
         }
     }
 }

@@ -2,11 +2,14 @@
 // Values follow Mobile-Design's M3 Expressive tokens:
 //   shared/tokens.css (shape scale, spring durations, type scale, color roles)
 //   shared/glass.css  (glass recipe: dim 35%, regular bg, border/hairline)
-// The shell runs on a dark surface; light roles are used by content pages.
+// `dark` is driven by ShellController (theme.mode: system / light / dark);
+// every role below is bound to it so all windows switch live.
 pragma Singleton
 import QtQuick
 
 QtObject {
+    property bool dark: true
+
     // ---------- M3 Expressive shape scale (dp) ----------
     readonly property int shapeNone: 0
     readonly property int shapeXs: 4
@@ -19,40 +22,40 @@ QtObject {
     readonly property int shapeXxl: 48
     readonly property int shapeFull: 9999
 
-    // ---------- M3 dark color roles (shell surfaces) ----------
-    readonly property color surface: "#141218"
-    readonly property color surfaceContainerLowest: "#0F0D13"
-    readonly property color surfaceContainerLow: "#1D1B20"
-    readonly property color surfaceContainer: "#211F26"
-    readonly property color surfaceContainerHigh: "#2B2930"
-    readonly property color surfaceContainerHighest: "#36343B"
-    readonly property color content: "#E6E0E9"
-    readonly property color contentVariant: "#CAC4D0"
-    readonly property color outline: "#938F99"
-    readonly property color outlineVariant: "#49454F"
-    readonly property color primary: "#D0BCFF"
-    readonly property color contentPrimary: "#381E72"
-    readonly property color primaryContainer: "#4F378B"
-    readonly property color contentPrimaryContainer: "#EADDFF"
-    readonly property color secondaryContainer: "#4A4458"
-    readonly property color contentSecondaryContainer: "#E8DEF8"
-    readonly property color tertiaryContainer: "#633B48"
-    readonly property color contentTertiaryContainer: "#FFD8E4"
-    readonly property color error: "#F2B8B5"
-    readonly property color contentError: "#601410"
+    // ---------- M3 color roles (theme-aware) ----------
+    readonly property color surface: dark ? "#141218" : "#FEF7FF"
+    readonly property color surfaceContainerLowest: dark ? "#0F0D13" : "#FFFFFF"
+    readonly property color surfaceContainerLow: dark ? "#1D1B20" : "#F7F2FA"
+    readonly property color surfaceContainer: dark ? "#211F26" : "#F3EDF7"
+    readonly property color surfaceContainerHigh: dark ? "#2B2930" : "#ECE6F0"
+    readonly property color surfaceContainerHighest: dark ? "#36343B" : "#E6E0E9"
+    readonly property color content: dark ? "#E6E0E9" : "#1D1B20"
+    readonly property color contentVariant: dark ? "#CAC4D0" : "#49454F"
+    readonly property color outline: dark ? "#938F99" : "#79747E"
+    readonly property color outlineVariant: dark ? "#49454F" : "#CAC4D0"
+    readonly property color primary: dark ? "#D0BCFF" : "#6750A4"
+    readonly property color contentPrimary: dark ? "#381E72" : "#FFFFFF"
+    readonly property color primaryContainer: dark ? "#4F378B" : "#EADDFF"
+    readonly property color contentPrimaryContainer: dark ? "#EADDFF" : "#21005D"
+    readonly property color secondaryContainer: dark ? "#4A4458" : "#E8DEF8"
+    readonly property color contentSecondaryContainer: dark ? "#E8DEF8" : "#1D192B"
+    readonly property color tertiaryContainer: dark ? "#633B48" : "#FFD8E4"
+    readonly property color contentTertiaryContainer: dark ? "#FFD8E4" : "#31111D"
+    readonly property color error: dark ? "#F2B8B5" : "#B3261E"
+    readonly property color contentError: dark ? "#601410" : "#FFFFFF"
 
-    // ---------- M3 light color roles (settings / app list pages) ----------
-    readonly property color surfaceLight: "#FEF7FF"
-    readonly property color surfaceContainerLowLight: "#F7F2FA"
-    readonly property color surfaceContainerHighLight: "#ECE6F0"
-    readonly property color contentLight: "#1D1B20"
-    readonly property color contentVariantLight: "#49454F"
-    readonly property color outlineLight: "#79747E"
-    readonly property color outlineVariantLight: "#CAC4D0"
-    readonly property color primaryLight: "#6750A4"
-    readonly property color contentPrimaryLight: "#FFFFFF"
-    readonly property color primaryContainerLight: "#EADDFF"
-    readonly property color contentPrimaryContainerLight: "#21005D"
+    // Compatibility aliases used by existing pages/components (kept dynamic).
+    readonly property color surfaceLight: surface
+    readonly property color surfaceContainerLowLight: surfaceContainerLow
+    readonly property color surfaceContainerHighLight: surfaceContainerHigh
+    readonly property color contentLight: content
+    readonly property color contentVariantLight: contentVariant
+    readonly property color outlineLight: outline
+    readonly property color outlineVariantLight: outlineVariant
+    readonly property color primaryLight: primary
+    readonly property color contentPrimaryLight: contentPrimary
+    readonly property color primaryContainerLight: primaryContainer
+    readonly property color contentPrimaryContainerLight: contentPrimaryContainer
 
     // ---------- M3 Expressive springs / motion durations (ms) ----------
     readonly property int motionExpressiveFastSpatial: 350
@@ -61,7 +64,6 @@ QtObject {
     readonly property int motionExpressiveFastEffects: 150
     readonly property int motionExpressiveDefaultEffects: 200
     readonly property int motionExpressiveSlowEffects: 300
-    // Spatial springs overshoot; effects are critically damped (never bounce).
     readonly property real springOvershoot: 1.12
 
     readonly property var motion: ({
@@ -75,9 +77,7 @@ QtObject {
     readonly property var curveOut: [0.0, 0.0, 0.2, 1.0]
     readonly property var curveIn: [0.4, 0.0, 1.0, 1.0]
 
-    // ---------- M3 Expressive type scale (baseline + emphasized) ----------
-    // Keep the display/title/subtitle/body/caption names used across the shell
-    // and expose the M3 role names for new components.
+    // ---------- M3 Expressive type scale ----------
     readonly property var type: ({
         "display": {"size": 57, "lineHeight": 64, "weight": 400, "letterSpacing": 0.0},
         "headline": {"size": 32, "lineHeight": 40, "weight": 400, "letterSpacing": 0.0},
@@ -91,7 +91,7 @@ QtObject {
         "labelMedium": {"size": 12, "lineHeight": 16, "weight": 500, "letterSpacing": 0.4}
     })
 
-    // ---------- Layout grid (kept from the shell layout) ----------
+    // ---------- Layout grid ----------
     readonly property var grid: ({
         "unit": 20,
         "gutter": 12,
@@ -103,23 +103,23 @@ QtObject {
 
     // ---------- Liquid glass recipe (Mobile-Design shared/glass.css) ----------
     readonly property int glassBlur: 24
-    readonly property color glassDim: "#59000000"        // 35% dim layer
-    readonly property color glassRegularBg: "#B3211F26"  // dark surface 70%
-    readonly property color glassClearBg: "#4DFFFFFF"    // 30% white on media
-    readonly property color glassBorder: "#2EFFFFFF"     // hairline border
-    readonly property color glassHairline: "#40FFFFFF"   // top highlight
-    readonly property color glassFallbackBg: "#F4F4F8"
-    readonly property color scrim: "#8C000000"           // 55% black scrim
+    readonly property color glassDim: dark ? "#59000000" : "#33000000"
+    readonly property color glassRegularBg: dark ? "#B3211F26" : "#CCFEF7FF"
+    readonly property color glassClearBg: dark ? "#4DFFFFFF" : "#66FFFFFF"
+    readonly property color glassBorder: dark ? "#2EFFFFFF" : "#24000000"
+    readonly property color glassHairline: dark ? "#40FFFFFF" : "#B3FFFFFF"
+    readonly property color glassFallbackBg: dark ? "#211F26" : "#F4F4F8"
+    readonly property color scrim: dark ? "#8C000000" : "#66000000"
 
-    // Semantic aliases used by existing components.
-    readonly property color ink: contentLight
-    readonly property color paper: surfaceLight
+    // Legacy semantic aliases.
+    readonly property color ink: content
+    readonly property color paper: surface
     readonly property color chrome: surfaceContainer
     readonly property color chrome2: surfaceContainerHigh
-    readonly property color line: outlineVariantLight
-    readonly property color muted: contentVariantLight
-    readonly property color hover: "#14000000"
-    readonly property color press: "#22000000"
+    readonly property color line: outlineVariant
+    readonly property color muted: contentVariant
+    readonly property color hover: dark ? "#14FFFFFF" : "#14000000"
+    readonly property color press: dark ? "#22FFFFFF" : "#22000000"
 
     readonly property string fontFamily: "Segoe UI"
 

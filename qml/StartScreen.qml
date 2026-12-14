@@ -15,6 +15,7 @@ Window {
 
     property string query: ""
     property string selectedAppId: ""
+    property string toastText: ""
     property var appsModel: App.apps
     property var groups: groupApps(appsModel)
     property var flatApps: flattenApps(appsModel)
@@ -25,6 +26,18 @@ Window {
         ? (Math.round(win.screen.width) + " × " + Math.round(win.screen.height)
            + "  @" + Math.round(win.screen.devicePixelRatio * 100) + "%")
         : ""
+
+    Timer {
+        id: toastTimer
+        interval: 1600
+        onTriggered: win.toastText = ""
+    }
+
+    function togglePin(appId) {
+        App.togglePinnedApp(appId)
+        win.toastText = App.isPinnedApp(appId) ? "已固定到任务栏" : "已取消固定"
+        toastTimer.restart()
+    }
 
     Timer {
         interval: 1000
@@ -263,6 +276,7 @@ Window {
                                         ? "image://icon/" + modelData.iconKey : ""
                                     selected: win.selectedAppId === modelData.appId
                                     onClicked: App.launchApp(modelData.appId)
+                                    onRightClicked: win.togglePin(modelData.appId)
                                 }
                             }
                         }
@@ -289,6 +303,7 @@ Window {
                 iconSource: modelData.iconKey.length > 0
                     ? "image://icon/" + modelData.iconKey : ""
                 onClicked: App.launchApp(modelData.appId)
+                onRightClicked: win.togglePin(modelData.appId)
             }
 
             Text {
@@ -300,6 +315,29 @@ Window {
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.subtitle.size
                 font.weight: Expressive.type.subtitle.weight
+            }
+        }
+
+        Rectangle {
+            visible: win.toastText.length > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 32
+            width: toastLabel.implicitWidth + 36
+            height: 44
+            radius: Expressive.shapeFull
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: Expressive.glassBorder
+
+            Text {
+                id: toastLabel
+                anchors.centerIn: parent
+                text: win.toastText
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.labelLarge.size
+                font.weight: Expressive.type.labelLarge.weight
             }
         }
     }

@@ -11,6 +11,7 @@ Rectangle {
     property bool showIcon: true
     property bool showDivider: true
     signal clicked()
+    signal rightClicked()
 
     height: 56
     radius: Expressive.shapeMd
@@ -90,6 +91,12 @@ Rectangle {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        onClicked: root.clicked()
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: (event) => {
+            if (event.button === Qt.RightButton)
+                root.rightClicked()
+            else
+                root.clicked()
+        }
     }
 }

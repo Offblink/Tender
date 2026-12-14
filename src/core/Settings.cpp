@@ -54,6 +54,25 @@ void Settings::setAccent(const QString &value)
     emit accentChanged();
 }
 
+
+QString Settings::themeMode() const
+{
+    const QString v = m_settings.value(QStringLiteral("theme.mode"), QStringLiteral("system")).toString();
+    if (v == QStringLiteral("dark") || v == QStringLiteral("light"))
+        return v;
+    return QStringLiteral("system");
+}
+
+void Settings::setThemeMode(const QString &value)
+{
+    const QString v = (value == QStringLiteral("dark") || value == QStringLiteral("light"))
+        ? value : QStringLiteral("system");
+    if (themeMode() == v)
+        return;
+    m_settings.setValue(QStringLiteral("theme.mode"), v);
+    emit themeModeChanged();
+}
+
 bool Settings::reducedMotion() const
 {
     return m_settings.value(QStringLiteral("motion.reduced"), false).toBool();
@@ -122,6 +141,26 @@ void Settings::setAutostart(bool value)
     m_settings.setValue(QStringLiteral("autostart"), value);
     writeAutostartRegistry(value);
     emit autostartChanged();
+}
+
+
+QStringList Settings::pinnedAppIds() const
+{
+    return m_settings.value(QStringLiteral("taskbar.pinned")).toStringList();
+}
+
+void Settings::setPinnedAppIds(const QStringList &ids)
+{
+    if (pinnedAppIds() == ids)
+        return;
+    m_settings.setValue(QStringLiteral("taskbar.pinned"), ids);
+    m_settings.sync();
+    emit pinnedAppsChanged();
+}
+
+bool Settings::hasPinnedKey() const
+{
+    return m_settings.contains(QStringLiteral("taskbar.pinned"));
 }
 
 void Settings::writeAutostartRegistry(bool enabled)

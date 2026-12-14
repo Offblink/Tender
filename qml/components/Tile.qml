@@ -21,6 +21,7 @@ Item {
     property string badgeText: badge > 0 ? badge.toString() : ""
 
     signal clicked()
+    signal rightClicked()
 
     width: tileSize === "small" ? Expressive.grid.tile : Expressive.grid.tileWide
     height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
@@ -188,7 +189,13 @@ Item {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        onClicked: root.clicked()
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: (event) => {
+            if (event.button === Qt.RightButton)
+                root.rightClicked()
+            else
+                root.clicked()
+        }
     }
 
     scale: mouse.pressed ? 0.96 : 1.0

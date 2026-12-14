@@ -11,6 +11,8 @@ qt_standard_project_setup(REQUIRES 6.5)
 set(APP_SOURCES
     src/core/Settings.h
     src/core/Settings.cpp
+    src/core/SystemStatus.h
+    src/core/SystemStatus.cpp
     src/core/SearchService.h
     src/core/SearchService.cpp
     src/core/WindowFilter.h
@@ -42,6 +44,8 @@ set(QML_FILES
     qml/Charms.qml
     qml/Switcher.qml
     qml/Taskbar.qml
+    qml/Flyout.qml
+    qml/TrayMenu.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -73,10 +77,21 @@ qt_add_qml_module(ElevenToEight
     SOURCES ${APP_SOURCES}
 )
 
+set(_winsdk_inc "C:/Program Files (x86)/Windows Kits/10/Include")
+if(NOT EXISTS "${_winsdk_inc}")
+    set(_winsdk_inc "C:/Program Files/Windows Kits/10/Include")
+endif()
+if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+    set(_cppwinrt_inc "${_winsdk_inc}/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
+    if(EXISTS "${_cppwinrt_inc}")
+        target_include_directories(ElevenToEight PRIVATE "${_cppwinrt_inc}")
+    endif()
+endif()
+target_compile_definitions(ElevenToEight PRIVATE _WIN32_WINNT=0x0A00)
 target_link_libraries(ElevenToEight PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp
+    runtimeobject windowsapp wlanapi bthprops
 )
 
 # ---- tests ----

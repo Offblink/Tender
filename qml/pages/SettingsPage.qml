@@ -67,6 +67,42 @@ Rectangle {
             Item { width: 1; height: 8 }
 
             Text {
+                text: "主题"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            Row {
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { label: "跟随系统", mode: "system" },
+                        { label: "浅色", mode: "light" },
+                        { label: "深色", mode: "dark" }
+                    ]
+                    delegate: Button {
+                        text: modelData.label
+                        buttonRole: App.themeMode === modelData.mode ? 1 : 2
+                        onClicked: App.setThemeMode(modelData.mode)
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                text: "当前：" + (App.darkTheme ? "深色" : "浅色") + "（跟随系统时随 Windows 应用主题切换）"
+                wrapMode: Text.Wrap
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item { width: 1; height: 8 }
+
+            Text {
                 text: "强调色"
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily
@@ -189,6 +225,15 @@ Rectangle {
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.titleMedium.size
                 font.weight: Expressive.type.titleMedium.weight
+            }
+
+            Text {
+                width: parent.width
+                text: "提示：在开始屏幕、搜索结果或全部应用页右键应用可固定/取消固定到任务栏。"
+                wrapMode: Text.Wrap
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
             }
 
             ToggleRow {

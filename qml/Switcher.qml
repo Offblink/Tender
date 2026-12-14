@@ -23,6 +23,14 @@ Window {
         return Math.max(0, Math.min(currentIndex - 3, items.length - slotCount))
     }
 
+    // Win+Tab grid geometry: centered both horizontally and vertically.
+    readonly property real winPitchX: 132
+    readonly property real winPitchY: 152
+    readonly property int winCols: Math.max(1, Math.min(items.length, Math.floor((width - 2 * 48 + 12) / winPitchX)))
+    readonly property int winRows: Math.max(1, Math.ceil(Math.max(1, items.length) / winCols))
+    readonly property real winStartX: Math.round((width - (winCols * winPitchX - 12)) / 2)
+    readonly property real winStartY: Math.round((height - (winRows * winPitchY - 12)) / 2)
+
     Item {
         id: rootItem
         anchors.fill: parent
@@ -190,11 +198,10 @@ Window {
                 model: win.items
                 delegate: Item {
                     id: tile
-                    readonly property int columns: Math.max(1, Math.floor((win.width - 2 * 48 + 12) / 132))
                     readonly property bool selected: index === win.currentIndex
 
-                    x: 48 + (index % columns) * 132
-                    y: 48 + Math.floor(index / columns) * 132
+                    x: win.winStartX + (index % win.winCols) * win.winPitchX
+                    y: win.winStartY + Math.floor(index / win.winCols) * win.winPitchY
                     width: 120
                     height: 140
 
