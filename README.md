@@ -9,11 +9,11 @@
 
 - **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
-- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片 + `DwmRegisterThumbnail` 实时缩略图（按住 Alt 循环、Shift 反向、Esc 取消、松开 Alt 激活）；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（按住 Win 连按 Tab 向前循环、Shift+Tab 反向、松开 Win 提交、Esc 取消）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
+- **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片 + `DwmRegisterThumbnail` 实时缩略图（按住 Alt 循环、Shift 反向、Esc 取消、松开 Alt 激活）；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
 - **替代任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，贴底显示玻璃任务栏并预留工作区：
   - 开始按钮（左键开始屏，右键任务栏菜单）、**固定应用**（右键开始屏 / 搜索结果 / 全部应用可固定或取消固定）、运行窗口按钮（图标 + 点击最小化/激活 + 滚轮交替切换 + 右键菜单）；
-  - 右侧托盘：**Wi-Fi / 蓝牙 / 电池**，左键打开面板（Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、电池状态），右键弹出各自的菜单；另有溢出箭头打开「系统托盘」网格面板（左键进入对应面板、右键打开该图标菜单）；
+  - 右侧托盘：**Wi-Fi / 蓝牙 / 电池**，左键打开面板（Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、电池状态），右键弹出各自的菜单；溢出箭头调用原生通知区溢出面板（含微信/QQ 等第三方托盘图标），左键点击与右键菜单均由各应用原生处理；
   - 退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
 - **主题**：`system`（默认，跟随 Windows 应用主题）/ `light` / `dark`，设置页可切换；`Expressive.qml` 全部颜色角色与玻璃配方随主题实时联动。
 - **内置页面**：设置（20 色强调色、减少动效、热键/切换器/任务栏开关、开机自启、关于）、全部应用列表、搜索。
@@ -52,8 +52,9 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-start` / `--show-charms` | 启动时显示开始屏幕 / charms |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-page settings\|applist` | 启动时打开设置 / 全部应用页 |
-| `--show-flyout tray\|wifi\|bluetooth\|battery` | 启动时打开系统托盘面板（验收用） |
+| `--show-flyout wifi\|bluetooth\|battery` | 启动时打开 Wi-Fi/蓝牙/电池面板（验收用） |
 | `--show-menu wifi\|bluetooth\|battery\|start` | 启动时打开托盘右键菜单（验收用） |
+| `--show-tray-overflow` | 启动时打开原生通知区溢出面板（验收用） |
 | `--status-probe <file>` | 写出 Wi-Fi / 蓝牙 / 电池状态 JSON 后退出 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志（含 swallow/action/inject） |
 | `--no-hook` | 不装键盘钩子（纯 UI 冒烟） |
@@ -117,7 +118,7 @@ powershell -NoProfile -File tools/package.ps1
 - 不重写第三方应用窗口边框/标题栏；不接管虚拟桌面。
 - Charms 的「共享」「设备」动作已实现系统调用，未做逐项界面验收截图。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 文本输入已验证）。
-- Windows 11 的第三方通知区图标走 XAML 托盘（非公开枚举接口），替代托盘面板当前提供 Wi-Fi / 蓝牙 / 电池等系统项；三方图标需后续接入。
+- 替代任务栏隐藏原生任务栏时保留其透明（`WS_EX_LAYERED` alpha=0 + 穿透）窗口，以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起原生 `TopLevelWindowForOverflowXamlIsland`。
 
 ## 许可
 

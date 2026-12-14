@@ -128,6 +128,7 @@ public:
     Q_INVOKABLE void hideContextMenu();
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
+    Q_INVOKABLE void toggleTrayOverflow();
     QRect primaryGeometryPublic() const { return primaryGeometry(); }
     Q_INVOKABLE void requestQuit();
 
@@ -155,8 +156,6 @@ private slots:
     void onHotkeyStart();
     void onHotkeyCharms();
     void onWinTabShow();
-    void onWinTabStep(int delta);
-    void onWinTabCommit();
     void onAltTabShow(bool backward);
     void onAltTabStep(int delta);
     void onAltTabCommit();

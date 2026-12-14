@@ -5,7 +5,7 @@ import ElevenToEight
 Window {
     id: win
     objectName: "taskbarWindow"
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
     color: "transparent"
     visibility: Window.Hidden
 
@@ -306,7 +306,7 @@ Window {
                     id: chevronMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: App.toggleFlyout("tray")
+                    onClicked: App.toggleTrayOverflow()
                 }
             }
 

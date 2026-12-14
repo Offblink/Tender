@@ -74,15 +74,18 @@ int main(int argc, char **argv)
                                       QStringLiteral("Write system status JSON to a file and exit"),
                                       QStringLiteral("file"));
     QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
-                                     QStringLiteral("Show system flyout on launch (tray|wifi|bluetooth|battery)"),
+                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|battery)"),
                                      QStringLiteral("page"));
     QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
                                    QStringLiteral("Show tray context menu on launch (wifi|bluetooth|battery|start)"),
                                    QStringLiteral("kind"));
+    QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
+                                           QStringLiteral("Open the native tray overflow panel on launch"));
 
     parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
-                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, showFlyoutOpt, showMenuOpt});
+                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, showFlyoutOpt,
+                       showMenuOpt, showTrayOverflowOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -188,6 +191,8 @@ int main(int argc, char **argv)
             const QRect g = controller.primaryGeometryPublic();
             controller.showContextMenu(parser.value(showMenuOpt), QString(), g.x() + g.width() - 120, g.y() + g.height() - 60);
         }
+        if (parser.isSet(showTrayOverflowOpt))
+            controller.toggleTrayOverflow();
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

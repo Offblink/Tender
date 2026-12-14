@@ -91,7 +91,7 @@ target_compile_definitions(ElevenToEight PRIVATE _WIN32_WINNT=0x0A00)
 target_link_libraries(ElevenToEight PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp wlanapi bthprops
+    runtimeobject windowsapp wlanapi bthprops uiautomationcore
 )
 
 # ---- tests ----

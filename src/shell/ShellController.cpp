@@ -1,3 +1,4 @@
+#include <UIAutomation.h>
 #include "shell/ShellController.h"
 
 #include "core/AppRegistry.h"
@@ -34,6 +35,8 @@
 #include <QSystemTrayIcon>
 #include <QVariantMap>
 
+#include <functional>
+
 namespace {
 
 void forceForeground(QWindow *window)
@@ -59,6 +62,91 @@ QEasingCurve metroCurve()
     QEasingCurve curve(QEasingCurve::BezierSpline);
     curve.addCubicBezierSegment(QPointF(0.1, 0.9), QPointF(0.2, 1.0), QPointF(1.0, 1.0));
     return curve;
+}
+
+QString bstrText(BSTR value)
+{
+    if (!value)
+        return {};
+    const QString out = QString::fromWCharArray(value, SysStringLen(value));
+    SysFreeString(value);
+    return out;
+}
+
+bool invokeTrayChevron()
+{
+    const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tray)
+        return false;
+    IUIAutomation *uia = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&uia))) || !uia)
+        return false;
+
+    IUIAutomationTreeWalker *walker = nullptr;
+    uia->get_ControlViewWalker(&walker);
+    IUIAutomationElement *root = nullptr;
+    bool invoked = false;
+
+    auto tryInvoke = [&invoked](IUIAutomationElement *el) {
+        if (!el || invoked)
+            return;
+        IUIAutomationInvokePattern *invoke = nullptr;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke)))
+            && invoke) {
+            if (SUCCEEDED(invoke->Invoke()))
+                invoked = true;
+            invoke->Release();
+        }
+    };
+
+    if (walker && SUCCEEDED(uia->ElementFromHandle(tray, &root)) && root) {
+        IUIAutomationElement *fallback = nullptr;
+        std::function<void(IUIAutomationElement *, int)> walk =
+            [&](IUIAutomationElement *el, int depth) {
+                if (!el || invoked || depth > 6)
+                    return;
+                BSTR nameRaw = nullptr;
+                el->get_CurrentName(&nameRaw);
+                const QString name = bstrText(nameRaw);
+                BSTR aidRaw = nullptr;
+                el->get_CurrentAutomationId(&aidRaw);
+                const QString aid = bstrText(aidRaw);
+                if (name.contains(QStringLiteral("隐藏"))
+                    || name.contains(QStringLiteral("hidden icon"), Qt::CaseInsensitive)) {
+                    tryInvoke(el);
+                    if (invoked)
+                        return;
+                } else if (aid == QStringLiteral("SystemTrayIcon") && !fallback) {
+                    fallback = el;
+                    fallback->AddRef();
+                }
+                IUIAutomationElement *child = nullptr;
+                if (SUCCEEDED(walker->GetFirstChildElement(el, &child)) && child) {
+                    while (child && !invoked) {
+                        walk(child, depth + 1);
+                        IUIAutomationElement *next = nullptr;
+                        if (SUCCEEDED(walker->GetNextSiblingElement(child, &next))) {
+                            child->Release();
+                            child = next;
+                        } else {
+                            child->Release();
+                            child = nullptr;
+                        }
+                    }
+                }
+            };
+        walk(root, 0);
+        if (!invoked && fallback)
+            tryInvoke(fallback);
+        if (fallback)
+            fallback->Release();
+        root->Release();
+    }
+    if (walker)
+        walker->Release();
+    uia->Release();
+    return invoked;
 }
 
 } // namespace
@@ -99,8 +187,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
-    connect(m_hook, &HotkeyHook::winTabStep, this, &ShellController::onWinTabStep);
-    connect(m_hook, &HotkeyHook::winTabCommit, this, &ShellController::onWinTabCommit);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
     connect(m_hook, &HotkeyHook::altTabCommit, this, &ShellController::onAltTabCommit);
@@ -347,7 +433,7 @@ void ShellController::showCharms()
     const int w = 86;
     if (!m_charmsWindow->isVisible()) {
         rememberForeground();
-        const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+        const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
         const int topMargin = 48;
         const int bottomGap = barH + 24;
         const int h = qMax(240, g.height() - topMargin - bottomGap);
@@ -740,19 +826,13 @@ void ShellController::onHotkeyCharms()
 
 void ShellController::onWinTabShow()
 {
+    // Sticky toggle: first Win+Tab opens; another Win+Tab closes it.
+    if (m_switcherMode == QStringLiteral("win")
+        && m_switcherWindow && m_switcherWindow->isVisible()) {
+        switcherCancel();
+        return;
+    }
     showSwitcher(QStringLiteral("win"), false);
-}
-
-void ShellController::onWinTabStep(int delta)
-{
-    if (m_switcherMode == QStringLiteral("win"))
-        switcherStep(delta);
-}
-
-void ShellController::onWinTabCommit()
-{
-    if (m_switcherMode == QStringLiteral("win"))
-        switcherCommit();
 }
 
 void ShellController::onAltTabShow(bool backward)
@@ -785,10 +865,21 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
     const HWND hwnd = winutil::stringToHwnd(hwndStr);
     if (!hwnd || !IsWindow(hwnd))
         return;
-    if (IsIconic(hwnd) || GetForegroundWindow() != hwnd)
-        WindowTracker::activateWindow(hwnd);
-    else
+    bool trackedActive = false;
+    for (const QVariant &v : m_tracker->windows()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("hwnd")).toString() == hwndStr) {
+            trackedActive = m.value(QStringLiteral("active")).toBool();
+            break;
+        }
+    }
+    const HWND fg = GetForegroundWindow();
+    const bool fgIsTarget = fg == hwnd
+        || (fg && winutil::isWindowOurs(fg) && trackedActive);
+    if (!IsIconic(hwnd) && fgIsTarget)
         WindowTracker::minimizeWindow(hwnd);
+    else
+        WindowTracker::activateWindow(hwnd);
     m_tracker->refreshNow();
 }
 
@@ -811,6 +902,17 @@ void ShellController::cycleTaskbarWindow(int delta)
     if (hwnd && IsWindow(hwnd))
         WindowTracker::activateWindow(hwnd);
     m_tracker->refreshNow();
+}
+
+void ShellController::toggleTrayOverflow()
+{
+    HWND overflow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
+    if (overflow && IsWindowVisible(overflow)) {
+        ShowWindow(overflow, SW_HIDE);
+        return;
+    }
+    if (!invokeTrayChevron() && overflow)
+        ShowWindow(overflow, SW_SHOW);
 }
 
 // ---------------- Pinned apps ----------------
@@ -969,6 +1071,15 @@ void ShellController::applyTaskbarMode()
         if (!m_taskbarWindow->isVisible()) {
             m_taskbarWindow->show();
             m_taskbarWindow->raise();
+        }
+        if (const HWND barHwnd = reinterpret_cast<HWND>(m_taskbarWindow->winId())) {
+            const LONG_PTR ex = GetWindowLongPtrW(barHwnd, GWL_EXSTYLE);
+            if (!(ex & WS_EX_NOACTIVATE)) {
+                SetWindowLongPtrW(barHwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
+                SetWindowPos(barHwnd, nullptr, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                                 | SWP_FRAMECHANGED);
+            }
         }
         if (!m_appBar)
             m_appBar = new AppBar(m_taskbarWindow, this);

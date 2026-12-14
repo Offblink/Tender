@@ -106,12 +106,6 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit charmsTapped();
     else if (action == QStringLiteral("winTabShow"))
         emit winTabShow();
-    else if (action == QStringLiteral("winTabNext"))
-        emit winTabStep(1);
-    else if (action == QStringLiteral("winTabPrev"))
-        emit winTabStep(-1);
-    else if (action == QStringLiteral("winTabCommit"))
-        emit winTabCommit();
     else if (action == QStringLiteral("altTabShowFwd"))
         emit altTabShow(false);
     else if (action == QStringLiteral("altTabShowBack"))

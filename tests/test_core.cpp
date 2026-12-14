@@ -249,22 +249,11 @@ void TestCore::hotkeyWinTabEnabledAndDisabled()
     r = st.onKey(HotkeyState::KeyTab, false, false);
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
-    // Second Tab while Win is held cycles the Win+Tab switcher.
-    r = st.onKey(HotkeyState::KeyTab, true, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.action, QStringLiteral("winTabNext"));
-    r = st.onKey(HotkeyState::KeyTab, false, false);
-    QVERIFY(r.swallow);
-    // Shift+Tab goes backward.
-    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
-    r = st.onKey(HotkeyState::KeyTab, true, false);
-    QCOMPARE(r.action, QStringLiteral("winTabPrev"));
-    QVERIFY(st.onKey(HotkeyState::KeyTab, false, false).swallow);
-    QVERIFY(!st.onKey(HotkeyState::KeyLShift, false, false).swallow);
-    // Releasing Win commits the switcher.
+    // Releasing Win does not commit: Win+Tab is a sticky toggle (the second
+    // Win+Tab press closes it in ShellController).
     r = st.onKey(HotkeyState::KeyLWin, false, false);
     QVERIFY(r.swallow);
-    QCOMPARE(r.action, QStringLiteral("winTabCommit"));
+    QVERIFY(r.action.isEmpty());
     QVERIFY(r.inject.isEmpty());
 
     // Disabled: Win+Tab is forwarded as a native combo.

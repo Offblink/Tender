@@ -1,8 +1,12 @@
 #include "shell/NativeTaskbar.h"
 
 namespace {
-int g_hiddenCount = 0;
-}
+struct HiddenEntry {
+    HWND hwnd = nullptr;
+    LONG_PTR exStyle = 0;
+};
+QList<HiddenEntry> g_hidden;
+} // namespace
 
 QList<HWND> NativeTaskbar::taskbars()
 {
@@ -23,26 +27,48 @@ QList<HWND> NativeTaskbar::taskbars()
 
 void NativeTaskbar::hide()
 {
-    int count = 0;
+    // Keep the taskbar window visible (but fully transparent + click-through)
+    // rather than SW_HIDE: hiding unloads the XAML tray tree, while the
+    // invisible window keeps UI Automation able to open the native overflow
+    // panel (third-party icons + their own context menus).
     for (HWND hwnd : taskbars()) {
-        if (IsWindowVisible(hwnd)) {
-            ShowWindow(hwnd, SW_HIDE);
-            ++count;
+        if (!IsWindow(hwnd))
+            continue;
+        bool tracked = false;
+        for (const HiddenEntry &e : g_hidden) {
+            if (e.hwnd == hwnd) {
+                tracked = true;
+                break;
+            }
         }
+        if (!tracked) {
+            if (!IsWindowVisible(hwnd))
+                ShowWindow(hwnd, SW_SHOWNA);
+            const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            g_hidden.append({hwnd, ex});
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+        }
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
     }
-    g_hiddenCount = count;
 }
 
 void NativeTaskbar::restore()
 {
+    for (const HiddenEntry &e : g_hidden) {
+        if (!IsWindow(e.hwnd))
+            continue;
+        SetLayeredWindowAttributes(e.hwnd, 0, 255, LWA_ALPHA);
+        SetWindowLongPtrW(e.hwnd, GWL_EXSTYLE, e.exStyle);
+        ShowWindow(e.hwnd, SW_SHOW);
+    }
+    g_hidden.clear();
     for (HWND hwnd : taskbars()) {
-        if (!IsWindowVisible(hwnd))
+        if (IsWindow(hwnd) && !IsWindowVisible(hwnd))
             ShowWindow(hwnd, SW_SHOW);
     }
-    g_hiddenCount = 0;
 }
 
 int NativeTaskbar::hiddenCount()
 {
-    return g_hiddenCount;
+    return g_hidden.size();
 }

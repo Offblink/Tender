@@ -60,11 +60,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
-            if (m_winTabEngaged) {
-                // Win+Tab cycles while Win is held; releasing Win commits.
-                r.action = QStringLiteral("winTabCommit");
-                m_winTabEngaged = false;
-            } else if (m_winCombo) {
+            if (m_winCombo) {
                 if (m_winInjected)
                     r.inject.push_back({KeyLWin, false});
             } else {
@@ -77,6 +73,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
             m_winDown = false;
             m_winInjected = false;
+            m_winTabEngaged = false;
             m_swallowUps.clear();
         }
         return r;
@@ -163,9 +160,6 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                     m_winTabEngaged = true;
                     m_winCombo = true;
                     r.action = QStringLiteral("winTabShow");
-                } else {
-                    r.action = m_shiftDown ? QStringLiteral("winTabPrev")
-                                           : QStringLiteral("winTabNext");
                 }
             } else {
                 // Forward the native Win+Tab to the shell.
