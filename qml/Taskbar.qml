@@ -550,7 +550,11 @@ Window {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: (event) => {
                         var gp = mapToGlobal(event.x, event.y)
-                        App.showContextMenu("connectivity", "", Math.round(gp.x), Math.round(gp.y))
+                        if (event.button === Qt.RightButton) {
+                            App.showContextMenu("connectivity", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleConnectivity(Math.round(gp.x), Math.round(gp.y))
+                        }
                     }
                 }
             }

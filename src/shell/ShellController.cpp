@@ -1200,6 +1200,24 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     forceForeground(m_trayMenuWindow);
 }
 
+void ShellController::toggleConnectivity(int globalX, int globalY)
+{
+    if (m_trayMenuWindow && m_trayMenuWindow->isVisible()
+        && m_trayMenuKind == QStringLiteral("connectivity")) {
+        hideContextMenu();
+        return;
+    }
+    if (m_flyoutWindow && m_flyoutWindow->isVisible()
+        && (m_flyoutPage == QStringLiteral("wifi")
+            || m_flyoutPage == QStringLiteral("bluetooth")
+            || m_flyoutPage == QStringLiteral("hotspot"))) {
+        closeFlyout();
+        return;
+    }
+    closeFlyout();
+    showContextMenu(QStringLiteral("connectivity"), QString(), globalX, globalY);
+}
+
 void ShellController::hideContextMenu()
 {
     if (m_trayMenuWindow && m_trayMenuWindow->isVisible())

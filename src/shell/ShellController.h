@@ -127,6 +127,7 @@ public:
     Q_INVOKABLE void showQuickFlyout(const QString &page);
     Q_INVOKABLE void closeFlyout();
     Q_INVOKABLE void showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY);
+    Q_INVOKABLE void toggleConnectivity(int globalX, int globalY);
     Q_INVOKABLE void hideContextMenu();
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
