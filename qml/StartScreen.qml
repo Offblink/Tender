@@ -39,7 +39,7 @@ Window {
 
     function togglePin(appId) {
         App.togglePinnedApp(appId)
-        win.toastText = App.isPinnedApp(appId) ? "已固定到任务栏" : "已取消固定"
+        win.toastText = App.isPinnedApp(appId) ? "已固定到开始屏幕与任务栏" : "已取消固定"
         toastTimer.restart()
     }
 
@@ -634,6 +634,47 @@ Window {
                                 color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.7)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    visible: App.pinnedApps.length > 0
+                    width: flick.width
+                    height: visible ? pinnedColumn.height : 0
+
+                    Column {
+                        id: pinnedColumn
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            text: "固定应用"
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: Expressive.type.labelLarge.weight
+                        }
+
+                        Item {
+                            width: flick.width
+                            height: Math.max(1, Math.ceil(App.pinnedApps.length / win.cols))
+                                * (win.tileSize + win.gap) - win.gap
+
+                            Repeater {
+                                model: App.pinnedApps
+                                delegate: Tile {
+                                    x: (index % win.cols) * (win.tileSize + win.gap)
+                                    y: Math.floor(index / win.cols) * (win.tileSize + win.gap)
+                                    tileSize: "small"
+                                    title: modelData.name
+                                    iconSource: modelData.iconKey.length > 0
+                                        ? "image://icon/" + modelData.iconKey : ""
+                                    selected: win.selectedAppId === modelData.appId
+                                    onClicked: App.launchApp(modelData.appId)
+                                    onRightClicked: win.togglePin(modelData.appId)
+                                }
                             }
                         }
                     }
