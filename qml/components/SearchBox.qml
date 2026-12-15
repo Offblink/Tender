@@ -10,9 +10,11 @@ Item {
     signal edited(string value)
     signal accepted(string value)
 
-    readonly property color foregroundColor: onAccent ? Expressive.content : Expressive.contentLight
+    readonly property color foregroundColor: onAccent
+        ? Expressive.contrastColor(Expressive.surface)
+        : Expressive.contentLight
     readonly property color placeholderColor: onAccent
-        ? Expressive.withAlpha(Expressive.content, 0.65)
+        ? Expressive.withAlpha(foregroundColor, 0.65)
         : Expressive.contentVariantLight
 
     implicitHeight: 48
@@ -33,10 +35,10 @@ Item {
         anchors.fill: parent
         radius: Expressive.shapeFull
         color: root.onAccent
-            ? Expressive.withAlpha(Expressive.content, 0.12)
+            ? Expressive.withAlpha(root.foregroundColor, 0.12)
             : Expressive.surfaceContainerHighLight
         border.width: input.activeFocus ? 1.5 : 0
-        border.color: root.onAccent ? Expressive.withAlpha(Expressive.content, 0.55) : App.accentColor
+        border.color: root.onAccent ? Expressive.withAlpha(root.foregroundColor, 0.55) : App.accentColor
 
         Behavior on color {
             ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }

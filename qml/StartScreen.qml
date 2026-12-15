@@ -12,6 +12,8 @@ Window {
     readonly property int marginPx: 48
     readonly property int gap: Expressive.grid.gutter
     readonly property int tileSize: Expressive.grid.tile
+    readonly property color startBg: Expressive.withAlpha(Expressive.surface, 0.84)
+    readonly property color foregroundColor: Expressive.contrastColor(Expressive.surface)
 
     property string query: ""
     property string selectedAppId: ""
@@ -95,7 +97,7 @@ Window {
     Rectangle {
         id: root
         anchors.fill: parent
-        color: Expressive.withAlpha(Expressive.surface, 0.84)
+        color: win.startBg
         focus: true
 
         Keys.onPressed: (event) => {
@@ -181,8 +183,8 @@ Window {
                 id: headerTitle
                 title: "开始"
                 width: parent.width
-                textColor: App.onAccentColor
-                arrowColor: App.onAccentColor
+                textColor: win.foregroundColor
+                arrowColor: win.foregroundColor
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -224,7 +226,7 @@ Window {
             Text {
                 anchors.centerIn: parent
                 text: "\uE7E8"
-                color: Expressive.content
+                color: win.foregroundColor
                 font.family: "Segoe MDL2 Assets"
                 font.pixelSize: 18
             }
@@ -354,9 +356,9 @@ Window {
 
                     Tile {
                         visible: App.showAllApps
-                        x: 2 * (Expressive.grid.tileWide + win.gap)
-                        y: 0
-                        tileSize: "small"
+                        x: Expressive.grid.tileWide + win.gap
+                        y: Expressive.grid.tile + win.gap
+                        tileSize: "wide"
                         title: "全部应用"
                         glyph: "\uE71D"
                         glyphIsIcon: true
@@ -366,9 +368,10 @@ Window {
                     // Weather card (whereami + 上知 data source).
                     Rectangle {
                         id: weatherCard
-                        x: 2 * (Expressive.grid.tileWide + win.gap) + win.tileSize + win.gap
+                        x: 2 * (Expressive.grid.tileWide + win.gap)
                         y: 0
-                        width: Math.min(420, Math.max(Expressive.grid.tileWide, flick.width - x))
+                        width: Math.min(Expressive.grid.tileWide * 2 + win.gap,
+                                         Math.max(Expressive.grid.tileWide, flick.width - x))
                         height: Expressive.grid.tileLarge
                         radius: Expressive.shapeXl
                         color: Expressive.tertiaryContainer
@@ -504,7 +507,7 @@ Window {
                             Row {
                                 visible: Weather.hasData
                                 y: 128
-                                spacing: 28
+                                spacing: 44
 
                                 Column {
                                     spacing: 2

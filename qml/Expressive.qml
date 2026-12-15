@@ -126,4 +126,14 @@ QtObject {
     function withAlpha(c, a) {
         return Qt.rgba(c.r, c.g, c.b, a)
     }
+
+    // Readable foreground (dark ink or white) for an arbitrary background color.
+    // Uses WCAG relative luminance so accent / theme changes stay legible.
+    function contrastColor(c) {
+        function linear(v) {
+            return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        }
+        var lum = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        return lum > 0.36 ? "#1D1B20" : "#FFFFFF"
+    }
 }
