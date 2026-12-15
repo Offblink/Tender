@@ -27,6 +27,7 @@ Item {
     height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
 
     property real flipAngle: flipped ? 180 : 0
+    readonly property color contrastForeground: Expressive.contrastColor(root.tileColor)
 
     Behavior on flipAngle {
         NumberAnimation {
@@ -169,12 +170,14 @@ Item {
         anchors.bottom: parent.bottom
         anchors.margins: 8
         radius: Expressive.shapeFull
-        color: Expressive.scrim
+        color: Expressive.withAlpha(root.contrastForeground, 0.16)
+        border.width: 1
+        border.color: Expressive.withAlpha(root.contrastForeground, 0.38)
 
         Text {
             anchors.centerIn: parent
             text: "\uE946"
-            color: Expressive.content
+            color: root.contrastForeground
             font.family: "Segoe MDL2 Assets"
             font.pixelSize: 14
         }
