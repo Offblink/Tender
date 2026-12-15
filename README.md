@@ -28,6 +28,15 @@ Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 E
 - 强调色盘（20 色）仍来自本机仓库 `Metro.css`，`tools/gen_metro_qml.py` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`；`python tools/check_tokens.py` 校验（已接入 CTest）。
 - 全程原生 Qt Quick/QML，不引入 WebView。
 
+## 参考项目
+
+| 项目 | 在本项目中的用途 |
+|---|---|
+| [Metro.css](https://github.com/Offblink/Metro.css) | 设计 token 与强调色盘来源；`tools/gen_metro_qml.py` 从 `shared/tokens.css` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`，`tools/check_tokens.py` 校验同步 |
+| [Gasp-Design](https://github.com/Offblink/Gasp-Design) | 交互动效参考：任务栏 / 开始屏拖动重排的磁吸让位等动效设计 |
+| [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位：扫描周边 BSSID 查询 Apple 定位服务并取坐标中位数，用于天气卡片的城市定位 |
+| [Stratos（上知）](https://github.com/Offblink/Stratos) | 天气数据源：`t.weather.itboy.net` 接口与城市代码 |
+
 ## 构建
 
 前置：Windows 11 x64、MSVC 2022 Build Tools、Qt 6.8.3（msvc2022_64，本机在 `C:/Qt/6.8.3/msvc2022_64`）、CMake ≥ 3.21、Python 3。
