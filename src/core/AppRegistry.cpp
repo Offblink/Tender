@@ -360,3 +360,22 @@ bool AppRegistry::launch(const QString &appId)
     emit launchFailed(QStringLiteral("无法启动：") + entry.name);
     return false;
 }
+
+bool AppRegistry::canOpenLocation(const QString &appId) const
+{
+    const auto it = m_byId.constFind(appId);
+    return it != m_byId.constEnd() && it->kind == QStringLiteral("lnk");
+}
+
+bool AppRegistry::openLocation(const QString &appId)
+{
+    const auto it = m_byId.constFind(appId);
+    if (it == m_byId.constEnd() || it->kind != QStringLiteral("lnk"))
+        return false;
+    const QString native = QDir::toNativeSeparators(it->launchTarget);
+    const QString params = QStringLiteral("/select,\"%1\"").arg(native);
+    const HINSTANCE res = ShellExecuteW(
+        nullptr, L"open", L"explorer.exe",
+        reinterpret_cast<LPCWSTR>(params.toStdWString().c_str()), nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(res) > 32;
+}

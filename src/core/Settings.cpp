@@ -163,6 +163,20 @@ bool Settings::hasPinnedKey() const
     return m_settings.contains(QStringLiteral("taskbar.pinned"));
 }
 
+QStringList Settings::startPinnedAppIds() const
+{
+    return m_settings.value(QStringLiteral("start.pinned")).toStringList();
+}
+
+void Settings::setStartPinnedAppIds(const QStringList &ids)
+{
+    if (startPinnedAppIds() == ids)
+        return;
+    m_settings.setValue(QStringLiteral("start.pinned"), ids);
+    m_settings.sync();
+    emit startPinnedAppsChanged();
+}
+
 QString Settings::weatherCity() const
 {
     return m_settings.value(QStringLiteral("weather.city")).toString();

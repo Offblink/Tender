@@ -7,7 +7,7 @@ Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 E
 
 ## 功能
 
-- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴、**天气卡片**：通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市、温度、高低温、空气质量、湿度、风力风向、定位来源与刷新），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始屏幕顶部**固定应用**区（`taskbar.pinned` 列表，右键应用固定/取消固定，同时显示在任务栏与开始屏幕）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（应用按前缀/词首/子串/组名排序；**全机文件与文件夹**通过本机 Everything 的 IPC 检索，结果与应用分区显示，目录带文件夹图标，点击打开、右键在资源管理器中定位；结果下方常驻「在互联网搜索」用默认浏览器打开 Bing；文件搜索不可用时给出提示）、方向键/WASD/Enter/Esc、全部应用入口。
+- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴、**天气卡片**：通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市、温度、高低温、空气质量、湿度、风力风向、定位来源与刷新），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始屏幕顶部**已置顶**区（`start.pinned` 列表；右键应用弹出菜单：打开文件位置 / 置顶到启动页（取消置顶）/ 固定到任务栏（取消固定），与任务栏 `taskbar.pinned` 分开）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（应用按前缀/词首/子串/组名排序；**全机文件与文件夹**通过本机 Everything 的 IPC 检索，结果与应用分区显示，目录带文件夹图标，点击打开、右键在资源管理器中定位；结果下方常驻「在互联网搜索」用默认浏览器打开 Bing；文件搜索不可用时给出提示）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
 - **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。两者都支持 `DwmRegisterThumbnail` 实时缩略图，统一由 `switcher.thumbnails` 开关控制（关闭时显示应用图标）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
@@ -75,6 +75,7 @@ powershell -NoProfile -File tools/package.ps1
 | `accent` | `cobalt` | 20 色之一 |
 | `theme.mode` | `system` | `system` / `light` / `dark` |
 | `taskbar.pinned` | 自动探测 3–4 个（资源管理器 / Edge / 设置 / 记事本） | 固定在任务栏的应用 appId 列表 |
+| `start.pinned` | 空 | 置顶到开始屏幕「已置顶」区的应用 appId 列表（与任务栏分开） |
 | `motion.reduced` | `false` | 减少动效 |
 | `hotkey.start` | `win` | 开始屏幕热键；`off` 放行原生 |
 | `hotkey.charms` | `win+c` | charms 热键；`off` 放行原生 |

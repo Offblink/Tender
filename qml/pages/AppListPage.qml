@@ -32,7 +32,7 @@ Rectangle {
             iconSource: modelData.iconKey.length > 0
                 ? "image://icon/" + modelData.iconKey : ""
             onClicked: App.launchApp(modelData.appId)
-            onRightClicked: App.togglePinnedApp(modelData.appId)
+            onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
         }
     }
 }

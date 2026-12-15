@@ -17,7 +17,6 @@ Window {
 
     property string query: ""
     property string selectedAppId: ""
-    property string toastText: ""
     property bool powerMenuOpen: false
     property string powerActionName: ""
     property var appsModel: App.apps
@@ -30,18 +29,6 @@ Window {
         ? (Math.round(win.screen.width) + " × " + Math.round(win.screen.height)
            + "  @" + Math.round(win.screen.devicePixelRatio * 100) + "%")
         : ""
-
-    Timer {
-        id: toastTimer
-        interval: 1600
-        onTriggered: win.toastText = ""
-    }
-
-    function togglePin(appId) {
-        App.togglePinnedApp(appId)
-        win.toastText = App.isPinnedApp(appId) ? "已固定到开始屏幕与任务栏" : "已取消固定"
-        toastTimer.restart()
-    }
 
     Timer {
         interval: 1000
@@ -640,7 +627,7 @@ Window {
                 }
 
                 Item {
-                    visible: App.pinnedApps.length > 0
+                    visible: App.startPinnedApps.length > 0
                     width: flick.width
                     height: visible ? pinnedColumn.height : 0
 
@@ -650,7 +637,7 @@ Window {
                         spacing: 8
 
                         Text {
-                            text: "固定应用"
+                            text: "已置顶"
                             color: Expressive.content
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelLarge.size
@@ -659,11 +646,11 @@ Window {
 
                         Item {
                             width: flick.width
-                            height: Math.max(1, Math.ceil(App.pinnedApps.length / win.cols))
+                            height: Math.max(1, Math.ceil(App.startPinnedApps.length / win.cols))
                                 * (win.tileSize + win.gap) - win.gap
 
                             Repeater {
-                                model: App.pinnedApps
+                                model: App.startPinnedApps
                                 delegate: Tile {
                                     x: (index % win.cols) * (win.tileSize + win.gap)
                                     y: Math.floor(index / win.cols) * (win.tileSize + win.gap)
@@ -673,7 +660,7 @@ Window {
                                         ? "image://icon/" + modelData.iconKey : ""
                                     selected: win.selectedAppId === modelData.appId
                                     onClicked: App.launchApp(modelData.appId)
-                                    onRightClicked: win.togglePin(modelData.appId)
+                                    onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
                                 }
                             }
                         }
@@ -710,7 +697,7 @@ Window {
                                         ? "image://icon/" + modelData.iconKey : ""
                                     selected: win.selectedAppId === modelData.appId
                                     onClicked: App.launchApp(modelData.appId)
-                                    onRightClicked: win.togglePin(modelData.appId)
+                                    onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
                                 }
                             }
                         }
@@ -762,9 +749,9 @@ Window {
                         else
                             App.openFileResult(modelData.fullPath)
                     }
-                    onRightClicked: {
+                    onRightClicked: (gx, gy) => {
                         if (modelData.kind === "app")
-                            win.togglePin(modelData.appId)
+                            App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
                         else
                             App.openFileLocation(modelData.fullPath)
                     }
@@ -796,29 +783,6 @@ Window {
                 ? App.fileSearchStatus
                 : "使用默认浏览器打开 Bing 搜索"
             onClicked: App.openWebSearch(win.query)
-        }
-
-        Rectangle {
-            visible: win.toastText.length > 0
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: win.marginPx + 48 + 12
-            width: toastLabel.implicitWidth + 36
-            height: 44
-            radius: Expressive.shapeFull
-            color: Expressive.surfaceContainerHigh
-            border.width: 1
-            border.color: Expressive.glassBorder
-
-            Text {
-                id: toastLabel
-                anchors.centerIn: parent
-                text: win.toastText
-                color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelLarge.size
-                font.weight: Expressive.type.labelLarge.weight
-            }
         }
 
         Dialog {

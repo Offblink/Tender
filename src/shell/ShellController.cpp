@@ -238,6 +238,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
+    connect(m_settings, &Settings::startPinnedAppsChanged, this,
+            &ShellController::startPinnedAppsChanged);
 
     m_fileSearch = new EverythingSearch(this);
     connect(m_fileSearch, &EverythingSearch::resultsChanged, this, &ShellController::fileResultsChanged);
@@ -248,6 +250,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
         emit pinnedAppsChanged();
+        emit startPinnedAppsChanged();
     });
     connect(m_tracker, &WindowTracker::windowsChanged, this, &ShellController::windowsChanged);
 
@@ -1123,6 +1126,49 @@ QVariantList ShellController::pinnedApps() const
     return out;
 }
 
+QVariantList ShellController::startPinnedApps() const
+{
+    QVariantList out;
+    const QVariantList apps = m_registry->apps();
+    for (const QString &id : m_settings->startPinnedAppIds()) {
+        for (const QVariant &v : apps) {
+            const QVariantMap map = v.toMap();
+            if (map.value(QStringLiteral("appId")).toString() == id) {
+                out.push_back(map);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+bool ShellController::isStartPinnedApp(const QString &appId) const
+{
+    return m_settings->startPinnedAppIds().contains(appId);
+}
+
+void ShellController::toggleStartPinnedApp(const QString &appId)
+{
+    if (appId.isEmpty())
+        return;
+    QStringList ids = m_settings->startPinnedAppIds();
+    if (ids.contains(appId))
+        ids.removeAll(appId);
+    else
+        ids.append(appId);
+    m_settings->setStartPinnedAppIds(ids);
+}
+
+bool ShellController::canOpenAppLocation(const QString &appId) const
+{
+    return m_registry->canOpenLocation(appId);
+}
+
+void ShellController::openAppLocation(const QString &appId)
+{
+    m_registry->openLocation(appId);
+}
+
 bool ShellController::isPinnedApp(const QString &appId) const
 {
     return m_settings->pinnedAppIds().contains(appId);
@@ -1312,6 +1358,14 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     const int w = 224;
     const int h = 16 + items * 44;
     const QRect g = primaryGeometry();
+    if (kind == QStringLiteral("app")) {
+        const int x = qBound(g.x() + 8, globalX - 12, g.x() + g.width() - w - 8);
+        const int y = qBound(g.y() + 8, globalY - 12, g.y() + g.height() - h - 8);
+        m_trayMenuWindow->setGeometry(x, y, w, h);
+        m_trayMenuWindow->show();
+        forceForeground(m_trayMenuWindow);
+        return;
+    }
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     int x = globalX - w / 2;
     x = qBound(g.x() + 8, x, g.x() + g.width() - w - 8);

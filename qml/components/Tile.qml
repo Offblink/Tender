@@ -21,7 +21,7 @@ Item {
     property string badgeText: badge > 0 ? badge.toString() : ""
 
     signal clicked()
-    signal rightClicked()
+    signal rightClicked(real globalX, real globalY)
 
     width: tileSize === "small" ? Expressive.grid.tile : Expressive.grid.tileWide
     height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
@@ -194,10 +194,12 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: (event) => {
-            if (event.button === Qt.RightButton)
-                root.rightClicked()
-            else
+            if (event.button === Qt.RightButton) {
+                var p = mouse.mapToGlobal(event.x, event.y)
+                root.rightClicked(p.x, p.y)
+            } else {
                 root.clicked()
+            }
         }
     }
 

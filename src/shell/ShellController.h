@@ -48,6 +48,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool switcherThumbnailsEnabled READ switcherThumbnailsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList pinnedApps READ pinnedApps NOTIFY pinnedAppsChanged)
+    Q_PROPERTY(QVariantList startPinnedApps READ startPinnedApps NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QVariantList fileResults READ fileResults NOTIFY fileResultsChanged)
     Q_PROPERTY(bool fileSearchBusy READ fileSearchBusy NOTIFY fileSearchStateChanged)
     Q_PROPERTY(bool fileSearchAvailable READ fileSearchAvailable NOTIFY fileSearchStateChanged)
@@ -91,6 +92,7 @@ public:
     bool switcherThumbnailsEnabled() const;
     QString taskbarMode() const;
     QVariantList pinnedApps() const;
+    QVariantList startPinnedApps() const;
     QVariantList fileResults() const;
     bool fileSearchBusy() const;
     bool fileSearchAvailable() const;
@@ -134,6 +136,10 @@ public:
     Q_INVOKABLE void cycleTaskbarWindow(int delta);
     Q_INVOKABLE bool isPinnedApp(const QString &appId) const;
     Q_INVOKABLE void togglePinnedApp(const QString &appId);
+    Q_INVOKABLE bool isStartPinnedApp(const QString &appId) const;
+    Q_INVOKABLE void toggleStartPinnedApp(const QString &appId);
+    Q_INVOKABLE bool canOpenAppLocation(const QString &appId) const;
+    Q_INVOKABLE void openAppLocation(const QString &appId);
     Q_INVOKABLE void toggleFlyout(const QString &page);
     Q_INVOKABLE void showFlyout(const QString &page);
     Q_INVOKABLE void showQuickFlyout(const QString &page);
@@ -164,6 +170,7 @@ signals:
     void appsChanged();
     void windowsChanged();
     void pinnedAppsChanged();
+    void startPinnedAppsChanged();
     void fileResultsChanged();
     void fileSearchStateChanged();
     void flyoutChanged();

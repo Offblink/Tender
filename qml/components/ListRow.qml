@@ -12,7 +12,7 @@ Rectangle {
     property bool showIcon: true
     property bool showDivider: true
     signal clicked()
-    signal rightClicked()
+    signal rightClicked(real globalX, real globalY)
 
     height: 56
     radius: Expressive.shapeMd
@@ -112,10 +112,12 @@ Rectangle {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: (event) => {
-            if (event.button === Qt.RightButton)
-                root.rightClicked()
-            else
+            if (event.button === Qt.RightButton) {
+                var p = mouse.mapToGlobal(event.x, event.y)
+                root.rightClicked(p.x, p.y)
+            } else {
                 root.clicked()
+            }
         }
     }
 }

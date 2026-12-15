@@ -96,6 +96,16 @@ Window {
                 { label: "从任务栏取消固定", action: "unpin", arg: payload }
             ]
         }
+        if (k === "app") {
+            return [
+                { label: "打开文件位置", action: "openAppLocation", arg: payload,
+                  disabled: !App.canOpenAppLocation(payload) },
+                { label: App.isStartPinnedApp(payload) ? "取消置顶" : "置顶到启动页",
+                  action: "toggleStartPin", arg: payload },
+                { label: App.isPinnedApp(payload) ? "取消固定" : "固定到任务栏",
+                  action: "toggleTaskbarPin", arg: payload }
+            ]
+        }
         if (k === "window") {
             return [
                 { label: "切换窗口（最小化/还原）", action: "winToggle", arg: payload },
@@ -142,6 +152,12 @@ Window {
         else if (action === "openApp")
             App.launchApp(arg)
         else if (action === "unpin")
+            App.togglePinnedApp(arg)
+        else if (action === "openAppLocation")
+            App.openAppLocation(arg)
+        else if (action === "toggleStartPin")
+            App.toggleStartPinnedApp(arg)
+        else if (action === "toggleTaskbarPin")
             App.togglePinnedApp(arg)
         else if (action === "winToggle")
             App.taskbarWindowClicked(arg)

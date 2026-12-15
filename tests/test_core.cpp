@@ -203,6 +203,8 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setTaskbarMode(QStringLiteral("bogus"));
         s.setHotkeyStart(QStringLiteral("off"));
         s.setSwitcherThumbnails(false);
+        s.setPinnedAppIds({QStringLiteral("taskbar:1")});
+        s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
     }
     {
         Settings s2;
@@ -211,6 +213,9 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s2.hotkeyStart(), QStringLiteral("off"));
         QCOMPARE(s2.switcherThumbnails(), false);
+        QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
+        QCOMPARE(s2.startPinnedAppIds(),
+                 (QStringList{QStringLiteral("start:1"), QStringLiteral("start:2")}));
     }
     qunsetenv("WAG_CONFIG_DIR");
 }

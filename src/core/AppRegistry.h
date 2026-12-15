@@ -27,6 +27,8 @@ public:
     void reloadAsync();
     Q_INVOKABLE QVariantList search(const QString &query) const;
     Q_INVOKABLE bool launch(const QString &appId);
+    bool canOpenLocation(const QString &appId) const;
+    Q_INVOKABLE bool openLocation(const QString &appId);
 
 signals:
     void appsChanged();
