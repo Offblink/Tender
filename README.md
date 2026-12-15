@@ -119,7 +119,7 @@ powershell -NoProfile -File tools/package.ps1
 ## 已知限制
 
 - 仅支持主显示器（副屏 AppBar / 多屏切换器未做）。
-- 全机文件/文件夹搜索依赖本机安装并运行 Everything（1.4.1+，索引需加载完成）；Wag 直接通过 Everything IPC 查询（不启动 `es.exe`、不捆绑 DLL），带超时保护。未运行 Everything 时只显示应用与互联网搜索结果并给出提示。
+- 全机文件/文件夹搜索依赖本机安装 Everything（1.4.1+）；Wag 直接通过 Everything IPC 查询（不启动 `es.exe`、不捆绑 DLL），带超时保护。Everything 未运行时 Wag 会自动以 `-startup` 托盘方式拉起本机安装的 Everything（不抢焦点）并等待索引就绪；未安装时只显示应用与互联网搜索结果并给出提示。
 - 独占全屏与安全桌面（UAC / Ctrl+Alt+Del）上的切换器/覆盖层放行给系统。
 - 不重写第三方应用窗口边框/标题栏；不接管虚拟桌面。
 - Charms 的「共享」「设备」动作已实现系统调用，未做逐项界面验收截图。

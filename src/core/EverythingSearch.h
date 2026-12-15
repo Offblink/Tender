@@ -93,4 +93,5 @@ private:
     WorkerRequest m_pending;
     std::atomic<bool> m_stop{false};
     std::thread m_worker;
+    ULONGLONG m_lastLaunchTick = 0; // worker thread only
 };

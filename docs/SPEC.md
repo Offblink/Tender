@@ -175,7 +175,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 - 数据源：用户 + 公共开始菜单 `.lnk` + `shell:AppsFolder` 带 AUMID 的 UWP 应用；按文件夹分组，组名 15px accent。
 - 启动：Win32 快捷方式 `ShellExecuteW`；UWP 用 `IApplicationActivationManager::ActivateApplication`；失败时在屏内显示错误行（Caption + `red` token）。
 - 导航：方向键/`WASD` 在磁贴间移动，`Enter` 启动，`Esc` 关闭；在 Start 屏直接键入可打印字符 → 焦点跳入搜索框；`Tab` 在搜索框与网格间切换。
-- 搜索：即时过滤应用名（不区分大小写、前缀优先 + 子串）+ 经本机 Everything IPC 搜索全机文件与文件夹（异步、120ms 防抖、250ms IPC 超时；「应用」与「文件与文件夹」分区显示，目录带文件夹字形图标，点击打开、右键在资源管理器中定位）；结果显示为 56px 行（图标 + 名称 + 路径/发布者 Caption）；底部常驻「在互联网搜索」Bing 行；`Enter` 启动首个应用、否则打开首个文件、否则打开互联网搜索；无结果时显示空态标题（Subtitle）；Everything 未运行时给出状态提示；`Esc` 关闭。
+- 搜索：即时过滤应用名（不区分大小写、前缀优先 + 子串）+ 经本机 Everything IPC 搜索全机文件与文件夹（异步、120ms 防抖、250ms IPC 超时；「应用」与「文件与文件夹」分区显示，目录带文件夹字形图标，点击打开、右键在资源管理器中定位）；结果显示为 56px 行（图标 + 名称 + 路径/发布者 Caption）；底部常驻「在互联网搜索」Bing 行；`Enter` 启动首个应用、否则打开首个文件、否则打开互联网搜索；无结果时显示空态标题（Subtitle）；Everything 未运行时 Wag 自动以 `-startup` 托盘方式拉起本机安装的 Everything 并等待索引就绪，未安装时给出状态提示；`Esc` 关闭。
 - 唤起延迟目标：从钩子收到 Win 抬起到窗口可见 ≤ 100ms（窗口常驻隐藏预热，不在唤起时创建）。
 
 ### 5.2 Charms（M3）

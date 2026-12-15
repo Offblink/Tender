@@ -3,7 +3,10 @@
 #include "core/SearchService.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
+#include <QDir>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QSet>
 #include <QStringList>
@@ -12,6 +15,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 
 // Wire structures from the Everything IPC protocol (Everything 1.4.1+ / 1.5).
 // Layout documented by voidtools' everything_ipc.h (MIT licensed).
@@ -36,6 +40,88 @@ quint32 readU32(const char *base, int offset)
     quint32 value = 0;
     std::memcpy(&value, base + offset, sizeof(value));
     return value;
+}
+
+QString findEverythingExe()
+{
+    auto existing = [](const QString &path) {
+        return !path.isEmpty() && QFileInfo::exists(path);
+    };
+    const QStringList roots = {
+        qEnvironmentVariable("ProgramFiles"),
+        qEnvironmentVariable("ProgramFiles(x86)"),
+        qEnvironmentVariable("LocalAppData") + QStringLiteral("\\Programs"),
+    };
+    for (const QString &root : roots) {
+        if (root.isEmpty())
+            continue;
+        const QString path = root + QStringLiteral("\\Everything\\Everything.exe");
+        if (existing(path))
+            return QDir::toNativeSeparators(path);
+    }
+
+    const wchar_t *keys[] = {
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Everything",
+        L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Everything",
+    };
+    for (const wchar_t *key : keys) {
+        HKEY hkey = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &hkey) != ERROR_SUCCESS)
+            continue;
+        wchar_t buf[1024];
+        DWORD size = sizeof(buf);
+        DWORD type = 0;
+        if (RegQueryValueExW(hkey, L"InstallLocation", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS
+            && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            QString loc = QString::fromWCharArray(buf).trimmed();
+            if (loc.startsWith(QLatin1Char('"')) && loc.endsWith(QLatin1Char('"')))
+                loc = loc.mid(1, loc.size() - 2);
+            const QString path = loc + QStringLiteral("\\Everything.exe");
+            if (existing(path)) {
+                RegCloseKey(hkey);
+                return QDir::toNativeSeparators(path);
+            }
+        }
+        size = sizeof(buf);
+        type = 0;
+        if (RegQueryValueExW(hkey, L"DisplayIcon", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS
+            && (type == REG_SZ || type == REG_EXPAND_SZ)) {
+            QString icon = QString::fromWCharArray(buf).trimmed();
+            if (icon.startsWith(QLatin1Char('"')) && icon.endsWith(QLatin1Char('"')))
+                icon = icon.mid(1, icon.size() - 2);
+            if (existing(icon)) {
+                RegCloseKey(hkey);
+                return QDir::toNativeSeparators(icon);
+            }
+        }
+        RegCloseKey(hkey);
+    }
+    return {};
+}
+
+bool waitForEverythingReady(HWND hwnd, int timeoutMs, const std::atomic<bool> &stop)
+{
+    // EVERYTHING_IPC_IS_DB_LOADED = 401, sent as WM_USER with wParam = command.
+    const ULONGLONG deadline = GetTickCount64() + quint64(timeoutMs);
+    for (;;) {
+        if (stop.load())
+            return false;
+        DWORD_PTR result = 0;
+        const LRESULT ok = SendMessageTimeoutW(hwnd, WM_USER, 401, 0,
+                                               SMTO_NORMAL | SMTO_ABORTIFHUNG, 400, &result);
+        if (ok) {
+            if (result != 0)
+                return true;
+        } else {
+            // Older Everything without DB_LOADED or a hung window: let the query decide.
+            return true;
+        }
+        if (GetTickCount64() >= deadline)
+            return false;
+        Sleep(80);
+    }
 }
 
 } // namespace
@@ -276,8 +362,37 @@ void EverythingSearch::runQuery(void *replyHwndPtr, ReplyContext &ctx, quint64 i
 {
     HWND replyHwnd = static_cast<HWND>(replyHwndPtr);
     HWND everythingHwnd = FindWindowW(kEverythingWindowClass, nullptr);
+    bool launched = false;
     if (!everythingHwnd) {
-        submitResult(id, query, {}, QueryStatus::Unavailable);
+        const ULONGLONG now = GetTickCount64();
+        if (m_lastLaunchTick == 0 || now - m_lastLaunchTick >= 8000) {
+            const QString exe = findEverythingExe();
+            if (!exe.isEmpty()) {
+                m_lastLaunchTick = now;
+                const std::wstring path = exe.toStdWString();
+                const std::wstring args = QStringLiteral("-startup").toStdWString();
+                // -startup keeps Everything tray-only so it never steals focus from Wag.
+                ShellExecuteW(nullptr, L"open", path.c_str(), args.c_str(), nullptr, SW_HIDE);
+                launched = true;
+            }
+        }
+        if (launched) {
+            const ULONGLONG deadline = GetTickCount64() + 4000;
+            while (!m_stop.load() && GetTickCount64() < deadline) {
+                everythingHwnd = FindWindowW(kEverythingWindowClass, nullptr);
+                if (everythingHwnd)
+                    break;
+                Sleep(50);
+            }
+        }
+        if (!everythingHwnd) {
+            submitResult(id, query, {}, QueryStatus::Unavailable);
+            return;
+        }
+    }
+
+    if (!waitForEverythingReady(everythingHwnd, launched ? 10000 : 1200, m_stop)) {
+        submitResult(id, query, {}, QueryStatus::Busy);
         return;
     }
 
