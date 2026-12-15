@@ -82,7 +82,7 @@ int main(int argc, char **argv)
                                      QStringLiteral("Show system flyout on launch (wifi|bluetooth|hotspot|battery|volume|brightness|weather)"),
                                      QStringLiteral("page"));
     QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
-                                   QStringLiteral("Show tray context menu on launch (tray|connectivity|wifi|bluetooth|hotspot|weather|battery|volume|brightness|start)"),
+                                   QStringLiteral("Show tray context menu on launch (connectivity|wifi|bluetooth|hotspot|weather|battery|volume|brightness|start)"),
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
                                            QStringLiteral("Open the native tray overflow panel on launch"));

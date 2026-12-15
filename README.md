@@ -13,7 +13,7 @@ Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 E
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
 - **替代任务栏（可选，默认关）**：设置页或 `taskbar.mode=metro` 开启后，隐藏原生 `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`，贴底显示玻璃任务栏并预留工作区：
   - 开始按钮（左键开始屏，右键任务栏菜单）、**固定应用**（右键开始屏 / 搜索结果 / 全部应用可固定或取消固定；**拖动可重排，相邻图标会像磁铁一样让位**）、运行窗口按钮（图标 + 点击最小化/激活 + 滚轮交替切换 + 右键菜单 + **拖动可重排，相邻按钮磁吸让位**）；
-  - 右侧托盘按模块分组：**系统托盘**（溢出菜单：音量滑块面板、亮度滑块面板、原生通知区溢出面板）、**通讯模块**（Wi-Fi / 蓝牙 / 移动热点合并为一个菜单；点击 Wi-Fi/蓝牙/移动热点弹出覆盖父菜单的子菜单，顶部「返回」回到父菜单；子菜单可打开各自面板、切换开关、打开系统设置，移动热点支持一键开关与查看热点名/密码/连接数）、**电源**（电池面板与电源设置）、**天气**（通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市天气，点击打开天气详情面板：温度/高低温/空气质量/湿度/风力/定位来源/刷新）、**时间日期**；点击面板外的任意位置（含任务栏空白处）都会关闭当前弹出的面板/菜单；
+  - 右侧托盘按模块分组：**系统托盘**（溢出箭头直接调用原生通知区溢出面板）、**通讯模块**（一个图标打开菜单：Wi-Fi / 蓝牙 / 移动热点，点击任一项直接打开对应面板：Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、移动热点开关 + 热点名/密码/连接数）、**音量 / 亮度**（悬停滚轮直接调节并弹出滑块面板，约 1.8 秒后自动收起，左键打开面板、右键菜单）、**电源**（电池面板与电源设置）、**天气**（通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市天气，点击打开天气详情面板：温度/高低温/空气质量/湿度/风力/定位来源/刷新）、**时间日期**；点击面板外的任意位置（含任务栏空白处）都会关闭当前弹出的面板/菜单；
   - 退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
 - **主题**：`system`（默认，跟随 Windows 应用主题）/ `light` / `dark`，设置页可切换；`Expressive.qml` 全部颜色角色与玻璃配方随主题实时联动。
 - **内置页面**：设置（20 色强调色、减少动效、热键/切换器/任务栏开关、开机自启、关于）、全部应用列表、搜索。
@@ -53,7 +53,7 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-page settings\|applist` | 启动时打开设置 / 全部应用页 |
 | `--show-flyout wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|weather` | 启动时打开对应系统面板（验收用） |
-| `--show-menu tray\|connectivity\|wifi\|bluetooth\|hotspot\|weather\|battery\|volume\|brightness\|start` | 启动时打开托盘菜单（验收用） |
+| `--show-menu connectivity\|wifi\|bluetooth\|hotspot\|weather\|battery\|volume\|brightness\|start` | 启动时打开托盘菜单（验收用） |
 | `--show-tray-overflow` | 启动时打开原生通知区溢出面板（验收用） |
 | `--status-probe <file>` | 写出 Wi-Fi / 蓝牙 / 电池 / 移动热点状态 JSON 后退出 |
 | `--weather-probe <file>` | 用 whereami 定位并拉取天气，写出 JSON 后退出 |

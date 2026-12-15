@@ -1194,21 +1194,10 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     int x = globalX - w / 2;
     x = qBound(g.x() + 8, x, g.x() + g.width() - w - 8);
-    m_trayMenuBottom = g.y() + g.height() - barH - 8;
-    const int y = m_trayMenuBottom - h;
+    const int y = g.y() + g.height() - barH - h - 8;
     m_trayMenuWindow->setGeometry(x, y, w, h);
     m_trayMenuWindow->show();
     forceForeground(m_trayMenuWindow);
-}
-
-void ShellController::resizeTrayMenu(int rows)
-{
-    if (!m_trayMenuWindow || !m_trayMenuWindow->isVisible())
-        return;
-    const int clamped = qBound(1, rows, 8);
-    const int h = 16 + clamped * 44;
-    const QRect geo = m_trayMenuWindow->geometry();
-    m_trayMenuWindow->setGeometry(geo.x(), m_trayMenuBottom - h, geo.width(), h);
 }
 
 void ShellController::hideContextMenu()

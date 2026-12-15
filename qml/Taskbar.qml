@@ -502,10 +502,7 @@ Window {
                     id: chevronMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: (event) => {
-                        var gp = mapToGlobal(event.x, event.y)
-                        App.showContextMenu("tray", "", Math.round(gp.x), Math.round(gp.y))
-                    }
+                    onClicked: App.toggleTrayOverflow()
                 }
             }
 
@@ -554,6 +551,90 @@ Window {
                     onClicked: (event) => {
                         var gp = mapToGlobal(event.x, event.y)
                         App.showContextMenu("connectivity", "", Math.round(gp.x), Math.round(gp.y))
+                    }
+                }
+            }
+
+            Item {
+                width: 34
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: volMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: Status.volumeMuted ? "\uE74F" : "\uE767"
+                    color: Expressive.content
+                    opacity: Status.volumeAvailable ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 15
+                }
+
+                MouseArea {
+                    id: volMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("volume", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("volume")
+                        }
+                    }
+                    onWheel: (wheel) => {
+                        Status.stepVolume(wheel.angleDelta.y > 0 ? 2 : -2)
+                        App.showQuickFlyout("volume")
+                    }
+                }
+            }
+
+            Item {
+                width: 34
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: brightMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "\uE706"
+                    color: Expressive.content
+                    opacity: Status.brightnessSupported ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 15
+                }
+
+                MouseArea {
+                    id: brightMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("brightness", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("brightness")
+                        }
+                    }
+                    onWheel: (wheel) => {
+                        Status.stepBrightness(wheel.angleDelta.y > 0 ? 5 : -5)
+                        App.showQuickFlyout("brightness")
                     }
                 }
             }
