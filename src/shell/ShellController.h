@@ -180,6 +180,8 @@ private:
     void unregisterThumbnails();
     void performShare(HWND target);
     void seedPinnedDefaults();
+    void updateTaskbarVisibilityForFullscreen();
+    void setTaskbarSuppressed(bool suppressed);
     void applyTheme();
     void createTray();
     void updateTrayIcon();
@@ -212,6 +214,8 @@ private:
     QTimer m_guardTimer;
     QTimer m_themeTimer;
     QTimer m_flyoutAutoHideTimer;
+    QTimer m_fullscreenTimer;
+    bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
 
     HWND m_prevForeground = nullptr;

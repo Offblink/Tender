@@ -94,6 +94,46 @@ QString bstrText(BSTR value)
     return out;
 }
 
+bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
+{
+    if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window))
+        return false;
+    if (winutil::isWindowOurs(window))
+        return false;
+    const QString cls = winutil::windowClass(window);
+    if (cls == QStringLiteral("Progman") || cls == QStringLiteral("WorkerW")
+        || cls == QStringLiteral("Shell_TrayWnd")
+        || cls == QStringLiteral("Shell_SecondaryTrayWnd")
+        || cls == QStringLiteral("TopLevelWindowForOverflowXamlIsland"))
+        return false;
+    BOOL cloaked = FALSE;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)))
+        && cloaked)
+        return false;
+    if (IsZoomed(window))
+        return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!monitor || !GetMonitorInfoW(monitor, &mi))
+        return false;
+    RECT bounds{};
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)))
+        || bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+        if (!GetWindowRect(window, &bounds))
+            return false;
+    }
+    constexpr int tolerance = 2;
+    const RECT &screen = mi.rcMonitor;
+    const bool covers = bounds.left <= screen.left + tolerance
+        && bounds.top <= screen.top + tolerance
+        && bounds.right >= screen.right - tolerance
+        && bounds.bottom >= screen.bottom - tolerance;
+    if (!covers)
+        return false;
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    return (style & WS_POPUP) != 0 || (style & WS_CAPTION) != WS_CAPTION;
+}
+
 bool invokeTrayChevron()
 {
     const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -216,6 +256,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_flyoutAutoHideTimer.setSingleShot(true);
     m_flyoutAutoHideTimer.setInterval(1800);
     connect(&m_flyoutAutoHideTimer, &QTimer::timeout, this, &ShellController::closeFlyout);
+
+    m_fullscreenTimer.setInterval(200);
+    connect(&m_fullscreenTimer, &QTimer::timeout, this,
+            &ShellController::updateTaskbarVisibilityForFullscreen);
 
     m_themeTimer.setInterval(5000);
     connect(&m_themeTimer, &QTimer::timeout, this, [this]() {
@@ -407,6 +451,7 @@ void ShellController::showStart()
     }
     if (!m_startWindow->isVisible())
         rememberForeground();
+    setTaskbarSuppressed(false);
     const QRect g = primaryGeometry();
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
     m_startWindow->setGeometry(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
@@ -1241,7 +1286,7 @@ void ShellController::applyTaskbarMode()
     if (metro) {
         const QRect g = primaryGeometry();
         m_taskbarWindow->setGeometry(g.x(), g.y() + g.height() - 40, g.width(), 40);
-        if (!m_taskbarWindow->isVisible()) {
+        if (!m_taskbarSuppressed && !m_taskbarWindow->isVisible()) {
             m_taskbarWindow->show();
             m_taskbarWindow->raise();
         }
@@ -1267,13 +1312,62 @@ void ShellController::applyTaskbarMode()
             });
             m_guardTimer.start();
         }
+        if (!m_fullscreenTimer.isActive())
+            m_fullscreenTimer.start();
+        updateTaskbarVisibilityForFullscreen();
     } else {
         m_guardTimer.stop();
+        m_fullscreenTimer.stop();
+        m_taskbarSuppressed = false;
         if (m_appBar)
             m_appBar->unregister();
         if (m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         NativeTaskbar::restore();
+    }
+}
+
+void ShellController::updateTaskbarVisibilityForFullscreen()
+{
+    if (!m_taskbarWindow || m_shutdown)
+        return;
+    if (m_settings->taskbarMode() != QStringLiteral("metro"))
+        return;
+    const HWND barHwnd = reinterpret_cast<HWND>(m_taskbarWindow->winId());
+    const HMONITOR monitor = barHwnd
+        ? MonitorFromWindow(barHwnd, MONITOR_DEFAULTTONEAREST)
+        : nullptr;
+    bool fullscreen = isFullscreenOnMonitor(GetForegroundWindow(), monitor);
+    if (m_startWindow && m_startWindow->isVisible())
+        fullscreen = false;
+    setTaskbarSuppressed(fullscreen);
+}
+
+void ShellController::setTaskbarSuppressed(bool suppressed)
+{
+    if (m_taskbarSuppressed == suppressed)
+        return;
+    m_taskbarSuppressed = suppressed;
+    if (suppressed) {
+        closeFlyout();
+        hideContextMenu();
+        if (m_taskbarWindow && m_taskbarWindow->isVisible())
+            m_taskbarWindow->hide();
+        return;
+    }
+    if (!m_taskbarWindow || m_shutdown
+        || m_settings->taskbarMode() != QStringLiteral("metro"))
+        return;
+    m_taskbarWindow->show();
+    if (const HWND hwnd = reinterpret_cast<HWND>(m_taskbarWindow->winId())) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    if (m_appBar) {
+        const qreal dpr = m_taskbarWindow->screen()
+            ? m_taskbarWindow->screen()->devicePixelRatio()
+            : 1.0;
+        m_appBar->registerBottom(qRound(40 * dpr));
     }
 }
 
