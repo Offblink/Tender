@@ -110,8 +110,8 @@ bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
     if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked)))
         && cloaked)
         return false;
-    if (IsZoomed(window))
-        return false;
+    // 注意：Chromium/Edge 的 HTML5 视频全屏会同时置 WS_MAXIMIZE（IsZoomed 为真），
+    // 所以不能仅凭 IsZoomed 排除；普通最大化窗口的工作区不覆盖任务栏，下面的 covers 判定会挡住它。
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     if (!monitor || !GetMonitorInfoW(monitor, &mi))
