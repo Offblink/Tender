@@ -2,6 +2,7 @@
 #include "shell/ShellController.h"
 
 #include "core/AppRegistry.h"
+#include "core/EverythingSearch.h"
 #include "core/MetroTokens.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
@@ -238,6 +239,11 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
 
+    m_fileSearch = new EverythingSearch(this);
+    connect(m_fileSearch, &EverythingSearch::resultsChanged, this, &ShellController::fileResultsChanged);
+    connect(m_fileSearch, &EverythingSearch::stateChanged, this,
+            &ShellController::fileSearchStateChanged);
+
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
@@ -362,6 +368,26 @@ bool ShellController::switcherThumbnailsEnabled() const
 QString ShellController::taskbarMode() const
 {
     return m_settings->taskbarMode();
+}
+
+QVariantList ShellController::fileResults() const
+{
+    return m_fileSearch ? m_fileSearch->fileResults() : QVariantList();
+}
+
+bool ShellController::fileSearchBusy() const
+{
+    return m_fileSearch && m_fileSearch->busy();
+}
+
+bool ShellController::fileSearchAvailable() const
+{
+    return !m_fileSearch || m_fileSearch->available();
+}
+
+QString ShellController::fileSearchStatus() const
+{
+    return m_fileSearch ? m_fileSearch->status() : QString();
 }
 
 QString ShellController::version() const
@@ -493,6 +519,56 @@ void ShellController::launchApp(const QString &appId)
 QVariantList ShellController::searchApps(const QString &query)
 {
     return m_registry->search(query);
+}
+
+void ShellController::searchFiles(const QString &query)
+{
+    if (m_fileSearch)
+        m_fileSearch->searchFiles(query);
+}
+
+void ShellController::openFileResult(const QString &path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.isEmpty())
+        return;
+    const HINSTANCE res = ShellExecuteW(
+        nullptr, L"open", reinterpret_cast<LPCWSTR>(native.toStdWString().c_str()), nullptr,
+        nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(res) <= 32)
+        return;
+    if (m_settings->closeOnLaunch()) {
+        if (m_startWindow && m_startWindow->isVisible())
+            m_startWindow->hide();
+        if (m_pageWindow && m_pageWindow->isVisible())
+            closePage();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
+}
+
+void ShellController::openFileLocation(const QString &path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.isEmpty())
+        return;
+    if (QFileInfo(native).isDir()) {
+        ShellExecuteW(nullptr, L"open", reinterpret_cast<LPCWSTR>(native.toStdWString().c_str()),
+                      nullptr, nullptr, SW_SHOWNORMAL);
+    } else {
+        const QString params = QStringLiteral("/select,\"%1\"").arg(native);
+        ShellExecuteW(nullptr, L"open", L"explorer.exe",
+                      reinterpret_cast<LPCWSTR>(params.toStdWString().c_str()), nullptr,
+                      SW_SHOWNORMAL);
+    }
+    if (m_settings->closeOnLaunch()) {
+        if (m_startWindow && m_startWindow->isVisible())
+            m_startWindow->hide();
+        if (m_pageWindow && m_pageWindow->isVisible())
+            closePage();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
 }
 
 void ShellController::openWebSearch(const QString &query)

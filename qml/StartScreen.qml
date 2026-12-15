@@ -79,6 +79,44 @@ Window {
         return list ? list : []
     }
 
+    function buildResults(q, allApps, files) {
+        var out = []
+        if (!q || q.trim().length === 0)
+            return out
+        var apps = App.searchApps(q)
+        if (apps.length > 0)
+            out.push({ kind: "header", title: "应用", subtitle: "", appId: "", iconKey: "", glyph: "" })
+        for (var i = 0; i < apps.length; i++) {
+            out.push({
+                kind: "app",
+                title: apps[i].name,
+                subtitle: apps[i].group,
+                appId: apps[i].appId,
+                iconKey: apps[i].iconKey,
+                glyph: ""
+            })
+        }
+        if (files && files.length > 0)
+            out.push({ kind: "header", title: "文件与文件夹", subtitle: "", appId: "", iconKey: "", glyph: "" })
+        if (files) {
+            for (var j = 0; j < files.length; j++) {
+                out.push({
+                    kind: "file",
+                    title: files[j].name,
+                    subtitle: files[j].parent,
+                    fullPath: files[j].fullPath,
+                    isDir: files[j].isDir,
+                    appId: "",
+                    iconKey: "",
+                    glyph: files[j].isDir ? "\uE8B7" : "\uE7C3"
+                })
+            }
+        }
+        return out
+    }
+
+    property var searchResults: buildResults(win.query, App.apps, App.fileResults)
+
     function indexOfApp(appId) {
         for (var i = 0; i < flatApps.length; i++)
             if (flatApps[i].appId === appId)
@@ -88,9 +126,16 @@ Window {
 
     function launchFirstResult(q) {
         var r = App.searchApps(q)
-        if (r.length > 0)
+        if (r.length > 0) {
             App.launchApp(r[0].appId)
-        else if (q.trim().length > 0)
+            return
+        }
+        var files = App.fileResults
+        if (files && files.length > 0) {
+            App.openFileResult(files[0].fullPath)
+            return
+        }
+        if (q.trim().length > 0)
             App.openWebSearch(q)
     }
 
@@ -196,9 +241,12 @@ Window {
             height: 48
             x: win.width - win.marginPx - width
             y: win.height - win.marginPx - height
-            placeholderText: "搜索应用"
+            placeholderText: "搜索应用、文件和文件夹"
             onAccent: true
-            onEdited: (value) => { win.query = value }
+            onEdited: (value) => {
+                win.query = value
+                App.searchFiles(value)
+            }
             onAccepted: (value) => { win.launchFirstResult(value) }
         }
 
@@ -638,24 +686,55 @@ Window {
             width: win.width - 2 * win.marginPx
             height: win.height - y - win.marginPx - 48 - 16 - 64
             clip: true
-            model: win.query.length > 0 ? App.searchApps(win.query) : []
+            model: win.query.length > 0 ? win.searchResults : []
 
-            delegate: ListRow {
+            delegate: Item {
                 width: ListView.view ? ListView.view.width : 0
-                onAccent: true
-                title: modelData.name
-                subtitle: modelData.group
-                iconSource: modelData.iconKey.length > 0
-                    ? "image://icon/" + modelData.iconKey : ""
-                onClicked: App.launchApp(modelData.appId)
-                onRightClicked: win.togglePin(modelData.appId)
+                height: modelData.kind === "header" ? 30 : 56
+
+                Text {
+                    visible: modelData.kind === "header"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 4
+                    text: modelData.kind === "header" ? modelData.title : ""
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+
+                ListRow {
+                    visible: modelData.kind !== "header"
+                    width: parent.width
+                    height: 56
+                    onAccent: true
+                    title: modelData.title
+                    subtitle: modelData.subtitle
+                    glyph: modelData.glyph
+                    iconSource: modelData.iconKey.length > 0
+                        ? "image://icon/" + modelData.iconKey : ""
+                    onClicked: {
+                        if (modelData.kind === "app")
+                            App.launchApp(modelData.appId)
+                        else
+                            App.openFileResult(modelData.fullPath)
+                    }
+                    onRightClicked: {
+                        if (modelData.kind === "app")
+                            win.togglePin(modelData.appId)
+                        else
+                            App.openFileLocation(modelData.fullPath)
+                    }
+                }
             }
 
             Text {
                 visible: results.count === 0
                 anchors.top: parent.top
                 anchors.topMargin: 24
-                text: "没有找到应用"
+                text: App.fileSearchBusy ? "正在搜索文件…" : "没有找到应用或文件"
                 color: Expressive.content
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.subtitle.size
@@ -672,7 +751,9 @@ Window {
             onAccent: true
             glyph: "\uE774"
             title: "在互联网搜索「" + win.query + "」"
-            subtitle: "使用默认浏览器打开 Bing 搜索"
+            subtitle: App.fileSearchStatus.length > 0
+                ? App.fileSearchStatus
+                : "使用默认浏览器打开 Bing 搜索"
             onClicked: App.openWebSearch(win.query)
         }
 
@@ -720,9 +801,12 @@ Window {
             searchBox.clear()
             win.selectedAppId = ""
             win.powerMenuOpen = false
+            App.searchFiles("")
             if (!Weather.hasData && !Weather.loading)
                 Weather.refresh()
             root.forceActiveFocus()
+        } else {
+            App.searchFiles("")
         }
     }
 

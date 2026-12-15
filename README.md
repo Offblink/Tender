@@ -7,7 +7,7 @@ Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 E
 
 ## 功能
 
-- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴、**天气卡片**：通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市、温度、高低温、空气质量、湿度、风力风向、定位来源与刷新），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（前缀/词首/子串/组名，结果下方常驻「在互联网搜索」用默认浏览器打开 Bing）、方向键/WASD/Enter/Esc、全部应用入口。
+- **开始屏幕（Win 键）**：半透明 M3 Expressive 磁贴网格（圆角 20/28、按压弹簧、可翻面时钟/显示器磁贴、**天气卡片**：通过 whereami 的 Wi-Fi 定位 + 上知数据源 `t.weather.itboy.net` 显示当前城市、温度、高低温、空气质量、湿度、风力风向、定位来源与刷新），高度避开任务栏（打开时仍可点击任务栏开始键收起）；右上角电源菜单提供「关机 / 重启」（带确认对话框）、开始菜单 `.lnk` + UWP 应用（`shell:AppsFolder`）枚举、搜索（应用按前缀/词首/子串/组名排序；**全机文件与文件夹**通过本机 Everything 的 IPC 检索，结果与应用分区显示，目录带文件夹图标，点击打开、右键在资源管理器中定位；结果下方常驻「在互联网搜索」用默认浏览器打开 Bing；文件搜索不可用时给出提示）、方向键/WASD/Enter/Esc、全部应用入口。
 - **Charms（Win+C）**：右侧 86px 系统动作条（搜索/共享/开始/设备/设置）。搜索 → 聚焦开始搜索；共享 → `IDataTransferManagerInterop::ShowShareUIForWindow`；设备 → `ms-settings:bluetooth`；设置 → 设置页。
 - **Alt+Tab / Win+Tab 切换器**：Alt+Tab 浮动玻璃面板 + 竖排卡片；Win+Tab 半透明遮罩 + 居中 M3 Expressive 玻璃卡片网格（粘性面板：首次 Win+Tab 打开、再次 Win+Tab 关闭；方向键/Tab 选择、回车或点击提交、Esc 取消）。两者都支持 `DwmRegisterThumbnail` 实时缩略图，统一由 `switcher.thumbnails` 开关控制（关闭时显示应用图标）。不接管虚拟桌面（Win+Ctrl+←/→ 保持原生）。
 - **Charms（Win+C）**：贴右缘的浮动玻璃导轨，顶部/底部留白且始终位于任务栏之上；Win+C 再次按下关闭（交替开关），Esc 关闭。
@@ -58,6 +58,7 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-tray-overflow` | 启动时打开原生通知区溢出面板（验收用） |
 | `--status-probe <file>` | 写出 Wi-Fi / 蓝牙 / 电池 / 移动热点状态 JSON 后退出 |
 | `--weather-probe <file>` | 用 whereami 定位并拉取天气，写出 JSON 后退出 |
+| `--search-probe <file> --search-query <q>` | 通过 Everything 搜索文件与文件夹，写出 JSON 后退出 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志（含 swallow/action/inject） |
 | `--no-hook` | 不装键盘钩子（纯 UI 冒烟） |
 | `--quit-after <ms>` | 指定毫秒后退出 |
@@ -118,6 +119,7 @@ powershell -NoProfile -File tools/package.ps1
 ## 已知限制
 
 - 仅支持主显示器（副屏 AppBar / 多屏切换器未做）。
+- 全机文件/文件夹搜索依赖本机安装并运行 Everything（1.4.1+，索引需加载完成）；Wag 直接通过 Everything IPC 查询（不启动 `es.exe`、不捆绑 DLL），带超时保护。未运行 Everything 时只显示应用与互联网搜索结果并给出提示。
 - 独占全屏与安全桌面（UAC / Ctrl+Alt+Del）上的切换器/覆盖层放行给系统。
 - 不重写第三方应用窗口边框/标题栏；不接管虚拟桌面。
 - Charms 的「共享」「设备」动作已实现系统调用，未做逐项界面验收截图。

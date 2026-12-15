@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/EverythingSearch.h"
 #include "core/SearchService.h"
 #include "core/Settings.h"
 #include "core/WeatherProtocol.h"
@@ -8,6 +9,7 @@
 
 #include <QDir>
 #include <QJsonObject>
+#include <cstring>
 #include <QTemporaryDir>
 #include <QVariantMap>
 
@@ -41,6 +43,8 @@ class TestCore : public QObject
 private slots:
     void settingsDefaultsAndPersistence();
     void searchRanking();
+    void everythingSearchPacketAndParse();
+    void everythingSearchRanking();
     void windowFilter();
     void hotkeyWinTap();
     void hotkeyWinComboForwards();
@@ -52,6 +56,127 @@ private slots:
     void weatherCityMapping();
     void weatherWlocProtocol();
 };
+
+namespace {
+
+void appendU32(QByteArray &buffer, quint32 value)
+{
+    char raw[4];
+    std::memcpy(raw, &value, sizeof(value));
+    buffer.append(raw, sizeof(raw));
+}
+
+void appendU32At(QByteArray &buffer, int offset, quint32 value)
+{
+    std::memcpy(buffer.data() + offset, &value, sizeof(value));
+}
+
+void appendIpcString(QByteArray &buffer, const QString &text)
+{
+    appendU32(buffer, quint32(text.size()));
+    buffer.append(reinterpret_cast<const char *>(text.utf16()), text.size() * 2);
+    buffer.append('\0');
+    buffer.append('\0');
+}
+
+quint32 readU32At(const QByteArray &buffer, int offset)
+{
+    quint32 value = 0;
+    std::memcpy(&value, buffer.constData() + offset, sizeof(value));
+    return value;
+}
+
+QByteArray makeList2Reply(const QVector<QPair<quint32, QPair<QString, QString>>> &items)
+{
+    QByteArray buffer;
+    appendU32(buffer, quint32(items.size())); // totitems
+    appendU32(buffer, quint32(items.size())); // numitems
+    appendU32(buffer, 0);                     // offset
+    appendU32(buffer, 3);                     // request_flags: name | path
+    appendU32(buffer, 1);                     // sort_type: name ascending
+    const int itemsOffset = buffer.size();
+    for (int i = 0; i < items.size(); ++i)
+        buffer.append(QByteArray(8, '\0'));
+    for (int i = 0; i < items.size(); ++i) {
+        const int itemOffset = itemsOffset + i * 8;
+        appendU32At(buffer, itemOffset, items.at(i).first);
+        appendU32At(buffer, itemOffset + 4, quint32(buffer.size()));
+        appendIpcString(buffer, items.at(i).second.first);
+        appendIpcString(buffer, items.at(i).second.second);
+    }
+    return buffer;
+}
+
+} // namespace
+
+void TestCore::everythingSearchPacketAndParse()
+{
+    const QString query = QStringLiteral("测试 report");
+    const QByteArray packet = EverythingSearch::buildQueryPacket(0x1234, 0x5678, query, 80);
+    QCOMPARE(packet.size(), 28 + (query.size() + 1) * 2);
+    QCOMPARE(readU32At(packet, 0), quint32(0x1234));
+    QCOMPARE(readU32At(packet, 4), quint32(0x5678));
+    QCOMPARE(readU32At(packet, 8), quint32(0));
+    QCOMPARE(readU32At(packet, 12), quint32(0));
+    QCOMPARE(readU32At(packet, 16), quint32(80));
+    QCOMPARE(readU32At(packet, 20), quint32(3)); // name | path
+    QCOMPARE(readU32At(packet, 24), quint32(1));  // name ascending
+    const auto *text = reinterpret_cast<const char16_t *>(packet.constData() + 28);
+    QCOMPARE(QString::fromUtf16(text, query.size()), query);
+    QCOMPARE(packet.at(28 + query.size() * 2), '\0');
+    QCOMPARE(packet.at(28 + query.size() * 2 + 1), '\0');
+
+    const QByteArray reply = makeList2Reply({
+        {1u, {QStringLiteral("项目"), QStringLiteral("C:\\Users\\37549\\Desktop")}},
+        {0u, {QStringLiteral("报告.docx"), QStringLiteral("C:\\Users\\37549\\Desktop\\项目")}},
+    });
+    const QVector<FileSearchEntry> entries = EverythingSearch::parseList2(reply);
+    QCOMPARE(entries.size(), 2);
+    QVERIFY(entries.at(0).isDir);
+    QCOMPARE(entries.at(0).name, QStringLiteral("项目"));
+    QCOMPARE(entries.at(0).parent, QStringLiteral("C:\\Users\\37549\\Desktop"));
+    QCOMPARE(entries.at(0).fullPath, QStringLiteral("C:\\Users\\37549\\Desktop\\项目"));
+    QVERIFY(!entries.at(1).isDir);
+    QCOMPARE(entries.at(1).name, QStringLiteral("报告.docx"));
+    QCOMPARE(entries.at(1).fullPath, QStringLiteral("C:\\Users\\37549\\Desktop\\项目\\报告.docx"));
+
+    QVERIFY(EverythingSearch::parseList2(QByteArray("short")).isEmpty());
+    QVERIFY(EverythingSearch::parseList2(reply.left(reply.size() - 4)).size() <= 2);
+    QVERIFY(EverythingSearch::parseList2(reply.left(24)).isEmpty());
+}
+
+void TestCore::everythingSearchRanking()
+{
+    auto entry = [](const QString &name, const QString &parent, bool isDir) {
+        FileSearchEntry e;
+        e.name = name;
+        e.parent = parent;
+        e.fullPath = parent + QLatin1Char('\\') + name;
+        e.isDir = isDir;
+        return e;
+    };
+    const QVector<FileSearchEntry> entries = {
+        entry(QStringLiteral("myreport.txt"), QStringLiteral("C:\\a"), false),
+        entry(QStringLiteral("report.txt"), QStringLiteral("C:\\a"), false),
+        entry(QStringLiteral("report"), QStringLiteral("C:\\a"), true),
+        entry(QStringLiteral("report-archive"), QStringLiteral("C:\\a"), true),
+        entry(QStringLiteral("unrelated.txt"), QStringLiteral("C:\\a"), false),
+    };
+    const QVector<FileSearchEntry> ranked =
+        EverythingSearch::rankResults(entries, QStringLiteral("report"), 0);
+    QCOMPARE(ranked.size(), 5);
+    QCOMPARE(ranked.at(0).name, QStringLiteral("report"));
+    QVERIFY(ranked.at(0).isDir);
+    QCOMPARE(ranked.at(1).name, QStringLiteral("report.txt"));
+    QCOMPARE(ranked.at(2).name, QStringLiteral("report-archive"));
+    QCOMPARE(ranked.at(3).name, QStringLiteral("myreport.txt"));
+    QCOMPARE(ranked.at(4).name, QStringLiteral("unrelated.txt"));
+
+    const QVector<FileSearchEntry> limited =
+        EverythingSearch::rankResults(entries, QStringLiteral("report"), 2);
+    QCOMPARE(limited.size(), 2);
+    QCOMPARE(limited.at(0).name, QStringLiteral("report"));
+}
 
 void TestCore::settingsDefaultsAndPersistence()
 {

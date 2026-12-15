@@ -19,6 +19,8 @@ set(APP_SOURCES
     src/core/WeatherService.cpp
     src/core/SearchService.h
     src/core/SearchService.cpp
+    src/core/EverythingSearch.h
+    src/core/EverythingSearch.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -107,6 +109,7 @@ if(BUILD_TESTING)
         tests/test_core.cpp
         src/core/Settings.h src/core/Settings.cpp
         src/core/SearchService.h src/core/SearchService.cpp
+        src/core/EverythingSearch.h src/core/EverythingSearch.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp

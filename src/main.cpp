@@ -1,4 +1,5 @@
 #include "core/AppRegistry.h"
+#include "core/EverythingSearch.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
@@ -17,6 +18,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQuickWindow>
@@ -78,6 +82,12 @@ int main(int argc, char **argv)
     QCommandLineOption weatherProbeOpt(QStringLiteral("weather-probe"),
                                        QStringLiteral("Locate and fetch weather, write JSON to a file and exit"),
                                        QStringLiteral("file"));
+    QCommandLineOption searchProbeOpt(QStringLiteral("search-probe"),
+                                      QStringLiteral("Run whole-machine file search, write JSON to a file and exit"),
+                                      QStringLiteral("file"));
+    QCommandLineOption searchQueryOpt(QStringLiteral("search-query"),
+                                      QStringLiteral("Query for --search-probe"),
+                                      QStringLiteral("query"));
     QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
                                      QStringLiteral("Show system flyout on launch (wifi|bluetooth|hotspot|battery|volume|brightness|weather)"),
                                      QStringLiteral("page"));
@@ -90,6 +100,7 @@ int main(int argc, char **argv)
     parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
+                       searchProbeOpt, searchQueryOpt,
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt});
     parser.process(app);
 
@@ -132,6 +143,55 @@ int main(int argc, char **argv)
         });
         timeout.start(25000);
         weather.refresh();
+        loop.exec();
+        return 0;
+    }
+
+    if (parser.isSet(searchProbeOpt)) {
+        EverythingSearch search;
+        const QString query = parser.value(searchQueryOpt);
+        const QString file = parser.value(searchProbeOpt);
+        auto writeProbe = [&]() {
+            QJsonObject root;
+            root.insert(QStringLiteral("query"), query);
+            root.insert(QStringLiteral("available"), search.available());
+            root.insert(QStringLiteral("status"), search.status());
+            QJsonArray rows;
+            for (const QVariant &v : search.fileResults()) {
+                const QVariantMap m = v.toMap();
+                QJsonObject row;
+                row.insert(QStringLiteral("name"), m.value(QStringLiteral("name")).toString());
+                row.insert(QStringLiteral("parent"), m.value(QStringLiteral("parent")).toString());
+                row.insert(QStringLiteral("fullPath"), m.value(QStringLiteral("fullPath")).toString());
+                row.insert(QStringLiteral("isDir"), m.value(QStringLiteral("isDir")).toBool());
+                rows.append(row);
+            }
+            root.insert(QStringLiteral("results"), rows);
+            QFile out(file);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        };
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        bool armed = false;
+        QObject::connect(&search, &EverythingSearch::stateChanged, &loop, [&]() {
+            if (armed && !search.busy()) {
+                writeProbe();
+                loop.quit();
+            }
+        });
+        QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+            writeProbe();
+            loop.quit();
+        });
+        search.searchFiles(query);
+        armed = true;
+        if (!search.busy()) {
+            writeProbe();
+            return 0;
+        }
+        timeout.start(4000);
         loop.exec();
         return 0;
     }

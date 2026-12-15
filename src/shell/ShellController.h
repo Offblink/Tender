@@ -20,6 +20,7 @@ class AppRegistry;
 class WindowTracker;
 class HotkeyHook;
 class AppBar;
+class EverythingSearch;
 
 class ShellController : public QObject
 {
@@ -47,6 +48,10 @@ class ShellController : public QObject
     Q_PROPERTY(bool switcherThumbnailsEnabled READ switcherThumbnailsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList pinnedApps READ pinnedApps NOTIFY pinnedAppsChanged)
+    Q_PROPERTY(QVariantList fileResults READ fileResults NOTIFY fileResultsChanged)
+    Q_PROPERTY(bool fileSearchBusy READ fileSearchBusy NOTIFY fileSearchStateChanged)
+    Q_PROPERTY(bool fileSearchAvailable READ fileSearchAvailable NOTIFY fileSearchStateChanged)
+    Q_PROPERTY(QString fileSearchStatus READ fileSearchStatus NOTIFY fileSearchStateChanged)
     Q_PROPERTY(QString flyoutPage READ flyoutPage NOTIFY flyoutChanged)
     Q_PROPERTY(QString trayMenuKind READ trayMenuKind NOTIFY trayMenuChanged)
     Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
@@ -86,6 +91,10 @@ public:
     bool switcherThumbnailsEnabled() const;
     QString taskbarMode() const;
     QVariantList pinnedApps() const;
+    QVariantList fileResults() const;
+    bool fileSearchBusy() const;
+    bool fileSearchAvailable() const;
+    QString fileSearchStatus() const;
     QString flyoutPage() const { return m_flyoutPage; }
     QString trayMenuKind() const { return m_trayMenuKind; }
     QString trayMenuPayload() const { return m_trayMenuPayload; }
@@ -96,6 +105,9 @@ public:
     Q_INVOKABLE void toggleStart();
     Q_INVOKABLE void launchApp(const QString &appId);
     Q_INVOKABLE QVariantList searchApps(const QString &query);
+    Q_INVOKABLE void searchFiles(const QString &query);
+    Q_INVOKABLE void openFileResult(const QString &path);
+    Q_INVOKABLE void openFileLocation(const QString &path);
     Q_INVOKABLE void openWebSearch(const QString &query);
     Q_INVOKABLE void charmsAction(const QString &action);
     Q_INVOKABLE void dismissCharms() { hideCharms(true); }
@@ -152,6 +164,8 @@ signals:
     void appsChanged();
     void windowsChanged();
     void pinnedAppsChanged();
+    void fileResultsChanged();
+    void fileSearchStateChanged();
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
@@ -195,6 +209,7 @@ private:
 
     Settings *m_settings = nullptr;
     AppRegistry *m_registry = nullptr;
+    EverythingSearch *m_fileSearch = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;
