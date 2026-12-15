@@ -26,6 +26,10 @@ Window {
                 Status.refreshVolume()
             } else if (page === "brightness") {
                 Status.refreshBrightness()
+            } else if (page === "hotspot") {
+                Status.refreshHotspot()
+            } else if (page === "weather") {
+                Weather.refresh()
             }
             root.forceActiveFocus()
         }
@@ -777,6 +781,362 @@ Window {
                 PillButton {
                     label: "显示器设置"
                     onClicked: Status.openDisplaySettings()
+                }
+            }
+        }
+
+        // ================= Weather =================
+        Item {
+            visible: win.page === "weather"
+            anchors.fill: parent
+
+            Item {
+                id: weatherHeader
+                x: 20
+                y: 18
+                width: parent.width - 40
+                height: 48
+
+                Text {
+                    id: weatherGlyph
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: Weather.hasData ? Weather.glyph : "\uE753"
+                    color: Expressive.content
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 22
+                }
+
+                Column {
+                    anchors.left: weatherGlyph.right
+                    anchors.leftMargin: 12
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        width: parent.width
+                        text: Weather.city.length > 0 ? Weather.city : "天气"
+                        elide: Text.ElideRight
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: Weather.hasData
+                            ? Weather.type + " · 更新于 " + Weather.updated
+                            : (Weather.loading ? "正在定位并获取天气…" : (Weather.message.length > 0 ? Weather.message : "暂无数据"))
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: weatherHeader.bottom
+                anchors.topMargin: 8
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                height: 1
+                color: Expressive.withAlpha(Expressive.content, 0.12)
+            }
+
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: weatherHeader.bottom
+                anchors.topMargin: 24
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
+                spacing: 12
+
+                Row {
+                    spacing: 16
+
+                    Text {
+                        text: Weather.hasData ? Weather.temp + "°" : "--°"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: 52
+                        font.weight: 500
+                    }
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+
+                        Text {
+                            visible: Weather.hasData
+                            text: "最高 " + Weather.high + "°  ·  最低 " + Weather.low + "°"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                        }
+
+                        Text {
+                            visible: Weather.hasData
+                            text: Weather.quality.length > 0
+                                ? "空气质量 " + Weather.quality + (Weather.pm25.length > 0 ? " · PM2.5 " + Weather.pm25 : "")
+                                : ""
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+                    }
+                }
+
+                Row {
+                    visible: Weather.hasData
+                    spacing: 24
+
+                    Column {
+                        spacing: 4
+                        Text {
+                            text: "湿度"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            text: Weather.humidity.length > 0 ? Weather.humidity : "—"
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
+                    }
+
+                    Column {
+                        spacing: 4
+                        Text {
+                            text: "风力风向"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            text: Weather.wind.length > 0 ? Weather.wind : "—"
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
+                    }
+
+                    Column {
+                        spacing: 4
+                        Text {
+                            text: "定位来源"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            text: Weather.source.length > 0 ? Weather.source : "—"
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
+                    }
+                }
+
+                Text {
+                    visible: Weather.notice.length > 0
+                    width: parent.width
+                    text: Weather.notice
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideRight
+                    maximumLineCount: 2
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelMedium.size
+                }
+
+                Text {
+                    visible: Weather.message.length > 0 && Weather.hasData
+                    width: parent.width
+                    text: Weather.message
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideRight
+                    maximumLineCount: 2
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 20
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 18
+                spacing: 8
+
+                PillButton {
+                    label: Weather.loading ? "刷新中…" : "刷新天气"
+                    onClicked: Weather.refresh()
+                }
+            }
+        }
+
+        // ================= Mobile Hotspot =================
+        Item {
+            visible: win.page === "hotspot"
+            anchors.fill: parent
+
+            Item {
+                id: hotspotHeader
+                x: 20
+                y: 18
+                width: parent.width - 40
+                height: 48
+
+                Text {
+                    id: hotspotGlyph
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\uE701"
+                    color: Expressive.content
+                    opacity: Status.hotspotAvailable ? 1.0 : 0.38
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 18
+                }
+
+                Column {
+                    anchors.left: hotspotGlyph.right
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        text: "移动热点"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+
+                    Text {
+                        text: !Status.hotspotAvailable ? (Status.hotspotMessage.length > 0 ? Status.hotspotMessage : "不可用")
+                            : (Status.hotspotEnabled ? "已开启" : "已关闭")
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                }
+
+                Toggle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    dark: true
+                    enabled: Status.hotspotAvailable && !Status.hotspotBusy
+                    opacity: enabled ? 1.0 : 0.45
+                    checked: Status.hotspotEnabled
+                    onToggled: (c) => Status.setHotspotEnabled(c)
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: hotspotHeader.bottom
+                anchors.topMargin: 8
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                height: 1
+                color: Expressive.withAlpha(Expressive.content, 0.12)
+            }
+
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: hotspotHeader.bottom
+                anchors.topMargin: 24
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
+                spacing: 10
+
+                Row {
+                    spacing: 12
+                    Text {
+                        width: 84
+                        text: "网络名称"
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                    Text {
+                        text: Status.hotspotSsid.length > 0 ? Status.hotspotSsid : "—"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                }
+
+                Row {
+                    spacing: 12
+                    Text {
+                        width: 84
+                        text: "密码"
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                    Text {
+                        text: Status.hotspotPassphrase.length > 0 ? Status.hotspotPassphrase : "—"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                }
+
+                Row {
+                    spacing: 12
+                    Text {
+                        width: 84
+                        text: "已连接"
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                    Text {
+                        text: Status.hotspotEnabled ? Status.hotspotClients + " 台设备" : "—"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                }
+
+                Text {
+                    visible: Status.hotspotMessage.length > 0 && Status.hotspotEnabled
+                    width: parent.width
+                    text: Status.hotspotMessage
+                    wrapMode: Text.Wrap
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 20
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 18
+                spacing: 8
+
+                PillButton {
+                    label: "刷新"
+                    onClicked: Status.refreshHotspot()
+                }
+                PillButton {
+                    label: "系统设置"
+                    onClicked: Status.openHotspotSettings()
                 }
             }
         }

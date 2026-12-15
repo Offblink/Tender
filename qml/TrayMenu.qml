@@ -13,8 +13,73 @@ Window {
 
     readonly property string kind: App.trayMenuKind
     readonly property string payload: App.trayMenuPayload
-    readonly property var menuModel: {
-        var k = kind
+    property var stack: []
+    readonly property string currentMenu: stack.length > 0 ? stack[stack.length - 1] : kind
+    readonly property var items: buildItems(currentMenu)
+    readonly property int rowCount: items.length + (stack.length > 0 ? 1 : 0)
+
+    onCurrentMenuChanged: App.resizeTrayMenu(rowCount)
+    onRowCountChanged: App.resizeTrayMenu(rowCount)
+    onKindChanged: stack = []
+
+    onActiveChanged: {
+        if (!active && visible)
+            App.hideContextMenu()
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            stack = []
+            App.resizeTrayMenu(rowCount)
+            root.forceActiveFocus()
+        } else {
+            stack = []
+        }
+    }
+
+    function pushMenu(id) {
+        stack = stack.concat([id])
+        root.forceActiveFocus()
+    }
+
+    function popMenu() {
+        if (stack.length === 0)
+            return
+        stack = stack.slice(0, stack.length - 1)
+        root.forceActiveFocus()
+    }
+
+    function buildItems(menuId) {
+        var k = menuId
+        if (k === "tray") {
+            return [
+                { label: "音量", value: Status.volumeAvailable
+                    ? (Status.volumeMuted ? "已静音" : Status.volume + "%") : "不可用",
+                  action: "page", arg: "volume" },
+                { label: "亮度", value: Status.brightnessSupported
+                    ? Status.brightness + "%" : "不可用",
+                  action: "page", arg: "brightness" },
+                { label: "显示隐藏的图标", action: "trayOverflow", arg: "" }
+            ]
+        }
+        if (k === "connectivity") {
+            return [
+                { label: "Wi-Fi",
+                  value: Status.wifiEnabled
+                      ? (Status.wifiSsid.length > 0 ? Status.wifiSsid : "已开启")
+                      : "已关闭",
+                  submenu: "wifi" },
+                { label: "蓝牙",
+                  value: Status.bluetoothEnabled ? "已开启" : "已关闭",
+                  submenu: "bluetooth" },
+                { label: "移动热点",
+                  value: !Status.hotspotAvailable ? "不可用"
+                      : (Status.hotspotEnabled
+                         ? (Status.hotspotClients > 0 ? "已开启 · " + Status.hotspotClients + " 台" : "已开启")
+                         : "已关闭"),
+                  submenu: "hotspot" }
+            ]
+        }
         if (k === "wifi") {
             return [
                 { label: "打开 Wi-Fi 面板", action: "page", arg: "wifi" },
@@ -27,6 +92,22 @@ Window {
                 { label: "打开蓝牙面板", action: "page", arg: "bluetooth" },
                 { label: Status.bluetoothEnabled ? "关闭蓝牙" : "开启蓝牙", action: "btToggle", arg: "" },
                 { label: "蓝牙设置", action: "btSettings", arg: "" }
+            ]
+        }
+        if (k === "hotspot") {
+            return [
+                { label: !Status.hotspotAvailable ? "移动热点不可用"
+                    : (Status.hotspotEnabled ? "关闭移动热点" : "开启移动热点"),
+                  action: "hotspotToggle", arg: "",
+                  disabled: !Status.hotspotAvailable || Status.hotspotBusy },
+                { label: "打开移动热点面板", action: "page", arg: "hotspot" },
+                { label: "移动热点设置", action: "hotspotSettings", arg: "" }
+            ]
+        }
+        if (k === "weather") {
+            return [
+                { label: "查看天气详情", action: "page", arg: "weather" },
+                { label: "刷新天气", action: "weatherRefresh", arg: "" }
             ]
         }
         if (k === "battery") {
@@ -71,16 +152,6 @@ Window {
         return []
     }
 
-    onActiveChanged: {
-        if (!active && visible)
-            App.hideContextMenu()
-    }
-
-    onVisibleChanged: {
-        if (visible)
-            root.forceActiveFocus()
-    }
-
     function run(action, arg) {
         App.hideContextMenu()
         if (action === "page")
@@ -93,6 +164,10 @@ Window {
             Status.setBluetoothEnabled(!Status.bluetoothEnabled)
         else if (action === "btSettings")
             Status.openBluetoothSettings()
+        else if (action === "hotspotToggle")
+            Status.toggleHotspot()
+        else if (action === "hotspotSettings")
+            Status.openHotspotSettings()
         else if (action === "batteryRefresh")
             Status.refreshBattery()
         else if (action === "powerSettings")
@@ -105,6 +180,10 @@ Window {
             Status.refreshBrightness()
         else if (action === "displaySettings")
             Status.openDisplaySettings()
+        else if (action === "trayOverflow")
+            App.toggleTrayOverflow()
+        else if (action === "weatherRefresh")
+            Weather.refresh()
         else if (action === "openApp")
             App.launchApp(arg)
         else if (action === "unpin")
@@ -124,7 +203,12 @@ Window {
         anchors.fill: parent
         focus: true
 
-        Keys.onEscapePressed: App.hideContextMenu()
+        Keys.onEscapePressed: {
+            if (win.stack.length > 0)
+                win.popMenu()
+            else
+                App.hideContextMenu()
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -152,13 +236,62 @@ Window {
             anchors.margins: 8
             spacing: 2
 
+            // Back row shown above a child menu.
+            Rectangle {
+                visible: win.stack.length > 0
+                width: menuColumn.width
+                height: 40
+                radius: Expressive.shapeFull
+                color: backMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.content, 0.12)
+                    : "transparent"
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                    }
+                }
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\uE72B"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 13
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "返回"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: Expressive.type.labelLarge.weight
+                    }
+                }
+
+                MouseArea {
+                    id: backMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: win.popMenu()
+                }
+            }
+
             Repeater {
-                model: win.menuModel
+                model: win.items
                 delegate: Rectangle {
                     width: menuColumn.width
                     height: 40
                     radius: Expressive.shapeFull
-                    color: rowMouse.containsMouse
+                    opacity: modelData.disabled ? 0.45 : 1
+                    color: rowMouse.containsMouse && !modelData.disabled
                         ? Expressive.withAlpha(Expressive.content, 0.12)
                         : "transparent"
 
@@ -169,11 +302,12 @@ Window {
                     }
 
                     Text {
+                        id: rowLabel
                         anchors.left: parent.left
                         anchors.leftMargin: 16
+                        anchors.right: rowRight.left
+                        anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 16
                         text: modelData.label
                         elide: Text.ElideRight
                         color: Expressive.content
@@ -182,11 +316,44 @@ Window {
                         font.weight: Expressive.type.labelLarge.weight
                     }
 
+                    Row {
+                        id: rowRight
+                        anchors.right: parent.right
+                        anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+
+                        Text {
+                            visible: modelData.value !== undefined && String(modelData.value).length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.value !== undefined ? modelData.value : ""
+                            elide: Text.ElideRight
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+
+                        Text {
+                            visible: !!modelData.submenu
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "\uE76C"
+                            color: Expressive.contentVariant
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 10
+                        }
+                    }
+
                     MouseArea {
                         id: rowMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: win.run(modelData.action, modelData.arg)
+                        enabled: !modelData.disabled
+                        onClicked: {
+                            if (modelData.submenu)
+                                win.pushMenu(modelData.submenu)
+                            else
+                                win.run(modelData.action, modelData.arg)
+                        }
                     }
                 }
             }

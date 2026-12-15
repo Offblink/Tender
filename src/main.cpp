@@ -2,6 +2,7 @@
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
+#include "core/WeatherService.h"
 #include "core/WindowTracker.h"
 #include "shell/HotkeyHook.h"
 #include "shell/NativeTaskbar.h"
@@ -13,6 +14,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QEventLoop>
 #include <QFile>
 #include <QImage>
 #include <QLocalServer>
@@ -73,19 +75,22 @@ int main(int argc, char **argv)
     QCommandLineOption statusProbeOpt(QStringLiteral("status-probe"),
                                       QStringLiteral("Write system status JSON to a file and exit"),
                                       QStringLiteral("file"));
+    QCommandLineOption weatherProbeOpt(QStringLiteral("weather-probe"),
+                                       QStringLiteral("Locate and fetch weather, write JSON to a file and exit"),
+                                       QStringLiteral("file"));
     QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
-                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|battery|volume|brightness)"),
+                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|hotspot|battery|volume|brightness|weather)"),
                                      QStringLiteral("page"));
     QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
-                                   QStringLiteral("Show tray context menu on launch (wifi|bluetooth|battery|volume|brightness|start)"),
+                                   QStringLiteral("Show tray context menu on launch (tray|connectivity|wifi|bluetooth|hotspot|weather|battery|volume|brightness|start)"),
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
                                            QStringLiteral("Open the native tray overflow panel on launch"));
 
     parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
-                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, showFlyoutOpt,
-                       showMenuOpt, showTrayOverflowOpt});
+                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
+                       showFlyoutOpt, showMenuOpt, showTrayOverflowOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -103,6 +108,32 @@ int main(int argc, char **argv)
             return 0;
         }
         return 1;
+    }
+
+    if (parser.isSet(weatherProbeOpt)) {
+        Settings settings;
+        WeatherService weather(&settings);
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        auto writeProbe = [&weather](const QString &file) {
+            QFile out(file);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                out.write(weather.dumpJson().toUtf8());
+        };
+        QObject::connect(&weather, &WeatherService::refreshFinished, &loop,
+                         [&](bool) {
+                             writeProbe(parser.value(weatherProbeOpt));
+                             loop.quit();
+                         });
+        QObject::connect(&timeout, &QTimer::timeout, &loop, [&]() {
+            writeProbe(parser.value(weatherProbeOpt));
+            loop.quit();
+        });
+        timeout.start(25000);
+        weather.refresh();
+        loop.exec();
+        return 0;
     }
 
     const bool galleryOnly = parser.isSet(galleryOpt);
@@ -134,6 +165,7 @@ int main(int argc, char **argv)
 
     ShellController controller(&settings, &registry, &tracker, &hook);
     SystemStatus systemStatus;
+    WeatherService weatherService(&settings);
 
     // Declared after the controller so QML windows are destroyed first.
     QQmlApplicationEngine engine;
@@ -141,6 +173,7 @@ int main(int argc, char **argv)
     engine.addImageProvider(QStringLiteral("icon"), icons);
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
+    engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -175,6 +208,7 @@ int main(int argc, char **argv)
 
         controller.start(!parser.isSet(noHookOpt));
         systemStatus.start();
+        weatherService.start();
         registry.reloadAsync();
 
         if (parser.isSet(showStartOpt))

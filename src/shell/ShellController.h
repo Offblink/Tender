@@ -127,6 +127,7 @@ public:
     Q_INVOKABLE void showQuickFlyout(const QString &page);
     Q_INVOKABLE void closeFlyout();
     Q_INVOKABLE void showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY);
+    Q_INVOKABLE void resizeTrayMenu(int rows);
     Q_INVOKABLE void hideContextMenu();
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
@@ -220,6 +221,7 @@ private:
     QString m_flyoutPage;
     QString m_trayMenuKind;
     QString m_trayMenuPayload;
+    int m_trayMenuBottom = 0;
     bool m_flyoutQuick = false;
     QVariantList m_switcherItems;
     int m_switcherIndex = 0;

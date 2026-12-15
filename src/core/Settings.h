@@ -21,6 +21,7 @@ class Settings : public QObject
     Q_PROPERTY(bool switcherWinTab READ switcherWinTab WRITE setSwitcherWinTab NOTIFY switcherWinTabChanged)
     Q_PROPERTY(bool switcherThumbnails READ switcherThumbnails WRITE setSwitcherThumbnails NOTIFY switcherThumbnailsChanged)
     Q_PROPERTY(QStringList pinnedAppIds READ pinnedAppIds WRITE setPinnedAppIds NOTIFY pinnedAppsChanged)
+    Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -68,6 +69,11 @@ public:
     void setPinnedAppIds(const QStringList &ids);
     bool hasPinnedKey() const;
 
+    QString weatherCity() const;
+    void setWeatherCity(const QString &value);
+    QString weatherLast() const;
+    void setWeatherLast(const QString &value);
+
 signals:
     void accentChanged();
     void themeModeChanged();
@@ -82,6 +88,7 @@ signals:
     void switcherWinTabChanged();
     void switcherThumbnailsChanged();
     void pinnedAppsChanged();
+    void weatherCityChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

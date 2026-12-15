@@ -2,10 +2,12 @@
 
 #include "core/SearchService.h"
 #include "core/Settings.h"
+#include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "shell/HotkeyState.h"
 
 #include <QDir>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QVariantMap>
 
@@ -47,6 +49,8 @@ private slots:
     void hotkeyAltTab();
     void hotkeyAltComboForwards();
     void hotkeyDisabledPassThrough();
+    void weatherCityMapping();
+    void weatherWlocProtocol();
 };
 
 void TestCore::settingsDefaultsAndPersistence()
@@ -369,6 +373,80 @@ void TestCore::hotkeyDisabledPassThrough()
     QVERIFY(!r.swallow);
     r = st2.onKey(HotkeyState::KeyLWin, false, false);
     QVERIFY(!r.swallow);
+}
+
+void TestCore::weatherCityMapping()
+{
+    QCOMPARE(weather::cityCodeForText(QStringLiteral("天津")), QStringLiteral("101030100"));
+    QCOMPARE(weather::cityCodeForText(QStringLiteral("天津市")), QStringLiteral("101030100"));
+    QCOMPARE(weather::cityCodeForText(QStringLiteral("101010100")), QStringLiteral("101010100"));
+    QCOMPARE(weather::cityCodeForText(QStringLiteral("不存在")), QString());
+    QCOMPARE(weather::cityNameForCode(QStringLiteral("101280301")), QStringLiteral("惠州"));
+
+    // Nominatim for 天津西青区: city=西青区 (no match), state=天津市.
+    QJsonObject address;
+    address.insert(QStringLiteral("city"), QStringLiteral("西青区"));
+    address.insert(QStringLiteral("state"), QStringLiteral("天津市"));
+    QCOMPARE(weather::cityCodeForAddress(address, QStringLiteral("精武镇, 西青区, 天津市, 中国")),
+             QStringLiteral("101030100"));
+
+    // City field wins over province name (吉林 vs 长春).
+    QJsonObject jilin;
+    jilin.insert(QStringLiteral("city"), QStringLiteral("长春市"));
+    jilin.insert(QStringLiteral("state"), QStringLiteral("吉林省"));
+    QCOMPARE(weather::cityCodeForAddress(jilin, QString()), QStringLiteral("101060101"));
+
+    QCOMPARE(weather::glyphForType(QStringLiteral("晴")), QString(QChar(0xE706)));
+    QCOMPARE(weather::glyphForType(QStringLiteral("小雨")), QString(QChar(0xE753)));
+}
+
+void TestCore::weatherWlocProtocol()
+{
+    const QByteArray request = weather::buildWlocRequest(
+        {QStringLiteral("F0:1B:24:0B:B5:FF"), QStringLiteral("aa:bb:cc:dd:ee:ff")});
+    QVERIFY(request.startsWith(QByteArray("\x00\x01\x00\x05" "en_US", 9)));
+    QVERIFY(request.contains("f0:1b:24:0b:b5:ff"));
+    QVERIFY(request.contains("aa:bb:cc:dd:ee:ff"));
+
+    auto varint = [](quint64 value) {
+        QByteArray out;
+        while (value >= 0x80) {
+            out.append(char((value & 0x7F) | 0x80));
+            value >>= 7;
+        }
+        out.append(char(value));
+        return out;
+    };
+    auto bytesField = [&varint](int field, const QByteArray &payload) {
+        QByteArray out;
+        out.append(char((field << 3) | 2));
+        out.append(varint(quint64(payload.size())));
+        out.append(payload);
+        return out;
+    };
+
+    const qint64 lat = 3907504100LL; // 39.075041
+    const qint64 lon = 11711103800LL; // 117.111038
+    QByteArray loc;
+    loc.append(char((1 << 3) | 0));
+    loc.append(varint(quint64(lat)));
+    loc.append(char((2 << 3) | 0));
+    loc.append(varint(quint64(lon)));
+    QByteArray device;
+    device.append(bytesField(1, QByteArray("aa:bb:cc:dd:ee:ff")));
+    device.append(bytesField(2, loc));
+    QByteArray body(10, '\0');
+    body.append(bytesField(2, device));
+
+    const QList<weather::Coordinates> points = weather::parseWlocResponse(body);
+    QCOMPARE(points.size(), 1);
+    QVERIFY(qAbs(points.first().latitude - 39.075041) < 1e-6);
+    QVERIFY(qAbs(points.first().longitude - 117.111038) < 1e-6);
+
+    const weather::Coordinates median = weather::medianCoordinates(
+        {{1.0, 2.0}, {3.0, 4.0}, {5.0, 10.0}});
+    QCOMPARE(median.latitude, 3.0);
+    QCOMPARE(median.longitude, 4.0);
 }
 
 QTEST_MAIN(TestCore)

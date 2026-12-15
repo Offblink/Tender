@@ -30,6 +30,13 @@ class SystemStatus : public QObject
     Q_PROPERTY(bool volumeAvailable READ volumeAvailable NOTIFY volumeChanged)
     Q_PROPERTY(int brightness READ brightness NOTIFY brightnessChanged)
     Q_PROPERTY(bool brightnessSupported READ brightnessSupported NOTIFY brightnessChanged)
+    Q_PROPERTY(bool hotspotAvailable READ hotspotAvailable NOTIFY hotspotChanged)
+    Q_PROPERTY(bool hotspotEnabled READ hotspotEnabled NOTIFY hotspotChanged)
+    Q_PROPERTY(bool hotspotBusy READ hotspotBusy NOTIFY hotspotChanged)
+    Q_PROPERTY(int hotspotClients READ hotspotClients NOTIFY hotspotChanged)
+    Q_PROPERTY(QString hotspotSsid READ hotspotSsid NOTIFY hotspotChanged)
+    Q_PROPERTY(QString hotspotPassphrase READ hotspotPassphrase NOTIFY hotspotChanged)
+    Q_PROPERTY(QString hotspotMessage READ hotspotMessage NOTIFY hotspotChanged)
 
 public:
     explicit SystemStatus(QObject *parent = nullptr);
@@ -54,6 +61,13 @@ public:
     bool volumeAvailable() const { return m_volumeAvailable; }
     int brightness() const { return m_brightness; }
     bool brightnessSupported() const { return m_brightnessSupported; }
+    bool hotspotAvailable() const { return m_hotspotAvailable; }
+    bool hotspotEnabled() const { return m_hotspotEnabled; }
+    bool hotspotBusy() const { return m_hotspotBusy; }
+    int hotspotClients() const { return m_hotspotClients; }
+    QString hotspotSsid() const { return m_hotspotSsid; }
+    QString hotspotPassphrase() const { return m_hotspotPassphrase; }
+    QString hotspotMessage() const { return m_hotspotMessage; }
 
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void refreshWifi();
@@ -75,6 +89,10 @@ public:
     Q_INVOKABLE void setBrightness(int percent);
     Q_INVOKABLE void stepBrightness(int delta);
     Q_INVOKABLE void openDisplaySettings();
+    Q_INVOKABLE void refreshHotspot();
+    Q_INVOKABLE void setHotspotEnabled(bool enabled);
+    Q_INVOKABLE void toggleHotspot();
+    Q_INVOKABLE void openHotspotSettings();
 
     QString dumpJson() const;
 
@@ -84,6 +102,7 @@ signals:
     void batteryChanged();
     void volumeChanged();
     void brightnessChanged();
+    void hotspotChanged();
 
 private:
     void applyWifi(bool enabled, bool busy, const QString &ssid, const QString &message,
@@ -112,7 +131,16 @@ private:
     int m_brightness = -1;
     bool m_brightnessSupported = false;
 
+    bool m_hotspotAvailable = false;
+    bool m_hotspotEnabled = false;
+    bool m_hotspotBusy = false;
+    int m_hotspotClients = 0;
+    QString m_hotspotSsid;
+    QString m_hotspotPassphrase;
+    QString m_hotspotMessage;
+
     QTimer m_wifiTimer;
     QTimer m_bluetoothTimer;
     QTimer m_batteryTimer;
+    QTimer m_hotspotTimer;
 };

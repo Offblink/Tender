@@ -163,6 +163,34 @@ bool Settings::hasPinnedKey() const
     return m_settings.contains(QStringLiteral("taskbar.pinned"));
 }
 
+QString Settings::weatherCity() const
+{
+    return m_settings.value(QStringLiteral("weather.city")).toString();
+}
+
+void Settings::setWeatherCity(const QString &value)
+{
+    const QString v = value.trimmed();
+    if (weatherCity() == v)
+        return;
+    m_settings.setValue(QStringLiteral("weather.city"), v);
+    m_settings.sync();
+    emit weatherCityChanged();
+}
+
+QString Settings::weatherLast() const
+{
+    return m_settings.value(QStringLiteral("weather.last")).toString();
+}
+
+void Settings::setWeatherLast(const QString &value)
+{
+    if (weatherLast() == value)
+        return;
+    m_settings.setValue(QStringLiteral("weather.last"), value);
+    m_settings.sync();
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())

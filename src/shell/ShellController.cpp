@@ -1117,8 +1117,10 @@ void ShellController::showFlyout(const QString &page)
     emit flyoutChanged();
     const QRect g = primaryGeometry();
     const bool compact = page == QStringLiteral("volume") || page == QStringLiteral("brightness");
+    const bool weatherPage = page == QStringLiteral("weather");
+    const bool hotspotPage = page == QStringLiteral("hotspot");
     const int w = 392;
-    const int h = compact ? 164 : 520;
+    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : 520));
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,
@@ -1183,7 +1185,8 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     m_trayMenuPayload = payload;
     emit trayMenuChanged();
     int items = 3;
-    if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window") || kind == QStringLiteral("start"))
+    if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window")
+        || kind == QStringLiteral("start") || kind == QStringLiteral("weather"))
         items = 2;
     const int w = 224;
     const int h = 16 + items * 44;
@@ -1191,10 +1194,21 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     int x = globalX - w / 2;
     x = qBound(g.x() + 8, x, g.x() + g.width() - w - 8);
-    const int y = g.y() + g.height() - barH - h - 8;
+    m_trayMenuBottom = g.y() + g.height() - barH - 8;
+    const int y = m_trayMenuBottom - h;
     m_trayMenuWindow->setGeometry(x, y, w, h);
     m_trayMenuWindow->show();
     forceForeground(m_trayMenuWindow);
+}
+
+void ShellController::resizeTrayMenu(int rows)
+{
+    if (!m_trayMenuWindow || !m_trayMenuWindow->isVisible())
+        return;
+    const int clamped = qBound(1, rows, 8);
+    const int h = 16 + clamped * 44;
+    const QRect geo = m_trayMenuWindow->geometry();
+    m_trayMenuWindow->setGeometry(geo.x(), m_trayMenuBottom - h, geo.width(), h);
 }
 
 void ShellController::hideContextMenu()

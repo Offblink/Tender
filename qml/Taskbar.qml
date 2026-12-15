@@ -502,10 +502,14 @@ Window {
                     id: chevronMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: App.toggleTrayOverflow()
+                    onClicked: (event) => {
+                        var gp = mapToGlobal(event.x, event.y)
+                        App.showContextMenu("tray", "", Math.round(gp.x), Math.round(gp.y))
+                    }
                 }
             }
 
+            // Connectivity module: Wi-Fi / Bluetooth / Mobile hotspot merged into one menu.
             Item {
                 width: 34
                 height: 40
@@ -514,22 +518,24 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 3
                     radius: Expressive.shapeFull
-                    color: wifiMouse.containsMouse
+                    color: connMouse.containsMouse
                         ? Expressive.withAlpha(Expressive.content, 0.12)
                         : "transparent"
                 }
 
                 Text {
                     anchors.centerIn: parent
-                    text: "\uE701"
+                    text: Status.wifiEnabled ? "\uE701"
+                        : (Status.bluetoothEnabled ? "\uE702" : "\uE701")
                     color: Expressive.content
-                    opacity: Status.wifiEnabled ? 1.0 : 0.38
+                    opacity: (Status.wifiEnabled || Status.bluetoothEnabled || Status.hotspotEnabled)
+                        ? 1.0 : 0.38
                     font.family: "Segoe MDL2 Assets"
                     font.pixelSize: 15
                 }
 
                 Rectangle {
-                    visible: Status.wifiEnabled && Status.wifiSsid.length > 0
+                    visible: Status.hotspotEnabled
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.rightMargin: 7
@@ -541,139 +547,13 @@ Window {
                 }
 
                 MouseArea {
-                    id: wifiMouse
+                    id: connMouse
                     anchors.fill: parent
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("wifi", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("wifi")
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: 34
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: btMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "\uE702"
-                    color: Expressive.content
-                    opacity: Status.bluetoothEnabled ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: btMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("bluetooth", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("bluetooth")
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: 34
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: volMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: Status.volumeMuted ? "\uE74F" : "\uE767"
-                    color: Expressive.content
-                    opacity: Status.volumeAvailable ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: volMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("volume", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("volume")
-                        }
-                    }
-                    onWheel: (wheel) => {
-                        Status.stepVolume(wheel.angleDelta.y > 0 ? 2 : -2)
-                        App.showQuickFlyout("volume")
-                    }
-                }
-            }
-
-            Item {
-                width: 34
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: brightMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "\uE706"
-                    color: Expressive.content
-                    opacity: Status.brightnessSupported ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: brightMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("brightness", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("brightness")
-                        }
-                    }
-                    onWheel: (wheel) => {
-                        Status.stepBrightness(wheel.angleDelta.y > 0 ? 5 : -5)
-                        App.showQuickFlyout("brightness")
+                        var gp = mapToGlobal(event.x, event.y)
+                        App.showContextMenu("connectivity", "", Math.round(gp.x), Math.round(gp.y))
                     }
                 }
             }
@@ -755,6 +635,62 @@ Window {
                             App.showContextMenu("battery", "", Math.round(gp.x), Math.round(gp.y))
                         } else {
                             App.toggleFlyout("battery")
+                        }
+                    }
+                }
+            }
+
+            // Weather (whereami + 上知 data source).
+            Item {
+                id: weatherItem
+                width: Math.max(72, weatherRow.implicitWidth + 18)
+                height: 40
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: weatherMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Row {
+                    id: weatherRow
+                    anchors.centerIn: parent
+                    spacing: 5
+
+                    Text {
+                        visible: Weather.hasData
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Weather.glyph
+                        color: Expressive.content
+                        opacity: 0.88
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 14
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Weather.summary
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: Expressive.type.labelMedium.weight
+                    }
+                }
+
+                MouseArea {
+                    id: weatherMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: (event) => {
+                        if (event.button === Qt.RightButton) {
+                            var gp = mapToGlobal(event.x, event.y)
+                            App.showContextMenu("weather", "", Math.round(gp.x), Math.round(gp.y))
+                        } else {
+                            App.toggleFlyout("weather")
                         }
                     }
                 }

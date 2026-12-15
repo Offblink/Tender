@@ -13,6 +13,8 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Devices.Radios.h>
+#include <winrt/Windows.Networking.Connectivity.h>
+#include <winrt/Windows.Networking.NetworkOperators.h>
 
 #include "core/SystemStatus.h"
 
@@ -31,6 +33,13 @@ using winrt::Windows::Devices::Radios::Radio;
 using winrt::Windows::Devices::Radios::RadioAccessStatus;
 using winrt::Windows::Devices::Radios::RadioKind;
 using winrt::Windows::Devices::Radios::RadioState;
+using winrt::Windows::Networking::Connectivity::ConnectionProfile;
+using winrt::Windows::Networking::Connectivity::NetworkConnectivityLevel;
+using winrt::Windows::Networking::Connectivity::NetworkInformation;
+using winrt::Windows::Networking::NetworkOperators::NetworkOperatorTetheringManager;
+using winrt::Windows::Networking::NetworkOperators::TetheringCapability;
+using winrt::Windows::Networking::NetworkOperators::TetheringOperationalState;
+using winrt::Windows::Networking::NetworkOperators::TetheringOperationStatus;
 
 std::optional<bool> radioIsOn(RadioKind kind)
 {
@@ -68,6 +77,152 @@ bool setRadioState(RadioKind kind, bool on, QString *message)
         *message = QStringLiteral("无线电接口错误: %1").arg(QString::fromWCharArray(e.message().c_str()));
     } catch (...) {
         *message = QStringLiteral("无线电接口错误");
+    }
+    return false;
+}
+
+QString capabilityMessage(TetheringCapability cap)
+{
+    switch (cap) {
+    case TetheringCapability::Enabled:
+        return {};
+    case TetheringCapability::DisabledByGroupPolicy:
+        return QStringLiteral("移动热点被组策略禁用");
+    case TetheringCapability::DisabledByHardwareLimitation:
+        return QStringLiteral("此设备硬件不支持移动热点");
+    case TetheringCapability::DisabledByOperator:
+        return QStringLiteral("移动运营商禁止移动热点");
+    case TetheringCapability::DisabledBySku:
+        return QStringLiteral("此 Windows 版本不支持移动热点");
+    case TetheringCapability::DisabledByRequiredAppNotInstalled:
+        return QStringLiteral("缺少移动热点所需组件");
+    case TetheringCapability::DisabledBySystemCapability:
+        return QStringLiteral("系统未启用移动热点能力");
+    default:
+        return QStringLiteral("此设备当前无法使用移动热点");
+    }
+}
+
+std::optional<NetworkOperatorTetheringManager> tetheringManager(QString *message)
+{
+    try {
+        ConnectionProfile profile = NetworkInformation::GetInternetConnectionProfile();
+        if (!profile) {
+            for (const auto &candidate : NetworkInformation::GetConnectionProfiles()) {
+                if (candidate.GetNetworkConnectivityLevel() != NetworkConnectivityLevel::None) {
+                    profile = candidate;
+                    break;
+                }
+            }
+        }
+        if (!profile) {
+            *message = QStringLiteral("没有可用的网络连接");
+            return std::nullopt;
+        }
+        const TetheringCapability cap =
+            NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile(profile);
+        if (cap != TetheringCapability::Enabled) {
+            *message = capabilityMessage(cap);
+            return std::nullopt;
+        }
+        return NetworkOperatorTetheringManager::CreateFromConnectionProfile(profile);
+    } catch (const winrt::hresult_error &e) {
+        *message = QStringLiteral("移动热点接口错误: %1").arg(QString::fromWCharArray(e.message().c_str()));
+    } catch (...) {
+        *message = QStringLiteral("移动热点接口错误");
+    }
+    return std::nullopt;
+}
+
+struct HotspotSnapshot {
+    bool available = false;
+    bool enabled = false;
+    bool busy = false;
+    int clients = 0;
+    QString ssid;
+    QString passphrase;
+    QString message;
+};
+
+HotspotSnapshot queryHotspotState()
+{
+    HotspotSnapshot snap;
+    QString message;
+    const auto manager = tetheringManager(&message);
+    if (!manager) {
+        snap.message = message;
+        return snap;
+    }
+    try {
+        snap.available = true;
+        const TetheringOperationalState state = manager->TetheringOperationalState();
+        snap.enabled = (state == TetheringOperationalState::On
+                        || state == TetheringOperationalState::InTransition);
+        snap.busy = state == TetheringOperationalState::InTransition;
+        snap.clients = int(manager->ClientCount());
+        const auto config = manager->GetCurrentAccessPointConfiguration();
+        snap.ssid = QString::fromWCharArray(config.Ssid().c_str());
+        snap.passphrase = QString::fromWCharArray(config.Passphrase().c_str());
+    } catch (const winrt::hresult_error &e) {
+        snap.message = QStringLiteral("移动热点状态读取失败: %1")
+                           .arg(QString::fromWCharArray(e.message().c_str()));
+    } catch (...) {
+        snap.message = QStringLiteral("移动热点状态读取失败");
+    }
+    return snap;
+}
+
+QString hotspotOperationMessage(TetheringOperationStatus status)
+{
+    switch (status) {
+    case TetheringOperationStatus::Success:
+    case TetheringOperationStatus::AlreadyOn:
+        return {};
+    case TetheringOperationStatus::WiFiDeviceOff:
+        return QStringLiteral("Wi-Fi 已关闭，无法开启移动热点");
+    case TetheringOperationStatus::MobileBroadbandDeviceOff:
+        return QStringLiteral("移动宽带已关闭");
+    case TetheringOperationStatus::OperationInProgress:
+        return QStringLiteral("移动热点正在切换，请稍候");
+    case TetheringOperationStatus::RadioRestriction:
+        return QStringLiteral("无线电被系统限制");
+    case TetheringOperationStatus::BandInterference:
+        return QStringLiteral("频段干扰，无法开启移动热点");
+    case TetheringOperationStatus::NetworkLimitedConnectivity:
+        return QStringLiteral("当前网络连接受限");
+    case TetheringOperationStatus::EntitlementCheckFailure:
+    case TetheringOperationStatus::EntitlementCheckTimeout:
+        return QStringLiteral("运营商热点校验失败");
+    default:
+        return QStringLiteral("移动热点切换失败");
+    }
+}
+
+bool applyHotspotEnabled(bool enabled, QString *message)
+{
+    QString msg;
+    const auto manager = tetheringManager(&msg);
+    if (!manager) {
+        *message = msg;
+        return false;
+    }
+    try {
+        const auto result = (enabled ? manager->StartTetheringAsync()
+                                     : manager->StopTetheringAsync()).get();
+        const QString opMessage = hotspotOperationMessage(result.Status());
+        if (opMessage.isEmpty())
+            return true;
+        *message = opMessage;
+        if (!result.AdditionalErrorMessage().empty()) {
+            const QString extra = QString::fromWCharArray(result.AdditionalErrorMessage().c_str());
+            if (!extra.isEmpty())
+                *message += QStringLiteral("（%1）").arg(extra);
+        }
+        return false;
+    } catch (const winrt::hresult_error &e) {
+        *message = QStringLiteral("移动热点切换失败: %1").arg(QString::fromWCharArray(e.message().c_str()));
+    } catch (...) {
+        *message = QStringLiteral("移动热点切换失败");
     }
     return false;
 }
@@ -498,6 +653,8 @@ SystemStatus::SystemStatus(QObject *parent)
     connect(&m_bluetoothTimer, &QTimer::timeout, this, &SystemStatus::refreshBluetooth);
     m_batteryTimer.setInterval(15000);
     connect(&m_batteryTimer, &QTimer::timeout, this, &SystemStatus::refreshBattery);
+    m_hotspotTimer.setInterval(20000);
+    connect(&m_hotspotTimer, &QTimer::timeout, this, &SystemStatus::refreshHotspot);
 }
 
 void SystemStatus::start()
@@ -507,9 +664,11 @@ void SystemStatus::start()
     refreshBluetooth();
     refreshVolume();
     refreshBrightness();
+    refreshHotspot();
     m_wifiTimer.start();
     m_bluetoothTimer.start();
     m_batteryTimer.start();
+    m_hotspotTimer.start();
 }
 
 void SystemStatus::refreshAll()
@@ -519,6 +678,7 @@ void SystemStatus::refreshAll()
     refreshBluetooth();
     refreshVolume();
     refreshBrightness();
+    refreshHotspot();
 }
 
 void SystemStatus::applyWifi(bool enabled, bool busy, const QString &ssid,
@@ -768,6 +928,58 @@ void SystemStatus::openDisplaySettings()
     ShellExecuteW(nullptr, L"open", L"ms-settings:display", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void SystemStatus::refreshHotspot()
+{
+    const HotspotSnapshot snap = queryHotspotState();
+    if (snap.available == m_hotspotAvailable && snap.enabled == m_hotspotEnabled
+        && snap.busy == m_hotspotBusy && snap.clients == m_hotspotClients
+        && snap.ssid == m_hotspotSsid && snap.passphrase == m_hotspotPassphrase
+        && snap.message == m_hotspotMessage)
+        return;
+    m_hotspotAvailable = snap.available;
+    m_hotspotEnabled = snap.enabled;
+    m_hotspotBusy = snap.busy;
+    m_hotspotClients = snap.clients;
+    m_hotspotSsid = snap.ssid;
+    m_hotspotPassphrase = snap.passphrase;
+    m_hotspotMessage = snap.message;
+    emit hotspotChanged();
+}
+
+void SystemStatus::setHotspotEnabled(bool enabled)
+{
+    if (m_hotspotBusy)
+        return;
+    m_hotspotBusy = true;
+    m_hotspotMessage.clear();
+    emit hotspotChanged();
+    QString message;
+    const bool ok = applyHotspotEnabled(enabled, &message);
+    const HotspotSnapshot snap = queryHotspotState();
+    m_hotspotAvailable = snap.available;
+    m_hotspotBusy = snap.busy;
+    m_hotspotEnabled = snap.available ? snap.enabled : (ok && enabled);
+    m_hotspotClients = snap.clients;
+    m_hotspotSsid = snap.ssid;
+    m_hotspotPassphrase = snap.passphrase;
+    m_hotspotMessage = message.isEmpty() ? snap.message : message;
+    emit hotspotChanged();
+}
+
+void SystemStatus::toggleHotspot()
+{
+    if (!m_hotspotAvailable)
+        refreshHotspot();
+    if (!m_hotspotAvailable)
+        return;
+    setHotspotEnabled(!m_hotspotEnabled);
+}
+
+void SystemStatus::openHotspotSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:network-mobilehotspot", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 QString SystemStatus::dumpJson() const
 {
     QJsonObject root;
@@ -808,5 +1020,11 @@ QString SystemStatus::dumpJson() const
     root.insert(QStringLiteral("volumeAvailable"), m_volumeAvailable);
     root.insert(QStringLiteral("brightness"), m_brightness);
     root.insert(QStringLiteral("brightnessSupported"), m_brightnessSupported);
+    root.insert(QStringLiteral("hotspotAvailable"), m_hotspotAvailable);
+    root.insert(QStringLiteral("hotspotEnabled"), m_hotspotEnabled);
+    root.insert(QStringLiteral("hotspotBusy"), m_hotspotBusy);
+    root.insert(QStringLiteral("hotspotClients"), m_hotspotClients);
+    root.insert(QStringLiteral("hotspotSsid"), m_hotspotSsid);
+    root.insert(QStringLiteral("hotspotMessage"), m_hotspotMessage);
     return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
 }

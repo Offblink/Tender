@@ -13,6 +13,10 @@ set(APP_SOURCES
     src/core/Settings.cpp
     src/core/SystemStatus.h
     src/core/SystemStatus.cpp
+    src/core/WeatherProtocol.h
+    src/core/WeatherProtocol.cpp
+    src/core/WeatherService.h
+    src/core/WeatherService.cpp
     src/core/SearchService.h
     src/core/SearchService.cpp
     src/core/WindowFilter.h
@@ -104,6 +108,7 @@ if(BUILD_TESTING)
         src/core/Settings.h src/core/Settings.cpp
         src/core/SearchService.h src/core/SearchService.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
+        src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(WagTests PRIVATE src)
