@@ -20,8 +20,8 @@ Window {
     property bool powerMenuOpen: false
     property string powerActionName: ""
     property var appsModel: App.apps
-    property var groups: groupApps(appsModel)
-    property var flatApps: flattenApps(appsModel)
+    property var groups: groupApps(appsModel, App.startPinnedApps)
+    property var flatApps: flattenApps(appsModel, App.startPinnedApps)
     property int cols: Math.max(1, Math.floor((flick.width + gap) / (tileSize + gap)))
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd yyyy-MM-dd")
@@ -41,12 +41,24 @@ Window {
         }
     }
 
-    function groupApps(list) {
+    function pinnedIdMap(list) {
+        var map = {}
+        if (list) {
+            for (var i = 0; i < list.length; i++)
+                map[list[i].appId] = true
+        }
+        return map
+    }
+
+    function groupApps(list, pinnedList) {
+        var pinned = pinnedIdMap(pinnedList)
         var order = []
         var map = {}
         if (list) {
             for (var i = 0; i < list.length; i++) {
                 var a = list[i]
+                if (pinned[a.appId])
+                    continue
                 var g = a.group && a.group.length > 0 ? a.group : "应用"
                 if (!map[g]) {
                     map[g] = []
@@ -62,8 +74,20 @@ Window {
         return out
     }
 
-    function flattenApps(list) {
-        return list ? list : []
+    function flattenApps(list, pinnedList) {
+        var pinned = pinnedIdMap(pinnedList)
+        var out = []
+        if (pinnedList) {
+            for (var p = 0; p < pinnedList.length; p++)
+                out.push(pinnedList[p])
+        }
+        if (list) {
+            for (var i = 0; i < list.length; i++) {
+                if (!pinned[list[i].appId])
+                    out.push(list[i])
+            }
+        }
+        return out
     }
 
     function buildResults(q, allApps, files) {

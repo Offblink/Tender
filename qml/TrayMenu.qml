@@ -13,7 +13,18 @@ Window {
 
     readonly property string kind: App.trayMenuKind
     readonly property string payload: App.trayMenuPayload
-    readonly property var items: buildItems(kind)
+    readonly property var startPinnedIds: appIdList(App.startPinnedApps)
+    readonly property var taskbarPinnedIds: appIdList(App.pinnedApps)
+    readonly property var items: buildItems(kind, payload, startPinnedIds, taskbarPinnedIds)
+
+    function appIdList(list) {
+        var out = []
+        if (list) {
+            for (var i = 0; i < list.length; i++)
+                out.push(list[i].appId)
+        }
+        return out
+    }
 
     onActiveChanged: {
         if (!active && visible)
@@ -25,7 +36,7 @@ Window {
             root.forceActiveFocus()
     }
 
-    function buildItems(menuId) {
+    function buildItems(menuId, payloadId, startPinned, taskbarPinned) {
         var k = menuId
         if (k === "connectivity") {
             return [
@@ -97,13 +108,15 @@ Window {
             ]
         }
         if (k === "app") {
+            var isStartPinned = startPinned.indexOf(payloadId) >= 0
+            var isTaskbarPinned = taskbarPinned.indexOf(payloadId) >= 0
             return [
-                { label: "打开文件位置", action: "openAppLocation", arg: payload,
-                  disabled: !App.canOpenAppLocation(payload) },
-                { label: App.isStartPinnedApp(payload) ? "取消置顶" : "置顶到启动页",
-                  action: "toggleStartPin", arg: payload },
-                { label: App.isPinnedApp(payload) ? "取消固定" : "固定到任务栏",
-                  action: "toggleTaskbarPin", arg: payload }
+                { label: "打开文件位置", action: "openAppLocation", arg: payloadId,
+                  disabled: !App.canOpenAppLocation(payloadId) },
+                { label: isStartPinned ? "取消置顶" : "置顶到启动页",
+                  action: "toggleStartPin", arg: payloadId },
+                { label: isTaskbarPinned ? "从任务栏取消固定" : "固定到任务栏",
+                  action: "toggleTaskbarPin", arg: payloadId }
             ]
         }
         if (k === "window") {
