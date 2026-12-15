@@ -362,6 +362,230 @@ Window {
                         glyphIsIcon: true
                         onClicked: App.openAppList()
                     }
+
+                    // Weather card (whereami + 上知 data source).
+                    Rectangle {
+                        id: weatherCard
+                        x: 2 * (Expressive.grid.tileWide + win.gap) + win.tileSize + win.gap
+                        y: 0
+                        width: Math.min(420, Math.max(Expressive.grid.tileWide, flick.width - x))
+                        height: Expressive.grid.tileLarge
+                        radius: Expressive.shapeXl
+                        color: Expressive.tertiaryContainer
+                        clip: true
+
+                        MouseArea {
+                            id: weatherCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: Weather.refresh()
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                            visible: weatherCardMouse.containsMouse
+                        }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Row {
+                                id: weatherTop
+                                width: parent.width
+                                spacing: 12
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Weather.hasData ? Weather.glyph : "\uE753"
+                                    color: Expressive.contentTertiaryContainer
+                                    font.family: "Segoe MDL2 Assets"
+                                    font.pixelSize: 30
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 30 - 12 - 34 - 12
+                                    spacing: 2
+
+                                    Text {
+                                        width: parent.width
+                                        text: Weather.city.length > 0 ? Weather.city : "天气"
+                                        elide: Text.ElideRight
+                                        color: Expressive.contentTertiaryContainer
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.titleMedium.size
+                                        font.weight: Expressive.type.titleMedium.weight
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: Weather.hasData
+                                            ? Weather.type + " · 更新于 " + Weather.updated
+                                            : (Weather.loading ? "正在定位并获取天气…"
+                                               : (Weather.message.length > 0 ? Weather.message : "暂无数据"))
+                                        elide: Text.ElideRight
+                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelMedium.size
+                                    }
+                                }
+
+                                Item {
+                                    width: 34
+                                    height: 34
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: Expressive.shapeFull
+                                        color: weatherRefreshMouse.containsMouse
+                                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                                            : "transparent"
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "\uE72C"
+                                        color: Expressive.contentTertiaryContainer
+                                        opacity: Weather.loading ? 0.4 : 1.0
+                                        font.family: "Segoe MDL2 Assets"
+                                        font.pixelSize: 14
+                                    }
+
+                                    MouseArea {
+                                        id: weatherRefreshMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: !Weather.loading
+                                        onClicked: Weather.refresh()
+                                    }
+                                }
+                            }
+
+                            Row {
+                                y: 48
+                                spacing: 18
+
+                                Text {
+                                    text: Weather.hasData ? Weather.temp + "°" : "--°"
+                                    color: Expressive.contentTertiaryContainer
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: 54
+                                    font.weight: 500
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 4
+
+                                    Text {
+                                        visible: Weather.hasData
+                                        text: "最高 " + Weather.high + "°  ·  最低 " + Weather.low + "°"
+                                        color: Expressive.contentTertiaryContainer
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelLarge.size
+                                    }
+
+                                    Text {
+                                        visible: Weather.hasData && Weather.quality.length > 0
+                                        text: "空气 " + Weather.quality
+                                            + (Weather.pm25.length > 0 ? " · PM2.5 " + Weather.pm25 : "")
+                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelMedium.size
+                                    }
+                                }
+                            }
+
+                            Row {
+                                visible: Weather.hasData
+                                y: 128
+                                spacing: 28
+
+                                Column {
+                                    spacing: 2
+
+                                    Text {
+                                        text: "湿度"
+                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+
+                                    Text {
+                                        text: Weather.humidity.length > 0 ? Weather.humidity : "—"
+                                        color: Expressive.contentTertiaryContainer
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                    }
+                                }
+
+                                Column {
+                                    spacing: 2
+
+                                    Text {
+                                        text: "风力风向"
+                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+
+                                    Text {
+                                        text: Weather.wind.length > 0 ? Weather.wind : "—"
+                                        color: Expressive.contentTertiaryContainer
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                    }
+                                }
+
+                                Column {
+                                    spacing: 2
+
+                                    Text {
+                                        text: "定位来源"
+                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+
+                                    Text {
+                                        text: Weather.source.length > 0 ? Weather.source : "—"
+                                        color: Expressive.contentTertiaryContainer
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: Weather.notice.length > 0 && Weather.hasData
+                                y: 184
+                                width: parent.width
+                                text: Weather.notice
+                                wrapMode: Text.Wrap
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                visible: Weather.message.length > 0 && Weather.hasData
+                                y: 222
+                                width: parent.width
+                                text: Weather.message
+                                elide: Text.ElideRight
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.7)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
                 }
 
                 Repeater {
@@ -493,6 +717,8 @@ Window {
             searchBox.clear()
             win.selectedAppId = ""
             win.powerMenuOpen = false
+            if (!Weather.hasData && !Weather.loading)
+                Weather.refresh()
             root.forceActiveFocus()
         }
     }

@@ -69,12 +69,6 @@ Window {
                 { label: "移动热点设置", action: "hotspotSettings", arg: "" }
             ]
         }
-        if (k === "weather") {
-            return [
-                { label: "查看天气详情", action: "page", arg: "weather" },
-                { label: "刷新天气", action: "weatherRefresh", arg: "" }
-            ]
-        }
         if (k === "battery") {
             return [
                 { label: "打开电池面板", action: "page", arg: "battery" },
@@ -145,8 +139,6 @@ Window {
             Status.refreshBrightness()
         else if (action === "displaySettings")
             Status.openDisplaySettings()
-        else if (action === "weatherRefresh")
-            Weather.refresh()
         else if (action === "openApp")
             App.launchApp(arg)
         else if (action === "unpin")

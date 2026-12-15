@@ -725,62 +725,6 @@ Window {
                 }
             }
 
-            // Weather (whereami + 上知 data source).
-            Item {
-                id: weatherItem
-                width: Math.max(72, weatherRow.implicitWidth + 18)
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: weatherMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Row {
-                    id: weatherRow
-                    anchors.centerIn: parent
-                    spacing: 5
-
-                    Text {
-                        visible: Weather.hasData
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Weather.glyph
-                        color: Expressive.content
-                        opacity: 0.88
-                        font.family: "Segoe MDL2 Assets"
-                        font.pixelSize: 14
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Weather.summary
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: Expressive.type.labelMedium.weight
-                    }
-                }
-
-                MouseArea {
-                    id: weatherMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("weather", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("weather")
-                        }
-                    }
-                }
-            }
-
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 84

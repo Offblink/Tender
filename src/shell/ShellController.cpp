@@ -1186,7 +1186,7 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     emit trayMenuChanged();
     int items = 3;
     if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window")
-        || kind == QStringLiteral("start") || kind == QStringLiteral("weather"))
+        || kind == QStringLiteral("start"))
         items = 2;
     const int w = 224;
     const int h = 16 + items * 44;
