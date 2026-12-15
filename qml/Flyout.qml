@@ -596,12 +596,25 @@ Window {
                 anchors.rightMargin: 24
                 spacing: 12
 
-                Text {
-                    text: Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "—"
-                    color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 48
-                    font.weight: 500
+                Row {
+                    spacing: 10
+
+                    Text {
+                        visible: Status.batteryCharging
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\uE945"
+                        color: App.accentColor
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 36
+                    }
+
+                    Text {
+                        text: Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "—"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: 48
+                        font.weight: 500
+                    }
                 }
 
                 Rectangle {

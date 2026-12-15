@@ -644,7 +644,7 @@ Window {
             }
 
             Item {
-                width: 68
+                width: 86
                 height: 40
 
                 Rectangle {
@@ -697,6 +697,15 @@ Window {
                             radius: 1
                             color: Expressive.content
                         }
+                    }
+
+                    Text {
+                        visible: Status.batteryCharging
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\uE945"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 13
                     }
 
                     Text {
