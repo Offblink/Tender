@@ -4,7 +4,7 @@ Wag = Windows + Apple + Google。
 
 - 状态：v0.2（2026-12-14，已定范围）
 - 名称：**Wag**（Win11 → Win8；CMake 项目名 `Wag`，可执行文件 `Wag.exe`）
-- 当前落点：`C:\tmp\scratch\Wag\`（临时；用户自建仓库，转正由用户处理）
+- 当前落点：`C:\Users\37549\Desktop\Vibe Coding\useful\Wag\`（用户自建仓库）
 - 设计规格唯一来源：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Metro.css`（`shared/tokens.css` + `skills/metro-design/SKILL.md`）
 - 技术栈：C++20 + Qt 6（Qt Quick / QML）+ Win32 + CMake + Ninja + MSVC 2022 Build Tools
 - 平台：Windows 11（本机 10.0.26300，x64）
@@ -117,7 +117,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 ### 4.2 目录结构
 
 ```
-C:\tmp\scratch\Wag\
+C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 ├─ SPEC.md                      本文件
 ├─ CMakeLists.txt
 ├─ CMakePresets.json            windows-msvc-debug / windows-msvc-release
