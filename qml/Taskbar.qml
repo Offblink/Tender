@@ -760,14 +760,31 @@ Window {
                 }
             }
 
-            Text {
+            Column {
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 6
-                text: win.clockText
-                color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelLarge.size
-                font.weight: Expressive.type.labelLarge.weight
+                width: 84
+                spacing: -1
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignRight
+                    text: win.clockText
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignRight
+                    text: win.dateText
+                    color: Expressive.content
+                    opacity: 0.78
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelMedium.size
+                    font.weight: Expressive.type.labelMedium.weight
+                }
             }
         }
     }
