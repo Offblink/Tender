@@ -644,7 +644,8 @@ Window {
             }
 
             Item {
-                width: 86
+                id: batteryItem
+                width: batteryRow.implicitWidth + 10
                 height: 40
 
                 Rectangle {
@@ -657,6 +658,7 @@ Window {
                 }
 
                 Row {
+                    id: batteryRow
                     anchors.centerIn: parent
                     spacing: 5
 
@@ -736,10 +738,11 @@ Window {
 
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: 84
+                width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
                 spacing: -1
 
                 Text {
+                    id: clockTimeLabel
                     width: parent.width
                     horizontalAlignment: Text.AlignRight
                     text: win.clockText
@@ -750,6 +753,7 @@ Window {
                 }
 
                 Text {
+                    id: clockDateLabel
                     width: parent.width
                     horizontalAlignment: Text.AlignRight
                     text: win.dateText
