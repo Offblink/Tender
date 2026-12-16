@@ -59,7 +59,6 @@ set(QML_FILES
     qml/Gallery.qml
     qml/components/Button.qml
     qml/components/Toggle.qml
-    qml/components/QuietBellIcon.qml
     qml/components/SearchBox.qml
     qml/components/ListRow.qml
     qml/components/Dialog.qml

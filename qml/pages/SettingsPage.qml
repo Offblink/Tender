@@ -9,7 +9,6 @@ Rectangle {
         id: row
         property string label
         property bool checked
-        property bool showQuietIcon: false
         signal toggled(bool checked)
 
         width: parent ? parent.width : 0
@@ -23,22 +22,11 @@ Rectangle {
             border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
         }
 
-        QuietBellIcon {
-            id: quietIcon
-            visible: row.showQuietIcon
-            anchors.left: parent.left
-            anchors.leftMargin: 14
-            anchors.verticalCenter: parent.verticalCenter
-            width: 36
-            height: 36
-            color: Expressive.content
-        }
-
         Text {
-            anchors.left: row.showQuietIcon ? quietIcon.right : parent.left
-            anchors.leftMargin: row.showQuietIcon ? 10 : 16
+            anchors.left: parent.left
+            anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - (row.showQuietIcon ? 116 : 96)
+            width: parent.width - 96
             text: row.label
             wrapMode: Text.Wrap
             color: Expressive.contentLight
@@ -205,7 +193,6 @@ Rectangle {
 
             ToggleRow {
                 label: "接管系统通知（原生横幅静音，Wag 自绘弹窗）"
-                showQuietIcon: true
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
@@ -227,6 +214,11 @@ Rectangle {
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
+            }
+
+            Button {
+                text: "测试通知"
+                onClicked: App.showTestNotification()
             }
 
             Item { width: 1; height: 12 }

@@ -591,6 +591,11 @@ void NotificationService::dismiss(uint id, bool activate)
 
 void NotificationService::injectTestNotification()
 {
+    for (int i = m_notifications.size() - 1; i >= 0; --i) {
+        if (m_notifications.at(i).toMap().value(QStringLiteral("appId")).toString()
+            == QStringLiteral("Wag.Test"))
+            m_notifications.removeAt(i);
+    }
     QVariantMap map;
     map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
     map.insert(QStringLiteral("appId"), QStringLiteral("Wag.Test"));
