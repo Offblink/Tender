@@ -71,15 +71,19 @@ powershell -NoProfile -File tools/package.ps1
 
 ## 截图
 
-| 开始屏幕 | 搜索 | 替代任务栏 |
-|---|---|---|
-| ![开始](docs/shots/start.png) | ![搜索](docs/shots/search.png) | ![任务栏](docs/shots/taskbar.png) |
+| 开始屏幕 | 搜索 |
+|---|---|
+| ![开始](docs/shots/start.png) | ![搜索](docs/shots/search.png) |
+
+![替代任务栏](docs/shots/taskbar.png)
 
 | Charms | Alt+Tab | Win+Tab |
 |---|---|---|
 | ![Charms](docs/shots/charms.png) | ![Alt+Tab](docs/shots/switcher_alt.png) | ![Win+Tab](docs/shots/switcher_win.png) |
 
-更多截图见 `docs/shots/`。
+| 设置 | 全部应用 | 组件画廊 |
+|---|---|---|
+| ![设置](docs/shots/settings.png) | ![全部应用](docs/shots/applist.png) | ![组件画廊](docs/shots/gallery.png) |
 
 ## 参考项目
 
