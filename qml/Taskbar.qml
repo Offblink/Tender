@@ -13,7 +13,7 @@ Window {
     property string dateText: Qt.formatDate(new Date(), "yyyy-MM-dd")
 
     readonly property int pinCount: App.pinnedApps.length
-    readonly property int winCount: App.windows.length
+    readonly property int winCount: windowModel.count
     readonly property real pinSlotWidth: {
         if (pinCount <= 0)
             return 40
@@ -52,6 +52,10 @@ Window {
     property real tipCenterX: 0
     property real tipTopY: 0
     property bool tipVisible: false
+
+    ListModel { id: windowModel }
+
+    Component.onCompleted: syncWindows()
 
     Timer {
         id: tipTimer
@@ -108,9 +112,55 @@ Window {
             scrollX = Math.min(maxScroll, right - contentViewport.width)
     }
 
+    function syncWindows() {
+        var desired = App.windows || []
+        var wanted = {}
+        var i, j
+        for (i = 0; i < desired.length; ++i)
+            wanted[desired[i].hwnd] = true
+        for (i = windowModel.count - 1; i >= 0; --i) {
+            if (!wanted[windowModel.get(i).hwnd])
+                windowModel.remove(i)
+        }
+        for (i = 0; i < desired.length; ++i) {
+            var d = desired[i]
+            var found = -1
+            for (j = i; j < windowModel.count; ++j) {
+                if (windowModel.get(j).hwnd === d.hwnd) {
+                    found = j
+                    break
+                }
+            }
+            if (found < 0) {
+                windowModel.insert(i, {
+                    hwnd: d.hwnd,
+                    title: d.title || "",
+                    iconKey: d.iconKey || "",
+                    active: !!d.active,
+                    minimized: !!d.minimized
+                })
+            } else {
+                if (found !== i)
+                    windowModel.move(found, i)
+                var cur = windowModel.get(i)
+                if (cur.title !== (d.title || ""))
+                    windowModel.setProperty(i, "title", d.title || "")
+                if (cur.iconKey !== (d.iconKey || ""))
+                    windowModel.setProperty(i, "iconKey", d.iconKey || "")
+                if (cur.active !== !!d.active)
+                    windowModel.setProperty(i, "active", !!d.active)
+                if (cur.minimized !== !!d.minimized)
+                    windowModel.setProperty(i, "minimized", !!d.minimized)
+            }
+        }
+        while (windowModel.count > desired.length)
+            windowModel.remove(windowModel.count - 1)
+    }
+
     Connections {
         target: App
         function onWindowsChanged() {
+            win.syncWindows()
             Qt.callLater(win.revealActiveWindow)
         }
     }
@@ -430,7 +480,7 @@ Window {
 
             Repeater {
                 id: windowRepeater
-                model: App.windows
+                model: windowModel
                 delegate: Item {
                     id: winSlot
                     property int delegateIndex: index
@@ -452,6 +502,21 @@ Window {
                     width: Math.max(40, Math.min(win.windowShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
+
+                    Behavior on x {
+                        enabled: windowButtons.dragIndex < 0
+                        NumberAnimation {
+                            duration: App.reducedMotion ? 1 : 220
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    Behavior on width {
+                        enabled: windowButtons.dragIndex < 0
+                        NumberAnimation {
+                            duration: App.reducedMotion ? 1 : 220
+                            easing.type: Easing.OutCubic
+                        }
+                    }
 
                     Item {
                         id: winChip
@@ -477,7 +542,7 @@ Window {
                             anchors.topMargin: 3
                             anchors.bottomMargin: 3
                             radius: Expressive.shapeSm
-                            color: modelData.active
+                            color: model.active
                                 ? Expressive.withAlpha(Expressive.content, 0.12)
                                 : (winMouse.containsMouse
                                    ? Expressive.withAlpha(Expressive.content, 0.07)
@@ -491,7 +556,7 @@ Window {
                         }
 
                         Rectangle {
-                            visible: modelData.active
+                            visible: model.active
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 2
@@ -508,14 +573,14 @@ Window {
                             width: 16
                             height: 16
                             fillMode: Image.PreserveAspectFit
-                            source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                            source: model.iconKey.length > 0 ? "image://icon/" + model.iconKey : ""
                         }
 
                         Text {
-                            visible: modelData.iconKey.length === 0
+                            visible: model.iconKey.length === 0
                             x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.title.substring(0, 1)
+                            text: model.title.substring(0, 1)
                             color: Expressive.content
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelLarge.size
@@ -529,7 +594,7 @@ Window {
                             anchors.right: parent.right
                             anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.title
+                            text: model.title
                             elide: Text.ElideRight
                             color: Expressive.content
                             font.family: Expressive.fontFamily
@@ -547,7 +612,7 @@ Window {
 
                         onEntered: {
                             if (windowButtons.dragIndex < 0 && pinnedRow.dragIndex < 0)
-                                win.showTip(modelData.title, winSlot)
+                                win.showTip(model.title, winSlot)
                         }
                         onExited: win.hideTip()
                         onPressed: (ev) => {
@@ -591,7 +656,7 @@ Window {
                                 App.setTaskbarDrag(false)
                                 if (dragged) {
                                     if (from !== to)
-                                        App.moveTaskbarWindow(modelData.hwnd, to)
+                                        App.moveTaskbarWindow(model.hwnd, to)
                                     return
                                 }
                             } else {
@@ -599,9 +664,9 @@ Window {
                             }
                             if (ev.button === Qt.RightButton) {
                                 var gp = mapToGlobal(ev.x, ev.y)
-                                App.showContextMenu("window", modelData.hwnd, Math.round(gp.x), Math.round(gp.y))
+                                App.showContextMenu("window", model.hwnd, Math.round(gp.x), Math.round(gp.y))
                             } else {
-                                App.taskbarWindowClicked(modelData.hwnd)
+                                App.taskbarWindowClicked(model.hwnd)
                             }
                         }
                         onCanceled: {
