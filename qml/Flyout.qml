@@ -997,6 +997,262 @@ Window {
             }
         }
 
+        // ================= Calendar =================
+        Item {
+            id: calendarPage
+            visible: win.page === "calendar"
+            anchors.fill: parent
+
+            property date now: new Date()
+            property date selectedDate: new Date()
+            property int viewYear: now.getFullYear()
+            property int viewMonth: now.getMonth()
+            readonly property var weekNames: ["日", "一", "二", "三", "四", "五", "六"]
+            readonly property real cellW: (width - 32) / 7
+            property var cells: buildCells(viewYear, viewMonth, now, selectedDate)
+
+            onVisibleChanged: {
+                if (visible)
+                    resetToToday()
+            }
+
+            Connections {
+                target: win
+                function onPageChanged() {
+                    if (win.page === "calendar" && calendarPage.visible)
+                        calendarPage.resetToToday()
+                }
+            }
+
+            Timer {
+                interval: 1000
+                repeat: true
+                running: calendarPage.visible
+                onTriggered: calendarPage.now = new Date()
+            }
+
+            function sameDay(a, b) {
+                return a.getFullYear() === b.getFullYear()
+                    && a.getMonth() === b.getMonth()
+                    && a.getDate() === b.getDate()
+            }
+
+            function buildCells(y, m, currentDate, pickedDate) {
+                var first = new Date(y, m, 1).getDay()
+                var list = []
+                for (var i = 0; i < 42; ++i) {
+                    var d = new Date(y, m, 1 - first + i)
+                    list.push({
+                        day: d.getDate(),
+                        y: d.getFullYear(),
+                        m: d.getMonth(),
+                        current: d.getFullYear() === y && d.getMonth() === m,
+                        today: sameDay(d, currentDate),
+                        selected: sameDay(d, pickedDate)
+                    })
+                }
+                return list
+            }
+
+            function resetToToday() {
+                var t = new Date()
+                now = t
+                viewYear = t.getFullYear()
+                viewMonth = t.getMonth()
+                selectedDate = new Date(t.getFullYear(), t.getMonth(), t.getDate())
+            }
+
+            function shiftMonth(delta) {
+                var d = new Date(viewYear, viewMonth + delta, 1)
+                viewYear = d.getFullYear()
+                viewMonth = d.getMonth()
+            }
+
+            function selectCell(cell) {
+                selectedDate = new Date(cell.y, cell.m, cell.day)
+                if (!cell.current) {
+                    viewYear = cell.y
+                    viewMonth = cell.m
+                }
+            }
+
+            component CalNavButton: Item {
+                id: nav
+                property string glyph: ""
+                signal clicked()
+
+                width: 32
+                height: 32
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Expressive.shapeFull
+                    color: navMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: nav.glyph
+                    color: Expressive.content
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 12
+                }
+
+                MouseArea {
+                    id: navMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: nav.clicked()
+                }
+            }
+
+            Item {
+                id: calendarHeader
+                x: 20
+                y: 18
+                width: parent.width - 40
+                height: 48
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        text: calendarPage.viewYear + "年" + (calendarPage.viewMonth + 1) + "月"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+
+                    Text {
+                        text: calendarPage.selectedDate.getFullYear() + "年"
+                            + (calendarPage.selectedDate.getMonth() + 1) + "月"
+                            + calendarPage.selectedDate.getDate() + "日 周"
+                            + calendarPage.weekNames[calendarPage.selectedDate.getDay()]
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    PillButton {
+                        label: "今天"
+                        onClicked: calendarPage.resetToToday()
+                    }
+
+                    CalNavButton {
+                        glyph: "\uE76B"
+                        onClicked: calendarPage.shiftMonth(-1)
+                    }
+
+                    CalNavButton {
+                        glyph: "\uE76C"
+                        onClicked: calendarPage.shiftMonth(1)
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: calendarHeader.bottom
+                anchors.topMargin: 8
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                height: 1
+                color: Expressive.withAlpha(Expressive.content, 0.12)
+            }
+
+            Row {
+                id: weekHeader
+                x: 16
+                anchors.top: calendarHeader.bottom
+                anchors.topMargin: 18
+                width: parent.width - 32
+
+                Repeater {
+                    model: calendarPage.weekNames
+                    delegate: Text {
+                        width: calendarPage.cellW
+                        height: 22
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: modelData
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+                }
+            }
+
+            Grid {
+                id: dayGrid
+                x: 16
+                anchors.top: weekHeader.bottom
+                anchors.topMargin: 4
+                columns: 7
+
+                Repeater {
+                    model: calendarPage.cells
+
+                    delegate: Item {
+                        id: dayCell
+                        property var cellData: modelData
+                        width: calendarPage.cellW
+                        height: 44
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 36
+                            height: 36
+                            radius: Expressive.shapeFull
+                            color: dayCell.cellData.today
+                                ? App.accentColor
+                                : (dayCell.cellData.selected
+                                   ? Expressive.withAlpha(App.accentColor, 0.18)
+                                   : (cellMouse.containsMouse
+                                      ? Expressive.withAlpha(Expressive.content, 0.08)
+                                      : "transparent"))
+                            border.width: dayCell.cellData.selected && !dayCell.cellData.today ? 1 : 0
+                            border.color: App.accentColor
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: dayCell.cellData.day
+                            color: dayCell.cellData.today
+                                ? App.onAccentColor
+                                : (dayCell.cellData.selected ? App.accentColor : Expressive.content)
+                            opacity: dayCell.cellData.current ? 1.0 : 0.35
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: (dayCell.cellData.today || dayCell.cellData.selected) ? 600 : 400
+                        }
+
+                        MouseArea {
+                            id: cellMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: calendarPage.selectCell(dayCell.cellData)
+                        }
+                    }
+                }
+            }
+        }
+
         // ================= Mobile Hotspot =================
         Item {
             visible: win.page === "hotspot"

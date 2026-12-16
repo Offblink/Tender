@@ -117,7 +117,7 @@ int main(int argc, char **argv)
                                       QStringLiteral("Query for --search-probe"),
                                       QStringLiteral("query"));
     QCommandLineOption showFlyoutOpt(QStringLiteral("show-flyout"),
-                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|hotspot|battery|volume|brightness|weather)"),
+                                     QStringLiteral("Show system flyout on launch (wifi|bluetooth|hotspot|battery|volume|brightness|weather|calendar)"),
                                      QStringLiteral("page"));
     QCommandLineOption showMenuOpt(QStringLiteral("show-menu"),
                                    QStringLiteral("Show tray context menu on launch (connectivity|wifi|bluetooth|hotspot|battery|volume|brightness|start)"),

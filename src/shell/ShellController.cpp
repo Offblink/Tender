@@ -1604,8 +1604,9 @@ void ShellController::showFlyout(const QString &page)
     const bool compact = page == QStringLiteral("volume") || page == QStringLiteral("brightness");
     const bool weatherPage = page == QStringLiteral("weather");
     const bool hotspotPage = page == QStringLiteral("hotspot");
+    const bool calendarPage = page == QStringLiteral("calendar");
     const int w = 392;
-    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : 520));
+    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 428 : 520)));
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,

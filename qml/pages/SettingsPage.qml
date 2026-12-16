@@ -327,6 +327,14 @@ Rectangle {
         }
     }
 
+    ScrollBar {
+        target: flick
+        anchors.top: flick.top
+        anchors.bottom: flick.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+    }
+
     Dialog {
         id: confirmDialog
         anchors.fill: parent

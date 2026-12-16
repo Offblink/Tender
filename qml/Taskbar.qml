@@ -1037,32 +1037,54 @@ Window {
                 }
             }
 
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
-                spacing: -1
+            Item {
+                id: clockItem
+                width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth) + 16
+                height: 40
 
-                Text {
-                    id: clockTimeLabel
-                    width: parent.width
-                    horizontalAlignment: Text.AlignRight
-                    text: win.clockText
-                    color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: Expressive.shapeFull
+                    color: clockMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.12)
+                        : "transparent"
                 }
 
-                Text {
-                    id: clockDateLabel
-                    width: parent.width
-                    horizontalAlignment: Text.AlignRight
-                    text: win.dateText
-                    color: Expressive.content
-                    opacity: 0.78
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelMedium.size
-                    font.weight: Expressive.type.labelMedium.weight
+                Column {
+                    anchors.centerIn: parent
+                    width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
+                    spacing: -1
+
+                    Text {
+                        id: clockTimeLabel
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        text: win.clockText
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: Expressive.type.labelLarge.weight
+                    }
+
+                    Text {
+                        id: clockDateLabel
+                        width: parent.width
+                        horizontalAlignment: Text.AlignRight
+                        text: win.dateText
+                        color: Expressive.content
+                        opacity: 0.78
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: Expressive.type.labelMedium.weight
+                    }
+                }
+
+                MouseArea {
+                    id: clockMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: App.toggleFlyout("calendar")
                 }
             }
         }
