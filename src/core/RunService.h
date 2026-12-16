@@ -14,13 +14,14 @@ public:
     explicit RunService(Settings *settings, QObject *parent = nullptr);
 
     QVariantList candidates() const { return m_candidates; }
-    int selected() const { return m_selected; }
+    QString hintMode() const { return m_hintMode; }
+    QString hintText() const { return m_hintText; }
     QString query() const { return m_query; }
     QString error() const { return m_error; }
 
     void prepare();
     void setQuery(const QString &query);
-    void moveSelection(int delta);
+    void browseHistory(int delta);
     bool executeSelected();
     bool executeRaw(bool asAdmin = false);
 
@@ -28,7 +29,6 @@ public:
 
 signals:
     void candidatesChanged();
-    void selectedChanged();
     void queryChanged();
     void errorChanged();
     void executed();
@@ -38,6 +38,7 @@ private:
     void loadExeCandidates();
     void loadHistoryCandidates();
     void refreshCandidates();
+    void applyQuery(const QString &query);
     void addHistoryEntry(const QString &line);
     bool executeLine(const QString &line, bool asAdmin);
     void setError(const QString &message);
@@ -47,7 +48,10 @@ private:
     QVariantList m_exeCandidates;
     QVariantList m_historyCandidates;
     QVariantList m_candidates;
-    int m_selected = 0;
+    QString m_hintMode;
+    QString m_hintText;
+    int m_historyIndex = -1;
+    QString m_historyDraft;
     QString m_query;
     QString m_error;
 };

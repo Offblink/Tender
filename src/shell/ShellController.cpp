@@ -269,7 +269,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         if (m_runWindow && m_runWindow->isVisible())
             updateRunWindowGeometry();
     });
-    connect(m_runService, &RunService::selectedChanged, this, &ShellController::runStateChanged);
     connect(m_runService, &RunService::queryChanged, this, &ShellController::runStateChanged);
     connect(m_runService, &RunService::errorChanged, this, [this]() {
         emit runStateChanged();
@@ -818,9 +817,14 @@ QVariantList ShellController::runCandidates() const
     return m_runService ? m_runService->candidates() : QVariantList();
 }
 
-int ShellController::runSelected() const
+QString ShellController::runHintMode() const
 {
-    return m_runService ? m_runService->selected() : 0;
+    return m_runService ? m_runService->hintMode() : QString();
+}
+
+QString ShellController::runHintText() const
+{
+    return m_runService ? m_runService->hintText() : QString();
 }
 
 QString ShellController::runError() const
@@ -881,10 +885,10 @@ void ShellController::setRunQuery(const QString &query)
         m_runService->setQuery(query);
 }
 
-void ShellController::moveRunSelection(int delta)
+void ShellController::browseRunHistory(int delta)
 {
     if (m_runService)
-        m_runService->moveSelection(delta);
+        m_runService->browseHistory(delta);
 }
 
 bool ShellController::runSelectedCandidate()
@@ -921,26 +925,12 @@ bool ShellController::runRawInput(const QString &text, bool asAdmin)
     return ok;
 }
 
-void ShellController::runCandidateAt(int index)
-{
-    if (!m_runService)
-        return;
-    const int current = m_runService->selected();
-    if (index != current) {
-        m_runService->moveSelection(index - current);
-    }
-    runSelectedCandidate();
-}
-
 void ShellController::updateRunWindowGeometry()
 {
     if (!m_runWindow || !m_runService)
         return;
-    const int n = m_runService->candidates().size();
     const bool hasError = !m_runService->error().isEmpty();
-    const int candidatesH = n > 0 ? n * 44 + qMax(0, n - 1) * 2 : 0;
-    int h = 100 + candidatesH + (n > 0 ? 8 : 0) + (hasError ? 28 : 0);
-    // Matches the QML Column (pad 12*2, input 48, spacing 8, hint 20, error 20, rows 44/+2).
+    const int h = 72 + (hasError ? 28 : 0); // pad 12*2 + input 48 (+ error 20 + gap 8)
     const int w = 560;
     QRect avail;
     if (QScreen *screen = QGuiApplication::primaryScreen())

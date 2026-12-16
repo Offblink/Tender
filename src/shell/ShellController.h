@@ -64,7 +64,8 @@ class ShellController : public QObject
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
     Q_PROPERTY(bool hotkeyRunEnabled READ hotkeyRunEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
-    Q_PROPERTY(int runSelected READ runSelected NOTIFY runStateChanged)
+    Q_PROPERTY(QString runHintMode READ runHintMode NOTIFY runStateChanged)
+    Q_PROPERTY(QString runHintText READ runHintText NOTIFY runStateChanged)
     Q_PROPERTY(QString runError READ runError NOTIFY runStateChanged)
     Q_PROPERTY(QString runQuery READ runQuery NOTIFY runStateChanged)
     Q_PROPERTY(QString trayMenuKind READ trayMenuKind NOTIFY trayMenuChanged)
@@ -120,7 +121,8 @@ public:
     QVariantList notifications() const;
     bool hotkeyRunEnabled() const;
     QVariantList runCandidates() const;
-    int runSelected() const;
+    QString runHintMode() const;
+    QString runHintText() const;
     QString runError() const;
     QString runQuery() const;
     QString version() const;
@@ -160,10 +162,9 @@ public:
     Q_INVOKABLE void showRun(const QString &initialQuery = QString());
     Q_INVOKABLE void closeRun();
     Q_INVOKABLE void setRunQuery(const QString &query);
-    Q_INVOKABLE void moveRunSelection(int delta);
+    Q_INVOKABLE void browseRunHistory(int delta);
     Q_INVOKABLE bool runSelectedCandidate();
     Q_INVOKABLE bool runRawInput(const QString &text, bool asAdmin);
-    Q_INVOKABLE void runCandidateAt(int index);
     Q_INVOKABLE void switcherMove(int dx, int dy);
     Q_INVOKABLE void switcherStep(int delta);
     Q_INVOKABLE void switcherSelect(int index);

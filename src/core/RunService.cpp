@@ -274,32 +274,70 @@ void RunService::prepare()
 {
     ensureCandidates();
     loadHistoryCandidates();
+    m_historyIndex = -1;
+    m_historyDraft.clear();
     refreshCandidates();
-    m_selected = 0;
     emit candidatesChanged();
-    emit selectedChanged();
 }
 
 void RunService::setQuery(const QString &query)
+{
+    m_historyIndex = -1;
+    m_historyDraft.clear();
+    applyQuery(query);
+}
+
+void RunService::applyQuery(const QString &query)
 {
     m_query = query;
     if (!m_error.isEmpty())
         setError(QString());
     refreshCandidates();
     emit queryChanged();
-    if (m_selected != 0) {
-        m_selected = 0;
-        emit selectedChanged();
-    }
     emit candidatesChanged();
+}
+
+void RunService::browseHistory(int delta)
+{
+    ensureCandidates();
+    if (m_historyCandidates.isEmpty())
+        return;
+    const int count = m_historyCandidates.size();
+    if (delta < 0) {
+        if (m_historyIndex == -1) {
+            m_historyDraft = m_query;
+            m_historyIndex = 0;
+        } else if (m_historyIndex < count - 1) {
+            ++m_historyIndex;
+        } else {
+            return;
+        }
+    } else if (delta > 0) {
+        if (m_historyIndex == -1)
+            return;
+        if (m_historyIndex > 0) {
+            --m_historyIndex;
+        } else {
+            m_historyIndex = -1;
+            applyQuery(m_historyDraft);
+            return;
+        }
+    } else {
+        return;
+    }
+    const QString command = m_historyCandidates.at(m_historyIndex).toMap()
+                                .value(QStringLiteral("execute")).toString();
+    applyQuery(command);
 }
 
 void RunService::refreshCandidates()
 {
     ensureCandidates();
+    m_hintMode.clear();
+    m_hintText.clear();
     const QString trimmed = m_query.trimmed();
     if (trimmed.isEmpty()) {
-        m_candidates = m_historyCandidates.mid(0, 8);
+        m_candidates.clear();
         return;
     }
 
@@ -307,16 +345,11 @@ void RunService::refreshCandidates()
     splitFirstToken(trimmed, &first, &rest);
     const QString feed = rest.isEmpty() ? trimmed : first;
 
-    QVariantList combined = m_exeCandidates;
-    if (rest.isEmpty())
-        combined.append(m_historyCandidates);
-
-    QVariantList matched = RunMatcher::match(combined, feed, 8);
+    QVariantList matched = RunMatcher::match(m_exeCandidates, feed, 8);
     for (QVariant &value : matched) {
         QVariantMap map = value.toMap();
-        const QString kind = map.value(QStringLiteral("kind")).toString();
         const QString name = map.value(QStringLiteral("name")).toString();
-        if (kind == QStringLiteral("exe") && !rest.isEmpty()) {
+        if (!rest.isEmpty()) {
             map.insert(QStringLiteral("displayName"), name + QLatin1Char(' ') + rest);
             map.insert(QStringLiteral("execute"),
                        map.value(QStringLiteral("execute")).toString() + QLatin1Char(' ') + rest);
@@ -326,27 +359,29 @@ void RunService::refreshCandidates()
         value = map;
     }
     m_candidates = matched;
-    if (m_selected >= m_candidates.size())
-        m_selected = qMax(0, m_candidates.size() - 1);
-}
 
-void RunService::moveSelection(int delta)
-{
-    if (m_candidates.isEmpty())
+    // 历史浏览时不显示候选提示。
+    if (m_historyIndex >= 0 || m_candidates.isEmpty())
         return;
-    const int next = qBound(0, m_selected + delta, m_candidates.size() - 1);
-    if (next == m_selected)
-        return;
-    m_selected = next;
-    emit selectedChanged();
+    const QVariantMap top = m_candidates.first().toMap();
+    const QString name = top.value(QStringLiteral("name")).toString();
+    const QString display = top.value(QStringLiteral("displayName")).toString();
+    const QString typedNorm = RunMatcher::normalizeName(first);
+    const QString nameNorm = RunMatcher::normalizeName(name);
+    if (rest.isEmpty() && name.startsWith(first, Qt::CaseInsensitive) && name.size() > first.size()) {
+        m_hintMode = QStringLiteral("suffix");
+        m_hintText = name.mid(first.size());
+    } else if (nameNorm != typedNorm || !rest.isEmpty()) {
+        m_hintMode = QStringLiteral("arrow");
+        m_hintText = display;
+    }
 }
 
 bool RunService::executeSelected()
 {
     if (m_candidates.isEmpty())
         return false;
-    const int index = qBound(0, m_selected, m_candidates.size() - 1);
-    const QVariantMap map = m_candidates.at(index).toMap();
+    const QVariantMap map = m_candidates.first().toMap();
     const QString line = map.value(QStringLiteral("execute")).toString();
     if (line.trimmed().isEmpty())
         return false;
@@ -354,6 +389,8 @@ bool RunService::executeSelected()
         return false;
     const QString display = map.value(QStringLiteral("displayName")).toString();
     addHistoryEntry(display.isEmpty() ? line : display);
+    m_historyIndex = -1;
+    m_historyDraft.clear();
     emit executed();
     return true;
 }
@@ -368,6 +405,8 @@ bool RunService::executeRaw(bool asAdmin)
     if (!executeLine(line, asAdmin))
         return false;
     addHistoryEntry(line);
+    m_historyIndex = -1;
+    m_historyDraft.clear();
     emit executed();
     return true;
 }
@@ -488,6 +527,8 @@ bool RunService::probeToFile(const QString &file, const QString &query)
 
     QJsonObject root;
     root.insert(QStringLiteral("query"), query);
+    root.insert(QStringLiteral("hintMode"), service.hintMode());
+    root.insert(QStringLiteral("hintText"), service.hintText());
     QJsonArray arr;
     for (const QVariant &v : service.candidates()) {
         const QVariantMap map = v.toMap();
