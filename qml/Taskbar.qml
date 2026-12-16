@@ -320,7 +320,7 @@ Window {
                     readonly property real shift: {
                         var D = pinnedRow.dragIndex
                         var H = pinnedRow.targetIndex
-                        if (D < 0 || index === D)
+                        if (D < 0 || H < 0 || index === D)
                             return 0
                         var w = pinnedRow.pitch
                         if (D < H && index > D && index <= H)
@@ -394,12 +394,12 @@ Window {
 
                         onPressed: (ev) => {
                             var p = mapToItem(pinnedRow, ev.x, ev.y)
-                            pinnedRow.dragIndex = index
                             pinnedRow.targetIndex = index
                             pinnedRow.pointerX = p.x
                             pinnedRow.pressX = p.x
                             pinnedRow.dragOffset = p.x - pinSlot.x
                             didDrag = false
+                            pinnedRow.dragIndex = index
                         }
                         onPositionChanged: (ev) => {
                             if (pinnedRow.dragIndex !== index)
@@ -506,7 +506,7 @@ Window {
                     readonly property real shift: {
                         var D = windowButtons.dragIndex
                         var H = windowButtons.targetIndex
-                        if (D < 0 || index === D)
+                        if (D < 0 || H < 0 || index === D)
                             return 0
                         var w = windowButtons.dragWidth + 2
                         if (D < H && index > D && index <= H)
@@ -620,13 +620,13 @@ Window {
                             win.hideTip()
                             App.setTaskbarDrag(true)
                             var p = mapToItem(windowButtons, ev.x, ev.y)
-                            windowButtons.dragIndex = index
                             windowButtons.targetIndex = index
                             windowButtons.pointerX = p.x
                             windowButtons.pressX = p.x
                             windowButtons.dragOffset = p.x - winSlot.x
                             windowButtons.dragWidth = winSlot.width
                             didDrag = false
+                            windowButtons.dragIndex = index
                         }
                         onPositionChanged: (ev) => {
                             if (windowButtons.dragIndex !== index)
