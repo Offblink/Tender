@@ -1,7 +1,6 @@
 #include <QtTest>
 
 #include "core/EverythingSearch.h"
-#include "core/NotificationSound.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
 #include "core/Settings.h"
@@ -55,7 +54,6 @@ private slots:
     void hotkeyWinCharms();
     void hotkeyWinR();
     void runMatcherFuzzy();
-    void notificationSoundPath();
     void hotkeyWinTabEnabledAndDisabled();
     void hotkeyAltTab();
     void hotkeyAltComboForwards();
@@ -492,14 +490,6 @@ void TestCore::runMatcherFuzzy()
 
     // Extension and case are normalized.
     QCOMPARE(RunMatcher::scoreName(QStringLiteral("POWERSHELL.EXE"), QStringLiteral("powershell")), 0);
-}
-
-void TestCore::notificationSoundPath()
-{
-    const QString path = NotificationSound::systemNotificationSoundPath();
-    QVERIFY(!path.isEmpty());
-    QVERIFY(path.endsWith(QStringLiteral(".wav"), Qt::CaseInsensitive));
-    QVERIFY(QFileInfo::exists(path));
 }
 
 void TestCore::hotkeyWinTabEnabledAndDisabled()

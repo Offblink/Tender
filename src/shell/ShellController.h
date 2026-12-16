@@ -58,7 +58,6 @@ class ShellController : public QObject
     Q_PROPERTY(QString fileSearchStatus READ fileSearchStatus NOTIFY fileSearchStateChanged)
     Q_PROPERTY(QString flyoutPage READ flyoutPage NOTIFY flyoutChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover NOTIFY notifyStateChanged)
-    Q_PROPERTY(bool notifySound READ notifySound NOTIFY notifyStateChanged)
     Q_PROPERTY(bool notifyBusy READ notifyBusy NOTIFY notifyStateChanged)
     Q_PROPERTY(QString notifyError READ notifyError NOTIFY notifyStateChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
@@ -115,7 +114,6 @@ public:
     QString trayMenuKind() const { return m_trayMenuKind; }
     QString trayMenuPayload() const { return m_trayMenuPayload; }
     bool notifyTakeover() const;
-    bool notifySound() const;
     bool notifyBusy() const;
     QString notifyError() const;
     QVariantList notifications() const;
@@ -153,7 +151,6 @@ public:
     Q_INVOKABLE void setSwitcherThumbnails(bool value);
     Q_INVOKABLE void setTaskbarMode(const QString &mode);
     Q_INVOKABLE void setNotifyTakeover(bool enabled);
-    Q_INVOKABLE void setNotifySound(bool enabled);
     Q_INVOKABLE void activateNotification(uint id);
     Q_INVOKABLE void dismissNotification(uint id);
     Q_INVOKABLE void hideNotification(uint id);

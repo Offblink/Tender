@@ -5,7 +5,6 @@
 #include "core/EverythingSearch.h"
 #include "core/MetroTokens.h"
 #include "core/NotificationService.h"
-#include "core/NotificationSound.h"
 #include "core/RunService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
@@ -242,7 +241,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::notifyTakeoverChanged, this, &ShellController::notifyStateChanged);
-    connect(m_settings, &Settings::notifySoundChanged, this, &ShellController::notifyStateChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);
@@ -257,10 +255,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_notifyService, &NotificationService::notificationsChanged, this, [this]() {
         emit notificationsChanged();
         updateNotificationWindow();
-    });
-    connect(m_notifyService, &NotificationService::notificationAdded, this, [this]() {
-        if (m_settings->notifySound())
-            NotificationSound::play();
     });
 
     m_runService = new RunService(m_settings, this);
@@ -802,11 +796,6 @@ bool ShellController::notifyTakeover() const
     return m_settings->notifyTakeover();
 }
 
-bool ShellController::notifySound() const
-{
-    return m_settings->notifySound();
-}
-
 bool ShellController::hotkeyRunEnabled() const
 {
     return m_settings->hotkeyRun() == QStringLiteral("win+r");
@@ -835,11 +824,6 @@ QString ShellController::runError() const
 QString ShellController::runQuery() const
 {
     return m_runService ? m_runService->query() : QString();
-}
-
-void ShellController::setNotifySound(bool enabled)
-{
-    m_settings->setNotifySound(enabled);
 }
 
 void ShellController::setHotkeyRunEnabled(bool enabled)

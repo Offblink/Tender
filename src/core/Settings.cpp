@@ -234,20 +234,6 @@ void Settings::setNotifyTakeover(bool value)
     emit notifyTakeoverChanged();
 }
 
-bool Settings::notifySound() const
-{
-    return m_settings.value(QStringLiteral("notify.sound"), true).toBool();
-}
-
-void Settings::setNotifySound(bool value)
-{
-    if (notifySound() == value)
-        return;
-    m_settings.setValue(QStringLiteral("notify.sound"), value);
-    m_settings.sync();
-    emit notifySoundChanged();
-}
-
 QStringList Settings::runHistory() const
 {
     return m_settings.value(QStringLiteral("run.history")).toStringList();

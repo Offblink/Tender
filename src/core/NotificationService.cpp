@@ -617,7 +617,6 @@ void NotificationService::injectTestNotification()
     map.insert(QStringLiteral("iconKey"), QString());
     m_notifications.prepend(map);
     emit notificationsChanged();
-    emit notificationAdded();
 }
 
 void NotificationService::workerMain()
@@ -792,7 +791,6 @@ void NotificationService::handlePoll(const QVariantList &items)
     }
 
     bool changed = false;
-    bool added = false;
     for (auto it = m_seenIds.begin(); it != m_seenIds.end();) {
         if (!currentIds.contains(*it))
             it = m_seenIds.erase(it);
@@ -813,11 +811,8 @@ void NotificationService::handlePoll(const QVariantList &items)
             m_seenIds.insert(id);
             m_notifications.prepend(map);
             changed = true;
-            added = true;
         }
     }
     if (changed)
         emit notificationsChanged();
-    if (added)
-        emit notificationAdded();
 }

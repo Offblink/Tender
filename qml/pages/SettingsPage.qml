@@ -196,11 +196,6 @@ Rectangle {
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
-            ToggleRow {
-                label: "通知提示音（Windows 系统通知音）"
-                checked: App.notifySound
-                onToggled: (c) => App.setNotifySound(c)
-            }
 
             Text {
                 width: parent.width

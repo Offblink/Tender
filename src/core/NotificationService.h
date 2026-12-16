@@ -42,7 +42,6 @@ public:
 signals:
     void stateChanged();
     void notificationsChanged();
-    void notificationAdded();
 
 private:
     void startWorker();
