@@ -259,6 +259,19 @@ void Settings::setRunHistory(const QStringList &history)
     m_settings.sync();
 }
 
+QString Settings::runLast() const
+{
+    return m_settings.value(QStringLiteral("run.last")).toString();
+}
+
+void Settings::setRunLast(const QString &value)
+{
+    if (runLast() == value)
+        return;
+    m_settings.setValue(QStringLiteral("run.last"), value);
+    m_settings.sync();
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())

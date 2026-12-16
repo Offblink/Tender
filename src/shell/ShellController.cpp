@@ -863,7 +863,8 @@ void ShellController::showRun(const QString &initialQuery)
         closePage();
     rememberForeground();
     m_runService->prepare();
-    m_runService->setQuery(initialQuery);
+    if (!initialQuery.isEmpty())
+        m_runService->setQuery(initialQuery);
     updateRunWindowGeometry();
     m_runWindow->show();
     forceForeground(m_runWindow);
@@ -873,6 +874,8 @@ void ShellController::closeRun()
 {
     if (!m_runWindow || !m_runWindow->isVisible() || m_runHiding)
         return;
+    if (m_runService)
+        m_runService->rememberLastInput();
     m_runHiding = true;
     m_runWindow->hide();
     m_runHiding = false;
@@ -944,6 +947,8 @@ void ShellController::hideRunWindow(bool restoreForeground)
 {
     if (!m_runWindow || !m_runWindow->isVisible())
         return;
+    if (m_runService)
+        m_runService->rememberLastInput();
     m_runHiding = true;
     m_runWindow->hide();
     m_runHiding = false;

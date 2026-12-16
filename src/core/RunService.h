@@ -21,6 +21,7 @@ public:
 
     void prepare();
     void setQuery(const QString &query);
+    void rememberLastInput();
     void browseHistory(int delta);
     bool executeSelected();
     bool executeRaw(bool asAdmin = false);

@@ -274,10 +274,25 @@ void RunService::prepare()
 {
     ensureCandidates();
     loadHistoryCandidates();
+    QString initial;
+    if (m_settings)
+        initial = m_settings->runLast();
+    if (initial.isEmpty() && !m_historyCandidates.isEmpty()) {
+        initial = m_historyCandidates.first().toMap()
+                      .value(QStringLiteral("execute")).toString();
+    }
     m_historyIndex = -1;
     m_historyDraft.clear();
-    refreshCandidates();
-    emit candidatesChanged();
+    applyQuery(initial);
+}
+
+void RunService::rememberLastInput()
+{
+    if (!m_settings)
+        return;
+    const QString trimmed = m_query.trimmed();
+    if (!trimmed.isEmpty())
+        m_settings->setRunLast(trimmed);
 }
 
 void RunService::setQuery(const QString &query)
@@ -371,7 +386,8 @@ void RunService::refreshCandidates()
     if (rest.isEmpty() && name.startsWith(first, Qt::CaseInsensitive) && name.size() > first.size()) {
         m_hintMode = QStringLiteral("suffix");
         m_hintText = name.mid(first.size());
-    } else if (nameNorm != typedNorm || !rest.isEmpty()) {
+    } else if (display.compare(trimmed, Qt::CaseInsensitive) != 0
+               && (nameNorm != typedNorm || !rest.isEmpty())) {
         m_hintMode = QStringLiteral("arrow");
         m_hintText = display;
     }
@@ -389,6 +405,8 @@ bool RunService::executeSelected()
         return false;
     const QString display = map.value(QStringLiteral("displayName")).toString();
     addHistoryEntry(display.isEmpty() ? line : display);
+    if (m_settings)
+        m_settings->setRunLast(display.isEmpty() ? line : display);
     m_historyIndex = -1;
     m_historyDraft.clear();
     emit executed();
@@ -405,6 +423,8 @@ bool RunService::executeRaw(bool asAdmin)
     if (!executeLine(line, asAdmin))
         return false;
     addHistoryEntry(line);
+    if (m_settings)
+        m_settings->setRunLast(line);
     m_historyIndex = -1;
     m_historyDraft.clear();
     emit executed();

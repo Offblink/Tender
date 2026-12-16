@@ -87,6 +87,8 @@ public:
     void setNotifySound(bool value);
     QStringList runHistory() const;
     void setRunHistory(const QStringList &history);
+    QString runLast() const;
+    void setRunLast(const QString &value);
 
 signals:
     void accentChanged();
