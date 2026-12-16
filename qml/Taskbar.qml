@@ -306,6 +306,7 @@ Window {
             spacing: 2
             property int dragIndex: -1
             property int targetIndex: -1
+            property bool shiftAnim: false
             property real pointerX: 0
             property real dragOffset: 0
             property real pressX: 0
@@ -342,7 +343,7 @@ Window {
                             : pinSlot.shift
 
                         Behavior on x {
-                            enabled: !pinSlot.isDragging && pinnedRow.dragIndex >= 0
+                            enabled: !pinSlot.isDragging && pinnedRow.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -399,6 +400,7 @@ Window {
                             pinnedRow.pressX = p.x
                             pinnedRow.dragOffset = p.x - pinSlot.x
                             didDrag = false
+                            pinnedRow.shiftAnim = true
                             pinnedRow.dragIndex = index
                         }
                         onPositionChanged: (ev) => {
@@ -418,6 +420,7 @@ Window {
                                 var from = index
                                 var to = pinnedRow.targetIndex
                                 var dragged = didDrag
+                                pinnedRow.shiftAnim = false
                                 pinnedRow.dragIndex = -1
                                 pinnedRow.targetIndex = -1
                                 didDrag = false
@@ -435,6 +438,7 @@ Window {
                             }
                         }
                         onCanceled: {
+                            pinnedRow.shiftAnim = false
                             pinnedRow.dragIndex = -1
                             pinnedRow.targetIndex = -1
                             didDrag = false
@@ -472,6 +476,7 @@ Window {
             width: windowList.contentWidth
             property int dragIndex: -1
             property int targetIndex: -1
+            property bool shiftAnim: false
             property real pointerX: 0
             property real dragOffset: 0
             property real pressX: 0
@@ -530,7 +535,7 @@ Window {
                             : winSlot.shift
 
                         Behavior on x {
-                            enabled: !winSlot.isDragging && windowButtons.dragIndex >= 0
+                            enabled: !winSlot.isDragging && windowButtons.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -628,6 +633,7 @@ Window {
                             windowButtons.dragOffset = p.x - winSlot.x
                             windowButtons.dragWidth = winSlot.width
                             didDrag = false
+                            windowButtons.shiftAnim = true
                             windowButtons.dragIndex = index
                         }
                         onPositionChanged: (ev) => {
@@ -653,6 +659,7 @@ Window {
                                 var from = index
                                 var to = windowButtons.targetIndex
                                 var dragged = didDrag
+                                windowButtons.shiftAnim = false
                                 windowButtons.dragIndex = -1
                                 windowButtons.targetIndex = -1
                                 didDrag = false
@@ -674,6 +681,7 @@ Window {
                         }
                         onCanceled: {
                             App.setTaskbarDrag(false)
+                            windowButtons.shiftAnim = false
                             windowButtons.dragIndex = -1
                             windowButtons.targetIndex = -1
                             didDrag = false
