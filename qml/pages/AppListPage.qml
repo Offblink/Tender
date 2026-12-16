@@ -8,11 +8,11 @@ Rectangle {
     ListView {
         id: list
         anchors.fill: parent
+        anchors.topMargin: 32
+        anchors.bottomMargin: 32
+        anchors.leftMargin: 48
+        anchors.rightMargin: 48
         clip: true
-        topMargin: 32
-        bottomMargin: 32
-        leftMargin: 48
-        rightMargin: 48
         model: App.apps
         spacing: 0
 
@@ -38,11 +38,9 @@ Rectangle {
 
     ScrollBar {
         target: list
-        anchors.top: parent.top
-        anchors.topMargin: 32
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 32
+        anchors.top: list.top
+        anchors.bottom: list.bottom
         anchors.right: parent.right
-        anchors.rightMargin: 16
+        anchors.rightMargin: 24
     }
 }
