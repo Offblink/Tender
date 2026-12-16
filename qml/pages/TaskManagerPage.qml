@@ -6,7 +6,8 @@ Rectangle {
     color: Expressive.paper
 
     property var rows: []
-    property var order: []
+    property var lastOrder: ({})
+    property var collapsed: ({})
     property string query: ""
     property string sortKey: "name"
     property int selectedPid: -1
@@ -20,68 +21,156 @@ Rectangle {
         return Math.round(mb) + " MB"
     }
 
-    function sortTasks(list) {
-        list.sort(function(a, b) {
-            if (sortKey === "name") {
-                var na = String(a.name).toLowerCase()
-                var nb = String(b.name).toLowerCase()
-                if (na !== nb)
-                    return na < nb ? -1 : 1
-            } else if (sortKey === "memory") {
-                if (a.memoryMb !== b.memoryMb)
-                    return b.memoryMb - a.memoryMb
-            } else {
-                if (a.cpu !== b.cpu)
-                    return b.cpu - a.cpu
-                if (a.memoryMb !== b.memoryMb)
-                    return b.memoryMb - a.memoryMb
+    function compareTasks(a, b) {
+        if (sortKey === "name") {
+            var na = String(a.name).toLowerCase()
+            var nb = String(b.name).toLowerCase()
+            if (na !== nb)
+                return na < nb ? -1 : 1
+        } else if (sortKey === "memory") {
+            if (a.memoryMb !== b.memoryMb)
+                return b.memoryMb - a.memoryMb
+        } else {
+            if (a.cpu !== b.cpu)
+                return b.cpu - a.cpu
+            if (a.memoryMb !== b.memoryMb)
+                return b.memoryMb - a.memoryMb
+        }
+        return a.pid - b.pid
+    }
+
+    function sortSiblings(siblings, keepOrder, prevIndex) {
+        siblings.sort(function(a, b) {
+            if (keepOrder) {
+                var ia = prevIndex[a.pid]
+                var ib = prevIndex[b.pid]
+                var ha = ia !== undefined
+                var hb = ib !== undefined
+                if (ha && hb) {
+                    if (ia !== ib)
+                        return ia - ib
+                } else if (ha !== hb) {
+                    return ha ? -1 : 1
+                }
             }
-            return a.pid - b.pid
+            return compareTasks(a, b)
         })
+        for (var i = 0; i < siblings.length; ++i) {
+            if (siblings[i].children.length > 0)
+                sortSiblings(siblings[i].children, keepOrder, prevIndex)
+        }
+    }
+
+    function markMatches(node, q) {
+        var matched = String(node.name).toLowerCase().indexOf(q) >= 0
+            || String(node.pid).indexOf(q) >= 0
+        node.selfMatch = matched
+        var any = matched
+        for (var i = 0; i < node.children.length; ++i) {
+            if (markMatches(node.children[i], q))
+                any = true
+        }
+        node.subtreeMatch = any
+        return any
+    }
+
+    function flattenNode(node, depth, ancestorMatched, q, collapsedMap, out) {
+        var show = q.length === 0 || ancestorMatched || node.selfMatch || node.subtreeMatch
+        if (!show)
+            return
+        var hasChildren = node.children.length > 0
+        var isCollapsed = collapsedMap[node.pid] === true
+        out.push({
+            pid: node.pid,
+            parentPid: node.parentPid,
+            name: node.name,
+            iconKey: node.iconKey,
+            cpu: node.cpu,
+            memoryMb: node.memoryMb,
+            depth: depth,
+            hasChildren: hasChildren,
+            collapsed: q.length === 0 ? isCollapsed : false
+        })
+        if (!hasChildren)
+            return
+        if (q.length > 0) {
+            var childAncestor = ancestorMatched || node.selfMatch
+            for (var i = 0; i < node.children.length; ++i) {
+                var child = node.children[i]
+                if (childAncestor || child.selfMatch || child.subtreeMatch)
+                    flattenNode(child, depth + 1, childAncestor, q, collapsedMap, out)
+            }
+        } else if (!isCollapsed) {
+            for (var c = 0; c < node.children.length; ++c)
+                flattenNode(node.children[c], depth + 1, false, q, collapsedMap, out)
+        }
     }
 
     function rebuild(keepOrder, keepScroll) {
         var savedY = keepScroll ? list.contentY : 0
         var src = App.taskManagerTasks || []
         var q = query.trim().toLowerCase()
-        var filtered = []
-        var byPid = {}
+        var nodes = {}
+        var nodeList = []
         for (var i = 0; i < src.length; ++i) {
             var t = src[i]
-            if (q.length > 0
-                && String(t.name).toLowerCase().indexOf(q) < 0
-                && String(t.pid).indexOf(q) < 0)
-                continue
-            filtered.push(t)
-            byPid[t.pid] = t
+            var node = {
+                pid: t.pid,
+                parentPid: t.parentPid !== undefined ? t.parentPid : 0,
+                name: t.name,
+                iconKey: t.iconKey,
+                cpu: t.cpu,
+                memoryMb: t.memoryMb,
+                children: [],
+                selfMatch: false,
+                subtreeMatch: false
+            }
+            nodes[t.pid] = node
+            nodeList.push(node)
         }
-        var out = []
-        if (keepOrder && order.length > 0) {
-            var seen = {}
-            for (var k = 0; k < order.length; ++k) {
-                var pid = order[k]
-                if (byPid[pid] !== undefined) {
-                    out.push(byPid[pid])
-                    seen[pid] = true
+
+        var roots = []
+        for (var n = 0; n < nodeList.length; ++n) {
+            var item = nodeList[n]
+            var attach = false
+            var parentPid = item.parentPid
+            if (parentPid > 0 && parentPid !== item.pid && nodes[parentPid] !== undefined) {
+                var cur = parentPid
+                var hops = 0
+                var cycle = false
+                while (cur !== undefined && nodes[cur] !== undefined && hops < nodeList.length) {
+                    if (cur === item.pid) {
+                        cycle = true
+                        break
+                    }
+                    cur = nodes[cur].parentPid
+                    hops++
+                }
+                if (!cycle) {
+                    nodes[parentPid].children.push(item)
+                    attach = true
                 }
             }
-            var fresh = []
-            for (var m = 0; m < filtered.length; ++m) {
-                if (!seen[filtered[m].pid])
-                    fresh.push(filtered[m])
-            }
-            sortTasks(fresh)
-            for (var n = 0; n < fresh.length; ++n)
-                out.push(fresh[n])
-        } else {
-            sortTasks(filtered)
-            out = filtered
+            if (!attach)
+                roots.push(item)
         }
-        var nextOrder = []
-        for (var p = 0; p < out.length; ++p)
-            nextOrder.push(out[p].pid)
-        order = nextOrder
+
+        sortSiblings(roots, keepOrder, keepOrder ? lastOrder : ({}))
+        if (q.length > 0) {
+            for (var r = 0; r < roots.length; ++r)
+                markMatches(roots[r], q)
+        }
+
+        var out = []
+        for (var k = 0; k < roots.length; ++k)
+            flattenNode(roots[k], 0, false, q, collapsed, out)
+
+        var nextOrder = {}
+        for (var o = 0; o < out.length; ++o)
+            nextOrder[out[o].pid] = o
+        lastOrder = nextOrder
         rows = out
+
         if (keepScroll) {
             list.contentY = savedY
             Qt.callLater(function() {
@@ -91,6 +180,7 @@ Rectangle {
         } else {
             list.contentY = 0
         }
+
         processCount = src.length
         var alive = false
         for (var j = 0; j < src.length; ++j) {
@@ -105,12 +195,57 @@ Rectangle {
         }
     }
 
+    function toggleCollapse(pid) {
+        var next = {}
+        for (var key in collapsed)
+            next[key] = collapsed[key]
+        next[pid] = !next[pid]
+        collapsed = next
+        rebuild(true, true)
+    }
+
+    function descendantCount(pid) {
+        var src = App.taskManagerTasks || []
+        var children = {}
+        for (var i = 0; i < src.length; ++i) {
+            var t = src[i]
+            var pp = t.parentPid !== undefined ? t.parentPid : 0
+            if (pp > 0 && pp !== t.pid) {
+                if (children[pp] === undefined)
+                    children[pp] = []
+                children[pp].push(t.pid)
+            }
+        }
+        var count = 0
+        var seen = {}
+        seen[pid] = true
+        var stack = [pid]
+        while (stack.length > 0) {
+            var current = stack.pop()
+            var list = children[current]
+            if (list === undefined)
+                continue
+            for (var j = 0; j < list.length; ++j) {
+                var child = list[j]
+                if (!seen[child]) {
+                    seen[child] = true
+                    count++
+                    stack.push(child)
+                }
+            }
+        }
+        return count
+    }
+
     function requestEnd() {
         if (selectedPid <= 0)
             return
         pendingPid = selectedPid
+        var count = descendantCount(selectedPid)
+        var suffix = count > 0 ? " 及其 " + count + " 个子进程" : ""
         confirmDialog.show("结束任务",
-            "结束 " + selectedName + "（PID " + selectedPid + "）吗？未保存的工作会丢失。",
+            "结束 " + selectedName + "（PID " + selectedPid + "）" + suffix +
+                " 吗？未保存的工作会丢失。",
             "结束任务", "取消")
     }
 
@@ -335,6 +470,46 @@ Rectangle {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                 }
 
+                MouseArea {
+                    id: rowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        page.selectedPid = modelData.pid
+                        page.selectedName = modelData.name
+                        list.forceActiveFocus()
+                    }
+                    onDoubleClicked: {
+                        page.selectedPid = modelData.pid
+                        page.selectedName = modelData.name
+                        page.requestEnd()
+                    }
+                }
+
+                Item {
+                    id: chevronSlot
+                    x: 12 + modelData.depth * 22
+                    width: 20
+                    height: 32
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: modelData.hasChildren
+                    z: 2
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.collapsed ? "\u25B8" : "\u25BE"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: 14
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: page.toggleCollapse(modelData.pid)
+                    }
+                }
+
                 Image {
                     id: taskIcon
                     visible: modelData.iconKey.length > 0
@@ -342,7 +517,7 @@ Rectangle {
                     width: 24
                     height: 24
                     anchors.left: parent.left
-                    anchors.leftMargin: 12
+                    anchors.leftMargin: 12 + modelData.depth * 22 + 20
                     anchors.verticalCenter: parent.verticalCenter
                     fillMode: Image.PreserveAspectFit
                     smooth: true
@@ -350,7 +525,7 @@ Rectangle {
 
                 Column {
                     anchors.left: taskIcon.visible ? taskIcon.right : parent.left
-                    anchors.leftMargin: taskIcon.visible ? 12 : 16
+                    anchors.leftMargin: taskIcon.visible ? 10 : (12 + modelData.depth * 22 + 20 + 2)
                     anchors.right: cpuCell.left
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -396,22 +571,6 @@ Rectangle {
                     color: Expressive.contentLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.bodyMedium.size
-                }
-
-                MouseArea {
-                    id: rowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: {
-                        page.selectedPid = modelData.pid
-                        page.selectedName = modelData.name
-                        list.forceActiveFocus()
-                    }
-                    onDoubleClicked: {
-                        page.selectedPid = modelData.pid
-                        page.selectedName = modelData.name
-                        page.requestEnd()
-                    }
                 }
             }
 

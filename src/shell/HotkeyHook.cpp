@@ -39,7 +39,7 @@ void HotkeyHook::updateEnabled()
                        m_settings->switcherWinTab(),
                        m_settings->switcherAltTab(),
                        m_settings->hotkeyRun() == QStringLiteral("win+r"),
-                       m_settings->hotkeyTaskMgr() == QStringLiteral("ctrl+shift+esc"));
+                       m_settings->hotkeyTaskMgr() == QStringLiteral("win+t"));
 }
 
 void HotkeyHook::install()

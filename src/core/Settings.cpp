@@ -132,13 +132,13 @@ void Settings::setHotkeyRun(const QString &value)
 QString Settings::hotkeyTaskMgr() const
 {
     const QString v = m_settings.value(QStringLiteral("hotkey.taskmgr"),
-                                       QStringLiteral("ctrl+shift+esc")).toString();
-    return v == QStringLiteral("off") ? v : QStringLiteral("ctrl+shift+esc");
+                                       QStringLiteral("win+t")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+t");
 }
 
 void Settings::setHotkeyTaskMgr(const QString &value)
 {
-    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("ctrl+shift+esc");
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+t");
     if (hotkeyTaskMgr() == v)
         return;
     m_settings.setValue(QStringLiteral("hotkey.taskmgr"), v);

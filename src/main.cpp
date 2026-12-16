@@ -180,6 +180,7 @@ int main(int argc, char **argv)
             const QVariantMap task = v.toMap();
             QJsonObject row;
             row.insert(QStringLiteral("pid"), task.value(QStringLiteral("pid")).toInt());
+            row.insert(QStringLiteral("parentPid"), task.value(QStringLiteral("parentPid")).toInt());
             row.insert(QStringLiteral("name"), task.value(QStringLiteral("name")).toString());
             row.insert(QStringLiteral("cpu"), task.value(QStringLiteral("cpu")).toDouble());
             row.insert(QStringLiteral("memoryMb"), task.value(QStringLiteral("memoryMb")).toInt());

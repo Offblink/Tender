@@ -150,17 +150,6 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Ctrl+Shift+Esc -> Wag task manager (handled, not forwarded).
-    if (vk == KeyEscape && down && m_taskMgrEnabled && m_ctrlDown && m_shiftDown
-        && !m_winDown && !m_altDown) {
-        r.swallow = true;
-        if (!m_swallowUps.contains(KeyEscape)) {
-            m_swallowUps.insert(KeyEscape);
-            r.action = QStringLiteral("taskMgr");
-        }
-        return r;
-    }
-
     const bool swallowedModifier = m_winDown || m_altDown;
     if (!swallowedModifier)
         return r; // ordinary key, pass through
@@ -226,6 +215,19 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
         } else {
             m_runKeyDown = false;
+        }
+        return r;
+    }
+
+    // Win+T -> Wag task manager (handled, not forwarded).
+    if (m_winDown && !m_altDown && vk == KeyT && m_taskMgrEnabled) {
+        r.swallow = true;
+        if (down) {
+            if (!m_swallowUps.contains(KeyT)) {
+                m_swallowUps.insert(KeyT);
+                m_winCombo = true;
+                r.action = QStringLiteral("taskMgr");
+            }
         }
         return r;
     }

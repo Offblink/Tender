@@ -197,7 +197,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.accent(), QStringLiteral("cobalt"));
         QCOMPARE(s.hotkeyStart(), QStringLiteral("win"));
         QCOMPARE(s.hotkeyCharms(), QStringLiteral("win+c"));
-        QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("ctrl+shift+esc"));
+        QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.showAllApps(), true);
@@ -491,32 +491,19 @@ void TestCore::hotkeyCtrlShiftEsc()
     HotkeyState st;
     st.setEnabled(true, true, true, true, false, true);
 
-    // Plain Esc passes through.
+    // Ctrl+Shift+Esc is left to Windows (native Task Manager).
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
     auto r = st.onKey(HotkeyState::KeyEscape, true, false);
     QVERIFY(!r.swallow);
     QVERIFY(r.action.isEmpty());
-
-    // Ctrl+Shift+Esc triggers the Wag task manager.
-    QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
-    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
-    r = st.onKey(HotkeyState::KeyEscape, true, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.action, QStringLiteral("taskMgr"));
     QVERIFY(r.inject.isEmpty());
-
-    // Auto-repeat is swallowed without firing again.
-    r = st.onKey(HotkeyState::KeyEscape, true, false);
-    QVERIFY(r.swallow);
-    QVERIFY(r.action.isEmpty());
-
-    // The key-up is swallowed; modifier key-ups pass through.
     r = st.onKey(HotkeyState::KeyEscape, false, false);
-    QVERIFY(r.swallow);
-    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.swallow);
     QVERIFY(!st.onKey(HotkeyState::KeyLShift, false, false).swallow);
     QVERIFY(!st.onKey(HotkeyState::KeyLControl, false, false).swallow);
 
-    // Disabled: passes through to Windows Task Manager.
+    // Even when the Wag task manager hotkey is disabled, Ctrl+Shift+Esc passes.
     HotkeyState off;
     off.setEnabled(true, true, true, true, false, false);
     QVERIFY(!off.onKey(HotkeyState::KeyLControl, true, false).swallow);
@@ -532,26 +519,41 @@ void TestCore::hotkeyWinT()
     HotkeyState st;
     st.setEnabled(true, true, true, true, false, true);
 
-    // Win+T must stay native (cycles the taskbar), even with task manager enabled.
     QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
     auto r = st.onKey(HotkeyState::KeyT, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("taskMgr"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat is swallowed without firing again.
+    r = st.onKey(HotkeyState::KeyT, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Release T and press again while Win is still held.
+    r = st.onKey(HotkeyState::KeyT, false, false);
+    QVERIFY(r.swallow);
+    r = st.onKey(HotkeyState::KeyT, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("taskMgr"));
+    QVERIFY(st.onKey(HotkeyState::KeyT, false, false).swallow);
+
+    // Releasing Win commits nothing and does not fire the Start screen.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Disabled: Win+T is forwarded as a native combo.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false);
+    QVERIFY(off.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = off.onKey(HotkeyState::KeyT, true, false);
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
     QCOMPARE(r.inject.size(), 2);
     QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
     QCOMPARE(r.inject[1].vk, HotkeyState::KeyT);
-
-    r = st.onKey(HotkeyState::KeyT, false, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.inject.size(), 1);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyT);
-    QVERIFY(!r.inject[0].down);
-
-    r = st.onKey(HotkeyState::KeyLWin, false, false);
-    QVERIFY(r.swallow);
-    QVERIFY(r.action.isEmpty());
-    QCOMPARE(r.inject.size(), 1);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
 }
 
 void TestCore::runMatcherFuzzy()

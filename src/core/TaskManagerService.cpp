@@ -15,6 +15,7 @@
 #include "core/Win32Util.h"
 
 #include <QFileInfo>
+#include <QSet>
 #include <QVariantMap>
 #include <QVector>
 
@@ -37,6 +38,50 @@ HANDLE openProcessForQuery(DWORD pid)
     if (!handle)
         handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     return handle;
+}
+
+QVector<DWORD> collectDescendants(DWORD rootPid)
+{
+    QVector<DWORD> result;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return result;
+
+    QHash<DWORD, QVector<DWORD>> children;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            const DWORD pid = entry.th32ProcessID;
+            const DWORD ppid = entry.th32ParentProcessID;
+            if (pid != 0 && ppid != 0 && pid != ppid)
+                children[ppid].push_back(pid);
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+
+    QSet<DWORD> seen;
+    seen.insert(rootPid);
+    QVector<DWORD> stack;
+    const QVector<DWORD> direct = children.value(rootPid);
+    for (DWORD child : direct) {
+        if (!seen.contains(child)) {
+            seen.insert(child);
+            stack.push_back(child);
+        }
+    }
+    while (!stack.isEmpty()) {
+        const DWORD pid = stack.takeLast();
+        result.push_back(pid);
+        const QVector<DWORD> nested = children.value(pid);
+        for (DWORD child : nested) {
+            if (!seen.contains(child)) {
+                seen.insert(child);
+                stack.push_back(child);
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -131,6 +176,7 @@ void TaskManagerService::refresh()
 
     struct Row {
         int pid = 0;
+        int parentPid = 0;
         QString name;
         QString iconKey;
         double cpu = 0.0;
@@ -207,6 +253,7 @@ void TaskManagerService::refresh()
 
                 Row row;
                 row.pid = int(pid);
+                row.parentPid = int(entry.th32ParentProcessID);
                 row.name = name;
                 row.iconKey = iconKeyForExe(exePath);
                 row.cpu = cpu;
@@ -233,6 +280,7 @@ void TaskManagerService::refresh()
     for (const Row &row : rows) {
         QVariantMap map;
         map.insert(QStringLiteral("pid"), row.pid);
+        map.insert(QStringLiteral("parentPid"), row.parentPid);
         map.insert(QStringLiteral("name"), row.name);
         map.insert(QStringLiteral("iconKey"), row.iconKey);
         map.insert(QStringLiteral("cpu"), row.cpu);
@@ -258,6 +306,8 @@ bool TaskManagerService::endTask(int pid)
         return false;
     }
 
+    const QVector<DWORD> descendants = collectDescendants(static_cast<DWORD>(pid));
+
     HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
     if (!process) {
         const DWORD code = GetLastError();
@@ -279,6 +329,25 @@ bool TaskManagerService::endTask(int pid)
             setError(QStringLiteral("结束进程失败（错误 %1）").arg(code));
         return false;
     }
+
+    int failedChildren = 0;
+    for (DWORD child : descendants) {
+        if (child == GetCurrentProcessId())
+            continue;
+        HANDLE childHandle = OpenProcess(PROCESS_TERMINATE, FALSE, child);
+        if (!childHandle) {
+            ++failedChildren;
+            continue;
+        }
+        if (!TerminateProcess(childHandle, 1))
+            ++failedChildren;
+        CloseHandle(childHandle);
+    }
+    if (failedChildren > 0) {
+        setError(QStringLiteral("已结束主进程，但有 %1 个子进程无法结束（拒绝访问）")
+                     .arg(failedChildren));
+    }
+
     if (m_active)
         refresh();
     return true;

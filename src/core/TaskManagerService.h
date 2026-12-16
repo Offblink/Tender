@@ -9,8 +9,8 @@
 class IconStore;
 
 /// Minimal process snapshot provider for the built-in task manager page.
-/// Enumerates processes, samples CPU% once per second while active, and ends
-/// a single process by PID.
+/// Enumerates processes with parent PIDs, samples CPU% once per second while
+/// active, and ends a process together with its descendants.
 class TaskManagerService : public QObject
 {
     Q_OBJECT

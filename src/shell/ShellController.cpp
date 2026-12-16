@@ -862,12 +862,12 @@ void ShellController::setHotkeyRunEnabled(bool enabled)
 
 bool ShellController::hotkeyTaskMgrEnabled() const
 {
-    return m_settings->hotkeyTaskMgr() == QStringLiteral("ctrl+shift+esc");
+    return m_settings->hotkeyTaskMgr() == QStringLiteral("win+t");
 }
 
 void ShellController::setHotkeyTaskMgrEnabled(bool enabled)
 {
-    m_settings->setHotkeyTaskMgr(enabled ? QStringLiteral("ctrl+shift+esc") : QStringLiteral("off"));
+    m_settings->setHotkeyTaskMgr(enabled ? QStringLiteral("win+t") : QStringLiteral("off"));
 }
 
 QVariantList ShellController::taskManagerTasks() const

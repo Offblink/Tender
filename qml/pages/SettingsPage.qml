@@ -247,7 +247,7 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
             ToggleRow {
-                label: "Ctrl+Shift+Esc 打开 Wag 任务管理器"
+                label: "Win+T 打开 Wag 任务管理器（Ctrl+Shift+Esc 留给系统）"
                 checked: App.hotkeyTaskMgrEnabled
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
