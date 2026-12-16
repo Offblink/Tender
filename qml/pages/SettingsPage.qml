@@ -331,6 +331,8 @@ Rectangle {
         target: flick
         anchors.top: flick.top
         anchors.bottom: flick.bottom
+        anchors.topMargin: 32
+        anchors.bottomMargin: 32
         anchors.right: parent.right
         anchors.rightMargin: 24
     }

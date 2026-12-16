@@ -26,22 +26,13 @@ Item {
     }
 
     Rectangle {
-        x: (parent.width - width) / 2
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 4
-        radius: Expressive.shapeFull
-        color: Expressive.withAlpha(Expressive.contentLight, 0.08)
-    }
-
-    Rectangle {
         id: thumb
         x: (parent.width - width) / 2
         width: 4
         radius: Expressive.shapeFull
         color: input.pressed || input.containsMouse
             ? App.accentColor
-            : Expressive.withAlpha(Expressive.contentVariantLight, 0.55)
+            : Expressive.withAlpha(Expressive.contentVariantLight, 0.45)
 
         height: {
             if (!root.target || root.target.contentHeight <= 0)
