@@ -490,6 +490,7 @@ Window {
                 boundsBehavior: Flickable.StopAtBounds
                 contentX: 0
                 model: windowModel
+                move: Transition {}
                 displaced: Transition {
                     NumberAnimation {
                         property: "x"
@@ -515,6 +516,15 @@ Window {
                             return w
                         return 0
                     }
+                    property real dropOffset: 0
+                    NumberAnimation {
+                        id: dropAnim
+                        target: winSlot
+                        property: "dropOffset"
+                        to: 0
+                        duration: App.reducedMotion ? 1 : 220
+                        easing.type: Easing.OutCubic
+                    }
                     width: Math.max(40, Math.min(win.windowShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
@@ -525,7 +535,7 @@ Window {
                         height: winSlot.height
                         x: winSlot.isDragging
                             ? (windowButtons.pointerX - windowButtons.dragOffset - winSlot.x)
-                            : winSlot.shift
+                            : (winSlot.shift + winSlot.dropOffset)
 
                         Behavior on x {
                             enabled: !winSlot.isDragging && windowButtons.dragIndex >= 0
@@ -618,6 +628,8 @@ Window {
                         onExited: win.hideTip()
                         onPressed: (ev) => {
                             win.hideTip()
+                            dropAnim.stop()
+                            winSlot.dropOffset = 0
                             App.setTaskbarDrag(true)
                             var p = mapToItem(windowButtons, ev.x, ev.y)
                             windowButtons.targetIndex = index
@@ -651,15 +663,20 @@ Window {
                                 var from = index
                                 var to = windowButtons.targetIndex
                                 var dragged = didDrag
+                                var visualX = winSlot.x + winChip.x
+                                var startSlotX = winSlot.x
                                 windowButtons.dragIndex = -1
                                 windowButtons.targetIndex = -1
                                 didDrag = false
                                 App.setTaskbarDrag(false)
                                 if (dragged) {
+                                    winSlot.dropOffset = visualX - startSlotX
                                     if (from !== to)
                                         App.moveTaskbarWindow(model.hwnd, to)
+                                    dropAnim.restart()
                                     return
                                 }
+                                winSlot.dropOffset = 0
                             } else {
                                 App.setTaskbarDrag(false)
                             }
