@@ -101,7 +101,7 @@ Window {
         }
         if (idx < 0)
             return
-        var item = windowButtons.itemAtIndex(idx)
+        var item = windowList.itemAtIndex(idx)
         if (!item)
             return
         var left = item.mapToItem(contentRow, 0, 0).x
@@ -141,7 +141,7 @@ Window {
                 })
             } else {
                 if (found !== i)
-                    windowModel.move(found, i)
+                    windowModel.move(found, i, 1)
                 var cur = windowModel.get(i)
                 if (cur.title !== (d.title || ""))
                     windowModel.setProperty(i, "title", d.title || "")
@@ -465,18 +465,11 @@ Window {
         }
 
         // Window buttons + tray.
-        ListView {
+        Item {
             id: windowButtons
             visible: win.winCount > 0
             height: contentRow.height
-            width: contentWidth
-            implicitWidth: contentWidth
-            orientation: ListView.Horizontal
-            spacing: 2
-            clip: false
-            interactive: false
-            boundsBehavior: Flickable.StopAtBounds
-            contentX: 0
+            width: windowList.contentWidth
             property int dragIndex: -1
             property int targetIndex: -1
             property real pointerX: 0
@@ -484,15 +477,27 @@ Window {
             property real pressX: 0
             property real dragWidth: 0
 
-            model: windowModel
-            displaced: Transition {
-                NumberAnimation {
-                    property: "x"
-                    duration: App.reducedMotion ? 1 : 220
-                    easing.type: Easing.OutCubic
+            ListView {
+                id: windowList
+                anchors.left: parent.left
+                anchors.top: parent.top
+                width: Math.max(win.width, contentWidth)
+                height: parent.height
+                orientation: ListView.Horizontal
+                spacing: 2
+                clip: false
+                interactive: false
+                boundsBehavior: Flickable.StopAtBounds
+                contentX: 0
+                model: windowModel
+                displaced: Transition {
+                    NumberAnimation {
+                        property: "x"
+                        duration: App.reducedMotion ? 1 : 220
+                        easing.type: Easing.OutCubic
+                    }
                 }
-            }
-            delegate: Item {
+                delegate: Item {
                     id: winSlot
                     property int delegateIndex: index
                     property bool isDragging: windowButtons.dragIndex === index
@@ -630,8 +635,8 @@ Window {
                             windowButtons.pointerX = p.x
                             var center = p.x - windowButtons.dragOffset + winSlot.width / 2
                             var count = 0
-                            for (var i = 0; i < windowButtons.contentItem.children.length; ++i) {
-                                var c = windowButtons.contentItem.children[i]
+                            for (var i = 0; i < windowList.contentItem.children.length; ++i) {
+                                var c = windowList.contentItem.children[i]
                                 if (c === winSlot || c.delegateIndex === undefined)
                                     continue
                                 if (c.x + c.width / 2 < center)
@@ -682,6 +687,7 @@ Window {
                             wheel.accepted = true
                         }
                     }
+                }
             }
         }
             }
