@@ -280,7 +280,7 @@ QVector<FileSearchEntry> EverythingSearch::rankResults(const QVector<FileSearchE
     for (int i = 0; i < entries.size(); ++i) {
         int score = SearchService::score(entries.at(i).name, QString(), query);
         if (score < 0)
-            score = 3; // Everything matched via multi-term/other syntax; keep it after name hits.
+            score = 8; // Everything matched via multi-term/other syntax; keep it after name/pinyin hits.
         rows.push_back({entries.at(i), score, i});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {

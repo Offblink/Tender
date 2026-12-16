@@ -46,6 +46,7 @@ class TestCore : public QObject
 private slots:
     void settingsDefaultsAndPersistence();
     void searchRanking();
+    void searchPinyin();
     void everythingSearchPacketAndParse();
     void everythingSearchRanking();
     void windowFilter();
@@ -253,6 +254,46 @@ void TestCore::searchRanking()
     QCOMPARE(SearchService::score(QStringLiteral("My Calculator"), QStringLiteral("系统"), QStringLiteral("calc")), 1);
     QCOMPARE(SearchService::score(QStringLiteral("Supercalculator"), QStringLiteral("系统"), QStringLiteral("calc")), 2);
     QCOMPARE(SearchService::score(QStringLiteral("Foo"), QStringLiteral("系统工具"), QStringLiteral("工具")), 3);
+}
+
+void TestCore::searchPinyin()
+{
+    QVariantList apps{
+        makeApp(QStringLiteral("相机"), QStringLiteral("系统")),
+        makeApp(QStringLiteral("音乐"), QStringLiteral("影音")),
+        makeApp(QStringLiteral("计算器"), QStringLiteral("系统")),
+        makeApp(QStringLiteral("微信"), QStringLiteral("社交")),
+    };
+
+    auto firstName = [&apps](const QString &query) {
+        const QVariantList hits = SearchService::search(apps, query);
+        return hits.isEmpty() ? QString()
+                              : hits.first().toMap().value(QStringLiteral("name")).toString();
+    };
+
+    // Forgot to switch IME: full pinyin, partial syllable, initials, spaced input.
+    QCOMPARE(firstName(QStringLiteral("xiangji")), QStringLiteral("相机"));
+    QCOMPARE(firstName(QStringLiteral("xiangj")), QStringLiteral("相机"));
+    QCOMPARE(firstName(QStringLiteral("XiangJi")), QStringLiteral("相机"));
+    QCOMPARE(firstName(QStringLiteral("xj")), QStringLiteral("相机"));
+    QCOMPARE(firstName(QStringLiteral("xiang ji")), QStringLiteral("相机"));
+    // Polyphonic 乐 (le/yue): 音乐 must match yinyue, not only yinle.
+    QCOMPARE(firstName(QStringLiteral("yinyue")), QStringLiteral("音乐"));
+    // Substring after a later syllable.
+    QCOMPARE(firstName(QStringLiteral("suanqi")), QStringLiteral("计算器"));
+    QCOMPARE(firstName(QStringLiteral("weixin")), QStringLiteral("微信"));
+    QCOMPARE(firstName(QStringLiteral("wx")), QStringLiteral("微信"));
+
+    // Chinese input still matches as before.
+    QCOMPARE(firstName(QStringLiteral("相机")), QStringLiteral("相机"));
+    QVERIFY(SearchService::search(apps, QStringLiteral("zzz")).isEmpty());
+
+    QCOMPARE(SearchService::score(QStringLiteral("相机"), QStringLiteral("系统"), QStringLiteral("xiangji")), 4);
+    QCOMPARE(SearchService::score(QStringLiteral("相机"), QStringLiteral("系统"), QStringLiteral("xj")), 5);
+    QCOMPARE(SearchService::score(QStringLiteral("相机"), QStringLiteral("系统"), QStringLiteral("angji")), 6);
+    QCOMPARE(SearchService::score(QStringLiteral("Foo"), QStringLiteral("系统"), QStringLiteral("xitong")), 7);
+    // Non-ASCII queries never take the pinyin path.
+    QCOMPARE(SearchService::score(QStringLiteral("相机"), QStringLiteral("系统"), QStringLiteral("相机x")), -1);
 }
 
 void TestCore::windowFilter()

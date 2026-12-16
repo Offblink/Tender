@@ -1,5 +1,7 @@
 #include "core/SearchService.h"
 
+#include "core/Pinyin.h"
+
 #include <QStringList>
 #include <QVariantMap>
 
@@ -22,6 +24,33 @@ int scoreName(const QString &name, const QString &query)
     }
     return n.contains(q) ? 2 : -1;
 }
+
+// Latin-only query against Hanzi names: full pinyin 4, initials 5, pinyin substring 6.
+int scorePinyin(const QString &text, const QString &query)
+{
+    if (!Pinyin::hasHan(text))
+        return -1;
+    const QString q = Pinyin::normalizeQuery(query);
+    if (q.isEmpty())
+        return -1;
+    const QStringList full = Pinyin::fullVariants(text);
+    if (full.isEmpty())
+        return -1;
+    for (const QString &variant : full) {
+        if (variant.startsWith(q))
+            return 4;
+    }
+    const QStringList initials = Pinyin::initialVariants(text);
+    for (const QString &variant : initials) {
+        if (variant.startsWith(q))
+            return 5;
+    }
+    for (const QString &variant : full) {
+        if (variant.contains(q))
+            return 6;
+    }
+    return -1;
+}
 } // namespace
 
 int SearchService::score(const QString &name, const QString &group, const QString &query)
@@ -34,6 +63,11 @@ int SearchService::score(const QString &name, const QString &group, const QStrin
         return s;
     if (group.toLower().contains(q.toLower()))
         return 3;
+    const int p = scorePinyin(name, q);
+    if (p >= 0)
+        return p;
+    if (scorePinyin(group, q) >= 0)
+        return 7;
     return -1;
 }
 
