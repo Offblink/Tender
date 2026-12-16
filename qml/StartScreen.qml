@@ -140,8 +140,28 @@ Window {
     }
 
     property var topCandidate: firstCandidate(win.searchResults)
+    property int selectedResultIndex: -1
+    property var actionableRows: {
+        var out = []
+        for (var i = 0; i < win.searchResults.length; i++) {
+            var r = win.searchResults[i]
+            if (r.kind === "app" || r.kind === "file")
+                out.push(i)
+        }
+        return out
+    }
+    property var activeCandidate: {
+        var idx = win.selectedResultIndex
+        var list = win.searchResults
+        if (idx >= 0 && idx < list.length) {
+            var r = list[idx]
+            if (r && (r.kind === "app" || r.kind === "file"))
+                return r
+        }
+        return win.topCandidate
+    }
     property string candidateHintMode: {
-        var c = win.topCandidate
+        var c = win.activeCandidate
         var q = win.query.trim()
         if (!c || q.length === 0)
             return ""
@@ -155,13 +175,28 @@ Window {
         return "arrow"
     }
     property string candidateHintText: {
-        var c = win.topCandidate
+        var c = win.activeCandidate
         var q = win.query.trim()
         if (!c || q.length === 0 || win.candidateHintMode.length === 0)
             return ""
         if (win.candidateHintMode === "suffix")
             return (c.title || "").substring(q.length)
         return c.title || ""
+    }
+
+    function moveSelection(delta) {
+        var rows = win.actionableRows
+        if (!rows || rows.length === 0) {
+            win.selectedResultIndex = -1
+            return
+        }
+        var pos = rows.indexOf(win.selectedResultIndex)
+        if (pos < 0)
+            pos = delta > 0 ? 0 : rows.length - 1
+        else
+            pos = Math.max(0, Math.min(rows.length - 1, pos + delta))
+        win.selectedResultIndex = rows[pos]
+        results.positionViewAtIndex(win.selectedResultIndex, ListView.Contain)
     }
 
     function indexOfApp(appId) {
@@ -172,7 +207,7 @@ Window {
     }
 
     function launchCandidate() {
-        var c = win.topCandidate
+        var c = win.activeCandidate
         if (!c)
             return
         if (c.kind === "app")
@@ -196,6 +231,7 @@ Window {
                 }
                 if (win.query.length > 0) {
                     win.query = ""
+                    win.selectedResultIndex = -1
                     searchBox.clear()
                 } else {
                     App.hideStart()
@@ -204,7 +240,7 @@ Window {
                 return
             }
             if (searchBox.inputActiveFocus) {
-                if (event.key === Qt.Key_Down && win.flatApps.length > 0) {
+                if (win.query.length === 0 && event.key === Qt.Key_Down && win.flatApps.length > 0) {
                     root.forceActiveFocus()
                     win.selectedAppId = win.flatApps[0].appId
                     event.accepted = true
@@ -215,18 +251,25 @@ Window {
             if (t.length === 1 && t.charCodeAt(0) >= 32
                     && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
                 win.query = t
+                win.selectedResultIndex = -1
                 searchBox.setText(t)
                 searchBox.forceFocus()
                 event.accepted = true
                 return
             }
             if (event.key === Qt.Key_Tab) {
-                searchBox.forceFocus()
+                if (win.query.length > 0)
+                    win.launchCandidate()
+                else
+                    searchBox.forceFocus()
                 event.accepted = true
                 return
             }
             if (win.query.length > 0) {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    win.moveSelection(event.key === Qt.Key_Down ? 1 : -1)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     if ((event.modifiers & Qt.ControlModifier) !== 0)
                         App.openWebSearch(win.query)
                     else
@@ -292,10 +335,12 @@ Window {
             hintText: win.candidateHintText
             onEdited: (value) => {
                 win.query = value
+                win.selectedResultIndex = -1
                 App.searchFiles(value)
             }
             onAccepted: (value) => { win.launchCandidate() }
             onWebSearchRequested: (value) => { App.openWebSearch(value) }
+            onNavigateRequested: (delta) => { win.moveSelection(delta) }
         }
 
         // Power menu (shutdown / restart with confirmation).
@@ -799,6 +844,7 @@ Window {
                     width: parent.width
                     height: 56
                     onAccent: true
+                    selected: modelData.kind !== "header" && win.selectedResultIndex === index
                     title: modelData.title
                     subtitle: modelData.subtitle
                     glyph: modelData.glyph
@@ -864,6 +910,7 @@ Window {
     onVisibleChanged: {
         if (visible) {
             win.query = ""
+            win.selectedResultIndex = -1
             searchBox.clear()
             win.selectedAppId = ""
             win.powerMenuOpen = false

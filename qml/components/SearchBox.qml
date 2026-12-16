@@ -12,6 +12,7 @@ Item {
     signal edited(string value)
     signal accepted(string value)
     signal webSearchRequested(string value)
+    signal navigateRequested(int delta)
 
     readonly property color foregroundColor: onAccent
         ? Expressive.contrastColor(Expressive.surface)
@@ -115,6 +116,15 @@ Item {
                     root.webSearchRequested(input.text)
                 else
                     root.accepted(input.text)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Tab) {
+                root.accepted(input.text)
+                event.accepted = true
+            } else if (input.text.length > 0 && event.key === Qt.Key_Up) {
+                root.navigateRequested(-1)
+                event.accepted = true
+            } else if (input.text.length > 0 && event.key === Qt.Key_Down) {
+                root.navigateRequested(1)
                 event.accepted = true
             }
         }
