@@ -1054,7 +1054,7 @@ Window {
             property string formTitle: ""
             property string formStart: "09:00"
             property string formEnd: "10:00"
-            property string formColor: "cobalt"
+            property string formState: "happy"
             property string formError: ""
 
             onVisibleChanged: {
@@ -1241,16 +1241,16 @@ Window {
                 }
             }
 
-            function pickDefaultColor() {
-                var palette = App.schedulePalette || []
+            function pickDefaultState() {
+                var palette = App.scheduleStates || []
                 var used = {}
                 for (var i = 0; i < selectedEvents.length; ++i)
-                    used[selectedEvents[i].color] = true
+                    used[selectedEvents[i].state] = true
                 for (var j = 0; j < palette.length; ++j) {
                     if (!used[palette[j].name])
                         return palette[j].name
                 }
-                return palette.length > 0 ? palette[0].name : "cobalt"
+                return palette.length > 0 ? palette[0].name : "happy"
             }
 
             function openAdd() {
@@ -1260,7 +1260,7 @@ Window {
                 formTitle = ""
                 formStart = times.start
                 formEnd = times.end
-                formColor = pickDefaultColor()
+                formState = pickDefaultState()
                 formError = ""
                 editorOpen = true
                 Qt.callLater(function() {
@@ -1275,7 +1275,7 @@ Window {
                 formTitle = ev.title || ""
                 formStart = ev.start || "09:00"
                 formEnd = ev.end || "10:00"
-                formColor = ev.color || "cobalt"
+                formState = ev.state || "happy"
                 formError = ""
                 editorOpen = true
                 Qt.callLater(function() {
@@ -1303,8 +1303,8 @@ Window {
                 }
                 var date = formDate.length > 0 ? formDate : selectedKey
                 var ok = editId.length > 0
-                    ? App.updateSchedule(editId, date, s, e, formTitle, formColor)
-                    : App.addSchedule(date, s, e, formTitle, formColor)
+                    ? App.updateSchedule(editId, date, s, e, formTitle, formState)
+                    : App.addSchedule(date, s, e, formTitle, formState)
                 if (!ok) {
                     formError = "保存失败"
                     return
@@ -1629,15 +1629,29 @@ Window {
                         font.pixelSize: Expressive.type.labelMedium.size
                     }
 
-                    Text {
+                    Column {
                         x: 116
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 116 - 12
-                        text: modelData.title.length > 0 ? modelData.title : "未命名日程"
-                        elide: Text.ElideRight
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
+                        spacing: 1
+
+                        Text {
+                            width: parent.width
+                            text: modelData.title.length > 0 ? modelData.title : "未命名日程"
+                            elide: Text.ElideRight
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: modelData.stateLabel || ""
+                            elide: Text.ElideRight
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
                     }
 
                     MouseArea {
@@ -1852,7 +1866,7 @@ Window {
                         }
 
                         Text {
-                            text: "颜色"
+                            text: "状态"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelMedium.size
@@ -1860,27 +1874,48 @@ Window {
 
                         Flow {
                             width: parent.width
-                            spacing: 8
+                            spacing: 6
 
                             Repeater {
-                                model: App.schedulePalette
-                                delegate: Item {
-                                    width: 32
+                                model: App.scheduleStates
+                                delegate: Rectangle {
+                                    id: stateChip
+                                    readonly property bool selected: modelData.name === calendarPage.formState
+                                    width: 96
                                     height: 32
+                                    radius: Expressive.shapeFull
+                                    color: selected
+                                        ? Expressive.withAlpha(modelData.color, 0.18)
+                                        : Expressive.surfaceContainerLowLight
+                                    border.width: selected ? 1.5 : 1
+                                    border.color: selected
+                                        ? modelData.color
+                                        : Expressive.outlineVariantLight
 
-                                    Rectangle {
+                                    Row {
                                         anchors.centerIn: parent
-                                        width: 26
-                                        height: 26
-                                        radius: Expressive.shapeFull
-                                        color: modelData.color
-                                        border.width: modelData.name === calendarPage.formColor ? 3 : 0
-                                        border.color: Expressive.contentLight
+                                        spacing: 6
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 12
+                                            height: 12
+                                            radius: Expressive.shapeFull
+                                            color: modelData.color
+                                        }
+
+                                        Text {
+                                            text: modelData.label
+                                            color: Expressive.contentLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.labelMedium.size
+                                            font.weight: stateChip.selected ? 600 : 400
+                                        }
                                     }
 
                                     MouseArea {
                                         anchors.fill: parent
-                                        onClicked: calendarPage.formColor = modelData.name
+                                        onClicked: calendarPage.formState = modelData.name
                                     }
                                 }
                             }

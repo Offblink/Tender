@@ -63,19 +63,65 @@ bool ScheduleService::isValidTime(const QString &time)
     return parseMinutes(time, minutes);
 }
 
-bool ScheduleService::isValidColor(const QString &color)
+const QVector<ScheduleService::StateToken> &ScheduleService::states()
 {
-    if (color.isEmpty())
+    static const QVector<StateToken> list = {
+        {"happy", "开心", "amber"},
+        {"excited", "兴奋", "orange"},
+        {"hopeful", "期待", "violet"},
+        {"romantic", "浪漫", "magenta"},
+        {"grateful", "感恩", "pink"},
+        {"calm", "平静", "cyan"},
+        {"relaxed", "放松", "green"},
+        {"focused", "专注", "cobalt"},
+        {"tired", "疲惫", "mauve"},
+        {"sad", "难过", "steel"},
+        {"anxious", "焦虑", "crimson"},
+        {"angry", "生气", "red"},
+    };
+    return list;
+}
+
+bool ScheduleService::isValidState(const QString &state)
+{
+    if (state.isEmpty())
         return false;
-    for (const auto &a : metrotokens::accents()) {
-        if (color == QLatin1String(a.name))
+    for (const StateToken &m : states()) {
+        if (state == QLatin1String(m.name))
             return true;
     }
     return false;
 }
 
+QString ScheduleService::labelForState(const QString &state)
+{
+    for (const StateToken &m : states()) {
+        if (state == QLatin1String(m.name))
+            return QString::fromUtf8(m.label);
+    }
+    return {};
+}
+
+QString ScheduleService::accentForState(const QString &state)
+{
+    for (const StateToken &m : states()) {
+        if (state == QLatin1String(m.name))
+            return QString::fromLatin1(m.accent);
+    }
+    return QString::fromLatin1(states().first().accent);
+}
+
+QString ScheduleService::stateForAccent(const QString &accent)
+{
+    for (const StateToken &m : states()) {
+        if (accent == QLatin1String(m.accent))
+            return QString::fromLatin1(m.name);
+    }
+    return {};
+}
+
 QString ScheduleService::validate(const QString &date, const QString &start, const QString &end,
-                                  const QString &color)
+                                  const QString &state)
 {
     if (!isValidDate(date))
         return QStringLiteral("日期格式应为 YYYY-MM-DD");
@@ -85,8 +131,8 @@ QString ScheduleService::validate(const QString &date, const QString &start, con
         return QStringLiteral("时间格式应为 HH:mm");
     if (endMinutes <= startMinutes)
         return QStringLiteral("结束时间必须晚于开始时间");
-    if (!isValidColor(color))
-        return QStringLiteral("颜色无效");
+    if (!isValidState(state))
+        return QStringLiteral("状态无效");
     return {};
 }
 
@@ -119,7 +165,7 @@ QVariantList ScheduleService::events() const
         map.insert(QStringLiteral("start"), e.start);
         map.insert(QStringLiteral("end"), e.end);
         map.insert(QStringLiteral("title"), e.title);
-        map.insert(QStringLiteral("color"), e.color);
+        map.insert(QStringLiteral("state"), e.state);
         out.push_back(map);
     }
     return out;
@@ -151,8 +197,12 @@ bool ScheduleService::load()
         e.start = obj.value(QStringLiteral("start")).toString();
         e.end = obj.value(QStringLiteral("end")).toString();
         e.title = obj.value(QStringLiteral("title")).toString().trimmed();
-        e.color = obj.value(QStringLiteral("color")).toString();
-        if (e.id.isEmpty() || !validate(e.date, e.start, e.end, e.color).isEmpty())
+        e.state = obj.value(QStringLiteral("state")).toString();
+        if (e.state.isEmpty()) {
+            // Legacy v1 entries stored an accent color name; map it to a state.
+            e.state = stateForAccent(obj.value(QStringLiteral("color")).toString());
+        }
+        if (e.id.isEmpty() || !validate(e.date, e.start, e.end, e.state).isEmpty())
             continue;
         loaded.push_back(e);
     }
@@ -172,11 +222,11 @@ bool ScheduleService::commit(QVector<Event> list)
         obj.insert(QStringLiteral("start"), e.start);
         obj.insert(QStringLiteral("end"), e.end);
         obj.insert(QStringLiteral("title"), e.title);
-        obj.insert(QStringLiteral("color"), e.color);
+        obj.insert(QStringLiteral("state"), e.state);
         array.append(obj);
     }
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), 2);
     root.insert(QStringLiteral("events"), array);
 
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
@@ -197,9 +247,9 @@ bool ScheduleService::commit(QVector<Event> list)
 }
 
 bool ScheduleService::addSchedule(const QString &date, const QString &start, const QString &end,
-                                  const QString &title, const QString &color)
+                                  const QString &title, const QString &state)
 {
-    const QString error = validate(date, start, end, color);
+    const QString error = validate(date, start, end, state);
     if (!error.isEmpty()) {
         setError(error);
         return false;
@@ -210,16 +260,16 @@ bool ScheduleService::addSchedule(const QString &date, const QString &start, con
     e.start = start;
     e.end = end;
     e.title = title.trimmed();
-    e.color = color;
+    e.state = state;
     QVector<Event> next = m_events;
     next.push_back(e);
     return commit(next);
 }
 
 bool ScheduleService::updateSchedule(const QString &id, const QString &date, const QString &start,
-                                     const QString &end, const QString &title, const QString &color)
+                                     const QString &end, const QString &title, const QString &state)
 {
-    const QString error = validate(date, start, end, color);
+    const QString error = validate(date, start, end, state);
     if (!error.isEmpty()) {
         setError(error);
         return false;
@@ -232,7 +282,7 @@ bool ScheduleService::updateSchedule(const QString &id, const QString &date, con
             e.start = start;
             e.end = end;
             e.title = title.trimmed();
-            e.color = color;
+            e.state = state;
             found = true;
             break;
         }

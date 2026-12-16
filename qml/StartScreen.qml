@@ -32,7 +32,7 @@ Window {
         : ""
 
     readonly property var monthScheduleStats: computeMonthScheduleStats(
-        win.currentDate, App.scheduleEvents, App.schedulePalette)
+        win.currentDate, App.scheduleEvents, App.scheduleStates)
 
     function schedulePad2(n) {
         return n < 10 ? "0" + n : "" + n
@@ -71,12 +71,12 @@ Window {
                 var e = list[j]
                 if (!e || !e.date || String(e.date).indexOf(prefix) !== 0)
                     continue
-                var name = e.color || "cobalt"
+                var name = e.state || "happy"
                 if (mins[name] === undefined) {
                     mins[name] = 0
                     counts[name] = 0
-                    hexByName[name] = e.colorHex || "#0050EF"
-                    labelByName[name] = name
+                    hexByName[name] = e.colorHex || "#FFB900"
+                    labelByName[name] = e.stateLabel || name
                 }
                 var d = scheduleEventMinutes(e)
                 mins[name] += d
@@ -108,7 +108,7 @@ Window {
             totalMin: totalMin,
             segments: segments,
             top: segments.slice(0, 3),
-            activeColors: segments.length,
+            activeStates: segments.length,
             activeDays: dayCount
         }
     }
@@ -837,7 +837,7 @@ Window {
                         }
                     }
 
-                    // Schedule color statistics card (click opens the stats page).
+                    // Schedule state statistics card (click opens the stats page).
                     Rectangle {
                         id: scheduleStatsCard
                         readonly property var stats: win.monthScheduleStats
@@ -872,7 +872,7 @@ Window {
 
                             Text {
                                 id: scheduleCardTitle
-                                text: "日程颜色"
+                                text: "日程状态"
                                 color: Expressive.contentPrimaryContainer
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.titleMedium.size
@@ -915,7 +915,7 @@ Window {
                                 anchors.right: parent.right
                                 anchors.top: scheduleCardTitle.bottom
                                 anchors.topMargin: 42
-                                text: scheduleStatsCard.stats.activeColors + " 种颜色"
+                                text: scheduleStatsCard.stats.activeStates + " 种状态"
                                 color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.labelMedium.size

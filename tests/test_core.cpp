@@ -10,6 +10,7 @@
 #include "shell/HotkeyState.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <cstring>
@@ -820,30 +821,32 @@ void TestCore::scheduleServiceValidationAndPersistence()
 
     QVERIFY(!service.addSchedule(QStringLiteral("2026-02-30"), QStringLiteral("09:00"),
                                  QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("cobalt")));
+                                 QStringLiteral("happy")));
     QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("25:00"),
                                  QStringLiteral("26:00"), QStringLiteral("x"),
-                                 QStringLiteral("cobalt")));
+                                 QStringLiteral("happy")));
     QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("10:00"),
                                  QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("cobalt")));
+                                 QStringLiteral("happy")));
     QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("11:00"),
                                  QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("cobalt")));
+                                 QStringLiteral("happy")));
     QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
                                  QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("not-a-color")));
+                                 QStringLiteral("not-a-state")));
     QVERIFY(service.events().isEmpty());
 
     QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("14:00"),
                                 QStringLiteral("15:00"), QStringLiteral("下午"),
-                                QStringLiteral("emerald")));
+                                QStringLiteral("calm")));
     QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
                                 QStringLiteral("10:30"), QStringLiteral("上午"),
-                                QStringLiteral("cobalt")));
+                                QStringLiteral("happy")));
     QCOMPARE(service.events().size(), 2);
     QCOMPARE(service.events().at(0).toMap().value(QStringLiteral("start")).toString(),
              QStringLiteral("09:00"));
+    QCOMPARE(service.events().at(1).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("calm"));
 
     ScheduleService reloaded(path);
     QCOMPARE(reloaded.events().size(), 2);
@@ -851,19 +854,32 @@ void TestCore::scheduleServiceValidationAndPersistence()
     QVERIFY(!id.isEmpty());
     QVERIFY(reloaded.updateSchedule(id, QStringLiteral("2026-12-16"), QStringLiteral("08:00"),
                                     QStringLiteral("09:30"), QStringLiteral("改名"),
-                                    QStringLiteral("orange")));
+                                    QStringLiteral("excited")));
     QCOMPARE(reloaded.events().at(0).toMap().value(QStringLiteral("title")).toString(),
              QStringLiteral("改名"));
     QVERIFY(!reloaded.updateSchedule(QStringLiteral("missing"), QStringLiteral("2026-12-16"),
                                      QStringLiteral("08:00"), QStringLiteral("09:00"),
-                                     QStringLiteral("x"), QStringLiteral("cobalt")));
+                                     QStringLiteral("x"), QStringLiteral("happy")));
     QVERIFY(reloaded.removeSchedule(id));
     QCOMPARE(reloaded.events().size(), 1);
 
     ScheduleService finalReload(path);
     QCOMPARE(finalReload.events().size(), 1);
-    QCOMPARE(finalReload.events().at(0).toMap().value(QStringLiteral("color")).toString(),
-             QStringLiteral("emerald"));
+    QCOMPARE(finalReload.events().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("calm"));
+    QCOMPARE(ScheduleService::labelForState(QStringLiteral("calm")), QStringLiteral("平静"));
+    QCOMPARE(ScheduleService::accentForState(QStringLiteral("calm")), QStringLiteral("cyan"));
+
+    // Legacy v1 entries stored an accent color; loading maps it to the matching state.
+    const QString legacyPath = QDir(dir.path()).filePath(QStringLiteral("legacy.json"));
+    QFile legacy(legacyPath);
+    QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    legacy.write(R"({"version":1,"events":[{"id":"old","date":"2026-12-20","start":"09:00","end":"10:00","title":"旧","color":"cobalt"}]})");
+    legacy.close();
+    ScheduleService migrated(legacyPath);
+    QCOMPARE(migrated.events().size(), 1);
+    QCOMPARE(migrated.events().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("focused"));
 }
 
 QTEST_MAIN(TestCore)

@@ -905,54 +905,41 @@ QVariantList ShellController::scheduleEvents() const
     QVariantList list = m_schedule ? m_schedule->events() : QVariantList();
     for (QVariant &v : list) {
         QVariantMap map = v.toMap();
+        const QString state = map.value(QStringLiteral("state")).toString();
+        map.insert(QStringLiteral("stateLabel"), ScheduleService::labelForState(state));
         map.insert(QStringLiteral("colorHex"),
-                   metrotokens::colorFor(map.value(QStringLiteral("color")).toString()));
+                   metrotokens::colorFor(ScheduleService::accentForState(state)));
         v = map;
     }
     return list;
 }
 
-QVariantList ShellController::schedulePalette() const
+QVariantList ShellController::scheduleStates() const
 {
-    struct PaletteEntry {
-        const char *name;
-        const char *label;
-    };
-    static const PaletteEntry palette[] = {
-        {"cobalt", "钴蓝"},
-        {"emerald", "翠绿"},
-        {"orange", "橙色"},
-        {"magenta", "品红"},
-        {"violet", "紫罗兰"},
-        {"teal", "蓝绿"},
-        {"amber", "琥珀"},
-        {"crimson", "绯红"},
-        {"green", "草绿"},
-        {"cyan", "天蓝"},
-    };
     QVariantList list;
-    for (const PaletteEntry &entry : palette) {
-        const QString name = QString::fromLatin1(entry.name);
+    for (const ScheduleService::StateToken &entry : ScheduleService::states()) {
+        const QString accent = QString::fromLatin1(entry.accent);
         QVariantMap map;
-        map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("name"), QString::fromLatin1(entry.name));
         map.insert(QStringLiteral("label"), QString::fromUtf8(entry.label));
-        map.insert(QStringLiteral("color"), metrotokens::colorFor(name));
-        map.insert(QStringLiteral("onAccent"), metrotokens::onAccentFor(name));
+        map.insert(QStringLiteral("color"), metrotokens::colorFor(accent));
+        map.insert(QStringLiteral("accent"), accent);
+        map.insert(QStringLiteral("onAccent"), metrotokens::onAccentFor(accent));
         list.push_back(map);
     }
     return list;
 }
 
 bool ShellController::addSchedule(const QString &date, const QString &start, const QString &end,
-                                  const QString &title, const QString &color)
+                                  const QString &title, const QString &state)
 {
-    return m_schedule && m_schedule->addSchedule(date, start, end, title, color);
+    return m_schedule && m_schedule->addSchedule(date, start, end, title, state);
 }
 
 bool ShellController::updateSchedule(const QString &id, const QString &date, const QString &start,
-                                     const QString &end, const QString &title, const QString &color)
+                                     const QString &end, const QString &title, const QString &state)
 {
-    return m_schedule && m_schedule->updateSchedule(id, date, start, end, title, color);
+    return m_schedule && m_schedule->updateSchedule(id, date, start, end, title, state);
 }
 
 bool ShellController::removeSchedule(const QString &id)

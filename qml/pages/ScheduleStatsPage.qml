@@ -9,7 +9,7 @@ Rectangle {
     property int viewYear: now.getFullYear()
     property int viewMonth: now.getMonth()
     readonly property var summary: buildMonthStats(
-        viewYear, viewMonth, App.scheduleEvents, App.schedulePalette)
+        viewYear, viewMonth, App.scheduleEvents, App.scheduleStates)
 
     function pad2(n) {
         return n < 10 ? "0" + n : "" + n
@@ -51,12 +51,12 @@ Rectangle {
                 var e = list[j]
                 if (!e || !e.date || String(e.date).indexOf(prefix) !== 0)
                     continue
-                var name = e.color || "cobalt"
+                var name = e.state || "happy"
                 if (!byName[name]) {
                     byName[name] = {
                         name: name,
-                        label: name,
-                        color: e.colorHex || "#0050EF",
+                        label: e.stateLabel || name,
+                        color: e.colorHex || "#FFB900",
                         count: 0,
                         minutes: 0,
                         percent: 0
@@ -131,7 +131,7 @@ Rectangle {
 
             PageHeader {
                 width: parent.width
-                title: "日程颜色统计"
+                title: "日程状态统计"
                 subtitle: "按日程起止时长累计，重叠日程分别计入"
                 showBack: true
                 onBackClicked: App.closePage()
@@ -260,7 +260,7 @@ Rectangle {
                         spacing: 4
 
                         Text {
-                            text: "使用颜色"
+                            text: "使用状态"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -273,7 +273,7 @@ Rectangle {
                             font.weight: 500
                         }
                         Text {
-                            text: "按颜色统计"
+                            text: "按状态统计"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -298,7 +298,7 @@ Rectangle {
                     spacing: 12
 
                     Text {
-                        text: "颜色分布（按日程时长）"
+                        text: "状态分布（按日程时长）"
                         color: Expressive.contentLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.titleMedium.size
@@ -370,7 +370,7 @@ Rectangle {
 
             Text {
                 visible: page.summary.active.length > 0
-                text: "按颜色明细"
+                text: "按状态明细"
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.titleMedium.size

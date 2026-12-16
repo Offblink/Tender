@@ -71,7 +71,7 @@ class ShellController : public QObject
     Q_PROPERTY(int taskManagerMemoryTotalMb READ taskManagerMemoryTotalMb NOTIFY taskManagerChanged)
     Q_PROPERTY(QString taskManagerError READ taskManagerError NOTIFY taskManagerErrorChanged)
     Q_PROPERTY(QVariantList scheduleEvents READ scheduleEvents NOTIFY scheduleChanged)
-    Q_PROPERTY(QVariantList schedulePalette READ schedulePalette CONSTANT)
+    Q_PROPERTY(QVariantList scheduleStates READ scheduleStates CONSTANT)
     Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintMode READ runHintMode NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintText READ runHintText NOTIFY runStateChanged)
@@ -135,11 +135,11 @@ public:
     int taskManagerMemoryTotalMb() const;
     QString taskManagerError() const;
     QVariantList scheduleEvents() const;
-    QVariantList schedulePalette() const;
+    QVariantList scheduleStates() const;
     Q_INVOKABLE bool addSchedule(const QString &date, const QString &start, const QString &end,
-                                 const QString &title, const QString &color);
+                                 const QString &title, const QString &state);
     Q_INVOKABLE bool updateSchedule(const QString &id, const QString &date, const QString &start,
-                                    const QString &end, const QString &title, const QString &color);
+                                    const QString &end, const QString &title, const QString &state);
     Q_INVOKABLE bool removeSchedule(const QString &id);
     Q_INVOKABLE void openSchedulePage() { openPage(QStringLiteral("schedule")); }
     QVariantList runCandidates() const;
