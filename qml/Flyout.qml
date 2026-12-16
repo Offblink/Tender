@@ -1681,6 +1681,7 @@ Window {
                 visible: calendarPage.editorOpen
                 anchors.fill: parent
                 z: 100
+                radius: Expressive.shapeXl
                 color: Expressive.withAlpha(Expressive.contentLight, 0.45)
 
                 MouseArea {

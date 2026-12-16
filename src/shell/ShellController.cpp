@@ -914,15 +914,28 @@ QVariantList ShellController::scheduleEvents() const
 
 QVariantList ShellController::schedulePalette() const
 {
-    static const QVector<QString> wanted = {
-        QStringLiteral("cobalt"), QStringLiteral("emerald"), QStringLiteral("orange"),
-        QStringLiteral("magenta"), QStringLiteral("violet"), QStringLiteral("teal"),
-        QStringLiteral("amber"), QStringLiteral("crimson"), QStringLiteral("green"),
-        QStringLiteral("cyan")};
+    struct PaletteEntry {
+        const char *name;
+        const char *label;
+    };
+    static const PaletteEntry palette[] = {
+        {"cobalt", "钴蓝"},
+        {"emerald", "翠绿"},
+        {"orange", "橙色"},
+        {"magenta", "品红"},
+        {"violet", "紫罗兰"},
+        {"teal", "蓝绿"},
+        {"amber", "琥珀"},
+        {"crimson", "绯红"},
+        {"green", "草绿"},
+        {"cyan", "天蓝"},
+    };
     QVariantList list;
-    for (const QString &name : wanted) {
+    for (const PaletteEntry &entry : palette) {
+        const QString name = QString::fromLatin1(entry.name);
         QVariantMap map;
         map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("label"), QString::fromUtf8(entry.label));
         map.insert(QStringLiteral("color"), metrotokens::colorFor(name));
         map.insert(QStringLiteral("onAccent"), metrotokens::onAccentFor(name));
         list.push_back(map);

@@ -55,6 +55,7 @@ Window {
         var mins = {}
         var counts = {}
         var hexByName = {}
+        var labelByName = {}
         var days = {}
         var totalCount = 0
         var totalMin = 0
@@ -63,6 +64,7 @@ Window {
             mins[p[i].name] = 0
             counts[p[i].name] = 0
             hexByName[p[i].name] = p[i].color
+            labelByName[p[i].name] = p[i].label || p[i].name
         }
         if (list) {
             for (var j = 0; j < list.length; ++j) {
@@ -74,6 +76,7 @@ Window {
                     mins[name] = 0
                     counts[name] = 0
                     hexByName[name] = e.colorHex || "#0050EF"
+                    labelByName[name] = name
                 }
                 var d = scheduleEventMinutes(e)
                 mins[name] += d
@@ -88,6 +91,7 @@ Window {
             if (counts[key] > 0) {
                 segments.push({
                     name: key,
+                    label: labelByName[key] || key,
                     color: hexByName[key] || "#0050EF",
                     minutes: mins[key],
                     count: counts[key],
@@ -961,7 +965,7 @@ Window {
                                         }
 
                                         Text {
-                                            text: modelData.name + " "
+                                            text: modelData.label + " "
                                                 + Math.round(modelData.percent * 100) + "%"
                                             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.85)
                                             font.family: Expressive.fontFamily

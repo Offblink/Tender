@@ -35,6 +35,7 @@ Rectangle {
         for (var i = 0; i < p.length; ++i) {
             byName[p[i].name] = {
                 name: p[i].name,
+                label: p[i].label || p[i].name,
                 color: p[i].color,
                 count: 0,
                 minutes: 0,
@@ -54,6 +55,7 @@ Rectangle {
                 if (!byName[name]) {
                     byName[name] = {
                         name: name,
+                        label: name,
                         color: e.colorHex || "#0050EF",
                         count: 0,
                         minutes: 0,
@@ -354,7 +356,7 @@ Rectangle {
                                 }
 
                                 Text {
-                                    text: modelData.name + " "
+                                    text: modelData.label + " "
                                         + Math.round(modelData.percent * 100) + "%"
                                     color: Expressive.contentVariantLight
                                     font.family: Expressive.fontFamily
@@ -401,7 +403,7 @@ Rectangle {
                         Text {
                             x: 40
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.name
+                            text: modelData.label
                             color: Expressive.contentLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
