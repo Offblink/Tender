@@ -13,6 +13,7 @@ Item {
     signal accepted(string value)
     signal webSearchRequested(string value)
     signal navigateRequested(int delta)
+    signal completeRequested()
 
     readonly property color foregroundColor: onAccent
         ? Expressive.contrastColor(Expressive.surface)
@@ -29,6 +30,7 @@ Item {
 
     function setText(value) {
         input.text = value
+        input.cursorPosition = input.text.length
     }
 
     function clear() {
@@ -118,7 +120,7 @@ Item {
                     root.accepted(input.text)
                 event.accepted = true
             } else if (event.key === Qt.Key_Tab) {
-                root.accepted(input.text)
+                root.completeRequested()
                 event.accepted = true
             } else if (input.text.length > 0 && event.key === Qt.Key_Up) {
                 root.navigateRequested(-1)

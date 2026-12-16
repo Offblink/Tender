@@ -216,6 +216,19 @@ Window {
             App.openFileResult(c.fullPath)
     }
 
+    function completeCandidate() {
+        var c = win.activeCandidate
+        if (!c)
+            return
+        var text = c.title || ""
+        if (text.length === 0)
+            return
+        win.query = text
+        win.selectedResultIndex = -1
+        searchBox.setText(text)
+        searchBox.forceFocus()
+    }
+
     Rectangle {
         id: root
         anchors.fill: parent
@@ -259,7 +272,7 @@ Window {
             }
             if (event.key === Qt.Key_Tab) {
                 if (win.query.length > 0)
-                    win.launchCandidate()
+                    win.completeCandidate()
                 else
                     searchBox.forceFocus()
                 event.accepted = true
@@ -341,6 +354,7 @@ Window {
             onAccepted: (value) => { win.launchCandidate() }
             onWebSearchRequested: (value) => { App.openWebSearch(value) }
             onNavigateRequested: (delta) => { win.moveSelection(delta) }
+            onCompleteRequested: { win.completeCandidate() }
         }
 
         // Power menu (shutdown / restart with confirmation).
