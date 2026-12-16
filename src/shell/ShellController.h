@@ -25,6 +25,7 @@ class IconStore;
 class NotificationService;
 class RunService;
 class TaskManagerService;
+class ScheduleService;
 
 class ShellController : public QObject
 {
@@ -69,6 +70,8 @@ class ShellController : public QObject
     Q_PROPERTY(int taskManagerMemoryUsedMb READ taskManagerMemoryUsedMb NOTIFY taskManagerChanged)
     Q_PROPERTY(int taskManagerMemoryTotalMb READ taskManagerMemoryTotalMb NOTIFY taskManagerChanged)
     Q_PROPERTY(QString taskManagerError READ taskManagerError NOTIFY taskManagerErrorChanged)
+    Q_PROPERTY(QVariantList scheduleEvents READ scheduleEvents NOTIFY scheduleChanged)
+    Q_PROPERTY(QVariantList schedulePalette READ schedulePalette CONSTANT)
     Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintMode READ runHintMode NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintText READ runHintText NOTIFY runStateChanged)
@@ -131,6 +134,14 @@ public:
     int taskManagerMemoryUsedMb() const;
     int taskManagerMemoryTotalMb() const;
     QString taskManagerError() const;
+    QVariantList scheduleEvents() const;
+    QVariantList schedulePalette() const;
+    Q_INVOKABLE bool addSchedule(const QString &date, const QString &start, const QString &end,
+                                 const QString &title, const QString &color);
+    Q_INVOKABLE bool updateSchedule(const QString &id, const QString &date, const QString &start,
+                                    const QString &end, const QString &title, const QString &color);
+    Q_INVOKABLE bool removeSchedule(const QString &id);
+    Q_INVOKABLE void openSchedulePage() { openPage(QStringLiteral("schedule")); }
     QVariantList runCandidates() const;
     QString runHintMode() const;
     QString runHintText() const;
@@ -228,6 +239,7 @@ signals:
     void runStateChanged();
     void taskManagerChanged();
     void taskManagerErrorChanged();
+    void scheduleChanged();
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
@@ -278,6 +290,7 @@ private:
     NotificationService *m_notifyService = nullptr;
     RunService *m_runService = nullptr;
     TaskManagerService *m_taskManager = nullptr;
+    ScheduleService *m_schedule = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;

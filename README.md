@@ -11,6 +11,7 @@ Wag（Windows + Apple + Google）是 Windows 11 桌面外壳实验：原生 **C+
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），再次 Win+C 或 Esc 关闭。
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期（点击时间区域弹出月历，支持月份切换与回到今天）；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
+- **日历与日程**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每个日程有开始/结束时分、可选标题和颜色，同一天可多条并允许重叠；月历日期下方显示当天日程颜色点（最多 3 个，更多显示 `+`），点击日期在月历下方查看/添加/编辑/删除当天日程（默认下一个整点→1 小时）。今天有日程时任务栏时钟旁显示色点；开始屏幕显示本月日程颜色统计卡片，点击打开日程颜色统计页（按月统计日程数量、总时长、颜色分布与明细）。数据保存于 `%APPDATA%\Wag\schedules.json`。
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Wag 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
@@ -29,7 +30,7 @@ ctest --preset windows-msvc-release --output-on-failure
 powershell -NoProfile -File tools/package.ps1
 ```
 
-产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Wag.exe`。配置位于 `%APPDATA%\Wag\config.ini`，可用环境变量 `WAG_CONFIG_DIR` 覆盖目录。
+产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Wag.exe`。配置位于 `%APPDATA%\Wag\config.ini`，日程数据位于 `%APPDATA%\Wag\schedules.json`，可用环境变量 `WAG_CONFIG_DIR` 覆盖目录。
 
 ## 命令行
 
@@ -39,7 +40,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr` | 启动时打开设置 / 全部应用 / 任务管理器页 |
+| `--show-page settings\|applist\|taskmgr\|schedule` | 启动时打开设置 / 全部应用 / 任务管理器 / 日程颜色统计页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -106,6 +107,7 @@ powershell -NoProfile -File tools/package.ps1
 - 替代任务栏隐藏原生任务栏时保留其透明窗口（`WS_EX_LAYERED` alpha=0 + 穿透）以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起。
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
 - 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；结束父进程时会级联结束其子进程（受保护子进程可能失败并提示）。
+- 日程仅保存在本机 JSON，只支持单日内时段（不支持跨午夜、全天、重复日程与提醒）；颜色统计按日程时长累计，重叠日程分别计入。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 
 ## 许可

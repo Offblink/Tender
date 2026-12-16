@@ -24,6 +24,8 @@ Window {
                     return "pages/AppListPage.qml"
                 if (App.page === "taskmgr")
                     return "pages/TaskManagerPage.qml"
+                if (App.page === "schedule")
+                    return "pages/ScheduleStatsPage.qml"
                 return ""
             }
         }

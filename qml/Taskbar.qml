@@ -12,6 +12,23 @@ Window {
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "yyyy-MM-dd")
 
+    readonly property var todayScheduleEvents: {
+        var list = App.scheduleEvents || []
+        var out = []
+        var key = win.dateText
+        for (var i = 0; i < list.length; ++i) {
+            var e = list[i]
+            if (e && e.date === key)
+                out.push(e)
+        }
+        out.sort(function(a, b) {
+            if (a.start !== b.start)
+                return a.start < b.start ? -1 : 1
+            return 0
+        })
+        return out
+    }
+
     readonly property int pinCount: App.pinnedApps.length
     readonly property int winCount: windowModel.count
     readonly property real pinSlotWidth: {
@@ -1039,7 +1056,7 @@ Window {
 
             Item {
                 id: clockItem
-                width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth) + 16
+                width: clockRow.implicitWidth + 16
                 height: 40
 
                 Rectangle {
@@ -1051,32 +1068,49 @@ Window {
                         : "transparent"
                 }
 
-                Column {
+                Row {
+                    id: clockRow
                     anchors.centerIn: parent
-                    width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
-                    spacing: -1
+                    spacing: 6
 
-                    Text {
-                        id: clockTimeLabel
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: win.clockText
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
+                    Rectangle {
+                        visible: win.todayScheduleEvents.length > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 7
+                        height: 7
+                        radius: Expressive.shapeFull
+                        color: win.todayScheduleEvents.length > 0
+                            ? (win.todayScheduleEvents[0].colorHex || App.accentColor)
+                            : "transparent"
                     }
 
-                    Text {
-                        id: clockDateLabel
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: win.dateText
-                        color: Expressive.content
-                        opacity: 0.78
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: Expressive.type.labelMedium.weight
+                    Column {
+                        id: clockColumn
+                        width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
+                        spacing: -1
+
+                        Text {
+                            id: clockTimeLabel
+                            width: parent.width
+                            horizontalAlignment: Text.AlignRight
+                            text: win.clockText
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: Expressive.type.labelLarge.weight
+                        }
+
+                        Text {
+                            id: clockDateLabel
+                            width: parent.width
+                            horizontalAlignment: Text.AlignRight
+                            text: win.dateText
+                            color: Expressive.content
+                            opacity: 0.78
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                            font.weight: Expressive.type.labelMedium.weight
+                        }
                     }
                 }
 

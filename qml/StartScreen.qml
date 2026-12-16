@@ -25,10 +25,97 @@ Window {
     property int cols: Math.max(1, Math.floor((flick.width + gap) / (tileSize + gap)))
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd yyyy-MM-dd")
+    property date currentDate: new Date()
     property string screenInfo: win.screen
         ? (Math.round(win.screen.width) + " × " + Math.round(win.screen.height)
            + "  @" + Math.round(win.screen.devicePixelRatio * 100) + "%")
         : ""
+
+    readonly property var monthScheduleStats: computeMonthScheduleStats(
+        win.currentDate, App.scheduleEvents, App.schedulePalette)
+
+    function schedulePad2(n) {
+        return n < 10 ? "0" + n : "" + n
+    }
+
+    function scheduleEventMinutes(e) {
+        var s = String(e.start || "").split(":")
+        var en = String(e.end || "").split(":")
+        if (s.length !== 2 || en.length !== 2)
+            return 0
+        var sm = parseInt(s[0], 10) * 60 + parseInt(s[1], 10)
+        var em = parseInt(en[0], 10) * 60 + parseInt(en[1], 10)
+        if (isNaN(sm) || isNaN(em) || em <= sm)
+            return 0
+        return em - sm
+    }
+
+    function computeMonthScheduleStats(nowDate, list, palette) {
+        var prefix = nowDate.getFullYear() + "-" + schedulePad2(nowDate.getMonth() + 1)
+        var mins = {}
+        var counts = {}
+        var hexByName = {}
+        var days = {}
+        var totalCount = 0
+        var totalMin = 0
+        var p = palette || []
+        for (var i = 0; i < p.length; ++i) {
+            mins[p[i].name] = 0
+            counts[p[i].name] = 0
+            hexByName[p[i].name] = p[i].color
+        }
+        if (list) {
+            for (var j = 0; j < list.length; ++j) {
+                var e = list[j]
+                if (!e || !e.date || String(e.date).indexOf(prefix) !== 0)
+                    continue
+                var name = e.color || "cobalt"
+                if (mins[name] === undefined) {
+                    mins[name] = 0
+                    counts[name] = 0
+                    hexByName[name] = e.colorHex || "#0050EF"
+                }
+                var d = scheduleEventMinutes(e)
+                mins[name] += d
+                counts[name] += 1
+                totalMin += d
+                totalCount += 1
+                days[e.date] = true
+            }
+        }
+        var segments = []
+        for (var key in mins) {
+            if (counts[key] > 0) {
+                segments.push({
+                    name: key,
+                    color: hexByName[key] || "#0050EF",
+                    minutes: mins[key],
+                    count: counts[key],
+                    percent: totalMin > 0 ? mins[key] / totalMin : 0
+                })
+            }
+        }
+        segments.sort(function(a, b) { return b.minutes - a.minutes })
+        var dayCount = 0
+        for (var k in days)
+            dayCount++
+        return {
+            count: totalCount,
+            totalMin: totalMin,
+            segments: segments,
+            top: segments.slice(0, 3),
+            activeColors: segments.length,
+            activeDays: dayCount
+        }
+    }
+
+    function formatScheduleMinutes(min) {
+        if (min <= 0)
+            return "0 分钟"
+        if (min < 60)
+            return Math.round(min) + " 分钟"
+        return (Math.round(min / 60 * 10) / 10) + " 小时"
+    }
 
     Timer {
         interval: 1000
@@ -38,6 +125,7 @@ Window {
             var d = new Date()
             win.clockText = Qt.formatTime(d, "HH:mm")
             win.dateText = Qt.formatDate(d, "dddd yyyy-MM-dd")
+            win.currentDate = d
         }
     }
 
@@ -739,6 +827,164 @@ Window {
                                 text: Weather.message
                                 elide: Text.ElideRight
                                 color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.7)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
+                    // Schedule color statistics card (click opens the stats page).
+                    Rectangle {
+                        id: scheduleStatsCard
+                        readonly property var stats: win.monthScheduleStats
+                        x: weatherCard.x + weatherCard.width + win.gap
+                        y: 0
+                        width: Math.max(0, Math.min(Expressive.grid.tileWide * 2 + win.gap,
+                                                     flick.width - x))
+                        visible: width >= 200
+                        height: Expressive.grid.tileLarge
+                        radius: Expressive.shapeXl
+                        color: Expressive.primaryContainer
+                        clip: true
+
+                        MouseArea {
+                            id: scheduleCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            onClicked: App.openSchedulePage()
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                            visible: scheduleCardMouse.containsMouse
+                        }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Text {
+                                id: scheduleCardTitle
+                                text: "日程颜色"
+                                color: Expressive.contentPrimaryContainer
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.titleMedium.size
+                                font.weight: Expressive.type.titleMedium.weight
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                text: "\uE76C"
+                                color: Expressive.contentPrimaryContainer
+                                opacity: 0.7
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 13
+                            }
+
+                            Text {
+                                anchors.top: scheduleCardTitle.bottom
+                                anchors.topMargin: 2
+                                text: win.currentDate.getFullYear() + "年"
+                                    + (win.currentDate.getMonth() + 1) + "月 · "
+                                    + scheduleStatsCard.stats.count + " 个日程"
+                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                anchors.top: scheduleCardTitle.bottom
+                                anchors.topMargin: 26
+                                text: win.formatScheduleMinutes(scheduleStatsCard.stats.totalMin)
+                                color: Expressive.contentPrimaryContainer
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 34
+                                font.weight: 500
+                            }
+
+                            Text {
+                                visible: scheduleStatsCard.stats.count > 0
+                                anchors.right: parent.right
+                                anchors.top: scheduleCardTitle.bottom
+                                anchors.topMargin: 42
+                                text: scheduleStatsCard.stats.activeColors + " 种颜色"
+                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Rectangle {
+                                visible: scheduleStatsCard.stats.totalMin > 0
+                                y: 122
+                                width: parent.width
+                                height: 10
+                                radius: Expressive.shapeFull
+                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.14)
+                                clip: true
+
+                                Row {
+                                    width: parent.width
+                                    height: parent.height
+                                    spacing: 0
+
+                                    Repeater {
+                                        model: scheduleStatsCard.stats.segments
+                                        delegate: Rectangle {
+                                            width: modelData.percent * parent.width
+                                            height: parent.height
+                                            color: modelData.color
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                visible: scheduleStatsCard.stats.top.length > 0
+                                y: 146
+                                spacing: 12
+
+                                Repeater {
+                                    model: scheduleStatsCard.stats.top
+                                    delegate: Row {
+                                        spacing: 5
+
+                                        Rectangle {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 8
+                                            height: 8
+                                            radius: Expressive.shapeFull
+                                            color: modelData.color
+                                        }
+
+                                        Text {
+                                            text: modelData.name + " "
+                                                + Math.round(modelData.percent * 100) + "%"
+                                            color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.85)
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: scheduleStatsCard.stats.count === 0
+                                y: 122
+                                width: parent.width
+                                text: "还没有日程\n点击查看统计"
+                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.75)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+
+                            Text {
+                                anchors.bottom: parent.bottom
+                                text: "查看统计"
+                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.72)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
                             }

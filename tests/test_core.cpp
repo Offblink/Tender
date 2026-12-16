@@ -3,6 +3,7 @@
 #include "core/EverythingSearch.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
+#include "core/ScheduleService.h"
 #include "core/Settings.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
@@ -63,6 +64,7 @@ private slots:
     void hotkeyDisabledPassThrough();
     void weatherCityMapping();
     void weatherWlocProtocol();
+    void scheduleServiceValidationAndPersistence();
 };
 
 namespace {
@@ -806,6 +808,62 @@ void TestCore::weatherWlocProtocol()
         {{1.0, 2.0}, {3.0, 4.0}, {5.0, 10.0}});
     QCOMPARE(median.latitude, 3.0);
     QCOMPARE(median.longitude, 4.0);
+}
+
+void TestCore::scheduleServiceValidationAndPersistence()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("schedules.json"));
+    ScheduleService service(path);
+    QVERIFY(service.events().isEmpty());
+
+    QVERIFY(!service.addSchedule(QStringLiteral("2026-02-30"), QStringLiteral("09:00"),
+                                 QStringLiteral("10:00"), QStringLiteral("x"),
+                                 QStringLiteral("cobalt")));
+    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("25:00"),
+                                 QStringLiteral("26:00"), QStringLiteral("x"),
+                                 QStringLiteral("cobalt")));
+    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("10:00"),
+                                 QStringLiteral("10:00"), QStringLiteral("x"),
+                                 QStringLiteral("cobalt")));
+    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("11:00"),
+                                 QStringLiteral("10:00"), QStringLiteral("x"),
+                                 QStringLiteral("cobalt")));
+    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
+                                 QStringLiteral("10:00"), QStringLiteral("x"),
+                                 QStringLiteral("not-a-color")));
+    QVERIFY(service.events().isEmpty());
+
+    QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("14:00"),
+                                QStringLiteral("15:00"), QStringLiteral("下午"),
+                                QStringLiteral("emerald")));
+    QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
+                                QStringLiteral("10:30"), QStringLiteral("上午"),
+                                QStringLiteral("cobalt")));
+    QCOMPARE(service.events().size(), 2);
+    QCOMPARE(service.events().at(0).toMap().value(QStringLiteral("start")).toString(),
+             QStringLiteral("09:00"));
+
+    ScheduleService reloaded(path);
+    QCOMPARE(reloaded.events().size(), 2);
+    const QString id = reloaded.events().at(0).toMap().value(QStringLiteral("id")).toString();
+    QVERIFY(!id.isEmpty());
+    QVERIFY(reloaded.updateSchedule(id, QStringLiteral("2026-12-16"), QStringLiteral("08:00"),
+                                    QStringLiteral("09:30"), QStringLiteral("改名"),
+                                    QStringLiteral("orange")));
+    QCOMPARE(reloaded.events().at(0).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("改名"));
+    QVERIFY(!reloaded.updateSchedule(QStringLiteral("missing"), QStringLiteral("2026-12-16"),
+                                     QStringLiteral("08:00"), QStringLiteral("09:00"),
+                                     QStringLiteral("x"), QStringLiteral("cobalt")));
+    QVERIFY(reloaded.removeSchedule(id));
+    QCOMPARE(reloaded.events().size(), 1);
+
+    ScheduleService finalReload(path);
+    QCOMPARE(finalReload.events().size(), 1);
+    QCOMPARE(finalReload.events().at(0).toMap().value(QStringLiteral("color")).toString(),
+             QStringLiteral("emerald"));
 }
 
 QTEST_MAIN(TestCore)

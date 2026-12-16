@@ -7,6 +7,7 @@
 #include "core/NotificationService.h"
 #include "core/RunService.h"
 #include "core/TaskManagerService.h"
+#include "core/ScheduleService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -277,6 +278,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             this, &ShellController::taskManagerChanged);
     connect(m_taskManager, &TaskManagerService::errorChanged,
             this, &ShellController::taskManagerErrorChanged);
+
+    m_schedule = new ScheduleService(QString(), this);
+    connect(m_schedule, &ScheduleService::eventsChanged,
+            this, &ShellController::scheduleChanged);
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -893,6 +898,53 @@ int ShellController::taskManagerMemoryTotalMb() const
 QString ShellController::taskManagerError() const
 {
     return m_taskManager ? m_taskManager->error() : QString();
+}
+
+QVariantList ShellController::scheduleEvents() const
+{
+    QVariantList list = m_schedule ? m_schedule->events() : QVariantList();
+    for (QVariant &v : list) {
+        QVariantMap map = v.toMap();
+        map.insert(QStringLiteral("colorHex"),
+                   metrotokens::colorFor(map.value(QStringLiteral("color")).toString()));
+        v = map;
+    }
+    return list;
+}
+
+QVariantList ShellController::schedulePalette() const
+{
+    static const QVector<QString> wanted = {
+        QStringLiteral("cobalt"), QStringLiteral("emerald"), QStringLiteral("orange"),
+        QStringLiteral("magenta"), QStringLiteral("violet"), QStringLiteral("teal"),
+        QStringLiteral("amber"), QStringLiteral("crimson"), QStringLiteral("green"),
+        QStringLiteral("cyan")};
+    QVariantList list;
+    for (const QString &name : wanted) {
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), name);
+        map.insert(QStringLiteral("color"), metrotokens::colorFor(name));
+        map.insert(QStringLiteral("onAccent"), metrotokens::onAccentFor(name));
+        list.push_back(map);
+    }
+    return list;
+}
+
+bool ShellController::addSchedule(const QString &date, const QString &start, const QString &end,
+                                  const QString &title, const QString &color)
+{
+    return m_schedule && m_schedule->addSchedule(date, start, end, title, color);
+}
+
+bool ShellController::updateSchedule(const QString &id, const QString &date, const QString &start,
+                                     const QString &end, const QString &title, const QString &color)
+{
+    return m_schedule && m_schedule->updateSchedule(id, date, start, end, title, color);
+}
+
+bool ShellController::removeSchedule(const QString &id)
+{
+    return m_schedule && m_schedule->removeSchedule(id);
 }
 
 bool ShellController::endTask(int pid)
@@ -1606,7 +1658,7 @@ void ShellController::showFlyout(const QString &page)
     const bool hotspotPage = page == QStringLiteral("hotspot");
     const bool calendarPage = page == QStringLiteral("calendar");
     const int w = 392;
-    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 428 : 520)));
+    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 680 : 520)));
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,

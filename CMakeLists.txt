@@ -32,6 +32,8 @@ set(APP_SOURCES
     src/core/RunService.cpp
     src/core/TaskManagerService.h
     src/core/TaskManagerService.cpp
+    src/core/ScheduleService.h
+    src/core/ScheduleService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -82,6 +84,7 @@ set(QML_FILES
     qml/pages/SettingsPage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml
+    qml/pages/ScheduleStatsPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -128,6 +131,7 @@ if(BUILD_TESTING)
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
+        src/core/ScheduleService.h src/core/ScheduleService.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )

@@ -50,7 +50,38 @@ Window {
 
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
-                App.closeFlyout()
+                if (win.page === "calendar" && calendarPage.editorOpen) {
+                    calendarPage.closeEditor()
+                } else {
+                    App.closeFlyout()
+                }
+                event.accepted = true
+                return
+            }
+            if (win.page !== "calendar" || calendarPage.editorOpen)
+                return
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                return
+            if (event.key === Qt.Key_Left) {
+                calendarPage.moveSelected(-1)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Right) {
+                calendarPage.moveSelected(1)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Up) {
+                calendarPage.moveSelected(-7)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Down) {
+                calendarPage.moveSelected(7)
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageUp) {
+                calendarPage.shiftMonth(-1)
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageDown) {
+                calendarPage.shiftMonth(1)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Home || event.key === Qt.Key_T) {
+                calendarPage.resetToToday()
                 event.accepted = true
             }
         }
@@ -1007,13 +1038,32 @@ Window {
             property date selectedDate: new Date()
             property int viewYear: now.getFullYear()
             property int viewMonth: now.getMonth()
-            readonly property var weekNames: ["日", "一", "二", "三", "四", "五", "六"]
+            readonly property var weekNames: ["一", "二", "三", "四", "五", "六", "日"]
             readonly property real cellW: (width - 32) / 7
-            property var cells: buildCells(viewYear, viewMonth, now, selectedDate)
+            property real gridOpacity: 1
+            property var eventMap: buildEventMap(App.scheduleEvents)
+            property var cells: buildCells(viewYear, viewMonth, now, selectedDate, eventMap)
+            readonly property string selectedKey: formatDate(selectedDate)
+            readonly property var selectedEvents: eventMap[selectedKey] || []
+            readonly property string selectedDateLabel: selectedDate.getFullYear() + "年"
+                + (selectedDate.getMonth() + 1) + "月" + selectedDate.getDate() + "日 周"
+                + weekNames[(selectedDate.getDay() + 6) % 7]
+            property bool editorOpen: false
+            property string editId: ""
+            property string formDate: ""
+            property string formTitle: ""
+            property string formStart: "09:00"
+            property string formEnd: "10:00"
+            property string formColor: "cobalt"
+            property string formError: ""
 
             onVisibleChanged: {
-                if (visible)
+                if (visible) {
                     resetToToday()
+                } else {
+                    editorOpen = false
+                    formError = ""
+                }
             }
 
             Connections {
@@ -1025,10 +1075,23 @@ Window {
             }
 
             Timer {
-                interval: 1000
+                interval: 30000
                 repeat: true
                 running: calendarPage.visible
                 onTriggered: calendarPage.now = new Date()
+            }
+
+            Timer {
+                id: gridFadeTimer
+                interval: 16
+                onTriggered: calendarPage.gridOpacity = 1
+            }
+
+            Behavior on gridOpacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 140
+                    easing.type: Easing.OutCubic
+                }
             }
 
             function sameDay(a, b) {
@@ -1037,18 +1100,79 @@ Window {
                     && a.getDate() === b.getDate()
             }
 
-            function buildCells(y, m, currentDate, pickedDate) {
+            function pad2(n) {
+                return n < 10 ? "0" + n : "" + n
+            }
+
+            function formatDate(d) {
+                return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate())
+            }
+
+            function parseMinutes(text) {
+                var m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim())
+                if (!m)
+                    return -1
+                var h = parseInt(m[1], 10)
+                var mins = parseInt(m[2], 10)
+                if (isNaN(h) || isNaN(mins) || h < 0 || h > 23 || mins < 0 || mins > 59)
+                    return -1
+                return h * 60 + mins
+            }
+
+            function normalizeTime(text) {
+                var total = parseMinutes(text)
+                if (total < 0)
+                    return ""
+                var h = Math.floor(total / 60)
+                var mins = total % 60
+                return (h < 10 ? "0" : "") + h + ":" + (mins < 10 ? "0" : "") + mins
+            }
+
+            function buildEventMap(list) {
+                var map = {}
+                if (!list)
+                    return map
+                for (var i = 0; i < list.length; ++i) {
+                    var e = list[i]
+                    if (!e || !e.date)
+                        continue
+                    if (!map[e.date])
+                        map[e.date] = []
+                    map[e.date].push(e)
+                }
+                for (var key in map) {
+                    map[key].sort(function(a, b) {
+                        if (a.start !== b.start)
+                            return a.start < b.start ? -1 : 1
+                        if (a.end !== b.end)
+                            return a.end < b.end ? -1 : 1
+                        return String(a.id).localeCompare(String(b.id))
+                    })
+                }
+                return map
+            }
+
+            function buildCells(y, m, currentDate, pickedDate, map) {
                 var first = new Date(y, m, 1).getDay()
+                var offset = (first + 6) % 7
                 var list = []
                 for (var i = 0; i < 42; ++i) {
-                    var d = new Date(y, m, 1 - first + i)
+                    var d = new Date(y, m, 1 - offset + i)
+                    var key = formatDate(d)
+                    var evs = map[key] || []
+                    var colors = []
+                    for (var j = 0; j < evs.length && j < 3; ++j)
+                        colors.push(evs[j].colorHex || "#0050EF")
                     list.push({
                         day: d.getDate(),
                         y: d.getFullYear(),
                         m: d.getMonth(),
+                        key: key,
                         current: d.getFullYear() === y && d.getMonth() === m,
                         today: sameDay(d, currentDate),
-                        selected: sameDay(d, pickedDate)
+                        selected: sameDay(d, pickedDate),
+                        colors: colors,
+                        count: evs.length
                     })
                 }
                 return list
@@ -1060,20 +1184,140 @@ Window {
                 viewYear = t.getFullYear()
                 viewMonth = t.getMonth()
                 selectedDate = new Date(t.getFullYear(), t.getMonth(), t.getDate())
+                editorOpen = false
+                formError = ""
+                gridOpacity = 1
+            }
+
+            function fadeMonth() {
+                if (App.reducedMotion) {
+                    gridOpacity = 1
+                    return
+                }
+                gridOpacity = 0.35
+                gridFadeTimer.restart()
             }
 
             function shiftMonth(delta) {
                 var d = new Date(viewYear, viewMonth + delta, 1)
+                var y = d.getFullYear()
+                var m = d.getMonth()
+                var dim = new Date(y, m + 1, 0).getDate()
+                var day = Math.min(selectedDate.getDate(), dim)
+                viewYear = y
+                viewMonth = m
+                selectedDate = new Date(y, m, day)
+                fadeMonth()
+            }
+
+            function selectDate(d) {
                 viewYear = d.getFullYear()
                 viewMonth = d.getMonth()
+                selectedDate = new Date(d.getFullYear(), d.getMonth(), d.getDate())
             }
 
             function selectCell(cell) {
-                selectedDate = new Date(cell.y, cell.m, cell.day)
-                if (!cell.current) {
-                    viewYear = cell.y
-                    viewMonth = cell.m
+                selectDate(new Date(cell.y, cell.m, cell.day))
+            }
+
+            function moveSelected(days) {
+                var d = new Date(selectedDate.getFullYear(), selectedDate.getMonth(),
+                                 selectedDate.getDate() + days)
+                selectDate(d)
+                fadeMonth()
+            }
+
+            function defaultTimes() {
+                var nowD = new Date()
+                var startH = 9
+                if (sameDay(selectedDate, nowD)) {
+                    startH = nowD.getHours() + 1
+                    if (startH > 22)
+                        startH = 22
                 }
+                return {
+                    start: pad2(startH) + ":00",
+                    end: pad2(startH + 1) + ":00"
+                }
+            }
+
+            function pickDefaultColor() {
+                var palette = App.schedulePalette || []
+                var used = {}
+                for (var i = 0; i < selectedEvents.length; ++i)
+                    used[selectedEvents[i].color] = true
+                for (var j = 0; j < palette.length; ++j) {
+                    if (!used[palette[j].name])
+                        return palette[j].name
+                }
+                return palette.length > 0 ? palette[0].name : "cobalt"
+            }
+
+            function openAdd() {
+                var times = defaultTimes()
+                editId = ""
+                formDate = selectedKey
+                formTitle = ""
+                formStart = times.start
+                formEnd = times.end
+                formColor = pickDefaultColor()
+                formError = ""
+                editorOpen = true
+                Qt.callLater(function() {
+                    if (calendarPage.editorOpen)
+                        titleInput.forceActiveFocus()
+                })
+            }
+
+            function openEdit(ev) {
+                editId = ev.id || ""
+                formDate = ev.date || selectedKey
+                formTitle = ev.title || ""
+                formStart = ev.start || "09:00"
+                formEnd = ev.end || "10:00"
+                formColor = ev.color || "cobalt"
+                formError = ""
+                editorOpen = true
+                Qt.callLater(function() {
+                    if (calendarPage.editorOpen)
+                        titleInput.forceActiveFocus()
+                })
+            }
+
+            function closeEditor() {
+                editorOpen = false
+                formError = ""
+                root.forceActiveFocus()
+            }
+
+            function saveEditor() {
+                var s = normalizeTime(formStart)
+                var e = normalizeTime(formEnd)
+                if (s.length === 0 || e.length === 0) {
+                    formError = "时间格式应为 HH:mm"
+                    return
+                }
+                if (parseMinutes(e) <= parseMinutes(s)) {
+                    formError = "结束时间必须晚于开始时间"
+                    return
+                }
+                var date = formDate.length > 0 ? formDate : selectedKey
+                var ok = editId.length > 0
+                    ? App.updateSchedule(editId, date, s, e, formTitle, formColor)
+                    : App.addSchedule(date, s, e, formTitle, formColor)
+                if (!ok) {
+                    formError = "保存失败"
+                    return
+                }
+                closeEditor()
+            }
+
+            function deleteEditor() {
+                if (editId.length > 0 && !App.removeSchedule(editId)) {
+                    formError = "删除失败"
+                    return
+                }
+                closeEditor()
             }
 
             component CalNavButton: Item {
@@ -1129,10 +1373,7 @@ Window {
                     }
 
                     Text {
-                        text: calendarPage.selectedDate.getFullYear() + "年"
-                            + (calendarPage.selectedDate.getMonth() + 1) + "月"
-                            + calendarPage.selectedDate.getDate() + "日 周"
-                            + calendarPage.weekNames[calendarPage.selectedDate.getDay()]
+                        text: calendarPage.selectedDateLabel
                         color: Expressive.contentVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelMedium.size
@@ -1172,81 +1413,562 @@ Window {
                 color: Expressive.withAlpha(Expressive.content, 0.12)
             }
 
-            Row {
-                id: weekHeader
-                x: 16
+            Item {
+                id: calendarGridArea
+                x: 0
                 anchors.top: calendarHeader.bottom
-                anchors.topMargin: 18
-                width: parent.width - 32
+                anchors.topMargin: 14
+                width: parent.width
+                height: 314
+                opacity: calendarPage.gridOpacity
 
-                Repeater {
-                    model: calendarPage.weekNames
-                    delegate: Text {
-                        width: calendarPage.cellW
-                        height: 22
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        text: modelData
-                        color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.NoButton
+                    onWheel: (wheel) => {
+                        calendarPage.shiftMonth(wheel.angleDelta.y > 0 ? -1 : 1)
+                        wheel.accepted = true
+                    }
+                }
+
+                Row {
+                    id: weekHeader
+                    x: 16
+                    width: parent.width - 32
+                    height: 22
+
+                    Repeater {
+                        model: calendarPage.weekNames
+                        delegate: Text {
+                            width: calendarPage.cellW
+                            height: 22
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: modelData
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+                    }
+                }
+
+                Grid {
+                    id: dayGrid
+                    x: 16
+                    y: 26
+                    columns: 7
+
+                    Repeater {
+                        model: calendarPage.cells
+
+                        delegate: Item {
+                            id: dayCell
+                            property var cellData: modelData
+                            width: calendarPage.cellW
+                            height: 48
+
+                            Rectangle {
+                                id: dayCircle
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: 2
+                                width: 34
+                                height: 34
+                                radius: Expressive.shapeFull
+                                color: dayCell.cellData.today
+                                    ? App.accentColor
+                                    : (dayCell.cellData.selected
+                                       ? Expressive.withAlpha(App.accentColor, 0.18)
+                                       : (cellMouse.containsMouse
+                                          ? Expressive.withAlpha(Expressive.content, 0.08)
+                                          : "transparent"))
+                                border.width: dayCell.cellData.selected && !dayCell.cellData.today ? 1 : 0
+                                border.color: App.accentColor
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: dayCircle
+                                text: dayCell.cellData.day
+                                color: dayCell.cellData.today
+                                    ? App.onAccentColor
+                                    : (dayCell.cellData.selected ? App.accentColor : Expressive.content)
+                                opacity: dayCell.cellData.current ? 1.0 : 0.35
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                                font.weight: (dayCell.cellData.today || dayCell.cellData.selected) ? 600 : 400
+                            }
+
+                            Row {
+                                visible: dayCell.cellData.colors.length > 0
+                                anchors.top: dayCircle.bottom
+                                anchors.topMargin: 2
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: 2
+
+                                Repeater {
+                                    model: dayCell.cellData.colors
+                                    delegate: Rectangle {
+                                        width: 5
+                                        height: 5
+                                        radius: Expressive.shapeFull
+                                        color: modelData
+                                    }
+                                }
+
+                                Text {
+                                    visible: dayCell.cellData.count > 3
+                                    text: "+"
+                                    color: Expressive.contentVariant
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: 9
+                                    font.weight: 600
+                                }
+                            }
+
+                            MouseArea {
+                                id: cellMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: calendarPage.selectCell(dayCell.cellData)
+                                onWheel: (wheel) => {
+                                    calendarPage.shiftMonth(wheel.angleDelta.y > 0 ? -1 : 1)
+                                    wheel.accepted = true
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            Grid {
-                id: dayGrid
-                x: 16
-                anchors.top: weekHeader.bottom
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: calendarGridArea.bottom
+                anchors.topMargin: 8
+                anchors.leftMargin: 20
+                anchors.rightMargin: 20
+                height: 1
+                color: Expressive.withAlpha(Expressive.content, 0.12)
+            }
+
+            Item {
+                id: agendaHeader
+                x: 20
+                anchors.top: calendarGridArea.bottom
+                anchors.topMargin: 18
+                width: parent.width - 40
+                height: 36
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 104
+                    text: calendarPage.selectedDateLabel
+                    elide: Text.ElideRight
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelLarge.size
+                    font.weight: Expressive.type.labelLarge.weight
+                }
+
+                PillButton {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    label: "添加日程"
+                    primary: true
+                    onClicked: calendarPage.openAdd()
+                }
+            }
+
+            ListView {
+                id: dayList
+                visible: calendarPage.selectedEvents.length > 0
+                x: 20
+                anchors.top: agendaHeader.bottom
+                anchors.topMargin: 10
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 16
+                width: parent.width - 40
+                clip: true
+                spacing: 4
+                model: calendarPage.selectedEvents
+
+                delegate: Rectangle {
+                    id: eventRow
+                    width: dayList.width
+                    height: 48
+                    radius: Expressive.shapeMd
+                    color: eventMouse.containsMouse
+                        ? Expressive.surfaceContainerHighLight
+                        : Expressive.surfaceContainerLowLight
+
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
+
+                    Rectangle {
+                        x: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 4
+                        height: 28
+                        radius: 2
+                        color: modelData.colorHex || App.accentColor
+                    }
+
+                    Text {
+                        x: 24
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 86
+                        text: modelData.start + "–" + modelData.end
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Text {
+                        x: 116
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 116 - 12
+                        text: modelData.title.length > 0 ? modelData.title : "未命名日程"
+                        elide: Text.ElideRight
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+
+                    MouseArea {
+                        id: eventMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: calendarPage.openEdit(modelData)
+                    }
+                }
+            }
+
+            Text {
+                visible: calendarPage.selectedEvents.length === 0
+                x: 20
+                anchors.top: agendaHeader.bottom
+                anchors.topMargin: 10
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 16
+                width: parent.width - 40
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: "这一天还没有日程"
+                color: Expressive.contentVariant
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+            }
+
+            ScrollBar {
+                target: dayList
+                active: dayList.visible
+                anchors.top: dayList.top
+                anchors.bottom: dayList.bottom
                 anchors.topMargin: 4
-                columns: 7
+                anchors.bottomMargin: 4
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+            }
 
-                Repeater {
-                    model: calendarPage.cells
+            Rectangle {
+                id: eventEditor
+                visible: calendarPage.editorOpen
+                anchors.fill: parent
+                z: 100
+                color: Expressive.withAlpha(Expressive.contentLight, 0.45)
 
-                    delegate: Item {
-                        id: dayCell
-                        property var cellData: modelData
-                        width: calendarPage.cellW
-                        height: 44
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: calendarPage.closeEditor()
+                }
+
+                Rectangle {
+                    id: editorCard
+                    width: 344
+                    height: editorColumn.implicitHeight + 40
+                    anchors.centerIn: parent
+                    radius: Expressive.shapeXl
+                    color: Expressive.surfaceContainerHighLight
+
+                    MouseArea { anchors.fill: parent }
+
+                    Column {
+                        id: editorColumn
+                        x: 20
+                        y: 20
+                        width: parent.width - 40
+                        spacing: 10
+
+                        Text {
+                            text: calendarPage.editId.length > 0 ? "编辑日程" : "添加日程"
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.titleMedium.size
+                            font.weight: Expressive.type.titleMedium.weight
+                        }
+
+                        Text {
+                            text: calendarPage.selectedDateLabel
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+
+                        Text {
+                            text: "标题（可选）"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
 
                         Rectangle {
-                            anchors.centerIn: parent
-                            width: 36
-                            height: 36
-                            radius: Expressive.shapeFull
-                            color: dayCell.cellData.today
-                                ? App.accentColor
-                                : (dayCell.cellData.selected
-                                   ? Expressive.withAlpha(App.accentColor, 0.18)
-                                   : (cellMouse.containsMouse
-                                      ? Expressive.withAlpha(Expressive.content, 0.08)
-                                      : "transparent"))
-                            border.width: dayCell.cellData.selected && !dayCell.cellData.today ? 1 : 0
-                            border.color: App.accentColor
+                            width: parent.width
+                            height: 40
+                            radius: Expressive.shapeMd
+                            color: Expressive.surfaceContainerLowLight
+                            border.width: 1
+                            border.color: titleInput.activeFocus
+                                ? App.accentColor : Expressive.outlineVariantLight
 
-                            Behavior on color {
-                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            TextInput {
+                                id: titleInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: calendarPage.formTitle
+                                color: Expressive.contentLight
+                                selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                                selectedTextColor: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                                selectByMouse: true
+                                onTextEdited: calendarPage.formTitle = text
+                                Keys.onReturnPressed: calendarPage.saveEditor()
+                                Keys.onEnterPressed: calendarPage.saveEditor()
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: 12
+
+                            Column {
+                                width: (parent.width - 12) / 2
+                                spacing: 4
+
+                                Text {
+                                    text: "开始"
+                                    color: Expressive.contentVariantLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 36
+                                    radius: Expressive.shapeMd
+                                    color: Expressive.surfaceContainerLowLight
+                                    border.width: 1
+                                    border.color: startInput.activeFocus
+                                        ? App.accentColor : Expressive.outlineVariantLight
+
+                                    TextInput {
+                                        id: startInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: calendarPage.formStart
+                                        color: Expressive.contentLight
+                                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                                        selectedTextColor: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                        selectByMouse: true
+                                        onTextEdited: calendarPage.formStart = text
+                                        Keys.onReturnPressed: calendarPage.saveEditor()
+                                        Keys.onEnterPressed: calendarPage.saveEditor()
+                                    }
+                                }
+                            }
+
+                            Column {
+                                width: (parent.width - 12) / 2
+                                spacing: 4
+
+                                Text {
+                                    text: "结束"
+                                    color: Expressive.contentVariantLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 36
+                                    radius: Expressive.shapeMd
+                                    color: Expressive.surfaceContainerLowLight
+                                    border.width: 1
+                                    border.color: endInput.activeFocus
+                                        ? App.accentColor : Expressive.outlineVariantLight
+
+                                    TextInput {
+                                        id: endInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: calendarPage.formEnd
+                                        color: Expressive.contentLight
+                                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                                        selectedTextColor: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                        selectByMouse: true
+                                        onTextEdited: calendarPage.formEnd = text
+                                        Keys.onReturnPressed: calendarPage.saveEditor()
+                                        Keys.onEnterPressed: calendarPage.saveEditor()
+                                    }
+                                }
                             }
                         }
 
                         Text {
-                            anchors.centerIn: parent
-                            text: dayCell.cellData.day
-                            color: dayCell.cellData.today
-                                ? App.onAccentColor
-                                : (dayCell.cellData.selected ? App.accentColor : Expressive.content)
-                            opacity: dayCell.cellData.current ? 1.0 : 0.35
+                            visible: calendarPage.formError.length > 0
+                            width: parent.width
+                            text: calendarPage.formError
+                            wrapMode: Text.Wrap
+                            color: Expressive.error
                             font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            font.weight: (dayCell.cellData.today || dayCell.cellData.selected) ? 600 : 400
+                            font.pixelSize: Expressive.type.caption.size
                         }
 
-                        MouseArea {
-                            id: cellMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: calendarPage.selectCell(dayCell.cellData)
+                        Text {
+                            text: "颜色"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: 8
+
+                            Repeater {
+                                model: App.schedulePalette
+                                delegate: Item {
+                                    width: 32
+                                    height: 32
+
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 26
+                                        height: 26
+                                        radius: Expressive.shapeFull
+                                        color: modelData.color
+                                        border.width: modelData.name === calendarPage.formColor ? 3 : 0
+                                        border.color: Expressive.contentLight
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: calendarPage.formColor = modelData.name
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 36
+
+                            Rectangle {
+                                visible: calendarPage.editId.length > 0
+                                width: 72
+                                height: 36
+                                anchors.left: parent.left
+                                radius: Expressive.shapeFull
+                                color: deleteMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.error, 0.12)
+                                    : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "删除"
+                                    color: Expressive.error
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelLarge.size
+                                    font.weight: Expressive.type.labelLarge.weight
+                                }
+
+                                MouseArea {
+                                    id: deleteMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: calendarPage.deleteEditor()
+                                }
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                spacing: 8
+
+                                Rectangle {
+                                    width: 72
+                                    height: 36
+                                    radius: Expressive.shapeFull
+                                    color: cancelMouse.containsMouse
+                                        ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                        : "transparent"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "取消"
+                                        color: Expressive.primaryLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelLarge.size
+                                        font.weight: Expressive.type.labelLarge.weight
+                                    }
+
+                                    MouseArea {
+                                        id: cancelMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: calendarPage.closeEditor()
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 80
+                                    height: 36
+                                    radius: Expressive.shapeFull
+                                    color: saveMouse.pressed
+                                        ? Qt.darker(App.accentColor, 1.12) : App.accentColor
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "保存"
+                                        color: App.onAccentColor
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelLarge.size
+                                        font.weight: Expressive.type.labelLarge.weight
+                                    }
+
+                                    MouseArea {
+                                        id: saveMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: calendarPage.saveEditor()
+                                    }
+                                }
+                            }
                         }
                     }
                 }
