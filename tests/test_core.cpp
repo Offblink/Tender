@@ -46,6 +46,7 @@ private slots:
     void settingsDefaultsAndPersistence();
     void searchRanking();
     void searchPinyin();
+    void searchCorrection();
     void everythingSearchPacketAndParse();
     void everythingSearchRanking();
     void windowFilter();
@@ -292,6 +293,37 @@ void TestCore::searchPinyin()
     QCOMPARE(SearchService::score(QStringLiteral("Foo"), QStringLiteral("系统"), QStringLiteral("xitong")), 7);
     // Non-ASCII queries never take the pinyin path.
     QCOMPARE(SearchService::score(QStringLiteral("相机"), QStringLiteral("系统"), QStringLiteral("相机x")), -1);
+}
+
+void TestCore::searchCorrection()
+{
+    QVariantList apps{
+        makeApp(QStringLiteral("相机"), QStringLiteral("系统")),
+        makeApp(QStringLiteral("微信"), QStringLiteral("社交")),
+        makeApp(QStringLiteral("Microsoft Edge"), QStringLiteral("浏览器")),
+        makeApp(QStringLiteral("PowerPoint"), QStringLiteral("办公")),
+        makeApp(QStringLiteral("计算器"), QStringLiteral("系统")),
+    };
+    auto firstName = [&apps](const QString &query) {
+        const QVariantList hits = SearchService::search(apps, query);
+        return hits.isEmpty() ? QString()
+                              : hits.first().toMap().value(QStringLiteral("name")).toString();
+    };
+
+    // Pinyin typos (adjacent transposition / extra letter).
+    QCOMPARE(firstName(QStringLiteral("xiangjii")), QStringLiteral("相机"));
+    QCOMPARE(firstName(QStringLiteral("weixni")), QStringLiteral("微信"));
+    // Latin token typo and missing letter.
+    QCOMPARE(firstName(QStringLiteral("edeg")), QStringLiteral("Microsoft Edge"));
+    QCOMPARE(firstName(QStringLiteral("powerpnt")), QStringLiteral("PowerPoint"));
+    // Wrong homophone Hanzi.
+    QCOMPARE(firstName(QStringLiteral("像机")), QStringLiteral("相机"));
+    QVERIFY(SearchService::search(apps, QStringLiteral("zzzz")).isEmpty());
+
+    // Direct matches still win; corrections only appear when nothing matched.
+    QVariantList bar{makeApp(QStringLiteral("Edge"), QStringLiteral("浏览器"))};
+    const QVariantList direct = SearchService::search(bar, QStringLiteral("edg"));
+    QCOMPARE(direct.size(), 1);
 }
 
 void TestCore::windowFilter()

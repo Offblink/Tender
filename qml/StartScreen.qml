@@ -128,6 +128,42 @@ Window {
 
     property var searchResults: buildResults(win.query, App.apps, App.fileResults)
 
+    function firstCandidate(results) {
+        if (!results)
+            return null
+        for (var i = 0; i < results.length; i++) {
+            var r = results[i]
+            if (r.kind === "app" || r.kind === "file")
+                return r
+        }
+        return null
+    }
+
+    property var topCandidate: firstCandidate(win.searchResults)
+    property string candidateHintMode: {
+        var c = win.topCandidate
+        var q = win.query.trim()
+        if (!c || q.length === 0)
+            return ""
+        var t = c.title || ""
+        var lowerT = t.toLowerCase()
+        var lowerQ = q.toLowerCase()
+        if (lowerT === lowerQ)
+            return ""
+        if (lowerT.indexOf(lowerQ) === 0)
+            return "suffix"
+        return "arrow"
+    }
+    property string candidateHintText: {
+        var c = win.topCandidate
+        var q = win.query.trim()
+        if (!c || q.length === 0 || win.candidateHintMode.length === 0)
+            return ""
+        if (win.candidateHintMode === "suffix")
+            return (c.title || "").substring(q.length)
+        return c.title || ""
+    }
+
     function indexOfApp(appId) {
         for (var i = 0; i < flatApps.length; i++)
             if (flatApps[i].appId === appId)
@@ -135,19 +171,14 @@ Window {
         return -1
     }
 
-    function launchFirstResult(q) {
-        var r = App.searchApps(q)
-        if (r.length > 0) {
-            App.launchApp(r[0].appId)
+    function launchCandidate() {
+        var c = win.topCandidate
+        if (!c)
             return
-        }
-        var files = App.fileResults
-        if (files && files.length > 0) {
-            App.openFileResult(files[0].fullPath)
-            return
-        }
-        if (q.trim().length > 0)
-            App.openWebSearch(q)
+        if (c.kind === "app")
+            App.launchApp(c.appId)
+        else if (c.kind === "file")
+            App.openFileResult(c.fullPath)
     }
 
     Rectangle {
@@ -196,7 +227,10 @@ Window {
             }
             if (win.query.length > 0) {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    launchFirstResult(win.query)
+                    if ((event.modifiers & Qt.ControlModifier) !== 0)
+                        App.openWebSearch(win.query)
+                    else
+                        win.launchCandidate()
                     event.accepted = true
                 }
                 return
@@ -254,11 +288,14 @@ Window {
             y: win.height - win.marginPx - height
             placeholderText: "搜索应用、文件和文件夹"
             onAccent: true
+            hintMode: win.candidateHintMode
+            hintText: win.candidateHintText
             onEdited: (value) => {
                 win.query = value
                 App.searchFiles(value)
             }
-            onAccepted: (value) => { win.launchFirstResult(value) }
+            onAccepted: (value) => { win.launchCandidate() }
+            onWebSearchRequested: (value) => { App.openWebSearch(value) }
         }
 
         // Power menu (shutdown / restart with confirmation).
@@ -804,8 +841,8 @@ Window {
             glyph: "\uE774"
             title: "在互联网搜索「" + win.query + "」"
             subtitle: App.fileSearchStatus.length > 0
-                ? App.fileSearchStatus
-                : "使用默认浏览器打开 Bing 搜索"
+                ? "Ctrl+Enter · " + App.fileSearchStatus
+                : "Ctrl+Enter 使用默认浏览器打开 Bing 搜索"
             onClicked: App.openWebSearch(win.query)
         }
 
