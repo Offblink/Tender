@@ -23,6 +23,7 @@ class Settings : public QObject
     Q_PROPERTY(QStringList pinnedAppIds READ pinnedAppIds WRITE setPinnedAppIds NOTIFY pinnedAppsChanged)
     Q_PROPERTY(QStringList startPinnedAppIds READ startPinnedAppIds WRITE setStartPinnedAppIds NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
+    Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -77,6 +78,9 @@ public:
     QString weatherLast() const;
     void setWeatherLast(const QString &value);
 
+    bool notifyTakeover() const;
+    void setNotifyTakeover(bool value);
+
 signals:
     void accentChanged();
     void themeModeChanged();
@@ -93,6 +97,7 @@ signals:
     void pinnedAppsChanged();
     void startPinnedAppsChanged();
     void weatherCityChanged();
+    void notifyTakeoverChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

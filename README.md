@@ -16,6 +16,7 @@ Wag（Windows + Apple + Google）—— 自己的 Windows 11 外壳实验：M3 E
   - 右侧托盘按模块分组：**系统托盘**（溢出箭头直接调用原生通知区溢出面板）、**通讯模块**（一个图标打开菜单：Wi-Fi / 蓝牙 / 移动热点，点击任一项直接打开对应面板：Wi-Fi 候选网络列表 + 开关、蓝牙已配对设备列表 + 开关、移动热点开关 + 热点名/密码/连接数）、**音量 / 亮度**（悬停滚轮直接调节并弹出滑块面板，约 1.8 秒后自动收起，左键打开面板、右键菜单）、**电源**（电池图标 + 充电时显示闪电与强调色电量，电池面板与电源设置）、**时间日期**；点击面板外的任意位置（含任务栏空白处）都会关闭当前弹出的面板/菜单；
   - 前台出现覆盖任务栏所在显示器的全屏窗口（浏览器视频全屏、本地播放器等）时自动隐藏任务栏，退出全屏后恢复；开始屏幕打开时任务栏仍显示。
   - 退出 / 崩溃 / `--restore-taskbar` 恢复原生任务栏。
+- **系统通知接管（可选）**：设置页开启后，Wag 关闭各应用的原生通知横幅（逐应用 `ShowBanner=0`），通过 Windows 通知监听接口轮询捕获通知，并在右下角弹出 Wag 自绘卡片；点击卡片打开来源应用，底部 `Get It` 收起通知并从 Windows 通知中心移除该条。退出 Wag 或关闭开关会恢复原生横幅。需要 Windows 通知访问权限。
 - **主题**：`system`（默认，跟随 Windows 应用主题）/ `light` / `dark`，设置页可切换；`Expressive.qml` 全部颜色角色与玻璃配方随主题实时联动。
 - **内置页面**：设置（20 色强调色、减少动效、热键/切换器/任务栏开关、开机自启、关于）、全部应用列表、搜索。
 - **键盘钩子**：`WH_KEYBOARD_LL` 吞掉 Win/Alt，需要系统组合时用 `SendInput` 合成（Win+E / Win+R 等原生命令不受影响）；所有开关可在设置页关闭或改为放行原生行为。
@@ -58,6 +59,9 @@ powershell -NoProfile -File tools/package.ps1
 | 选项 | 说明 |
 |---|---|
 | `--restore-taskbar` | 恢复原生任务栏并退出 |
+| `--restore-notifications` | 恢复原生通知横幅并退出 |
+| `--notification-probe <file>` | 读取当前 Windows 通知，写出 JSON 后退出 |
+| `--show-notification` | 启动时显示一条示例通知卡片（验收用） |
 | `--gallery` | 打开组件画廊（视觉验收用） |
 | `--show-start` / `--show-charms` | 启动时显示开始屏幕 / charms |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
@@ -97,6 +101,7 @@ powershell -NoProfile -File tools/package.ps1
 | `weather.city` | 空（自动 whereami 定位） | 手动指定城市名（如 `天津`）或 9 位城市代码 |
 | `weather.last` | 自动记录 | 上次成功的 `代码\|城市`，定位失败时兜底 |
 | `switcher.thumbnails` | `true` | Alt+Tab 卡片显示实时缩略图 |
+| `notify.takeover` | `false` | 接管系统通知：隐藏原生横幅并由 Wag 自绘通知卡片 |
 
 ## 截图
 
@@ -133,6 +138,7 @@ powershell -NoProfile -File tools/package.ps1
 - 独占全屏与安全桌面（UAC / Ctrl+Alt+Del）上的切换器/覆盖层放行给系统。
 - 不重写第三方应用窗口边框/标题栏；不接管虚拟桌面。
 - Charms 的「共享」「设备」动作已实现系统调用，未做逐项界面验收截图。
+- 系统通知接管仅作用于主显示器；通知监听接口拿不到原通知的按钮与启动参数，点击卡片只能打开来源应用，`Get It` 会从 Windows 通知中心移除该条。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 文本输入已验证）。
 - 替代任务栏隐藏原生任务栏时保留其透明（`WS_EX_LAYERED` alpha=0 + 穿透）窗口，以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起原生 `TopLevelWindowForOverflowXamlIsland`。
 

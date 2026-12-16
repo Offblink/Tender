@@ -205,6 +205,20 @@ void Settings::setWeatherLast(const QString &value)
     m_settings.sync();
 }
 
+bool Settings::notifyTakeover() const
+{
+    return m_settings.value(QStringLiteral("notify.takeover"), false).toBool();
+}
+
+void Settings::setNotifyTakeover(bool value)
+{
+    if (notifyTakeover() == value)
+        return;
+    m_settings.setValue(QStringLiteral("notify.takeover"), value);
+    m_settings.sync();
+    emit notifyTakeoverChanged();
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())

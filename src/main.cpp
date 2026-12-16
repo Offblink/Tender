@@ -1,6 +1,7 @@
 #include "core/AppRegistry.h"
 #include "core/EverythingSearch.h"
 #include "core/IconProvider.h"
+#include "core/NotificationService.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
 #include "core/WeatherService.h"
@@ -45,6 +46,13 @@ int main(int argc, char **argv)
 
     QCommandLineOption restoreOpt(QStringLiteral("restore-taskbar"),
                                   QStringLiteral("Restore the Windows taskbar and exit"));
+    QCommandLineOption restoreNotifyOpt(QStringLiteral("restore-notifications"),
+                                        QStringLiteral("Restore native Windows notification banners and exit"));
+    QCommandLineOption notifyProbeOpt(QStringLiteral("notification-probe"),
+                                      QStringLiteral("Read current Windows notifications and write JSON to a file"),
+                                      QStringLiteral("file"));
+    QCommandLineOption showNotificationOpt(QStringLiteral("show-notification"),
+                                           QStringLiteral("Show a sample custom notification toast on launch"));
     QCommandLineOption galleryOpt(QStringLiteral("gallery"),
                                   QStringLiteral("Open the component gallery"));
     QCommandLineOption showStartOpt(QStringLiteral("show-start"),
@@ -97,7 +105,8 @@ int main(int argc, char **argv)
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
                                            QStringLiteral("Open the native tray overflow panel on launch"));
 
-    parser.addOptions({restoreOpt, galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
+    parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
+                       galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
@@ -107,6 +116,17 @@ int main(int argc, char **argv)
     if (parser.isSet(restoreOpt)) {
         NativeTaskbar::restore();
         return 0;
+    }
+
+    if (parser.isSet(restoreNotifyOpt)) {
+        Settings settings;
+        NotificationService::restoreNativeBanners(&settings);
+        settings.setNotifyTakeover(false);
+        return 0;
+    }
+
+    if (parser.isSet(notifyProbeOpt)) {
+        return NotificationService::probeToFile(parser.value(notifyProbeOpt)) ? 0 : 1;
     }
 
     if (parser.isSet(statusProbeOpt)) {
@@ -223,7 +243,7 @@ int main(int argc, char **argv)
     if (parser.isSet(probeOpt))
         hook.setProbeFile(parser.value(probeOpt));
 
-    ShellController controller(&settings, &registry, &tracker, &hook);
+    ShellController controller(&settings, &registry, &tracker, &hook, icons);
     SystemStatus systemStatus;
     WeatherService weatherService(&settings);
 
@@ -249,7 +269,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "PageWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "PageWindow"})
             engine.loadFromModule(QStringLiteral("Wag"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Wag: failed to load QML windows");
@@ -287,6 +307,8 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(showTrayOverflowOpt))
             controller.toggleTrayOverflow();
+        if (parser.isSet(showNotificationOpt))
+            controller.showTestNotification();
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

@@ -21,6 +21,8 @@ set(APP_SOURCES
     src/core/SearchService.cpp
     src/core/EverythingSearch.h
     src/core/EverythingSearch.cpp
+    src/core/NotificationService.h
+    src/core/NotificationService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -52,10 +54,12 @@ set(QML_FILES
     qml/Taskbar.qml
     qml/Flyout.qml
     qml/TrayMenu.qml
+    qml/NotificationToast.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
     qml/components/Toggle.qml
+    qml/components/QuietBellIcon.qml
     qml/components/SearchBox.qml
     qml/components/ListRow.qml
     qml/components/Dialog.qml

@@ -4,6 +4,7 @@
 #include "core/AppRegistry.h"
 #include "core/EverythingSearch.h"
 #include "core/MetroTokens.h"
+#include "core/NotificationService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -214,7 +215,7 @@ bool invokeTrayChevron()
 } // namespace
 
 ShellController::ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
-                                 HotkeyHook *hook, QObject *parent)
+                                 HotkeyHook *hook, IconStore *icons, QObject *parent)
     : QObject(parent)
     , m_settings(settings)
     , m_registry(registry)
@@ -237,6 +238,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherAltTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::notifyTakeoverChanged, this, &ShellController::notifyStateChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);
@@ -245,6 +247,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_fileSearch, &EverythingSearch::resultsChanged, this, &ShellController::fileResultsChanged);
     connect(m_fileSearch, &EverythingSearch::stateChanged, this,
             &ShellController::fileSearchStateChanged);
+
+    m_notifyService = new NotificationService(m_settings, icons, this);
+    connect(m_notifyService, &NotificationService::stateChanged, this, &ShellController::notifyStateChanged);
+    connect(m_notifyService, &NotificationService::notificationsChanged, this, [this]() {
+        emit notificationsChanged();
+        updateNotificationWindow();
+    });
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -428,6 +437,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
+    m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     applyTheme();
 
     if (galleryOnly) {
@@ -762,6 +772,78 @@ void ShellController::setSwitcherThumbnails(bool value)
 void ShellController::setTaskbarMode(const QString &mode)
 {
     m_settings->setTaskbarMode(mode);
+}
+
+bool ShellController::notifyTakeover() const
+{
+    return m_settings->notifyTakeover();
+}
+
+bool ShellController::notifyBusy() const
+{
+    return m_notifyService && m_notifyService->busy();
+}
+
+QString ShellController::notifyError() const
+{
+    return m_notifyService ? m_notifyService->error() : QString();
+}
+
+QVariantList ShellController::notifications() const
+{
+    return m_notifyService ? m_notifyService->notifications() : QVariantList();
+}
+
+void ShellController::setNotifyTakeover(bool enabled)
+{
+    if (m_notifyService)
+        m_notifyService->setEnabled(enabled);
+}
+
+void ShellController::activateNotification(uint id)
+{
+    if (m_notifyService)
+        m_notifyService->dismiss(id, true);
+}
+
+void ShellController::dismissNotification(uint id)
+{
+    if (m_notifyService)
+        m_notifyService->dismiss(id, false);
+}
+
+void ShellController::showTestNotification()
+{
+    if (m_notifyService)
+        m_notifyService->injectTestNotification();
+}
+
+void ShellController::updateNotificationWindow()
+{
+    if (!m_notifyWindow || !m_notifyService)
+        return;
+    const int count = qMin(4, m_notifyService->notifications().size());
+    if (count <= 0) {
+        if (m_notifyWindow->isVisible())
+            m_notifyWindow->hide();
+        return;
+    }
+    constexpr int kCardHeight = 148;
+    constexpr int kGap = 10;
+    constexpr int kPad = 12;
+    const int w = 392;
+    const int h = kPad * 2 + count * kCardHeight + (count - 1) * kGap;
+    QRect avail;
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        avail = screen->availableGeometry();
+    else
+        avail = primaryGeometry();
+    const int marginX = 16;
+    const int marginY = 24;
+    m_notifyWindow->setGeometry(avail.x() + avail.width() - w - marginX,
+                                avail.y() + avail.height() - h - marginY, w, h);
+    m_notifyWindow->show();
+    m_notifyWindow->raise();
 }
 
 QString ShellController::themeMode() const
@@ -1556,6 +1638,12 @@ void ShellController::start(bool enableHookAndTray)
         m_hook->install();
         createTray();
     }
+    if (m_notifyService) {
+        if (m_settings->notifyTakeover())
+            m_notifyService->setEnabled(true);
+        else
+            NotificationService::restoreNativeBanners(m_settings);
+    }
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -1639,6 +1727,10 @@ void ShellController::shutdown()
     m_shutdown = true;
     uninstallClickAwayHook();
     m_guardTimer.stop();
+    if (m_notifyService)
+        m_notifyService->shutdown();
+    if (m_notifyWindow && m_notifyWindow->isVisible())
+        m_notifyWindow->hide();
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();
@@ -1650,7 +1742,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

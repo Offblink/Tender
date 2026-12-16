@@ -9,6 +9,7 @@ Rectangle {
         id: row
         property string label
         property bool checked
+        property bool showQuietIcon: false
         signal toggled(bool checked)
 
         width: parent ? parent.width : 0
@@ -22,11 +23,22 @@ Rectangle {
             border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
         }
 
-        Text {
+        QuietBellIcon {
+            id: quietIcon
+            visible: row.showQuietIcon
             anchors.left: parent.left
-            anchors.leftMargin: 16
+            anchors.leftMargin: 14
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 96
+            width: 36
+            height: 36
+            color: Expressive.content
+        }
+
+        Text {
+            anchors.left: row.showQuietIcon ? quietIcon.right : parent.left
+            anchors.leftMargin: row.showQuietIcon ? 10 : 16
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - (row.showQuietIcon ? 116 : 96)
             text: row.label
             wrapMode: Text.Wrap
             color: Expressive.contentLight
@@ -179,6 +191,42 @@ Rectangle {
                 label: "开机自启（写入 HKCU Run）"
                 checked: App.autostart
                 onToggled: (c) => App.setAutostart(c)
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "通知"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "接管系统通知（原生横幅静音，Wag 自绘弹窗）"
+                showQuietIcon: true
+                checked: App.notifyTakeover
+                onToggled: (c) => App.setNotifyTakeover(c)
+            }
+
+            Text {
+                width: parent.width
+                visible: App.notifyBusy || App.notifyError.length > 0
+                wrapMode: Text.Wrap
+                text: App.notifyBusy ? "正在请求通知访问权限…" : App.notifyError
+                color: App.notifyError.length > 0 ? Expressive.error : Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "开启后会关闭 Windows 原生通知横幅，由 Wag 弹出通知卡片；通知仍保留在 Win+N 通知中心。点击卡片打开来源应用，Get It 收起该通知。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
