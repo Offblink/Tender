@@ -140,6 +140,7 @@ public:
     Q_INVOKABLE void setNotifyTakeover(bool enabled);
     Q_INVOKABLE void activateNotification(uint id);
     Q_INVOKABLE void dismissNotification(uint id);
+    Q_INVOKABLE void hideNotification(uint id);
     Q_INVOKABLE void showTestNotification();
     Q_INVOKABLE void switcherMove(int dx, int dy);
     Q_INVOKABLE void switcherStep(int delta);

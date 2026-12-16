@@ -589,6 +589,17 @@ void NotificationService::dismiss(uint id, bool activate)
         emit notificationsChanged();
 }
 
+void NotificationService::hide(uint id)
+{
+    for (int i = 0; i < m_notifications.size(); ++i) {
+        if (m_notifications.at(i).toMap().value(QStringLiteral("id")).toUInt() == id) {
+            m_notifications.removeAt(i);
+            emit notificationsChanged();
+            return;
+        }
+    }
+}
+
 void NotificationService::injectTestNotification()
 {
     for (int i = m_notifications.size() - 1; i >= 0; --i) {

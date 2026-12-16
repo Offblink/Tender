@@ -49,6 +49,13 @@ Window {
                         duration: App.reducedMotion ? 1 : 180
                     }
 
+                    Timer {
+                        id: autoHideTimer
+                        interval: 5000
+                        running: true
+                        onTriggered: App.hideNotification(modelData.id)
+                    }
+
                     Rectangle {
                         anchors.left: parent.left
                         anchors.right: parent.right

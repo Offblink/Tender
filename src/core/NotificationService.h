@@ -31,6 +31,7 @@ public:
     void setEnabled(bool enabled);
     void shutdown();
     void dismiss(uint id, bool activate);
+    void hide(uint id);
     void injectTestNotification();
 
     static void suppressNativeBanners(Settings *settings);

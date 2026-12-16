@@ -812,6 +812,12 @@ void ShellController::dismissNotification(uint id)
         m_notifyService->dismiss(id, false);
 }
 
+void ShellController::hideNotification(uint id)
+{
+    if (m_notifyService)
+        m_notifyService->hide(id);
+}
+
 void ShellController::showTestNotification()
 {
     if (m_notifyService)
