@@ -101,7 +101,7 @@ Window {
         }
         if (idx < 0)
             return
-        var item = windowRepeater.itemAt(idx)
+        var item = windowButtons.itemAtIndex(idx)
         if (!item)
             return
         var left = item.mapToItem(contentRow, 0, 0).x
@@ -465,12 +465,18 @@ Window {
         }
 
         // Window buttons + tray.
-        Row {
+        ListView {
             id: windowButtons
             visible: win.winCount > 0
             height: contentRow.height
+            width: contentWidth
+            implicitWidth: contentWidth
+            orientation: ListView.Horizontal
             spacing: 2
             clip: false
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+            contentX: 0
             property int dragIndex: -1
             property int targetIndex: -1
             property real pointerX: 0
@@ -478,10 +484,15 @@ Window {
             property real pressX: 0
             property real dragWidth: 0
 
-            Repeater {
-                id: windowRepeater
-                model: windowModel
-                delegate: Item {
+            model: windowModel
+            displaced: Transition {
+                NumberAnimation {
+                    property: "x"
+                    duration: App.reducedMotion ? 1 : 220
+                    easing.type: Easing.OutCubic
+                }
+            }
+            delegate: Item {
                     id: winSlot
                     property int delegateIndex: index
                     property bool isDragging: windowButtons.dragIndex === index
@@ -502,21 +513,6 @@ Window {
                     width: Math.max(40, Math.min(win.windowShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
-
-                    Behavior on x {
-                        enabled: windowButtons.dragIndex < 0
-                        NumberAnimation {
-                            duration: App.reducedMotion ? 1 : 220
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                    Behavior on width {
-                        enabled: windowButtons.dragIndex < 0
-                        NumberAnimation {
-                            duration: App.reducedMotion ? 1 : 220
-                            easing.type: Easing.OutCubic
-                        }
-                    }
 
                     Item {
                         id: winChip
@@ -634,8 +630,8 @@ Window {
                             windowButtons.pointerX = p.x
                             var center = p.x - windowButtons.dragOffset + winSlot.width / 2
                             var count = 0
-                            for (var i = 0; i < windowButtons.children.length; ++i) {
-                                var c = windowButtons.children[i]
+                            for (var i = 0; i < windowButtons.contentItem.children.length; ++i) {
+                                var c = windowButtons.contentItem.children[i]
                                 if (c === winSlot || c.delegateIndex === undefined)
                                     continue
                                 if (c.x + c.width / 2 < center)
@@ -686,7 +682,6 @@ Window {
                             wheel.accepted = true
                         }
                     }
-                }
             }
         }
             }
