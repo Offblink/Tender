@@ -6,8 +6,9 @@ Rectangle {
     color: Expressive.paper
 
     property var rows: []
+    property var order: []
     property string query: ""
-    property string sortKey: "cpu"
+    property string sortKey: "name"
     property int selectedPid: -1
     property string selectedName: ""
     property int processCount: 0
@@ -19,20 +20,8 @@ Rectangle {
         return Math.round(mb) + " MB"
     }
 
-    function rebuild(keepScroll) {
-        var savedY = keepScroll ? list.contentY : 0
-        var src = App.taskManagerTasks || []
-        var q = query.trim().toLowerCase()
-        var out = []
-        for (var i = 0; i < src.length; ++i) {
-            var t = src[i]
-            if (q.length > 0
-                && String(t.name).toLowerCase().indexOf(q) < 0
-                && String(t.pid).indexOf(q) < 0)
-                continue
-            out.push(t)
-        }
-        out.sort(function(a, b) {
+    function sortTasks(list) {
+        list.sort(function(a, b) {
             if (sortKey === "name") {
                 var na = String(a.name).toLowerCase()
                 var nb = String(b.name).toLowerCase()
@@ -49,6 +38,49 @@ Rectangle {
             }
             return a.pid - b.pid
         })
+    }
+
+    function rebuild(keepOrder, keepScroll) {
+        var savedY = keepScroll ? list.contentY : 0
+        var src = App.taskManagerTasks || []
+        var q = query.trim().toLowerCase()
+        var filtered = []
+        var byPid = {}
+        for (var i = 0; i < src.length; ++i) {
+            var t = src[i]
+            if (q.length > 0
+                && String(t.name).toLowerCase().indexOf(q) < 0
+                && String(t.pid).indexOf(q) < 0)
+                continue
+            filtered.push(t)
+            byPid[t.pid] = t
+        }
+        var out = []
+        if (keepOrder && order.length > 0) {
+            var seen = {}
+            for (var k = 0; k < order.length; ++k) {
+                var pid = order[k]
+                if (byPid[pid] !== undefined) {
+                    out.push(byPid[pid])
+                    seen[pid] = true
+                }
+            }
+            var fresh = []
+            for (var m = 0; m < filtered.length; ++m) {
+                if (!seen[filtered[m].pid])
+                    fresh.push(filtered[m])
+            }
+            sortTasks(fresh)
+            for (var n = 0; n < fresh.length; ++n)
+                out.push(fresh[n])
+        } else {
+            sortTasks(filtered)
+            out = filtered
+        }
+        var nextOrder = []
+        for (var p = 0; p < out.length; ++p)
+            nextOrder.push(out[p].pid)
+        order = nextOrder
         rows = out
         if (keepScroll) {
             list.contentY = savedY
@@ -82,12 +114,12 @@ Rectangle {
             "结束任务", "取消")
     }
 
-    Component.onCompleted: rebuild(false)
+    Component.onCompleted: rebuild(false, false)
 
     Connections {
         target: App
         function onTaskManagerChanged() {
-            rebuild(true)
+            rebuild(true, true)
         }
     }
 
@@ -171,7 +203,7 @@ Rectangle {
                 placeholderText: "搜索进程名称或 PID"
                 onEdited: (value) => {
                     page.query = value
-                    page.rebuild(false)
+                    page.rebuild(false, false)
                 }
             }
 
@@ -223,7 +255,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "name"
-                        page.rebuild(false)
+                        page.rebuild(false, false)
                     }
                 }
             }
@@ -245,7 +277,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "cpu"
-                        page.rebuild(false)
+                        page.rebuild(false, false)
                     }
                 }
             }
@@ -268,7 +300,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "memory"
-                        page.rebuild(false)
+                        page.rebuild(false, false)
                     }
                 }
             }

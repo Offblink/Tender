@@ -230,19 +230,6 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Win+T -> Wag task manager (handled, not forwarded).
-    if (m_winDown && !m_altDown && vk == KeyT && m_taskMgrEnabled) {
-        r.swallow = true;
-        if (down) {
-            if (!m_swallowUps.contains(KeyT)) {
-                m_swallowUps.insert(KeyT);
-                m_winCombo = true;
-                r.action = QStringLiteral("taskMgr");
-            }
-        }
-        return r;
-    }
-
     // Generic combo forwarding (Win+X, Alt+X, Win+Alt+X, Ctrl+Alt+Tab ...).
     if (down) {
         if (m_winDown) {

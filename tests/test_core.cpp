@@ -532,41 +532,26 @@ void TestCore::hotkeyWinT()
     HotkeyState st;
     st.setEnabled(true, true, true, true, false, true);
 
+    // Win+T must stay native (cycles the taskbar), even with task manager enabled.
     QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
     auto r = st.onKey(HotkeyState::KeyT, true, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.action, QStringLiteral("taskMgr"));
-    QVERIFY(r.inject.isEmpty());
-
-    // Auto-repeat is swallowed without firing again.
-    r = st.onKey(HotkeyState::KeyT, true, false);
-    QVERIFY(r.swallow);
-    QVERIFY(r.action.isEmpty());
-
-    // Release T and press again while Win is still held.
-    r = st.onKey(HotkeyState::KeyT, false, false);
-    QVERIFY(r.swallow);
-    r = st.onKey(HotkeyState::KeyT, true, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.action, QStringLiteral("taskMgr"));
-    QVERIFY(st.onKey(HotkeyState::KeyT, false, false).swallow);
-
-    // Releasing Win commits nothing and does not fire the Start screen.
-    r = st.onKey(HotkeyState::KeyLWin, false, false);
-    QVERIFY(r.swallow);
-    QVERIFY(r.action.isEmpty());
-    QVERIFY(r.inject.isEmpty());
-
-    // Disabled: Win+T is forwarded as a native combo.
-    HotkeyState off;
-    off.setEnabled(true, true, true, true, false, false);
-    QVERIFY(off.onKey(HotkeyState::KeyLWin, true, false).swallow);
-    r = off.onKey(HotkeyState::KeyT, true, false);
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
     QCOMPARE(r.inject.size(), 2);
     QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
     QCOMPARE(r.inject[1].vk, HotkeyState::KeyT);
+
+    r = st.onKey(HotkeyState::KeyT, false, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.inject.size(), 1);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyT);
+    QVERIFY(!r.inject[0].down);
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QCOMPARE(r.inject.size(), 1);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
 }
 
 void TestCore::runMatcherFuzzy()
