@@ -16,6 +16,7 @@ public:
     static constexpr int KeyEscape = 0x1B;
     static constexpr int KeyC = 0x43;
     static constexpr int KeyR = 0x52;
+    static constexpr int KeyT = 0x54;
     static constexpr int KeyLWin = 0x5B;
     static constexpr int KeyRWin = 0x5C;
     static constexpr int KeyShift = 0x10;

@@ -12,6 +12,7 @@ Window {
     Rectangle {
         anchors.fill: parent
         color: Expressive.surfaceLight
+        Keys.onEscapePressed: App.closePage()
 
         Loader {
             id: loader

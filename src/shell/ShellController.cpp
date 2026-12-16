@@ -735,12 +735,20 @@ void ShellController::openPage(const QString &name)
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     m_page = name;
-    if (m_taskManager)
-        m_taskManager->setActive(name == QStringLiteral("taskmgr"));
+    if (m_taskManager && name != QStringLiteral("taskmgr"))
+        m_taskManager->setActive(false);
     emit pageChanged();
     m_pageWindow->setGeometry(primaryGeometry());
     m_pageWindow->show();
     forceForeground(m_pageWindow);
+    if (name == QStringLiteral("taskmgr") && m_taskManager) {
+        // Let the page paint first, then enumerate processes and sample CPU.
+        QTimer::singleShot(30, this, [this]() {
+            if (m_page == QStringLiteral("taskmgr") && m_pageWindow
+                && m_pageWindow->isVisible())
+                m_taskManager->setActive(true);
+        });
+    }
 }
 
 void ShellController::closePage()

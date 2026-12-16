@@ -19,7 +19,8 @@ Rectangle {
         return Math.round(mb) + " MB"
     }
 
-    function rebuild() {
+    function rebuild(keepScroll) {
+        var savedY = keepScroll ? list.contentY : 0
         var src = App.taskManagerTasks || []
         var q = query.trim().toLowerCase()
         var out = []
@@ -49,6 +50,15 @@ Rectangle {
             return a.pid - b.pid
         })
         rows = out
+        if (keepScroll) {
+            list.contentY = savedY
+            Qt.callLater(function() {
+                if (list)
+                    list.contentY = savedY
+            })
+        } else {
+            list.contentY = 0
+        }
         processCount = src.length
         var alive = false
         for (var j = 0; j < src.length; ++j) {
@@ -72,12 +82,12 @@ Rectangle {
             "结束任务", "取消")
     }
 
-    Component.onCompleted: rebuild()
+    Component.onCompleted: rebuild(false)
 
     Connections {
         target: App
         function onTaskManagerChanged() {
-            rebuild()
+            rebuild(true)
         }
     }
 
@@ -161,7 +171,7 @@ Rectangle {
                 placeholderText: "搜索进程名称或 PID"
                 onEdited: (value) => {
                     page.query = value
-                    page.rebuild()
+                    page.rebuild(false)
                 }
             }
 
@@ -213,7 +223,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "name"
-                        page.rebuild()
+                        page.rebuild(false)
                     }
                 }
             }
@@ -235,7 +245,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "cpu"
-                        page.rebuild()
+                        page.rebuild(false)
                     }
                 }
             }
@@ -258,7 +268,7 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: {
                         page.sortKey = "memory"
-                        page.rebuild()
+                        page.rebuild(false)
                     }
                 }
             }
