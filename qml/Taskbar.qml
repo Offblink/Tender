@@ -12,6 +12,76 @@ Window {
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "yyyy-MM-dd")
 
+    readonly property int pinCount: App.pinnedApps.length
+    readonly property int winCount: App.windows.length
+    readonly property real pinSlotWidth: {
+        if (pinCount <= 0)
+            return 40
+        var divider = winCount > 0 ? 5 : 0
+        var minWin = winCount > 0 ? winCount * 40 + Math.max(0, winCount - 1) * 2 : 0
+        var slots = [40, 32, 24]
+        for (var i = 0; i < slots.length; ++i) {
+            var s = slots[i]
+            var pinned = pinCount * s + Math.max(0, pinCount - 1) * 2
+            if (pinned + divider + minWin <= contentViewport.width)
+                return s
+        }
+        return 24
+    }
+    readonly property real pinnedWidth: pinCount > 0
+        ? pinCount * pinSlotWidth + Math.max(0, pinCount - 1) * 2 : 0
+    readonly property real dividerWidth: (pinCount > 0 && winCount > 0) ? 5 : 0
+    readonly property real windowAreaWidth: Math.max(0, contentViewport.width - pinnedWidth - dividerWidth)
+    readonly property real minWindowTotal: winCount > 0
+        ? winCount * 40 + Math.max(0, winCount - 1) * 2 : 0
+    readonly property real windowShare: {
+        if (winCount <= 0)
+            return 0
+        var usable = windowAreaWidth - Math.max(0, winCount - 1) * 2
+        return Math.max(40, Math.floor(usable / winCount))
+    }
+    property real scrollX: 0
+    readonly property real maxScroll: Math.max(0, contentRow.implicitWidth - contentViewport.width)
+    readonly property bool canScroll: maxScroll > 0.5
+    onMaxScrollChanged: {
+        if (scrollX > maxScroll)
+            scrollX = Math.max(0, maxScroll)
+    }
+
+    function scrollBy(dx) {
+        scrollX = Math.max(0, Math.min(maxScroll, scrollX + dx))
+    }
+    function revealActiveWindow() {
+        if (!canScroll || windowButtons.dragIndex >= 0 || pinnedRow.dragIndex >= 0)
+            return
+        var list = App.windows
+        var idx = -1
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].active) {
+                idx = i
+                break
+            }
+        }
+        if (idx < 0)
+            return
+        var item = windowRepeater.itemAt(idx)
+        if (!item)
+            return
+        var left = item.mapToItem(contentRow, 0, 0).x
+        var right = left + item.width
+        if (left < scrollX)
+            scrollX = Math.max(0, left)
+        else if (right > scrollX + contentViewport.width)
+            scrollX = Math.min(maxScroll, right - contentViewport.width)
+    }
+
+    Connections {
+        target: App
+        function onWindowsChanged() {
+            Qt.callLater(win.revealActiveWindow)
+        }
+    }
+
     Timer {
         interval: 1000
         repeat: true
@@ -115,19 +185,48 @@ Window {
             }
         }
 
+        Item {
+            id: contentViewport
+            anchors.left: startButton.right
+            anchors.right: tray.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            clip: true
+
+            MouseArea {
+                id: contentWheelArea
+                anchors.fill: parent
+                acceptedButtons: Qt.NoButton
+                hoverEnabled: true
+                onWheel: (wheel) => {
+                    if (!win.canScroll) {
+                        wheel.accepted = false
+                        return
+                    }
+                    var delta = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.angleDelta.y
+                    win.scrollBy(-delta * 0.6)
+                    wheel.accepted = true
+                }
+            }
+
+            Row {
+                id: contentRow
+                x: -win.scrollX
+                height: parent.height
+                spacing: 2
+
         // Pinned apps (drag to reorder; siblings slide aside magnet-style).
         Row {
             id: pinnedRow
-            anchors.left: startButton.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
+            visible: win.pinCount > 0
+            height: contentRow.height
             spacing: 2
             property int dragIndex: -1
             property int targetIndex: -1
             property real pointerX: 0
             property real dragOffset: 0
             property real pressX: 0
-            readonly property real pitch: 42
+            readonly property real pitch: win.pinSlotWidth + 2
 
             Repeater {
                 model: App.pinnedApps
@@ -147,7 +246,7 @@ Window {
                             return w
                         return 0
                     }
-                    width: 40
+                    width: win.pinSlotWidth
                     height: pinnedRow.height
                     z: isDragging ? 20 : 0
 
@@ -170,7 +269,7 @@ Window {
 
                         Rectangle {
                             anchors.centerIn: parent
-                            width: 34
+                            width: Math.min(34, win.pinSlotWidth - 2)
                             height: 34
                             radius: Expressive.shapeSm
                             color: pinMouse.containsMouse
@@ -186,8 +285,8 @@ Window {
 
                         Image {
                             anchors.centerIn: parent
-                            width: 22
-                            height: 22
+                            width: win.pinSlotWidth < 32 ? 18 : 22
+                            height: width
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
@@ -227,7 +326,7 @@ Window {
                             var center = p.x - pinnedRow.dragOffset + pinSlot.width / 2
                             var maxIdx = Math.max(0, App.pinnedApps.length - 1)
                             pinnedRow.targetIndex = Math.max(0, Math.min(maxIdx,
-                                Math.round((center - 20) / pinnedRow.pitch)))
+                                Math.round((center - win.pinSlotWidth / 2) / pinnedRow.pitch)))
                             if (Math.abs(p.x - pinnedRow.pressX) > 4)
                                 didDrag = true
                         }
@@ -257,29 +356,38 @@ Window {
                             pinnedRow.targetIndex = -1
                             didDrag = false
                         }
+                        onWheel: (wheel) => {
+                            if (!win.canScroll)
+                                return
+                            var delta = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.angleDelta.y
+                            win.scrollBy(-delta * 0.6)
+                            wheel.accepted = true
+                        }
                     }
                 }
             }
         }
 
-        Rectangle {
+        Item {
             id: pinDivider
-            visible: App.pinnedApps.length > 0
-            x: pinnedRow.x + pinnedRow.width + 4
+            visible: win.pinCount > 0 && win.winCount > 0
             width: 1
-            height: 20
-            anchors.verticalCenter: parent.verticalCenter
-            color: Expressive.withAlpha(Expressive.content, 0.15)
+            height: contentRow.height
+            Rectangle {
+                width: 1
+                height: 20
+                y: (parent.height - height) / 2
+                color: Expressive.withAlpha(Expressive.content, 0.15)
+            }
         }
 
         // Window buttons + tray.
         Row {
             id: windowButtons
-            anchors.left: pinDivider.visible ? pinDivider.right : pinnedRow.right
-            anchors.right: tray.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            clip: true
+            visible: win.winCount > 0
+            height: contentRow.height
+            spacing: 2
+            clip: false
             property int dragIndex: -1
             property int targetIndex: -1
             property real pointerX: 0
@@ -288,11 +396,14 @@ Window {
             property real dragWidth: 0
 
             Repeater {
+                id: windowRepeater
                 model: App.windows
                 delegate: Item {
                     id: winSlot
                     property int delegateIndex: index
                     property bool isDragging: windowButtons.dragIndex === index
+                    readonly property real preferredWidth: Math.min(200, Math.max(96, titleText.implicitWidth + 48))
+                    readonly property bool iconOnly: width < 76
                     readonly property real shift: {
                         var D = windowButtons.dragIndex
                         var H = windowButtons.targetIndex
@@ -305,7 +416,7 @@ Window {
                             return w
                         return 0
                     }
-                    width: Math.min(200, Math.max(96, titleText.implicitWidth + 48))
+                    width: Math.max(40, Math.min(win.windowShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
 
@@ -359,8 +470,7 @@ Window {
 
                         Image {
                             id: iconImage
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
+                            x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
                             anchors.verticalCenter: parent.verticalCenter
                             width: 16
                             height: 16
@@ -370,8 +480,7 @@ Window {
 
                         Text {
                             visible: modelData.iconKey.length === 0
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
+                            x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.title.substring(0, 1)
                             color: Expressive.content
@@ -381,6 +490,7 @@ Window {
 
                         Text {
                             id: titleText
+                            visible: !winSlot.iconOnly
                             anchors.left: iconImage.right
                             anchors.leftMargin: 8
                             anchors.right: parent.right
@@ -462,9 +572,85 @@ Window {
                             didDrag = false
                         }
                         onWheel: (wheel) => {
-                            App.cycleTaskbarWindow(wheel.angleDelta.y < 0 ? 1 : -1)
+                            var ctrl = (wheel.modifiers & Qt.ControlModifier) !== 0
+                            if (win.canScroll && !ctrl) {
+                                var delta = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.angleDelta.y
+                                win.scrollBy(-delta * 0.6)
+                            } else {
+                                App.cycleTaskbarWindow(wheel.angleDelta.y < 0 ? 1 : -1)
+                            }
+                            wheel.accepted = true
                         }
                     }
+                }
+            }
+        }
+            }
+
+            // Subtle edge scroll affordances, only while content overflows.
+            Item {
+                id: scrollLeftButton
+                visible: win.canScroll && win.scrollX > 0.5
+                x: 0
+                width: 22
+                height: parent.height
+                z: 40
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 28
+                    radius: 10
+                    color: Expressive.withAlpha(Expressive.content,
+                        leftScrollMouse.containsMouse ? 0.18 : 0.08)
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "\uE76B"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 10
+                    }
+                }
+
+                MouseArea {
+                    id: leftScrollMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: win.scrollBy(-Math.max(120, contentViewport.width * 0.5))
+                }
+            }
+
+            Item {
+                id: scrollRightButton
+                visible: win.canScroll && win.scrollX < win.maxScroll - 0.5
+                x: parent.width - width
+                width: 22
+                height: parent.height
+                z: 40
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 28
+                    radius: 10
+                    color: Expressive.withAlpha(Expressive.content,
+                        rightScrollMouse.containsMouse ? 0.18 : 0.08)
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "\uE76C"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 10
+                    }
+                }
+
+                MouseArea {
+                    id: rightScrollMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: win.scrollBy(Math.max(120, contentViewport.width * 0.5))
                 }
             }
         }
