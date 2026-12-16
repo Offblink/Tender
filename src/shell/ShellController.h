@@ -24,6 +24,7 @@ class EverythingSearch;
 class IconStore;
 class NotificationService;
 class RunService;
+class TaskManagerService;
 
 class ShellController : public QObject
 {
@@ -62,6 +63,12 @@ class ShellController : public QObject
     Q_PROPERTY(QString notifyError READ notifyError NOTIFY notifyStateChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
     Q_PROPERTY(bool hotkeyRunEnabled READ hotkeyRunEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool hotkeyTaskMgrEnabled READ hotkeyTaskMgrEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantList taskManagerTasks READ taskManagerTasks NOTIFY taskManagerChanged)
+    Q_PROPERTY(int taskManagerCpu READ taskManagerCpu NOTIFY taskManagerChanged)
+    Q_PROPERTY(int taskManagerMemoryUsedMb READ taskManagerMemoryUsedMb NOTIFY taskManagerChanged)
+    Q_PROPERTY(int taskManagerMemoryTotalMb READ taskManagerMemoryTotalMb NOTIFY taskManagerChanged)
+    Q_PROPERTY(QString taskManagerError READ taskManagerError NOTIFY taskManagerErrorChanged)
     Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintMode READ runHintMode NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintText READ runHintText NOTIFY runStateChanged)
@@ -118,6 +125,12 @@ public:
     QString notifyError() const;
     QVariantList notifications() const;
     bool hotkeyRunEnabled() const;
+    bool hotkeyTaskMgrEnabled() const;
+    QVariantList taskManagerTasks() const;
+    int taskManagerCpu() const;
+    int taskManagerMemoryUsedMb() const;
+    int taskManagerMemoryTotalMb() const;
+    QString taskManagerError() const;
     QVariantList runCandidates() const;
     QString runHintMode() const;
     QString runHintText() const;
@@ -156,6 +169,8 @@ public:
     Q_INVOKABLE void hideNotification(uint id);
     Q_INVOKABLE void showTestNotification();
     Q_INVOKABLE void setHotkeyRunEnabled(bool enabled);
+    Q_INVOKABLE void setHotkeyTaskMgrEnabled(bool enabled);
+    Q_INVOKABLE bool endTask(int pid);
     Q_INVOKABLE void showRun(const QString &initialQuery = QString());
     Q_INVOKABLE void closeRun();
     Q_INVOKABLE void setRunQuery(const QString &query);
@@ -211,6 +226,8 @@ signals:
     void notifyStateChanged();
     void notificationsChanged();
     void runStateChanged();
+    void taskManagerChanged();
+    void taskManagerErrorChanged();
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
@@ -260,6 +277,7 @@ private:
     EverythingSearch *m_fileSearch = nullptr;
     NotificationService *m_notifyService = nullptr;
     RunService *m_runService = nullptr;
+    TaskManagerService *m_taskManager = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;

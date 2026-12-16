@@ -20,13 +20,15 @@ bool HotkeyState::isCtrlKey(int vk)
     return vk == KeyLControl || vk == KeyRControl || vk == KeyControl;
 }
 
-void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled)
+void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
+                             bool taskMgrEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
     m_winTabEnabled = winTab;
     m_altTabEnabled = altTab;
     m_runEnabled = runEnabled;
+    m_taskMgrEnabled = taskMgrEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -145,6 +147,17 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         r.swallow = true;
         r.action = m_shiftDown ? QStringLiteral("altTabShowBack")
                                : QStringLiteral("altTabShowFwd");
+        return r;
+    }
+
+    // Ctrl+Shift+Esc -> Wag task manager (handled, not forwarded).
+    if (vk == KeyEscape && down && m_taskMgrEnabled && m_ctrlDown && m_shiftDown
+        && !m_winDown && !m_altDown) {
+        r.swallow = true;
+        if (!m_swallowUps.contains(KeyEscape)) {
+            m_swallowUps.insert(KeyEscape);
+            r.action = QStringLiteral("taskMgr");
+        }
         return r;
     }
 

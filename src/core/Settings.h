@@ -47,6 +47,8 @@ public:
     void setHotkeyCharms(const QString &value);
     QString hotkeyRun() const;
     void setHotkeyRun(const QString &value);
+    QString hotkeyTaskMgr() const;
+    void setHotkeyTaskMgr(const QString &value);
 
     QString taskbarMode() const;
     void setTaskbarMode(const QString &value);
@@ -94,6 +96,7 @@ signals:
     void hotkeyStartChanged();
     void hotkeyCharmsChanged();
     void hotkeyRunChanged();
+    void hotkeyTaskMgrChanged();
     void taskbarModeChanged();
     void autostartChanged();
     void closeOnLaunchChanged();

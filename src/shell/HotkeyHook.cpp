@@ -22,6 +22,7 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::hotkeyStartChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherAltTabChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &HotkeyHook::updateEnabled);
 }
@@ -37,7 +38,8 @@ void HotkeyHook::updateEnabled()
                        m_settings->hotkeyCharms() == QStringLiteral("win+c"),
                        m_settings->switcherWinTab(),
                        m_settings->switcherAltTab(),
-                       m_settings->hotkeyRun() == QStringLiteral("win+r"));
+                       m_settings->hotkeyRun() == QStringLiteral("win+r"),
+                       m_settings->hotkeyTaskMgr() == QStringLiteral("ctrl+shift+esc"));
 }
 
 void HotkeyHook::install()
@@ -108,6 +110,8 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit charmsTapped();
     else if (action == QStringLiteral("run"))
         emit runTapped();
+    else if (action == QStringLiteral("taskMgr"))
+        emit taskMgrTapped();
     else if (action == QStringLiteral("winTabShow"))
         emit winTabShow();
     else if (action == QStringLiteral("altTabShowFwd"))

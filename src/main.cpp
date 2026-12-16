@@ -5,6 +5,7 @@
 #include "core/RunService.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
+#include "core/TaskManagerService.h"
 #include "core/WeatherService.h"
 #include "core/WindowTracker.h"
 #include "shell/HotkeyHook.h"
@@ -28,6 +29,7 @@
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QThread>
 #include <QTimer>
 
 int main(int argc, char **argv)
@@ -65,6 +67,12 @@ int main(int argc, char **argv)
     QCommandLineOption runExecuteOpt(QStringLiteral("run-execute"),
                                      QStringLiteral("Execute a Run command and exit (exit code 0/1)"),
                                      QStringLiteral("command"));
+    QCommandLineOption taskProbeOpt(QStringLiteral("taskmgr-probe"),
+                                    QStringLiteral("Write a task manager process snapshot JSON to a file and exit"),
+                                    QStringLiteral("file"));
+    QCommandLineOption taskEndOpt(QStringLiteral("taskmgr-end"),
+                                  QStringLiteral("End a process by PID and exit (exit code 0/1)"),
+                                  QStringLiteral("pid"));
     QCommandLineOption galleryOpt(QStringLiteral("gallery"),
                                   QStringLiteral("Open the component gallery"));
     QCommandLineOption showStartOpt(QStringLiteral("show-start"),
@@ -75,7 +83,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|applist)"),
+                               QStringLiteral("Show page on launch (settings|applist|taskmgr)"),
                                QStringLiteral("page"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
@@ -119,6 +127,7 @@ int main(int argc, char **argv)
 
     parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
+                       taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
@@ -152,6 +161,44 @@ int main(int argc, char **argv)
         service.setQuery(parser.value(runExecuteOpt));
         if (!service.executeRaw(false)) {
             qWarning("Wag run: %s", qPrintable(service.error()));
+            return 1;
+        }
+        return 0;
+    }
+
+    if (parser.isSet(taskProbeOpt)) {
+        TaskManagerService service(nullptr);
+        service.refresh();
+        QThread::msleep(250);
+        service.refresh();
+        QJsonObject root;
+        root.insert(QStringLiteral("systemCpuPercent"), service.systemCpuPercent());
+        root.insert(QStringLiteral("memoryUsedMb"), service.memoryUsedMb());
+        root.insert(QStringLiteral("memoryTotalMb"), service.memoryTotalMb());
+        QJsonArray rows;
+        for (const QVariant &v : service.tasks()) {
+            const QVariantMap task = v.toMap();
+            QJsonObject row;
+            row.insert(QStringLiteral("pid"), task.value(QStringLiteral("pid")).toInt());
+            row.insert(QStringLiteral("name"), task.value(QStringLiteral("name")).toString());
+            row.insert(QStringLiteral("cpu"), task.value(QStringLiteral("cpu")).toDouble());
+            row.insert(QStringLiteral("memoryMb"), task.value(QStringLiteral("memoryMb")).toInt());
+            rows.append(row);
+        }
+        root.insert(QStringLiteral("tasks"), rows);
+        QFile out(parser.value(taskProbeOpt));
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+            return 1;
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        return 0;
+    }
+
+    if (parser.isSet(taskEndOpt)) {
+        bool parsed = false;
+        const int pid = parser.value(taskEndOpt).toInt(&parsed);
+        TaskManagerService service(nullptr);
+        if (!parsed || !service.endTask(pid)) {
+            qWarning("Wag taskmgr: %s", qPrintable(service.error()));
             return 1;
         }
         return 0;

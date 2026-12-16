@@ -247,6 +247,11 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
             ToggleRow {
+                label: "Ctrl+Shift+Esc 打开 Wag 任务管理器"
+                checked: App.hotkeyTaskMgrEnabled
+                onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
+            }
+            ToggleRow {
                 label: "接管 Alt+Tab 切换器"
                 checked: App.switcherAltTabEnabled
                 onToggled: (c) => App.setSwitcherAltTab(c)

@@ -54,6 +54,7 @@ private slots:
     void hotkeyWinComboForwards();
     void hotkeyWinCharms();
     void hotkeyWinR();
+    void hotkeyCtrlShiftEsc();
     void runMatcherFuzzy();
     void hotkeyWinTabEnabledAndDisabled();
     void hotkeyAltTab();
@@ -195,6 +196,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.accent(), QStringLiteral("cobalt"));
         QCOMPARE(s.hotkeyStart(), QStringLiteral("win"));
         QCOMPARE(s.hotkeyCharms(), QStringLiteral("win+c"));
+        QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("ctrl+shift+esc"));
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.showAllApps(), true);
@@ -208,6 +210,7 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setTaskbarMode(QStringLiteral("metro"));
         s.setTaskbarMode(QStringLiteral("bogus"));
         s.setHotkeyStart(QStringLiteral("off"));
+        s.setHotkeyTaskMgr(QStringLiteral("off"));
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
@@ -218,6 +221,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.reducedMotion(), true);
         QCOMPARE(s2.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s2.hotkeyStart(), QStringLiteral("off"));
+        QCOMPARE(s2.hotkeyTaskMgr(), QStringLiteral("off"));
         QCOMPARE(s2.switcherThumbnails(), false);
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
         QCOMPARE(s2.startPinnedAppIds(),
@@ -479,6 +483,47 @@ void TestCore::hotkeyWinR()
     QCOMPARE(r.inject.size(), 2);
     QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
     QCOMPARE(r.inject[1].vk, HotkeyState::KeyR);
+}
+
+void TestCore::hotkeyCtrlShiftEsc()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, true);
+
+    // Plain Esc passes through.
+    auto r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Ctrl+Shift+Esc triggers the Wag task manager.
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("taskMgr"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat is swallowed without firing again.
+    r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // The key-up is swallowed; modifier key-ups pass through.
+    r = st.onKey(HotkeyState::KeyEscape, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, false, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, false, false).swallow);
+
+    // Disabled: passes through to Windows Task Manager.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false);
+    QVERIFY(!off.onKey(HotkeyState::KeyLControl, true, false).swallow);
+    QVERIFY(!off.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    r = off.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
 }
 
 void TestCore::runMatcherFuzzy()

@@ -30,6 +30,8 @@ set(APP_SOURCES
     src/core/RunMatcher.cpp
     src/core/RunService.h
     src/core/RunService.cpp
+    src/core/TaskManagerService.h
+    src/core/TaskManagerService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -78,6 +80,7 @@ set(QML_FILES
     qml/components/Tile.qml
     qml/pages/SettingsPage.qml
     qml/pages/AppListPage.qml
+    qml/pages/TaskManagerPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -108,7 +111,7 @@ target_compile_definitions(Wag PRIVATE _WIN32_WINNT=0x0A00)
 target_link_libraries(Wag PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid
+    runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid psapi
 )
 
 # ---- tests ----

@@ -6,6 +6,7 @@
 #include "core/MetroTokens.h"
 #include "core/NotificationService.h"
 #include "core/RunService.h"
+#include "core/TaskManagerService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -232,6 +233,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::applyTaskbarMode);
     connect(m_settings, &Settings::autostartChanged, this, &ShellController::onSettingsChanged);
@@ -270,6 +272,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             updateRunWindowGeometry();
     });
 
+    m_taskManager = new TaskManagerService(icons, this);
+    connect(m_taskManager, &TaskManagerService::tasksChanged,
+            this, &ShellController::taskManagerChanged);
+    connect(m_taskManager, &TaskManagerService::errorChanged,
+            this, &ShellController::taskManagerErrorChanged);
+
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
@@ -281,6 +289,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
+    connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
+        if (m_runWindow && m_runWindow->isVisible())
+            hideRunWindow(false);
+        closeFlyout();
+        hideContextMenu();
+        openPage(QStringLiteral("taskmgr"));
+    });
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
@@ -502,6 +517,8 @@ void ShellController::showStart()
         hideSwitcher();
     if (m_pageWindow && m_pageWindow->isVisible()) {
         m_pageWindow->hide();
+        if (m_taskManager)
+            m_taskManager->setActive(false);
         m_page.clear();
         emit pageChanged();
     }
@@ -718,6 +735,8 @@ void ShellController::openPage(const QString &name)
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     m_page = name;
+    if (m_taskManager)
+        m_taskManager->setActive(name == QStringLiteral("taskmgr"));
     emit pageChanged();
     m_pageWindow->setGeometry(primaryGeometry());
     m_pageWindow->show();
@@ -728,6 +747,8 @@ void ShellController::closePage()
 {
     if (!m_pageWindow || !m_pageWindow->isVisible())
         return;
+    if (m_taskManager)
+        m_taskManager->setActive(false);
     m_pageWindow->hide();
     m_page.clear();
     emit pageChanged();
@@ -829,6 +850,46 @@ QString ShellController::runQuery() const
 void ShellController::setHotkeyRunEnabled(bool enabled)
 {
     m_settings->setHotkeyRun(enabled ? QStringLiteral("win+r") : QStringLiteral("off"));
+}
+
+bool ShellController::hotkeyTaskMgrEnabled() const
+{
+    return m_settings->hotkeyTaskMgr() == QStringLiteral("ctrl+shift+esc");
+}
+
+void ShellController::setHotkeyTaskMgrEnabled(bool enabled)
+{
+    m_settings->setHotkeyTaskMgr(enabled ? QStringLiteral("ctrl+shift+esc") : QStringLiteral("off"));
+}
+
+QVariantList ShellController::taskManagerTasks() const
+{
+    return m_taskManager ? m_taskManager->tasks() : QVariantList();
+}
+
+int ShellController::taskManagerCpu() const
+{
+    return m_taskManager ? m_taskManager->systemCpuPercent() : 0;
+}
+
+int ShellController::taskManagerMemoryUsedMb() const
+{
+    return m_taskManager ? m_taskManager->memoryUsedMb() : 0;
+}
+
+int ShellController::taskManagerMemoryTotalMb() const
+{
+    return m_taskManager ? m_taskManager->memoryTotalMb() : 0;
+}
+
+QString ShellController::taskManagerError() const
+{
+    return m_taskManager ? m_taskManager->error() : QString();
+}
+
+bool ShellController::endTask(int pid)
+{
+    return m_taskManager && m_taskManager->endTask(pid);
 }
 
 void ShellController::showRun(const QString &initialQuery)
@@ -1896,6 +1957,8 @@ void ShellController::shutdown()
     m_guardTimer.stop();
     if (m_notifyService)
         m_notifyService->shutdown();
+    if (m_taskManager)
+        m_taskManager->setActive(false);
     if (m_notifyWindow && m_notifyWindow->isVisible())
         m_notifyWindow->hide();
     if (m_runWindow && m_runWindow->isVisible())

@@ -39,7 +39,8 @@ public:
         QVector<Inject> inject;
     };
 
-    void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false);
+    void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false,
+                    bool taskMgrEnabled = false);
     Result onKey(int vk, bool down, bool injected);
 
     bool winDown() const { return m_winDown; }
@@ -57,6 +58,7 @@ private:
     bool m_winTabEnabled = true;
     bool m_altTabEnabled = true;
     bool m_runEnabled = false;
+    bool m_taskMgrEnabled = false;
 
     bool m_winDown = false;
     bool m_winCombo = false;

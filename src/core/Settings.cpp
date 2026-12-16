@@ -129,6 +129,22 @@ void Settings::setHotkeyRun(const QString &value)
     emit hotkeyRunChanged();
 }
 
+QString Settings::hotkeyTaskMgr() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.taskmgr"),
+                                       QStringLiteral("ctrl+shift+esc")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("ctrl+shift+esc");
+}
+
+void Settings::setHotkeyTaskMgr(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("ctrl+shift+esc");
+    if (hotkeyTaskMgr() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.taskmgr"), v);
+    emit hotkeyTaskMgrChanged();
+}
+
 QString Settings::taskbarMode() const
 {
     const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarNative).toString();

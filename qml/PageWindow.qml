@@ -21,6 +21,8 @@ Window {
                     return "pages/SettingsPage.qml"
                 if (App.page === "applist")
                     return "pages/AppListPage.qml"
+                if (App.page === "taskmgr")
+                    return "pages/TaskManagerPage.qml"
                 return ""
             }
         }

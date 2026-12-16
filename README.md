@@ -13,6 +13,7 @@ Wag（Windows + Apple + Google）是 Windows 11 桌面外壳实验：原生 **C+
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
+- **任务管理器（Ctrl+Shift+Esc）**：接管 Ctrl+Shift+Esc，打开单个内置页：系统 CPU/内存汇总、可搜索可排序的扁平进程表（图标、名称、PID、CPU%、内存）、结束任务（确认后终止单个进程）；不做性能图表、启动项、服务、进程树与提权。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
 
@@ -38,10 +39,11 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist` | 启动时打开设置 / 全部应用页 |
+| `--show-page settings\|applist\|taskmgr` | 启动时打开设置 / 全部应用 / 任务管理器页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
+| `--taskmgr-probe <file>` / `--taskmgr-end <pid>` | 输出任务管理器进程快照 JSON / 结束指定 PID（0 成功，1 失败） |
 | `--show-flyout wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|weather` | 打开对应系统面板 |
 | `--show-menu connectivity\|wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|start` | 打开托盘菜单 |
 | `--show-tray-overflow` / `--show-notification` | 打开通知区溢出面板 / 显示测试通知卡片 |
@@ -60,7 +62,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|---|
 | `taskbar.mode` | `native` | `native` / `metro`（启用替代任务栏） |
 | `accent` / `theme.mode` | `cobalt` / `system` | 20 色强调色；主题 `system` / `light` / `dark` |
-| `hotkey.start` / `hotkey.charms` / `hotkey.run` | `win` / `win+c` / `win+r` | 设为 `off` 放行原生行为 |
+| `hotkey.start` / `hotkey.charms` / `hotkey.run` / `hotkey.taskmgr` | `win` / `win+c` / `win+r` / `ctrl+shift+esc` | 设为 `off` 放行原生行为 |
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
@@ -103,6 +105,7 @@ powershell -NoProfile -File tools/package.ps1
 - 通知接管仅作用于主显示器；监听接口拿不到原通知按钮与启动参数，点击卡片只能打开来源应用；`Get It` 会从通知中心删除该条。
 - 替代任务栏隐藏原生任务栏时保留其透明窗口（`WS_EX_LAYERED` alpha=0 + 穿透）以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起。
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
+- 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；只结束单个 PID，不处理进程树。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 
 ## 许可

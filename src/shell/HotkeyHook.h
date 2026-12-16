@@ -26,6 +26,7 @@ signals:
     void startTapped();
     void charmsTapped();
     void runTapped();
+    void taskMgrTapped();
     void winTabShow();
     void altTabShow(bool backward);
     void altTabStep(int delta);
