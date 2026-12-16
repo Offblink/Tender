@@ -20,12 +20,13 @@ bool HotkeyState::isCtrlKey(int vk)
     return vk == KeyLControl || vk == KeyRControl || vk == KeyControl;
 }
 
-void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab)
+void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
     m_winTabEnabled = winTab;
     m_altTabEnabled = altTab;
+    m_runEnabled = runEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -57,6 +58,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_winInjected = false;
             m_winTabEngaged = false;
             m_charmsKeyDown = false;
+            m_runKeyDown = false;
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
@@ -195,6 +197,22 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
         } else {
             m_charmsKeyDown = false;
+        }
+        return r;
+    }
+
+    // Win+R -> Wag Run box (handled, not forwarded).
+    if (m_winDown && !m_altDown && vk == KeyR && m_runEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyR);
+            if (!m_runKeyDown) {
+                m_runKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("run");
+            }
+        } else {
+            m_runKeyDown = false;
         }
         return r;
     }

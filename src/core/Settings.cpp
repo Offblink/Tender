@@ -114,6 +114,21 @@ void Settings::setHotkeyCharms(const QString &value)
     emit hotkeyCharmsChanged();
 }
 
+QString Settings::hotkeyRun() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.run"), QStringLiteral("win+r")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+r");
+}
+
+void Settings::setHotkeyRun(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+r");
+    if (hotkeyRun() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.run"), v);
+    emit hotkeyRunChanged();
+}
+
 QString Settings::taskbarMode() const
 {
     const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarNative).toString();
@@ -217,6 +232,31 @@ void Settings::setNotifyTakeover(bool value)
     m_settings.setValue(QStringLiteral("notify.takeover"), value);
     m_settings.sync();
     emit notifyTakeoverChanged();
+}
+
+bool Settings::notifySound() const
+{
+    return m_settings.value(QStringLiteral("notify.sound"), true).toBool();
+}
+
+void Settings::setNotifySound(bool value)
+{
+    if (notifySound() == value)
+        return;
+    m_settings.setValue(QStringLiteral("notify.sound"), value);
+    m_settings.sync();
+    emit notifySoundChanged();
+}
+
+QStringList Settings::runHistory() const
+{
+    return m_settings.value(QStringLiteral("run.history")).toStringList();
+}
+
+void Settings::setRunHistory(const QStringList &history)
+{
+    m_settings.setValue(QStringLiteral("run.history"), history);
+    m_settings.sync();
 }
 
 void Settings::writeAutostartRegistry(bool enabled)

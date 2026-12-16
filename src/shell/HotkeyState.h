@@ -15,6 +15,7 @@ public:
     static constexpr int KeyTab = 0x09;
     static constexpr int KeyEscape = 0x1B;
     static constexpr int KeyC = 0x43;
+    static constexpr int KeyR = 0x52;
     static constexpr int KeyLWin = 0x5B;
     static constexpr int KeyRWin = 0x5C;
     static constexpr int KeyShift = 0x10;
@@ -38,7 +39,7 @@ public:
         QVector<Inject> inject;
     };
 
-    void setEnabled(bool start, bool charms, bool winTab, bool altTab);
+    void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false);
     Result onKey(int vk, bool down, bool injected);
 
     bool winDown() const { return m_winDown; }
@@ -55,12 +56,14 @@ private:
     bool m_charmsEnabled = true;
     bool m_winTabEnabled = true;
     bool m_altTabEnabled = true;
+    bool m_runEnabled = false;
 
     bool m_winDown = false;
     bool m_winCombo = false;
     bool m_winInjected = false;
     bool m_winTabEngaged = false;
     bool m_charmsKeyDown = false;
+    bool m_runKeyDown = false;
 
     bool m_altDown = false;
     bool m_altCombo = false;

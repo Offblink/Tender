@@ -196,6 +196,11 @@ Rectangle {
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
+            ToggleRow {
+                label: "通知提示音（Windows 系统通知音）"
+                checked: App.notifySound
+                onToggled: (c) => App.setNotifySound(c)
+            }
 
             Text {
                 width: parent.width
@@ -240,6 +245,11 @@ Rectangle {
                 label: "Win+C 打开 charms"
                 checked: App.hotkeyCharmsEnabled
                 onToggled: (c) => App.setHotkeyCharmsEnabled(c)
+            }
+            ToggleRow {
+                label: "Win+R 打开 Wag 运行框"
+                checked: App.hotkeyRunEnabled
+                onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
             ToggleRow {
                 label: "接管 Alt+Tab 切换器"

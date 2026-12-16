@@ -23,6 +23,12 @@ set(APP_SOURCES
     src/core/EverythingSearch.cpp
     src/core/NotificationService.h
     src/core/NotificationService.cpp
+    src/core/NotificationSound.h
+    src/core/NotificationSound.cpp
+    src/core/RunMatcher.h
+    src/core/RunMatcher.cpp
+    src/core/RunService.h
+    src/core/RunService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -55,6 +61,7 @@ set(QML_FILES
     qml/Flyout.qml
     qml/TrayMenu.qml
     qml/NotificationToast.qml
+    qml/RunWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -100,7 +107,7 @@ target_compile_definitions(Wag PRIVATE _WIN32_WINNT=0x0A00)
 target_link_libraries(Wag PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid
+    runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid winmm
 )
 
 # ---- tests ----
@@ -115,10 +122,12 @@ if(BUILD_TESTING)
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
+        src/core/RunMatcher.h src/core/RunMatcher.cpp
+        src/core/NotificationSound.h src/core/NotificationSound.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(WagTests PRIVATE src)
-    target_link_libraries(WagTests PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(WagTests PRIVATE Qt6::Core Qt6::Test winmm)
     add_test(NAME core COMMAND WagTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")

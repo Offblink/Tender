@@ -2,6 +2,7 @@
 #include "core/EverythingSearch.h"
 #include "core/IconProvider.h"
 #include "core/NotificationService.h"
+#include "core/RunService.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
 #include "core/WeatherService.h"
@@ -53,6 +54,17 @@ int main(int argc, char **argv)
                                       QStringLiteral("file"));
     QCommandLineOption showNotificationOpt(QStringLiteral("show-notification"),
                                            QStringLiteral("Show a sample custom notification toast on launch"));
+    QCommandLineOption showRunOpt(QStringLiteral("show-run"),
+                                  QStringLiteral("Show the Win+R Run window on launch"));
+    QCommandLineOption runQueryOpt(QStringLiteral("run-query"),
+                                   QStringLiteral("Initial query for --show-run / --run-probe"),
+                                   QStringLiteral("query"));
+    QCommandLineOption runProbeOpt(QStringLiteral("run-probe"),
+                                   QStringLiteral("Write Run candidate matching JSON to a file and exit"),
+                                   QStringLiteral("file"));
+    QCommandLineOption runExecuteOpt(QStringLiteral("run-execute"),
+                                     QStringLiteral("Execute a Run command and exit (exit code 0/1)"),
+                                     QStringLiteral("command"));
     QCommandLineOption galleryOpt(QStringLiteral("gallery"),
                                   QStringLiteral("Open the component gallery"));
     QCommandLineOption showStartOpt(QStringLiteral("show-start"),
@@ -106,6 +118,7 @@ int main(int argc, char **argv)
                                            QStringLiteral("Open the native tray overflow panel on launch"));
 
     parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
+                       showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
@@ -127,6 +140,21 @@ int main(int argc, char **argv)
 
     if (parser.isSet(notifyProbeOpt)) {
         return NotificationService::probeToFile(parser.value(notifyProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(runProbeOpt)) {
+        return RunService::probeToFile(parser.value(runProbeOpt), parser.value(runQueryOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(runExecuteOpt)) {
+        Settings settings;
+        RunService service(&settings);
+        service.setQuery(parser.value(runExecuteOpt));
+        if (!service.executeRaw(false)) {
+            qWarning("Wag run: %s", qPrintable(service.error()));
+            return 1;
+        }
+        return 0;
     }
 
     if (parser.isSet(statusProbeOpt)) {
@@ -269,7 +297,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "PageWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "RunWindow", "PageWindow"})
             engine.loadFromModule(QStringLiteral("Wag"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Wag: failed to load QML windows");
@@ -309,6 +337,8 @@ int main(int argc, char **argv)
             controller.toggleTrayOverflow();
         if (parser.isSet(showNotificationOpt))
             controller.showTestNotification();
+        if (parser.isSet(showRunOpt))
+            controller.showRun(parser.value(runQueryOpt));
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

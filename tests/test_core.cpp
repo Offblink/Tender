@@ -1,6 +1,8 @@
 #include <QtTest>
 
 #include "core/EverythingSearch.h"
+#include "core/NotificationSound.h"
+#include "core/RunMatcher.h"
 #include "core/SearchService.h"
 #include "core/Settings.h"
 #include "core/WeatherProtocol.h"
@@ -8,6 +10,7 @@
 #include "shell/HotkeyState.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <cstring>
 #include <QTemporaryDir>
@@ -49,6 +52,9 @@ private slots:
     void hotkeyWinTap();
     void hotkeyWinComboForwards();
     void hotkeyWinCharms();
+    void hotkeyWinR();
+    void runMatcherFuzzy();
+    void notificationSoundPath();
     void hotkeyWinTabEnabledAndDisabled();
     void hotkeyAltTab();
     void hotkeyAltComboForwards();
@@ -368,6 +374,91 @@ void TestCore::hotkeyWinCharms()
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
     QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyWinR()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyR, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("run"));
+    QVERIFY(r.inject.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyR, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyR, false, false);
+    QVERIFY(r.swallow);
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Disabled: Win+R is forwarded as a native combo.
+    HotkeyState st2;
+    st2.setEnabled(true, true, true, true, false);
+    QVERIFY(st2.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = st2.onKey(HotkeyState::KeyR, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QCOMPARE(r.inject.size(), 2);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
+    QCOMPARE(r.inject[1].vk, HotkeyState::KeyR);
+}
+
+void TestCore::runMatcherFuzzy()
+{
+    QVariantMap powershell;
+    powershell.insert(QStringLiteral("name"), QStringLiteral("powershell"));
+    powershell.insert(QStringLiteral("kind"), QStringLiteral("exe"));
+    powershell.insert(QStringLiteral("execute"), QStringLiteral("powershell"));
+    QVariantMap notepad;
+    notepad.insert(QStringLiteral("name"), QStringLiteral("notepad"));
+    notepad.insert(QStringLiteral("kind"), QStringLiteral("exe"));
+    notepad.insert(QStringLiteral("execute"), QStringLiteral("notepad"));
+    QVariantMap calc;
+    calc.insert(QStringLiteral("name"), QStringLiteral("calc"));
+    calc.insert(QStringLiteral("kind"), QStringLiteral("exe"));
+    calc.insert(QStringLiteral("execute"), QStringLiteral("calc"));
+    QVariantMap history;
+    history.insert(QStringLiteral("name"), QStringLiteral("powershell -NoProfile"));
+    history.insert(QStringLiteral("matchKey"), QStringLiteral("powershell"));
+    history.insert(QStringLiteral("kind"), QStringLiteral("history"));
+    history.insert(QStringLiteral("execute"), QStringLiteral("powershell -NoProfile"));
+
+    const QVariantList candidates = {powershell, notepad, calc, history};
+
+    QVERIFY(RunMatcher::scoreName(QStringLiteral("powershell"), QStringLiteral("powresheel")) >= 0);
+    QVERIFY(RunMatcher::scoreName(QStringLiteral("powershell"), QStringLiteral("power")) >= 0);
+    QVERIFY(RunMatcher::scoreName(QStringLiteral("notepad"), QStringLiteral("xyz")) < 0);
+
+    auto out = RunMatcher::match(candidates, QStringLiteral("powresheel"), 8);
+    QVERIFY(!out.isEmpty());
+    QCOMPARE(out.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("powershell"));
+
+    // Typos prefix match ranks before fuzzy history match.
+    QVERIFY(RunMatcher::scoreName(QStringLiteral("powershell"), QStringLiteral("power"))
+            < RunMatcher::scoreName(QStringLiteral("powershell"), QStringLiteral("powresheel")));
+
+    // Empty query lists history.
+    out = RunMatcher::match(candidates, QString(), 8);
+    QCOMPARE(out.size(), 1);
+    QCOMPARE(out.first().toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("history"));
+
+    // Extension and case are normalized.
+    QCOMPARE(RunMatcher::scoreName(QStringLiteral("POWERSHELL.EXE"), QStringLiteral("powershell")), 0);
+}
+
+void TestCore::notificationSoundPath()
+{
+    const QString path = NotificationSound::systemNotificationSoundPath();
+    QVERIFY(!path.isEmpty());
+    QVERIFY(path.endsWith(QStringLiteral(".wav"), Qt::CaseInsensitive));
+    QVERIFY(QFileInfo::exists(path));
 }
 
 void TestCore::hotkeyWinTabEnabledAndDisabled()

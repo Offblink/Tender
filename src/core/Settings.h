@@ -24,6 +24,7 @@ class Settings : public QObject
     Q_PROPERTY(QStringList startPinnedAppIds READ startPinnedAppIds WRITE setStartPinnedAppIds NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
+    Q_PROPERTY(bool notifySound READ notifySound WRITE setNotifySound NOTIFY notifySoundChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -45,6 +46,8 @@ public:
 
     QString hotkeyCharms() const;
     void setHotkeyCharms(const QString &value);
+    QString hotkeyRun() const;
+    void setHotkeyRun(const QString &value);
 
     QString taskbarMode() const;
     void setTaskbarMode(const QString &value);
@@ -80,6 +83,10 @@ public:
 
     bool notifyTakeover() const;
     void setNotifyTakeover(bool value);
+    bool notifySound() const;
+    void setNotifySound(bool value);
+    QStringList runHistory() const;
+    void setRunHistory(const QStringList &history);
 
 signals:
     void accentChanged();
@@ -87,6 +94,7 @@ signals:
     void reducedMotionChanged();
     void hotkeyStartChanged();
     void hotkeyCharmsChanged();
+    void hotkeyRunChanged();
     void taskbarModeChanged();
     void autostartChanged();
     void closeOnLaunchChanged();
@@ -98,6 +106,7 @@ signals:
     void startPinnedAppsChanged();
     void weatherCityChanged();
     void notifyTakeoverChanged();
+    void notifySoundChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

@@ -23,6 +23,7 @@ class AppBar;
 class EverythingSearch;
 class IconStore;
 class NotificationService;
+class RunService;
 
 class ShellController : public QObject
 {
@@ -57,9 +58,15 @@ class ShellController : public QObject
     Q_PROPERTY(QString fileSearchStatus READ fileSearchStatus NOTIFY fileSearchStateChanged)
     Q_PROPERTY(QString flyoutPage READ flyoutPage NOTIFY flyoutChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover NOTIFY notifyStateChanged)
+    Q_PROPERTY(bool notifySound READ notifySound NOTIFY notifyStateChanged)
     Q_PROPERTY(bool notifyBusy READ notifyBusy NOTIFY notifyStateChanged)
     Q_PROPERTY(QString notifyError READ notifyError NOTIFY notifyStateChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
+    Q_PROPERTY(bool hotkeyRunEnabled READ hotkeyRunEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
+    Q_PROPERTY(int runSelected READ runSelected NOTIFY runStateChanged)
+    Q_PROPERTY(QString runError READ runError NOTIFY runStateChanged)
+    Q_PROPERTY(QString runQuery READ runQuery NOTIFY runStateChanged)
     Q_PROPERTY(QString trayMenuKind READ trayMenuKind NOTIFY trayMenuChanged)
     Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
@@ -107,9 +114,15 @@ public:
     QString trayMenuKind() const { return m_trayMenuKind; }
     QString trayMenuPayload() const { return m_trayMenuPayload; }
     bool notifyTakeover() const;
+    bool notifySound() const;
     bool notifyBusy() const;
     QString notifyError() const;
     QVariantList notifications() const;
+    bool hotkeyRunEnabled() const;
+    QVariantList runCandidates() const;
+    int runSelected() const;
+    QString runError() const;
+    QString runQuery() const;
     QString version() const;
     QString qtVersion() const;
 
@@ -138,10 +151,19 @@ public:
     Q_INVOKABLE void setSwitcherThumbnails(bool value);
     Q_INVOKABLE void setTaskbarMode(const QString &mode);
     Q_INVOKABLE void setNotifyTakeover(bool enabled);
+    Q_INVOKABLE void setNotifySound(bool enabled);
     Q_INVOKABLE void activateNotification(uint id);
     Q_INVOKABLE void dismissNotification(uint id);
     Q_INVOKABLE void hideNotification(uint id);
     Q_INVOKABLE void showTestNotification();
+    Q_INVOKABLE void setHotkeyRunEnabled(bool enabled);
+    Q_INVOKABLE void showRun(const QString &initialQuery = QString());
+    Q_INVOKABLE void closeRun();
+    Q_INVOKABLE void setRunQuery(const QString &query);
+    Q_INVOKABLE void moveRunSelection(int delta);
+    Q_INVOKABLE bool runSelectedCandidate();
+    Q_INVOKABLE bool runRawInput(const QString &text, bool asAdmin);
+    Q_INVOKABLE void runCandidateAt(int index);
     Q_INVOKABLE void switcherMove(int dx, int dy);
     Q_INVOKABLE void switcherStep(int delta);
     Q_INVOKABLE void switcherSelect(int index);
@@ -190,6 +212,7 @@ signals:
     void fileSearchStateChanged();
     void notifyStateChanged();
     void notificationsChanged();
+    void runStateChanged();
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
@@ -221,6 +244,8 @@ private:
     void updateTaskbarVisibilityForFullscreen();
     void setTaskbarSuppressed(bool suppressed);
     void updateNotificationWindow();
+    void updateRunWindowGeometry();
+    void hideRunWindow(bool restoreForeground);
     void applyTheme();
     void createTray();
     void updateTrayIcon();
@@ -236,6 +261,7 @@ private:
     AppRegistry *m_registry = nullptr;
     EverythingSearch *m_fileSearch = nullptr;
     NotificationService *m_notifyService = nullptr;
+    RunService *m_runService = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;
@@ -249,6 +275,8 @@ private:
     QQuickWindow *m_flyoutWindow = nullptr;
     QQuickWindow *m_trayMenuWindow = nullptr;
     QQuickWindow *m_notifyWindow = nullptr;
+    QQuickWindow *m_runWindow = nullptr;
+    bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;
     AppBar *m_appBar = nullptr;

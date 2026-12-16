@@ -5,6 +5,8 @@
 #include "core/EverythingSearch.h"
 #include "core/MetroTokens.h"
 #include "core/NotificationService.h"
+#include "core/NotificationSound.h"
+#include "core/RunService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -230,6 +232,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::reducedMotionChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyRunChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::applyTaskbarMode);
     connect(m_settings, &Settings::autostartChanged, this, &ShellController::onSettingsChanged);
@@ -239,6 +242,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::notifyTakeoverChanged, this, &ShellController::notifyStateChanged);
+    connect(m_settings, &Settings::notifySoundChanged, this, &ShellController::notifyStateChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);
@@ -254,6 +258,24 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         emit notificationsChanged();
         updateNotificationWindow();
     });
+    connect(m_notifyService, &NotificationService::notificationAdded, this, [this]() {
+        if (m_settings->notifySound())
+            NotificationSound::play();
+    });
+
+    m_runService = new RunService(m_settings, this);
+    connect(m_runService, &RunService::candidatesChanged, this, [this]() {
+        emit runStateChanged();
+        if (m_runWindow && m_runWindow->isVisible())
+            updateRunWindowGeometry();
+    });
+    connect(m_runService, &RunService::selectedChanged, this, &ShellController::runStateChanged);
+    connect(m_runService, &RunService::queryChanged, this, &ShellController::runStateChanged);
+    connect(m_runService, &RunService::errorChanged, this, [this]() {
+        emit runStateChanged();
+        if (m_runWindow && m_runWindow->isVisible())
+            updateRunWindowGeometry();
+    });
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -265,6 +287,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
+    connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
@@ -438,6 +461,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
+    m_runWindow = findWindow(QStringLiteral("runWindow"));
     applyTheme();
 
     if (galleryOnly) {
@@ -777,6 +801,164 @@ void ShellController::setTaskbarMode(const QString &mode)
 bool ShellController::notifyTakeover() const
 {
     return m_settings->notifyTakeover();
+}
+
+bool ShellController::notifySound() const
+{
+    return m_settings->notifySound();
+}
+
+bool ShellController::hotkeyRunEnabled() const
+{
+    return m_settings->hotkeyRun() == QStringLiteral("win+r");
+}
+
+QVariantList ShellController::runCandidates() const
+{
+    return m_runService ? m_runService->candidates() : QVariantList();
+}
+
+int ShellController::runSelected() const
+{
+    return m_runService ? m_runService->selected() : 0;
+}
+
+QString ShellController::runError() const
+{
+    return m_runService ? m_runService->error() : QString();
+}
+
+QString ShellController::runQuery() const
+{
+    return m_runService ? m_runService->query() : QString();
+}
+
+void ShellController::setNotifySound(bool enabled)
+{
+    m_settings->setNotifySound(enabled);
+}
+
+void ShellController::setHotkeyRunEnabled(bool enabled)
+{
+    m_settings->setHotkeyRun(enabled ? QStringLiteral("win+r") : QStringLiteral("off"));
+}
+
+void ShellController::showRun(const QString &initialQuery)
+{
+    if (!m_runWindow || !m_runService)
+        return;
+    if (m_runWindow->isVisible()) {
+        forceForeground(m_runWindow);
+        return;
+    }
+    closeFlyout();
+    hideContextMenu();
+    if (m_startWindow && m_startWindow->isVisible())
+        hideStart();
+    if (m_pageWindow && m_pageWindow->isVisible())
+        closePage();
+    rememberForeground();
+    m_runService->prepare();
+    m_runService->setQuery(initialQuery);
+    updateRunWindowGeometry();
+    m_runWindow->show();
+    forceForeground(m_runWindow);
+}
+
+void ShellController::closeRun()
+{
+    if (!m_runWindow || !m_runWindow->isVisible() || m_runHiding)
+        return;
+    m_runHiding = true;
+    m_runWindow->hide();
+    m_runHiding = false;
+    restorePreviousForeground();
+}
+
+void ShellController::setRunQuery(const QString &query)
+{
+    if (m_runService)
+        m_runService->setQuery(query);
+}
+
+void ShellController::moveRunSelection(int delta)
+{
+    if (m_runService)
+        m_runService->moveSelection(delta);
+}
+
+bool ShellController::runSelectedCandidate()
+{
+    if (!m_runService || !m_runWindow)
+        return false;
+    m_runHiding = true;
+    const bool ok = m_runService->executeSelected();
+    if (ok) {
+        if (m_runWindow->isVisible())
+            m_runWindow->hide();
+    } else {
+        updateRunWindowGeometry();
+    }
+    m_runHiding = false;
+    return ok;
+}
+
+bool ShellController::runRawInput(const QString &text, bool asAdmin)
+{
+    if (!m_runService || !m_runWindow)
+        return false;
+    if (m_runService->query() != text)
+        m_runService->setQuery(text);
+    m_runHiding = true;
+    const bool ok = m_runService->executeRaw(asAdmin);
+    if (ok) {
+        if (m_runWindow->isVisible())
+            m_runWindow->hide();
+    } else {
+        updateRunWindowGeometry();
+    }
+    m_runHiding = false;
+    return ok;
+}
+
+void ShellController::runCandidateAt(int index)
+{
+    if (!m_runService)
+        return;
+    const int current = m_runService->selected();
+    if (index != current) {
+        m_runService->moveSelection(index - current);
+    }
+    runSelectedCandidate();
+}
+
+void ShellController::updateRunWindowGeometry()
+{
+    if (!m_runWindow || !m_runService)
+        return;
+    const int n = m_runService->candidates().size();
+    const bool hasError = !m_runService->error().isEmpty();
+    const int candidatesH = n > 0 ? n * 44 + qMax(0, n - 1) * 2 : 0;
+    int h = 100 + candidatesH + (n > 0 ? 8 : 0) + (hasError ? 28 : 0);
+    // Matches the QML Column (pad 12*2, input 48, spacing 8, hint 20, error 20, rows 44/+2).
+    const int w = 560;
+    QRect avail;
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        avail = screen->availableGeometry();
+    else
+        avail = primaryGeometry();
+    m_runWindow->setGeometry(avail.x() + 16, avail.y() + avail.height() - h - 24, w, h);
+}
+
+void ShellController::hideRunWindow(bool restoreForeground)
+{
+    if (!m_runWindow || !m_runWindow->isVisible())
+        return;
+    m_runHiding = true;
+    m_runWindow->hide();
+    m_runHiding = false;
+    if (restoreForeground)
+        restorePreviousForeground();
 }
 
 bool ShellController::notifyBusy() const
@@ -1737,6 +1919,8 @@ void ShellController::shutdown()
         m_notifyService->shutdown();
     if (m_notifyWindow && m_notifyWindow->isVisible())
         m_notifyWindow->hide();
+    if (m_runWindow && m_runWindow->isVisible())
+        m_runWindow->hide();
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();
@@ -1748,7 +1932,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_runWindow}) {
         if (w && w->isVisible())
             w->hide();
     }
