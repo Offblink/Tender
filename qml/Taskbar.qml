@@ -48,7 +48,40 @@ Window {
             scrollX = Math.max(0, maxScroll)
     }
 
+    property string tipText: ""
+    property real tipCenterX: 0
+    property real tipTopY: 0
+    property bool tipVisible: false
+
+    Timer {
+        id: tipTimer
+        interval: 320
+        onTriggered: {
+            if (win.tipText.length > 0)
+                win.tipVisible = true
+        }
+    }
+
+    function showTip(text, item) {
+        if (!text || text.length <= 0 || windowButtons.dragIndex >= 0 || pinnedRow.dragIndex >= 0) {
+            hideTip()
+            return
+        }
+        var p = item.mapToGlobal(item.width / 2, 0)
+        win.tipText = text
+        win.tipCenterX = p.x
+        win.tipTopY = p.y
+        if (win.tipVisible)
+            return
+        tipTimer.restart()
+    }
+    function hideTip() {
+        tipTimer.stop()
+        win.tipVisible = false
+        win.tipText = ""
+    }
     function scrollBy(dx) {
+        hideTip()
         scrollX = Math.max(0, Math.min(maxScroll, scrollX + dx))
     }
     function revealActiveWindow() {
@@ -512,7 +545,13 @@ Window {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         property bool didDrag: false
 
+                        onEntered: {
+                            if (windowButtons.dragIndex < 0 && pinnedRow.dragIndex < 0)
+                                win.showTip(modelData.title, winSlot)
+                        }
+                        onExited: win.hideTip()
                         onPressed: (ev) => {
+                            win.hideTip()
                             App.setTaskbarDrag(true)
                             var p = mapToItem(windowButtons, ev.x, ev.y)
                             windowButtons.dragIndex = index
@@ -949,6 +988,51 @@ Window {
                     font.pixelSize: Expressive.type.labelMedium.size
                     font.weight: Expressive.type.labelMedium.weight
                 }
+            }
+        }
+    }
+
+    // Full window title shown above the taskbar on hover.
+    Window {
+        id: tipWindow
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        visible: win.tipVisible && win.tipText.length > 0
+        width: tipBox.width
+        height: tipBox.height
+        x: Math.round(Math.max(win.x + 8,
+            Math.min(win.x + win.width - width - 8, win.tipCenterX - width / 2)))
+        y: Math.round(win.tipTopY - height - 8)
+
+        TextMetrics {
+            id: tipMetrics
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.bodyMedium.size
+            font.weight: Expressive.type.bodyMedium.weight
+            text: win.tipText
+        }
+
+        Rectangle {
+            id: tipBox
+            width: Math.max(48, Math.min(Math.ceil(tipMetrics.width) + 32, win.width - 16))
+            height: 32
+            radius: Expressive.shapeSm
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.content, 0.14)
+
+            Text {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                verticalAlignment: Text.AlignVCenter
+                text: win.tipText
+                elide: Text.ElideRight
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+                font.weight: Expressive.type.bodyMedium.weight
             }
         }
     }
