@@ -1658,8 +1658,16 @@ void ShellController::showFlyout(const QString &page)
     const bool hotspotPage = page == QStringLiteral("hotspot");
     const bool calendarPage = page == QStringLiteral("calendar");
     const int w = 392;
-    const int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 680 : 520)));
-    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+    int barH = 0;
+    if (m_taskbarWindow && m_taskbarWindow->isVisible()) {
+        barH = 40;
+    } else if (QScreen *screen = QGuiApplication::primaryScreen()) {
+        // Native taskbar: keep the flyout inside the screen work area.
+        barH = qMax(0, g.height() - screen->availableGeometry().height());
+    }
+    const int availH = qMax(200, g.height() - barH - 20);
+    int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 580 : 520)));
+    h = qMin(h, availH);
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,
                                 w, h);
