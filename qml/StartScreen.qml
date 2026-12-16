@@ -826,6 +826,15 @@ Window {
             }
         }
 
+        ScrollBar {
+            target: flick
+            active: flick.visible
+            anchors.top: flick.top
+            anchors.bottom: flick.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: 24
+        }
+
         ListView {
             id: results
             visible: win.query.length > 0
@@ -889,6 +898,15 @@ Window {
                 font.pixelSize: Expressive.type.subtitle.size
                 font.weight: Expressive.type.subtitle.weight
             }
+        }
+
+        ScrollBar {
+            target: results
+            active: win.query.length > 0
+            anchors.top: results.top
+            anchors.bottom: results.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: 24
         }
 
         ListRow {

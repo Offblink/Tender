@@ -78,6 +78,7 @@ set(QML_FILES
     qml/components/PageHeader.qml
     qml/components/AppBar.qml
     qml/components/Tile.qml
+    qml/components/ScrollBar.qml
     qml/pages/SettingsPage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml

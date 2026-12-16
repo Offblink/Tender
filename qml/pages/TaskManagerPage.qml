@@ -478,11 +478,8 @@ Rectangle {
                         page.selectedPid = modelData.pid
                         page.selectedName = modelData.name
                         list.forceActiveFocus()
-                    }
-                    onDoubleClicked: {
-                        page.selectedPid = modelData.pid
-                        page.selectedName = modelData.name
-                        page.requestEnd()
+                        if (modelData.hasChildren)
+                            page.toggleCollapse(modelData.pid)
                     }
                 }
 
@@ -582,6 +579,14 @@ Rectangle {
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
             }
+        }
+
+        ScrollBar {
+            target: list
+            anchors.top: list.top
+            anchors.bottom: list.bottom
+            anchors.right: parent.right
+            anchors.rightMargin: -36
         }
     }
 

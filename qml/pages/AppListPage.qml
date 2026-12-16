@@ -35,4 +35,14 @@ Rectangle {
             onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
         }
     }
+
+    ScrollBar {
+        target: list
+        anchors.top: parent.top
+        anchors.topMargin: 32
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 32
+        anchors.right: parent.right
+        anchors.rightMargin: 16
+    }
 }
