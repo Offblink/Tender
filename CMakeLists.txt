@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Sql)
 qt_standard_project_setup(REQUIRES 6.5)
 
 set(APP_SOURCES
@@ -42,6 +42,8 @@ set(APP_SOURCES
     src/core/WallpaperService.cpp
     src/core/UnlockService.h
     src/core/UnlockService.cpp
+    src/core/UsageService.h
+    src/core/UsageService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -96,6 +98,7 @@ set(QML_FILES
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
     qml/pages/UnlockSettingsPage.qml
+    qml/pages/UsagePage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
@@ -127,7 +130,7 @@ if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
 endif()
 target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
 target_link_libraries(Tender PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
     runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp
@@ -151,12 +154,14 @@ if(BUILD_TESTING)
         src/core/RoutineService.h src/core/RoutineService.cpp
         src/core/LockService.h src/core/LockService.cpp
         src/core/UnlockService.h src/core/UnlockService.cpp
+        src/core/UsageService.h src/core/UsageService.cpp
+        src/core/IconProvider.h src/core/IconProvider.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src)
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
-    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Test
+    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Test
         bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES

@@ -8,6 +8,7 @@
 #include "core/Settings.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
+#include "core/UsageService.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "shell/HotkeyState.h"
@@ -73,6 +74,9 @@ private slots:
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
     void unlockValidationAndSyncOps();
+    void usageTrackerSegmentsAndMidnight();
+    void usageTrackerPauseAndFlush();
+    void usageStoreQueriesAndLegacyImport();
 };
 
 namespace {
@@ -214,11 +218,13 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.switcherWinTab(), true);
         QCOMPARE(s.switcherThumbnails(), true);
         QCOMPARE(s.autostart(), false);
+        QCOMPARE(s.usageEnabled(), true);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
-                                                  QStringLiteral("lock")}));
+                                                  QStringLiteral("lock"),
+                                                  QStringLiteral("usage")}));
 
         s.setAccent(QStringLiteral("teal"));
         s.setReducedMotion(true);
@@ -230,11 +236,13 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
         s.setStartCardOrder({QStringLiteral("state"), QStringLiteral("weather")});
+        s.setUsageEnabled(false);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
-                                                  QStringLiteral("lock")}));
+                                                  QStringLiteral("lock"),
+                                                  QStringLiteral("usage")}));
     }
     {
         Settings s2;
@@ -247,11 +255,13 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
         QCOMPARE(s2.startPinnedAppIds(),
                  (QStringList{QStringLiteral("start:1"), QStringLiteral("start:2")}));
+        QCOMPARE(s2.usageEnabled(), false);
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),
                                                    QStringLiteral("reminder"),
-                                                   QStringLiteral("lock")}));
+                                                   QStringLiteral("lock"),
+                                                   QStringLiteral("usage")}));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }
@@ -1297,6 +1307,321 @@ void TestCore::unlockValidationAndSyncOps()
 
     QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), dir.filePath(QStringLiteral("missing.txt")),
                                     QString(), false, &message), 2);
+}
+
+void TestCore::usageTrackerSegmentsAndMidnight()
+{
+    auto at = [](int h, int m = 0, int s = 0) {
+        return QDateTime(QDate(2026, 8, 12), QTime(h, m, s));
+    };
+    auto fg = [](const QString &name) {
+        UsageForegroundInfo f;
+        f.hwnd = 1;
+        f.pid = 100;
+        f.exePath = QStringLiteral("C:/Apps/") + name;
+        f.name = name;
+        return f;
+    };
+    const UsageForegroundInfo a = fg(QStringLiteral("a.exe"));
+    const UsageForegroundInfo b = fg(QStringLiteral("b.exe"));
+
+    // 连续同应用累计、切换应用结束旧段、flush 计入当前开放段
+    {
+        UsageTracker tr;
+        tr.tick(at(10, 0, 0), &a);
+        tr.tick(at(10, 0, 1), &a);
+        tr.tick(at(10, 0, 3), &b);
+        const QList<UsageTracker::Record> recs = tr.flush(at(10, 0, 4));
+        QCOMPARE(recs.size(), 2);
+        QCOMPARE(recs.at(0).appName, QStringLiteral("a.exe"));
+        QCOMPARE(recs.at(0).seconds, 3);
+        QCOMPARE(recs.at(0).start, QStringLiteral("10:00:00"));
+        QCOMPARE(recs.at(0).end, QStringLiteral("10:00:03"));
+        QCOMPARE(recs.at(1).appName, QStringLiteral("b.exe"));
+        QCOMPARE(recs.at(1).seconds, 1);
+        QCOMPARE(recs.at(1).start, QStringLiteral("10:00:03"));
+        QCOMPARE(recs.at(1).end, QStringLiteral("10:00:04"));
+    }
+    // 无前台结束当前段
+    {
+        UsageTracker tr;
+        tr.tick(at(10, 0, 0), &a);
+        tr.tick(at(10, 0, 2), nullptr);
+        tr.tick(at(10, 0, 5), &b);
+        const QList<UsageTracker::Record> recs = tr.flush(at(10, 0, 5));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).appName, QStringLiteral("a.exe"));
+        QCOMPARE(recs.at(0).seconds, 2);
+        QCOMPARE(recs.at(0).end, QStringLiteral("10:00:02"));
+    }
+    // 休眠恢复后单次 tick 最多 60s
+    {
+        UsageTracker tr;
+        tr.tick(at(10, 0, 0), &a);
+        tr.tick(at(10, 5, 0), &a);
+        const QList<UsageTracker::Record> recs = tr.flush(at(10, 5, 0));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).seconds, 60);
+        QCOMPARE(recs.at(0).end, QStringLiteral("10:05:00"));
+    }
+    // 跨午夜在 00:00:00 拆分, 跨边界秒数计入新日期
+    {
+        UsageTracker tr;
+        tr.tick(QDateTime(QDate(2026, 8, 12), QTime(23, 59, 59)), &a);
+        tr.tick(QDateTime(QDate(2026, 8, 13), QTime(0, 0, 1)), &a);
+        const QList<UsageTracker::Record> recs =
+            tr.flush(QDateTime(QDate(2026, 8, 13), QTime(0, 0, 1)));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).date, QStringLiteral("2026-08-13"));
+        QCOMPARE(recs.at(0).start, QStringLiteral("00:00:00"));
+        QCOMPARE(recs.at(0).end, QStringLiteral("00:00:01"));
+        QCOMPARE(recs.at(0).seconds, 2);
+    }
+    // 跨小时不拆段
+    {
+        UsageTracker tr;
+        tr.tick(QDateTime(QDate(2026, 8, 12), QTime(10, 59, 59)), &a);
+        tr.tick(QDateTime(QDate(2026, 8, 12), QTime(11, 0, 2)), &a);
+        const QList<UsageTracker::Record> recs =
+            tr.flush(QDateTime(QDate(2026, 8, 12), QTime(11, 0, 2)));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).start, QStringLiteral("10:59:59"));
+        QCOMPARE(recs.at(0).end, QStringLiteral("11:00:02"));
+        QCOMPARE(recs.at(0).seconds, 3);
+    }
+    // 无增量切换不产生零秒段
+    {
+        UsageTracker tr;
+        tr.tick(at(9, 0, 0), &a);
+        tr.tick(at(9, 0, 0), &b);
+        QCOMPARE(tr.flush(at(9, 0, 0)).size(), 0);
+        QCOMPARE(tr.flush(at(9, 0, 0)).size(), 0);
+    }
+    // 亚秒抖动: 990ms 定时器提前触发不丢整秒
+    {
+        UsageTracker tr;
+        const QDateTime base = at(10, 0, 0);
+        tr.tick(base, &a);
+        for (int i = 1; i <= 10; ++i)
+            tr.tick(base.addMSecs(i * 990), &a);
+        const QList<UsageTracker::Record> recs = tr.flush(base.addMSecs(10 * 990));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).seconds, 9);
+    }
+    // 早/晚触发交替: 计入墙钟总时长 10s
+    {
+        UsageTracker tr;
+        const QDateTime base = at(10, 0, 0);
+        tr.tick(base, &a);
+        qint64 ms = 0;
+        for (int i = 1; i <= 10; ++i) {
+            ms += (i % 2) ? 990 : 1010;
+            tr.tick(base.addMSecs(ms), &a);
+        }
+        const QList<UsageTracker::Record> recs = tr.flush(base.addMSecs(ms));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).seconds, 10);
+    }
+}
+
+void TestCore::usageTrackerPauseAndFlush()
+{
+    const QDateTime base(QDate(2026, 8, 12), QTime(10, 0, 0));
+    auto fg = [](const QString &name) {
+        UsageForegroundInfo f;
+        f.hwnd = 1;
+        f.pid = 100;
+        f.exePath = QStringLiteral("C:/Apps/") + name;
+        f.name = name;
+        return f;
+    };
+    const UsageForegroundInfo a = fg(QStringLiteral("a.exe"));
+
+    // 暂停/恢复只计恢复后的时间
+    {
+        UsageTracker tr;
+        tr.tick(base, &a);
+        tr.pause();
+        tr.tick(base.addSecs(2), &a);
+        QVERIFY(tr.isPaused());
+        QVERIFY(tr.currentApp().isEmpty());
+        tr.resume();
+        tr.tick(base.addSecs(4), &a);
+        const QList<UsageTracker::Record> recs = tr.flush(base.addSecs(5));
+        QCOMPARE(recs.size(), 1);
+        QCOMPARE(recs.at(0).seconds, 1);
+    }
+    // flush 保持开放段并覆盖累计
+    {
+        UsageTracker tr;
+        tr.tick(base, &a);
+        QList<UsageTracker::Record> first = tr.flush(base.addSecs(5));
+        QCOMPARE(first.size(), 1);
+        QCOMPARE(first.at(0).seconds, 5);
+        tr.tick(base.addSecs(6), &a);
+        tr.tick(base.addSecs(8), &a);
+        QList<UsageTracker::Record> second = tr.flush(base.addSecs(10));
+        QCOMPARE(second.size(), 1);
+        QCOMPARE(second.at(0).start, QStringLiteral("10:00:00"));
+        QCOMPARE(second.at(0).end, QStringLiteral("10:00:10"));
+        QCOMPARE(second.at(0).seconds, 10);
+    }
+    // 已关闭段 flush 一次后消失
+    {
+        UsageTracker tr;
+        tr.tick(base, &a);
+        tr.tick(base.addSecs(3), nullptr);
+        QCOMPARE(tr.flush(base.addSecs(3)).size(), 1);
+        QCOMPARE(tr.flush(base.addSecs(4)).size(), 0);
+    }
+    // pending 只算未入库增量, 不重复计入已持久化的开放段
+    {
+        UsageTracker tr;
+        tr.tick(base, &a);
+        tr.tick(base.addSecs(4), &a);
+        QCOMPARE(tr.pendingSeconds(QStringLiteral("2026-08-12")), 4);
+        QCOMPARE(tr.pendingSeconds(QStringLiteral("2026-08-13")), 0);
+        tr.flush(base.addSecs(4));
+        QCOMPARE(tr.pendingSeconds(QStringLiteral("2026-08-12")), 0);
+
+        UsageTracker tr2;
+        tr2.tick(base, &a);
+        tr2.flush(base.addSecs(10));
+        tr2.tick(base.addSecs(13), &a);
+        QCOMPARE(tr2.pendingSeconds(QStringLiteral("2026-08-12")), 3);
+        tr2.tick(base.addSecs(15), &a);
+        tr2.tick(base.addSecs(16), nullptr);
+        QCOMPARE(tr2.pendingSeconds(QStringLiteral("2026-08-12")), 6);
+        tr2.flush(base.addSecs(16));
+        QCOMPARE(tr2.pendingSeconds(QStringLiteral("2026-08-12")), 0);
+    }
+    // 空 tracker flush
+    {
+        UsageTracker tr;
+        QVERIFY(tr.flush(base).isEmpty());
+        tr.tick(base, nullptr);
+        QVERIFY(tr.flush(base.addSecs(1)).isEmpty());
+    }
+}
+
+void TestCore::usageStoreQueriesAndLegacyImport()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    UsageStore store;
+    QString error;
+    QVERIFY2(store.open(dir.filePath(QStringLiteral("usage.db")), &error),
+             qPrintable(error));
+
+    auto rec = [](const QString &date, const QString &start, const QString &end,
+                  const QString &name, int seconds) {
+        UsageTracker::Record r;
+        r.date = date;
+        r.start = start;
+        r.end = end;
+        r.appPath = QStringLiteral("C:/Apps/") + name;
+        r.appName = name;
+        r.seconds = seconds;
+        return r;
+    };
+
+    // 同 (date, start, app_path) 覆盖刷新
+    QVERIFY(store.addRecords({rec(QStringLiteral("2026-08-01"), QStringLiteral("10:00:00"),
+                                  QStringLiteral("10:00:10"), QStringLiteral("a.exe"), 10)}));
+    QVERIFY(store.addRecords({rec(QStringLiteral("2026-08-01"), QStringLiteral("10:00:00"),
+                                  QStringLiteral("10:00:25"), QStringLiteral("a.exe"), 25)}));
+    QCOMPARE(store.todayTotal(QStringLiteral("2026-08-01")), 25);
+
+    // 占比列表汇总 + 排序
+    QVERIFY(store.addRecords({
+        rec(QStringLiteral("2026-08-02"), QStringLiteral("09:00:00"),
+            QStringLiteral("09:00:03"), QStringLiteral("a.exe"), 3),
+        rec(QStringLiteral("2026-08-02"), QStringLiteral("10:00:00"),
+            QStringLiteral("10:00:06"), QStringLiteral("a.exe"), 6),
+        rec(QStringLiteral("2026-08-02"), QStringLiteral("10:00:00"),
+            QStringLiteral("10:00:09"), QStringLiteral("b.exe"), 9),
+    }));
+    QVariantList breakdown = store.dailyBreakdown(QStringLiteral("2026-08-02"));
+    QCOMPARE(breakdown.size(), 2);
+    QCOMPARE(breakdown.at(0).toMap().value(QStringLiteral("app_name")).toString(),
+             QStringLiteral("b.exe"));
+    QCOMPARE(breakdown.at(1).toMap().value(QStringLiteral("app_name")).toString(),
+             QStringLiteral("a.exe"));
+    QCOMPARE(breakdown.at(1).toMap().value(QStringLiteral("seconds")).toInt(), 9);
+    QCOMPARE(breakdown.at(1).toMap().value(QStringLiteral("display_name")).toString(),
+             QStringLiteral("a.exe"));
+
+    // 甘特段起止分钟与排序
+    QVERIFY(store.addRecords({
+        rec(QStringLiteral("2026-08-03"), QStringLiteral("10:05:00"),
+            QStringLiteral("10:08:00"), QStringLiteral("a.exe"), 180),
+        rec(QStringLiteral("2026-08-03"), QStringLiteral("11:30:00"),
+            QStringLiteral("11:45:00"), QStringLiteral("a.exe"), 900),
+        rec(QStringLiteral("2026-08-03"), QStringLiteral("20:00:00"),
+            QStringLiteral("22:00:00"), QStringLiteral("b.exe"), 7200),
+    }));
+    QVariantList apps = store.appSegments(QStringLiteral("2026-08-03"));
+    QCOMPARE(apps.size(), 2);
+    QCOMPARE(apps.at(0).toMap().value(QStringLiteral("app_name")).toString(),
+             QStringLiteral("b.exe"));
+    const QVariantMap appA = apps.at(1).toMap();
+    QCOMPARE(appA.value(QStringLiteral("seconds")).toInt(), 1080);
+    const QVariantList segs = appA.value(QStringLiteral("segments")).toList();
+    QCOMPARE(segs.size(), 2);
+    QCOMPARE(segs.at(0).toMap().value(QStringLiteral("start_min")).toInt(), 605);
+    QCOMPARE(segs.at(0).toMap().value(QStringLiteral("end_min")).toInt(), 608);
+    QCOMPARE(segs.at(1).toMap().value(QStringLiteral("start_min")).toInt(), 690);
+    QCOMPARE(segs.at(1).toMap().value(QStringLiteral("end_min")).toInt(), 705);
+    const QVariantMap appB = apps.at(0).toMap();
+    const QVariantMap segB = appB.value(QStringLiteral("segments")).toList().at(0).toMap();
+    QCOMPARE(segB.value(QStringLiteral("start_min")).toInt(), 1200);
+    QCOMPARE(segB.value(QStringLiteral("end_min")).toInt(), 1320);
+    QVERIFY(store.appSegments(QStringLiteral("2026-08-04")).isEmpty());
+
+    // 午夜结束映射为 1440
+    QVERIFY(store.addRecords({rec(QStringLiteral("2026-08-05"), QStringLiteral("23:50:00"),
+                                  QStringLiteral("00:00:00"), QStringLiteral("a.exe"), 600)}));
+    const QVariantMap midnightApp = store.appSegments(QStringLiteral("2026-08-05")).at(0).toMap();
+    const QVariantMap midnightSeg =
+        midnightApp.value(QStringLiteral("segments")).toList().at(0).toMap();
+    QCOMPARE(midnightSeg.value(QStringLiteral("start_min")).toInt(), 1430);
+    QCOMPARE(midnightSeg.value(QStringLiteral("end_min")).toInt(), 1440);
+
+    // 零秒忽略
+    QVERIFY(store.addRecords({rec(QStringLiteral("2026-08-06"), QStringLiteral("10:00:00"),
+                                  QStringLiteral("10:00:00"), QStringLiteral("a.exe"), 0)}));
+    QCOMPARE(store.todayTotal(QStringLiteral("2026-08-06")), 0);
+
+    // 近 N 天含空日
+    QVERIFY(store.addRecords({rec(QStringLiteral("2026-08-10"), QStringLiteral("10:00:00"),
+                                  QStringLiteral("10:01:00"), QStringLiteral("a.exe"), 60)}));
+    const QVariantList days = store.lastNDays(3, QDate(2026, 8, 12));
+    QCOMPARE(days.size(), 3);
+    QCOMPARE(days.at(0).toMap().value(QStringLiteral("date")).toString(),
+             QStringLiteral("2026-08-10"));
+    QCOMPARE(days.at(0).toMap().value(QStringLiteral("seconds")).toInt(), 60);
+    QCOMPARE(days.at(1).toMap().value(QStringLiteral("date")).toString(),
+             QStringLiteral("2026-08-11"));
+    QCOMPARE(days.at(1).toMap().value(QStringLiteral("seconds")).toInt(), 0);
+    QCOMPARE(days.at(2).toMap().value(QStringLiteral("seconds")).toInt(), 0);
+
+    // 旧库导入 (源库只读不动)
+    const QString legacyPath = dir.filePath(QStringLiteral("legacy.db"));
+    {
+        UsageStore legacy;
+        QVERIFY(legacy.open(legacyPath));
+        QVERIFY(legacy.addRecords({rec(QStringLiteral("2026-08-07"), QStringLiteral("08:00:00"),
+                                       QStringLiteral("08:00:07"), QStringLiteral("a.exe"), 7)}));
+        legacy.close();
+    }
+    UsageStore target;
+    QVERIFY(target.open(dir.filePath(QStringLiteral("target.db")), &error));
+    QCOMPARE(target.importSegmentsFrom(legacyPath), 1);
+    QCOMPARE(target.todayTotal(QStringLiteral("2026-08-07")), 7);
+    QCOMPARE(target.segmentCount(), 1);
+    // 再导入一次幂等覆盖
+    QCOMPARE(target.importSegmentsFrom(legacyPath), 1);
+    QCOMPARE(target.segmentCount(), 1);
 }
 
 QTEST_MAIN(TestCore)

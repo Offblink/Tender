@@ -24,6 +24,7 @@ class Settings : public QObject
     Q_PROPERTY(QStringList startCardOrder READ startCardOrder WRITE setStartCardOrder NOTIFY startCardOrderChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
+    Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -95,6 +96,9 @@ public:
     bool dynActive() const;
     void setDynActive(bool value);
 
+    bool usageEnabled() const;
+    void setUsageEnabled(bool value);
+
     bool unlockContextMenu() const;
     void setUnlockContextMenu(bool value);
     bool hasUnlockContextMenuSetting() const;
@@ -118,6 +122,7 @@ signals:
     void startCardOrderChanged();
     void weatherCityChanged();
     void notifyTakeoverChanged();
+    void usageEnabledChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

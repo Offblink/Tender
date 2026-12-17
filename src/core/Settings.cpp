@@ -16,7 +16,8 @@ QStringList normalizeStartCardOrder(const QStringList &input)
 {
     static const QStringList defaults = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("weather"), QStringLiteral("state"), QStringLiteral("lock")
+        QStringLiteral("weather"), QStringLiteral("state"), QStringLiteral("lock"),
+        QStringLiteral("usage")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -388,6 +389,20 @@ void Settings::setDynActive(bool value)
 bool Settings::unlockContextMenu() const
 {
     return m_settings.value(QStringLiteral("unlock.contextMenu"), false).toBool();
+}
+
+bool Settings::usageEnabled() const
+{
+    return m_settings.value(QStringLiteral("usage.enabled"), true).toBool();
+}
+
+void Settings::setUsageEnabled(bool value)
+{
+    if (usageEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("usage.enabled"), value);
+    m_settings.sync();
+    emit usageEnabledChanged();
 }
 
 void Settings::setUnlockContextMenu(bool value)

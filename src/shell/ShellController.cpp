@@ -12,6 +12,7 @@
 #include "core/LockService.h"
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
+#include "core/UsageService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -304,6 +305,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::updateLockWindowState);
     m_wallpaper = new WallpaperService(m_settings, this);
     m_unlock = new UnlockService(m_settings, this);
+    m_usage = new UsageService(m_settings, icons, this);
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -797,6 +799,8 @@ void ShellController::openPage(const QString &name)
         && m_page != QStringLiteral("unlock"))
         setSettingsScrollY(0);
     m_page = name;
+    if (name == QStringLiteral("usage") && m_usage)
+        m_usage->refresh();
     if (m_taskManager && name != QStringLiteral("taskmgr"))
         m_taskManager->setActive(false);
     emit pageChanged();
@@ -2150,6 +2154,8 @@ void ShellController::start(bool enableHookAndTray)
     }
     if (m_wallpaper)
         m_wallpaper->startFromSettings();
+    if (m_usage)
+        m_usage->start();
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -2276,6 +2282,8 @@ void ShellController::shutdown()
         m_notifyService->shutdown();
     if (m_routines)
         m_routines->stop();
+    if (m_usage)
+        m_usage->shutdown();
     if (m_lock)
         m_lock->stop();
     if (m_wallpaper)

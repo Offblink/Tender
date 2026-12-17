@@ -31,6 +31,7 @@ class RoutineService;
 class LockService;
 class WallpaperService;
 class UnlockService;
+class UsageService;
 
 class ShellController : public QObject
 {
@@ -104,6 +105,7 @@ public:
     LockService *lockService() const { return m_lock; }
     WallpaperService *wallpaperService() const { return m_wallpaper; }
     UnlockService *unlockService() const { return m_unlock; }
+    UsageService *usageService() const { return m_usage; }
 
     QString accentName() const;
     QString themeMode() const;
@@ -336,6 +338,7 @@ private:
     LockService *m_lock = nullptr;
     WallpaperService *m_wallpaper = nullptr;
     UnlockService *m_unlock = nullptr;
+    UsageService *m_usage = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;

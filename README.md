@@ -6,7 +6,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁）可直接按住拖动重排，其余卡片平滑让位，顺序持久化到 `start.cardOrder`；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）按自然宽度流式多行排布，可直接按住拖动跨行重排，其余卡片平滑让位，顺序持久化到 `start.cardOrder`；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），再次 Win+C 或 Esc 关闭。
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
@@ -19,6 +19,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
 - **动态壁纸（设置 → 扩展工具）**：用 GIF 做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
 - **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
+- **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
 
@@ -34,7 +35,7 @@ ctest --preset windows-msvc-release --output-on-failure
 powershell -NoProfile -File tools/package.ps1
 ```
 
-产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Tender.exe`。配置位于 `%APPDATA%\Tender\config.ini`，状态数据位于 `%APPDATA%\Tender\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Tender\routines.json`，可用环境变量 `TENDER_CONFIG_DIR` 覆盖目录（首次启动自动从旧 `%APPDATA%\Wag` 复制配置与数据）。
+产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Tender.exe`。配置位于 `%APPDATA%\Tender\config.ini`，状态数据位于 `%APPDATA%\Tender\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Tender\routines.json`，使用时长统计位于 `%APPDATA%\Tender\usage.db`，可用环境变量 `TENDER_CONFIG_DIR` 覆盖目录（首次启动自动从旧 `%APPDATA%\Wag` 复制配置与数据）。
 
 ## 命令行
 
@@ -44,7 +45,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr\|states` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计页 |
+| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|unlock\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 动态壁纸 / 文件解锁 / 使用时长页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -52,7 +53,7 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-flyout wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|weather\|calendar` | 打开对应系统面板 |
 | `--show-menu connectivity\|wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|start` | 打开托盘菜单 |
 | `--show-tray-overflow` / `--show-notification` | 打开通知区溢出面板 / 显示测试通知卡片 |
-| `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` | 写出通知 / 系统状态 / 天气 JSON 后退出 |
+| `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` / `--usage-probe <file>` | 写出通知 / 系统状态 / 天气 / 使用时长 JSON 后退出 |
 | `--search-probe <file> --search-query <q>` | 通过 Everything 搜索并写出 JSON 后退出 |
 | `--lock-preview [--lock-preview-name <name>]` / `--lock-test <exe>` | 显示应用锁遮罩预览 / 模拟被锁程序 |
 | `--unlock-scan <path> [--unlock-scan-out <file>]` / `--unlock-action <delete\|move\|rename> --unlock-path <path> [--unlock-dest <x>]` | 扫描文件占用 / 执行强制操作 |
@@ -74,6 +75,8 @@ powershell -NoProfile -File tools/package.ps1
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
+| `usage.enabled` | `true` | 凤辣子使用时长统计开关 |
+| `start.cardOrder` | 6 项默认 | 开始屏顶部卡片顺序（自动补齐新增卡片） |
 | `autostart` | `false` | 开机自启 |
 | `weather.city` | 自动定位 | 手动指定城市名或 9 位城市代码 |
 | `run.history` / `run.last` | 自动记录 | 运行框历史（最多 20 条）/ 上次输入 |
@@ -102,6 +105,7 @@ powershell -NoProfile -File tools/package.ps1
 | [Metro.css](https://github.com/Offblink/Metro.css) | 设计 token 与强调色盘来源；`tools/gen_metro_qml.py` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`，`tools/check_tokens.py` 校验同步 |
 | [Gasp-Design](https://github.com/Offblink/Gasp-Design) | 任务栏 / 开始屏拖动重排、磁吸让位等动效参考 |
 | [Get-It](https://github.com/Offblink/Get-It) | 提醒（routine）模块设计参考：单时间提醒、到点弹窗、延后（snooze 不改原时间）、Get It 完成、休眠补提醒与系统提示音 |
+| [feng-lazi](https://github.com/Offblink/feng-lazi) | 凤辣子使用时长统计原生移植参考：段累计语义、精确起止时刻、排除规则与 SQLite schema |
 | [颜心 ColorHeart](https://github.com/Offblink/ColorHeart) | 状态/心情记录与月历统计参考：每日心情上色、月度分布与统计 |
 | [Flow / TaskFlow](https://github.com/Offblink/Flow) | 任务卡片列表交互参考：完成语义、手动排序/置顶、删除确认与状态展示 |
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
@@ -118,6 +122,7 @@ powershell -NoProfile -File tools/package.ps1
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
 - 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；结束父进程时会级联结束其子进程（受保护子进程可能失败并提示）。
 - 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Tender 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
+- 使用时长统计仅在 Tender 运行时累计；旧式 UWP 宿主（ApplicationFrameHost）与桌面/任务栏/锁屏/系统外壳不计时（与凤辣子一致）；暂停状态不跨重启保存；与独立凤辣子同时运行会各写各的数据库。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 
 ## 许可

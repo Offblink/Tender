@@ -3,6 +3,7 @@
 #include "core/IconProvider.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
+#include "core/UsageService.h"
 #include "core/WallpaperService.h"
 #include "core/NotificationService.h"
 #include "core/RunService.h"
@@ -86,7 +87,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states|lock|dyn|unlock)"),
+                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states|lock|dyn|unlock|usage)"),
                                QStringLiteral("page"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
@@ -110,6 +111,9 @@ int main(int argc, char **argv)
     QCommandLineOption statusProbeOpt(QStringLiteral("status-probe"),
                                       QStringLiteral("Write system status JSON to a file and exit"),
                                       QStringLiteral("file"));
+    QCommandLineOption usageProbeOpt(QStringLiteral("usage-probe"),
+                                     QStringLiteral("Write usage statistics JSON to a file and exit"),
+                                     QStringLiteral("file"));
     QCommandLineOption weatherProbeOpt(QStringLiteral("weather-probe"),
                                        QStringLiteral("Locate and fetch weather, write JSON to a file and exit"),
                                        QStringLiteral("file"));
@@ -185,7 +189,7 @@ int main(int argc, char **argv)
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
-                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
+                       grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, usageProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt,
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
@@ -354,6 +358,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (parser.isSet(usageProbeOpt))
+        return UsageService::probeToFile(parser.value(usageProbeOpt)) ? 0 : 1;
+
     if (parser.isSet(weatherProbeOpt)) {
         Settings settings;
         WeatherService weather(&settings);
@@ -476,6 +483,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Lock"), controller.lockService());
     engine.rootContext()->setContextProperty(QStringLiteral("Wallpaper"), controller.wallpaperService());
     engine.rootContext()->setContextProperty(QStringLiteral("Unlock"), controller.unlockService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Usage"), controller.usageService());
 
     if (!parser.isSet(noHookOpt))
         hook.install();

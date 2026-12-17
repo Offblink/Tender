@@ -395,6 +395,66 @@ Rectangle {
                 }
             }
 
+            // Sub-options: usage statistics (FengLazi).
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: usageRowMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 72
+                    spacing: 2
+                    Text {
+                        text: "凤辣子 · 使用时长统计"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        text: Usage.enabled
+                            ? "今日 " + Usage.todayText + " · " + Usage.statusText
+                            : "已关闭 · 点击开启"
+                        width: parent.width
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                }
+                MouseArea {
+                    id: usageRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        page.leavingSettings = true
+                        App.settingsScrollY = flick.contentY
+                        App.openPage("usage")
+                    }
+                }
+            }
+
             ToggleRow {
                 label: "文件解锁（资源管理器右键菜单）"
                 checked: Unlock.contextMenuEnabled

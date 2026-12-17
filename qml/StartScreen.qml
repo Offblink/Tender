@@ -866,12 +866,15 @@ Window {
                 Item {
                     id: startCards
                     width: flick.width
-                    height: Expressive.grid.tileLarge
+                    height: layout.height
 
                     property string dragId: ""
                     property real pointerX: 0
+                    property real pointerY: 0
                     property real pressX: 0
-                    property real dragOffset: 0
+                    property real pressY: 0
+                    property real dragOffsetX: 0
+                    property real dragOffsetY: 0
                     property bool didDrag: false
                     property int dragIndex: -1
                     property int targetIndex: -1
@@ -879,7 +882,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "weather", "state", "lock"]
+                        var defaults = ["clock", "reminder", "weather", "state", "lock", "usage"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -892,40 +895,53 @@ Window {
                         return out
                     }
 
+                    readonly property var layout: buildLayout(order, flick.width)
+                    readonly property var previewLayout: (dragId.length > 0 && targetIndex >= 0)
+                        ? buildLayout(previewOrder(), flick.width) : layout
+
                     function cardWidth(id) {
                         if (id === "clock")
-                            return clockCard.width
+                            return Expressive.grid.tileLarge
                         if (id === "reminder")
-                            return routineCard.width
+                            return Expressive.grid.tileWide
                         if (id === "weather")
-                            return weatherCard.width
+                            return weatherCard.naturalWidth
                         if (id === "state")
-                            return stateStatsCard.width
+                            return stateStatsCard.naturalWidth
                         if (id === "lock")
-                            return lockCard.width
+                            return lockCard.naturalWidth
+                        if (id === "usage")
+                            return usageCard.naturalWidth
                         return 0
                     }
 
-                    function slotXOf(id) {
+                    function fittedWidth(id) {
+                        return Math.min(cardWidth(id), Math.max(1, flick.width))
+                    }
+
+                    function buildLayout(ord, availableWidth) {
+                        var widthLimit = Math.max(1, availableWidth)
+                        var slots = {}
                         var x = 0
-                        for (var i = 0; i < order.length; ++i) {
-                            if (order[i] === id)
-                                return x
-                            x += cardWidth(order[i]) + win.gap
+                        var y = 0
+                        var rowCount = 1
+                        var rowStep = Expressive.grid.tileLarge + win.gap
+                        for (var i = 0; i < ord.length; ++i) {
+                            var cid = ord[i]
+                            var w = Math.min(cardWidth(cid), widthLimit)
+                            if (x > 0 && x + w > widthLimit) {
+                                x = 0
+                                y += rowStep
+                                rowCount += 1
+                            }
+                            slots[cid] = { x: x, y: y, w: w, h: Expressive.grid.tileLarge }
+                            x += w + win.gap
                         }
-                        return 0
-                    }
-
-                    function dropIndex(id, centerX) {
-                        var count = 0
-                        for (var i = 0; i < order.length; ++i) {
-                            var cid = order[i]
-                            if (cid === id)
-                                continue
-                            if (slotXOf(cid) + cardWidth(cid) / 2 < centerX)
-                                count++
+                        return {
+                            slots: slots,
+                            height: y + Expressive.grid.tileLarge,
+                            rowCount: rowCount
                         }
-                        return Math.max(0, Math.min(order.length - 1, count))
                     }
 
                     function previewOrder() {
@@ -941,23 +957,61 @@ Window {
                         return out
                     }
 
+                    function visualSlot(id) {
+                        var s = previewLayout.slots[id]
+                        if (s)
+                            return s
+                        return { x: 0, y: 0, w: 0, h: Expressive.grid.tileLarge }
+                    }
+
                     function visualSlotX(id) {
-                        var ord = previewOrder()
-                        var x = 0
-                        for (var i = 0; i < ord.length; ++i) {
-                            if (ord[i] === id)
-                                return x
-                            x += cardWidth(ord[i]) + win.gap
+                        return visualSlot(id).x
+                    }
+
+                    function visualSlotY(id) {
+                        return visualSlot(id).y
+                    }
+
+                    function dropIndex(id, centerX, centerY) {
+                        var rest = []
+                        for (var i = 0; i < order.length; ++i) {
+                            if (order[i] !== id)
+                                rest.push(order[i])
                         }
-                        return 0
+                        if (rest.length === 0)
+                            return 0
+                        var lay = buildLayout(rest, flick.width)
+                        var rowStep = Expressive.grid.tileLarge + win.gap
+                        var rowIdx = Math.max(0, Math.min(lay.rowCount - 1,
+                            Math.floor(Math.max(0, centerY) / rowStep)))
+                        var rowY = rowIdx * rowStep
+                        var first = -1
+                        var last = -1
+                        for (var j = 0; j < rest.length; ++j) {
+                            var s = lay.slots[rest[j]]
+                            if (Math.abs(s.y - rowY) < 1) {
+                                if (first < 0)
+                                    first = j
+                                last = j
+                                if (centerX < s.x + s.w / 2)
+                                    return j
+                            }
+                        }
+                        if (first >= 0)
+                            return last + 1
+                        return rest.length
                     }
 
                     function beginDrag(id, p) {
                         var idx = order.indexOf(id)
+                        var slot = layout.slots[id] || { x: 0, y: 0 }
                         targetIndex = idx
                         pointerX = p.x
+                        pointerY = p.y
                         pressX = p.x
-                        dragOffset = p.x - slotXOf(id)
+                        pressY = p.y
+                        dragOffsetX = p.x - slot.x
+                        dragOffsetY = p.y - slot.y
                         didDrag = false
                         shiftAnim = true
                         dragIndex = idx
@@ -968,12 +1022,14 @@ Window {
                         if (dragId !== id)
                             return
                         pointerX = p.x
-                        if (Math.abs(p.x - pressX) > 5)
+                        pointerY = p.y
+                        if (Math.abs(p.x - pressX) > 5 || Math.abs(p.y - pressY) > 5)
                             didDrag = true
                         if (!didDrag)
                             return
-                        var centerX = p.x - dragOffset + cardWidth(id) / 2
-                        targetIndex = dropIndex(id, centerX)
+                        var centerX = p.x - dragOffsetX + cardWidth(id) / 2
+                        var centerY = p.y - dragOffsetY + Expressive.grid.tileLarge / 2
+                        targetIndex = dropIndex(id, centerX, centerY)
                     }
 
                     function endDrag(id) {
@@ -994,14 +1050,25 @@ Window {
                     Item {
                         id: clockCard
                         x: startCards.dragId === "clock"
-                            ? (startCards.pointerX - startCards.dragOffset)
+                            ? (startCards.pointerX - startCards.dragOffsetX)
                             : startCards.visualSlotX("clock")
-                        y: 0
-                        width: Expressive.grid.tileLarge
+                        y: startCards.dragId === "clock"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("clock")
+                        width: startCards.fittedWidth("clock")
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "clock" ? 20 : 0
 
                         Behavior on x {
+                            enabled: startCards.dragId !== "clock" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
                             enabled: startCards.dragId !== "clock" && startCards.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
@@ -1029,10 +1096,12 @@ Window {
                     Rectangle {
                         id: routineCard
                         x: startCards.dragId === "reminder"
-                            ? (startCards.pointerX - startCards.dragOffset)
+                            ? (startCards.pointerX - startCards.dragOffsetX)
                             : startCards.visualSlotX("reminder")
-                        y: 0
-                        width: Expressive.grid.tileWide
+                        y: startCards.dragId === "reminder"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("reminder")
+                        width: startCards.fittedWidth("reminder")
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "reminder" ? 20 : 0
                         radius: Expressive.shapeXl
@@ -1040,6 +1109,15 @@ Window {
                         clip: true
 
                         Behavior on x {
+                            enabled: startCards.dragId !== "reminder" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
                             enabled: startCards.dragId !== "reminder" && startCards.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
@@ -1294,11 +1372,12 @@ Window {
                         readonly property real naturalWidth: Math.max(280,
                             Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
                         x: startCards.dragId === "weather"
-                            ? (startCards.pointerX - startCards.dragOffset)
+                            ? (startCards.pointerX - startCards.dragOffsetX)
                             : startCards.visualSlotX("weather")
-                        y: 0
-                        width: Math.min(naturalWidth,
-                                         Math.max(Expressive.grid.tileWide, flick.width))
+                        y: startCards.dragId === "weather"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("weather")
+                        width: startCards.fittedWidth("weather")
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "weather" ? 20 : 0
                         radius: Expressive.shapeXl
@@ -1306,6 +1385,15 @@ Window {
                         clip: true
 
                         Behavior on x {
+                            enabled: startCards.dragId !== "weather" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
                             enabled: startCards.dragId !== "weather" && startCards.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
@@ -1579,10 +1667,12 @@ Window {
                                      stateCardLegend.implicitWidth,
                                      stateCardFooter.implicitWidth) + 40)
                         x: startCards.dragId === "state"
-                            ? (startCards.pointerX - startCards.dragOffset)
+                            ? (startCards.pointerX - startCards.dragOffsetX)
                             : startCards.visualSlotX("state")
-                        y: 0
-                        width: Math.max(0, Math.min(naturalWidth, flick.width))
+                        y: startCards.dragId === "state"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("state")
+                        width: startCards.fittedWidth("state")
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "state" ? 20 : 0
@@ -1591,6 +1681,15 @@ Window {
                         clip: true
 
                         Behavior on x {
+                            enabled: startCards.dragId !== "state" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
                             enabled: startCards.dragId !== "state" && startCards.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
@@ -1786,10 +1885,12 @@ Window {
                                      lockFooter.implicitWidth,
                                      lockHint.implicitWidth) + 40)
                         x: startCards.dragId === "lock"
-                            ? (startCards.pointerX - startCards.dragOffset)
+                            ? (startCards.pointerX - startCards.dragOffsetX)
                             : startCards.visualSlotX("lock")
-                        y: 0
-                        width: Math.max(0, Math.min(naturalWidth, flick.width))
+                        y: startCards.dragId === "lock"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("lock")
+                        width: startCards.fittedWidth("lock")
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "lock" ? 20 : 0
@@ -1798,6 +1899,15 @@ Window {
                         clip: true
 
                         Behavior on x {
+                            enabled: startCards.dragId !== "lock" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
                             enabled: startCards.dragId !== "lock" && startCards.shiftAnim
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
@@ -1921,6 +2031,173 @@ Window {
                                 anchors.bottom: parent.bottom
                                 text: "管理"
                                 color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
+                    // Usage statistics (FengLazi) card: opens the usage page.
+                    Rectangle {
+                        id: usageCard
+                        readonly property real naturalWidth: Math.max(252, Math.min(320,
+                            Math.max(usageTitle.implicitWidth, usageSubtitle.implicitWidth,
+                                     usageTotal.implicitWidth + 16 + usageBadge.implicitWidth,
+                                     usageCurrent.implicitWidth,
+                                     usageFooter.implicitWidth) + 40))
+                        x: startCards.dragId === "usage"
+                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            : startCards.visualSlotX("usage")
+                        y: startCards.dragId === "usage"
+                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            : startCards.visualSlotY("usage")
+                        width: startCards.fittedWidth("usage")
+                        visible: width >= 200
+                        height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "usage" ? 20 : 0
+                        radius: Expressive.shapeXl
+                        color: Expressive.surfaceContainerHigh
+                        clip: true
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "usage" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
+                            enabled: startCards.dragId !== "usage" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        MouseArea {
+                            id: usageCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            preventStealing: true
+                            property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragged = false
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.beginDrag("usage", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("usage", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (startCards.didDrag)
+                                    dragged = true
+                                startCards.endDrag("usage")
+                                if (!dragged)
+                                    App.openPage("usage")
+                                dragged = false
+                            }
+                            onCanceled: {
+                                startCards.endDrag("usage")
+                                dragged = false
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                            visible: usageCardMouse.containsMouse
+                        }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Text {
+                                id: usageTitle
+                                text: "凤辣子"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.titleMedium.size
+                                font.weight: Expressive.type.titleMedium.weight
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                text: "\uE916"
+                                color: Expressive.withAlpha(Expressive.content, 0.7)
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 13
+                            }
+
+                            Text {
+                                id: usageSubtitle
+                                anchors.top: usageTitle.bottom
+                                anchors.topMargin: 2
+                                text: Usage.enabled ? "使用时长 · 今日" : "使用时长 · 已关闭"
+                                color: Expressive.withAlpha(Expressive.content, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                id: usageTotal
+                                anchors.top: usageTitle.bottom
+                                anchors.topMargin: 26
+                                width: parent.width
+                                text: Usage.enabled ? Usage.todayText : "—"
+                                elide: Text.ElideRight
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 30
+                                font.weight: 500
+                            }
+
+                            Text {
+                                id: usageBadge
+                                anchors.right: parent.right
+                                anchors.top: usageTitle.bottom
+                                anchors.topMargin: 42
+                                text: Usage.statusText
+                                color: Expressive.withAlpha(Expressive.content, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                id: usageCurrent
+                                anchors.top: usageTotal.bottom
+                                anchors.topMargin: 2
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: {
+                                    if (!Usage.enabled)
+                                        return "点击统计页开启"
+                                    if (Usage.currentApp.length > 0)
+                                        return "当前：" + Usage.currentApp
+                                    return "当前：无前台应用"
+                                }
+                                color: Expressive.withAlpha(Expressive.content, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+
+                            Text {
+                                id: usageFooter
+                                anchors.bottom: parent.bottom
+                                text: "查看统计"
+                                color: Expressive.withAlpha(Expressive.content, 0.72)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
                             }
