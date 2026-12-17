@@ -12,6 +12,156 @@ Window {
     height: 520
 
     readonly property string page: App.flyoutPage
+    property real reveal: 0
+    property real contentOpacity: 0
+    property real contentLift: 14
+    readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
+
+    function playOpen(reset) {
+        if (App.reducedMotion) {
+            openGroup.stop()
+            closeGroup.stop()
+            pageRevealAnim.stop()
+            reveal = 1
+            contentOpacity = 1
+            contentLift = 0
+            return
+        }
+        if (reset) {
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 14
+        }
+        closeGroup.stop()
+        pageRevealAnim.stop()
+        openReveal.to = 1
+        openContentOpacity.to = 1
+        openContentLift.to = 0
+        openGroup.restart()
+    }
+
+    function playClose() {
+        if (App.reducedMotion) {
+            openGroup.stop()
+            closeGroup.stop()
+            pageRevealAnim.stop()
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 14
+            App.finishFlyoutClose()
+            return
+        }
+        openGroup.stop()
+        pageRevealAnim.stop()
+        closeReveal.to = 0
+        closeContentOpacity.to = 0
+        closeGroup.restart()
+    }
+
+    function playPageReveal() {
+        if (App.reducedMotion) {
+            contentOpacity = 1
+            contentLift = 0
+            return
+        }
+        pageRevealAnim.stop()
+        contentOpacity = 0
+        contentLift = 14
+        pageOpacity.to = 1
+        pageLift.to = 0
+        pageRevealAnim.restart()
+    }
+
+    ParallelAnimation {
+        id: openGroup
+        NumberAnimation {
+            id: openReveal
+            target: win
+            property: "reveal"
+            to: 1
+            duration: 170
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: openContentOpacity
+            target: win
+            property: "contentOpacity"
+            to: 1
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: openContentLift
+            target: win
+            property: "contentLift"
+            to: 0
+            duration: 170
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    ParallelAnimation {
+        id: closeGroup
+        NumberAnimation {
+            id: closeReveal
+            target: win
+            property: "reveal"
+            to: 0
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: closeContentOpacity
+            target: win
+            property: "contentOpacity"
+            to: 0
+            duration: 110
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: if (App.flyoutClosing)
+            App.finishFlyoutClose()
+    }
+
+    ParallelAnimation {
+        id: pageRevealAnim
+        NumberAnimation {
+            id: pageOpacity
+            target: win
+            property: "contentOpacity"
+            to: 1
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: pageLift
+            target: win
+            property: "contentLift"
+            to: 0
+            duration: 160
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    Connections {
+        target: App
+        function onFlyoutChanged() {
+            if (win.visible && !App.flyoutClosing && win.reveal >= 1 && !openGroup.running)
+                win.playPageReveal()
+        }
+        function onFlyoutClosingChanged() {
+            if (App.flyoutClosing)
+                win.playClose()
+            else if (win.visible)
+                win.playOpen(false)
+        }
+    }
 
     onVisibleChanged: {
         if (visible) {
@@ -32,6 +182,14 @@ Window {
                 Weather.refresh()
             }
             root.forceActiveFocus()
+            playOpen(true)
+        } else {
+            openGroup.stop()
+            closeGroup.stop()
+            pageRevealAnim.stop()
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 14
         }
     }
 
@@ -45,7 +203,10 @@ Window {
 
     Item {
         id: root
-        anchors.fill: parent
+        x: 0
+        y: 0
+        width: win.width
+        height: win.height
         focus: true
 
         Keys.onPressed: (event) => {
@@ -180,11 +341,27 @@ Window {
         }
 
         Rectangle {
-            anchors.fill: parent
-            radius: Expressive.shapeXl
-            color: Expressive.glassRegularBg
-            border.width: 1
-            border.color: Expressive.glassBorder
+            id: panel
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: win.height * win.reveal
+            color: "transparent"
+            clip: true
+
+            Item {
+                id: contentLayer
+                width: panel.width
+                height: win.height
+                y: win.contentLift
+                opacity: win.contentOpacity
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Expressive.shapeXl
+                    color: Expressive.glassRegularBg
+                    border.width: 1
+                    border.color: Expressive.glassBorder
 
             Rectangle {
                 anchors.left: parent.left
@@ -2062,6 +2239,8 @@ Window {
                     label: "系统设置"
                     onClicked: Status.openHotspotSettings()
                 }
+            }
+        }
             }
         }
     }

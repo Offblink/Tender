@@ -2122,8 +2122,11 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("lock")
-                                if (!dragged)
-                                    App.openPage("lock")
+                                if (!dragged) {
+                                    var origin = lockCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCard("lock", win.x + origin.x, win.y + origin.y,
+                                                         lockCard.width, lockCard.height)
+                                }
                                 dragged = false
                             }
                             onCanceled: {
@@ -2283,8 +2286,11 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("usage")
-                                if (!dragged)
-                                    App.openPage("usage")
+                                if (!dragged) {
+                                    var origin = usageCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCard("usage", win.x + origin.x, win.y + origin.y,
+                                                         usageCard.width, usageCard.height)
+                                }
                                 dragged = false
                             }
                             onCanceled: {
