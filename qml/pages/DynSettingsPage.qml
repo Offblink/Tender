@@ -110,8 +110,8 @@ Rectangle {
 
             PageHeader {
                 width: parent.width
-                title: "动态壁纸"
-                subtitle: "用自己的 GIF 动图或静态图片当桌面壁纸，图标照常显示和点击"
+                title: "壁纸"
+                subtitle: "允许动态壁纸（GIF 动图）与静态图片，图标照常显示和点击"
                 showBack: true
                 onBackClicked: App.pageBack()
             }

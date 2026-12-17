@@ -17,7 +17,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Tender 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
 - **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
-- **动态壁纸（设置 → 扩展工具）**：用 GIF 动图或静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
+- **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
 - **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
@@ -45,7 +45,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|unlock\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 动态壁纸 / 文件解锁 / 使用时长页 |
+| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|unlock\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 文件解锁 / 使用时长页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |

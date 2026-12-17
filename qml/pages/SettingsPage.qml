@@ -359,14 +359,14 @@ Rectangle {
                     width: parent.width - 72
                     spacing: 2
                     Text {
-                        text: "动态壁纸"
+                        text: "壁纸"
                         color: Expressive.contentLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
                     Text {
-                        text: Wallpaper.active ? "正在桌面显示 · " + Wallpaper.statusText : "用自己的 GIF 动图或静态图片当桌面壁纸，图标照常显示"
+                        text: Wallpaper.active ? "正在桌面显示 · " + Wallpaper.statusText : "允许动态壁纸（GIF 动图）与静态图片，图标照常显示"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
