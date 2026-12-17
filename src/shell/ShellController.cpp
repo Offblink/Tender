@@ -839,6 +839,7 @@ void ShellController::openPage(const QString &name)
     m_page = name;
     if (name == QStringLiteral("usage") && m_usage)
         m_usage->refresh();
+    m_pageDirection = 1;
     emit pageChanged();
     presentPage();
 }
@@ -873,6 +874,7 @@ void ShellController::pageBack()
     m_page = target;
     if (target == QStringLiteral("usage") && m_usage)
         m_usage->refresh();
+    m_pageDirection = -1;
     emit pageChanged();
     presentPage();
 }
@@ -1972,6 +1974,7 @@ void ShellController::showFlyout(const QString &page)
     emit flyoutChanged();
     const QRect g = primaryGeometry();
     const bool compact = page == QStringLiteral("volume") || page == QStringLiteral("brightness");
+    const bool batteryPage = page == QStringLiteral("battery");
     const bool weatherPage = page == QStringLiteral("weather");
     const bool hotspotPage = page == QStringLiteral("hotspot");
     const bool calendarPage = page == QStringLiteral("calendar");
@@ -1984,7 +1987,7 @@ void ShellController::showFlyout(const QString &page)
         barH = qMax(0, g.height() - screen->availableGeometry().height());
     }
     const int availH = qMax(200, g.height() - barH - 20);
-    int h = compact ? 164 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 580 : 520)));
+    int h = compact ? 164 : (batteryPage ? 276 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 580 : 520))));
     h = qMin(h, availH);
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,

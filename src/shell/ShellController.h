@@ -49,6 +49,7 @@ class ShellController : public QObject
     Q_PROPERTY(int switcherIndex READ switcherIndex NOTIFY switcherChanged)
     Q_PROPERTY(QString switcherMode READ switcherMode NOTIFY switcherChanged)
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
+    Q_PROPERTY(int pageDirection READ pageDirection NOTIFY pageChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
@@ -122,6 +123,7 @@ public:
     int switcherIndex() const { return m_switcherIndex; }
     QString switcherMode() const { return m_switcherMode; }
     QString page() const { return m_page; }
+    int pageDirection() const { return m_pageDirection; }
     bool closeOnLaunch() const;
     bool autostart() const;
     bool hotkeyStartEnabled() const;
@@ -381,6 +383,7 @@ private:
     HWND m_prevForeground = nullptr;
 
     QString m_page;
+    int m_pageDirection = 1;
     QStringList m_pageBackStack;
     QString m_switcherMode;
     QString m_flyoutPage;
