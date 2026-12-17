@@ -18,6 +18,7 @@ class WallpaperService : public QObject
     Q_PROPERTY(QString crop READ crop NOTIFY changed)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString statusText READ statusText NOTIFY changed)
+    Q_PROPERTY(qreal screenAspect READ screenAspect NOTIFY changed)
 
 public:
     explicit WallpaperService(Settings *settings, QObject *parent = nullptr);
@@ -29,6 +30,7 @@ public:
     QString crop() const;
     QString error() const;
     QString statusText() const;
+    qreal screenAspect() const;
 
     void startFromSettings();
     void shutdown();

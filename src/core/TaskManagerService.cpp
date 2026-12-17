@@ -189,12 +189,17 @@ void TaskManagerService::refresh()
     if (snapshot == INVALID_HANDLE_VALUE) {
         setError(QStringLiteral("无法枚举进程（错误 %1）").arg(GetLastError()));
     } else {
+        const DWORD selfPid = GetCurrentProcessId();
         PROCESSENTRY32W entry{};
         entry.dwSize = sizeof(entry);
         if (Process32FirstW(snapshot, &entry)) {
             do {
                 const DWORD pid = entry.th32ProcessID;
                 if (pid == 0)
+                    continue;
+                const QString processName = QString::fromWCharArray(entry.szExeFile).toLower();
+                if (pid == selfPid || processName == QStringLiteral("tender.exe")
+                    || processName == QStringLiteral("tongque.exe"))
                     continue;
 
                 QString exePath;
@@ -304,6 +309,24 @@ bool TaskManagerService::endTask(int pid)
     if (pid == int(GetCurrentProcessId())) {
         setError(QStringLiteral("不能结束 Tender 本身"));
         return false;
+    }
+    {
+        HANDLE probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                   static_cast<DWORD>(pid));
+        if (probe) {
+            wchar_t buf[MAX_PATH * 4]{};
+            DWORD len = static_cast<DWORD>(std::size(buf));
+            const bool named = QueryFullProcessImageNameW(probe, 0, buf, &len);
+            CloseHandle(probe);
+            if (named) {
+                const QString base =
+                    QFileInfo(QString::fromWCharArray(buf, static_cast<int>(len))).fileName().toLower();
+                if (base == QStringLiteral("tender.exe") || base == QStringLiteral("tongque.exe")) {
+                    setError(QStringLiteral("不能结束 Tender 或铜雀进程"));
+                    return false;
+                }
+            }
+        }
     }
 
     const QVector<DWORD> descendants = collectDescendants(static_cast<DWORD>(pid));

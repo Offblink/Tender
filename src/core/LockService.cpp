@@ -85,6 +85,7 @@ LockService::LockService(QObject *parent)
     : QObject(parent)
 {
     loadSettings();
+    ensureDefaultRules();
     m_tick.setInterval(400);
     connect(&m_tick, &QTimer::timeout, this, &LockService::onTick);
 }
@@ -220,6 +221,14 @@ QString LockService::normalizeMatchPath(const QString &path)
     QString value = path.trimmed();
     if (value.startsWith(QStringLiteral("\\\\?\\")))
         value = value.mid(4);
+    if (value.contains(QLatin1Char('%'))) {
+        constexpr DWORD kCap = MAX_PATH * 4;
+        wchar_t expanded[kCap]{};
+        const DWORD n = ExpandEnvironmentStringsW(
+            reinterpret_cast<LPCWSTR>(value.utf16()), expanded, kCap);
+        if (n > 0 && n <= kCap)
+            value = QString::fromWCharArray(expanded, static_cast<int>(n) - 1);
+    }
     value = QDir::fromNativeSeparators(value);
     while (value.endsWith(QLatin1Char(' ')) || value.endsWith(QLatin1Char('.')))
         value.chop(1);
@@ -397,6 +406,26 @@ void LockService::saveSettings() const
         file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
         file.commit();
     }
+}
+
+void LockService::ensureDefaultRules()
+{
+    const QString systemRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+    const QString taskMgrPath = QDir::toNativeSeparators(
+        QDir(systemRoot).filePath(QStringLiteral("System32/Taskmgr.exe")));
+    const QString taskMgrKey = normalizePathKey(taskMgrPath);
+    for (const LockRule &rule : m_rules) {
+        if (rule.kind == QStringLiteral("exe") && normalizePathKey(rule.match) == taskMgrKey)
+            return;
+    }
+    LockRule rule;
+    rule.id = QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-'));
+    rule.kind = QStringLiteral("exe");
+    rule.match = taskMgrPath;
+    rule.name = QStringLiteral("任务管理器");
+    rule.enabled = true;
+    m_rules.append(rule);
+    saveSettings();
 }
 
 void LockService::setOverlayWindow(QQuickWindow *window)
@@ -816,6 +845,15 @@ bool LockService::resume(const QString &pin)
     saveSettings();
     emit changed();
     return true;
+}
+
+void LockService::resumeNow()
+{
+    m_pausedUntil = QDateTime();
+    m_pausedUntilRestart = false;
+    m_lastForeground = nullptr;
+    saveSettings();
+    emit changed();
 }
 
 QString LockService::pickExecutable()

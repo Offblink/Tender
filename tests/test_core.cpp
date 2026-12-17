@@ -516,7 +516,8 @@ void TestCore::hotkeyCtrlShiftEsc()
     HotkeyState st;
     st.setEnabled(true, true, true, true, false, true);
 
-    // Ctrl+Shift+Esc is left to Windows (native Task Manager).
+    // Ctrl+Shift+Esc is left to Windows (native Task Manager); opening Task
+    // Manager is suppressed by the default app-lock rule instead.
     QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
     QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
     auto r = st.onKey(HotkeyState::KeyEscape, true, false);
@@ -1175,6 +1176,9 @@ void TestCore::lockCryptoAndMatching()
                                     QStringLiteral("\\\\?\\c:\\tools\\app.exe ")));
     QVERIFY(!LockService::exeMatches(QStringLiteral("C:\\Tools\\App.exe"),
                                      QStringLiteral("C:\\Tools\\Other.exe")));
+    const QString winDir = qEnvironmentVariable("WINDIR", QStringLiteral("C:/Windows"));
+    QVERIFY(LockService::exeMatches(QStringLiteral("%windir%\\System32\\Taskmgr.exe"),
+                                    QDir(winDir).filePath(QStringLiteral("System32/Taskmgr.exe"))));
     QVERIFY(LockService::packageMatches(QStringLiteral("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
                                         QStringLiteral("microsoft.windowscalculator_8wekyb3d8bbwe!app")));
     QVERIFY(LockService::packageMatches(QStringLiteral("Microsoft.WindowsCalculator_8wekyb3d8bbwe"),
@@ -1207,13 +1211,30 @@ void TestCore::lockServiceSetupRulesAndPersistence()
                               QStringLiteral("重复")));
         QVERIFY(lock.addRule(QStringLiteral("package"), QStringLiteral("Contoso.App_123!App"),
                              QStringLiteral("商店应用")));
-        QCOMPARE(lock.ruleCount(), 2);
-        QCOMPARE(lock.enabledRuleCount(), 2);
-        const QString id = lock.rules().at(0).toMap().value(QStringLiteral("id")).toString();
+        QCOMPARE(lock.ruleCount(), 3);
+        QCOMPARE(lock.enabledRuleCount(), 3);
+        bool hasTaskMgr = false;
+        QString id;
+        for (const QVariant &v : lock.rules()) {
+            const QVariantMap r = v.toMap();
+            const QString match = r.value(QStringLiteral("match")).toString();
+            if (match.contains(QStringLiteral("taskmgr.exe"), Qt::CaseInsensitive))
+                hasTaskMgr = true;
+            if (match.contains(QStringLiteral("notepad.exe"), Qt::CaseInsensitive))
+                id = r.value(QStringLiteral("id")).toString();
+        }
+        QVERIFY(hasTaskMgr);
+        QVERIFY(!id.isEmpty());
         QVERIFY(lock.setRulePin(id, QStringLiteral("abc123")));
-        QVERIFY(lock.rules().at(0).toMap().value(QStringLiteral("hasOwnPin")).toBool());
+        bool ownPin = false;
+        for (const QVariant &v : lock.rules()) {
+            const QVariantMap r = v.toMap();
+            if (r.value(QStringLiteral("id")).toString() == id)
+                ownPin = r.value(QStringLiteral("hasOwnPin")).toBool();
+        }
+        QVERIFY(ownPin);
         QVERIFY(lock.setRuleEnabled(id, false));
-        QCOMPARE(lock.enabledRuleCount(), 1);
+        QCOMPARE(lock.enabledRuleCount(), 2);
         QVERIFY(lock.pause(15, QStringLiteral("123456")));
         QVERIFY(lock.paused());
         QVERIFY(lock.resume(QStringLiteral("123456")));
@@ -1226,11 +1247,18 @@ void TestCore::lockServiceSetupRulesAndPersistence()
     {
         LockService reloaded;
         QVERIFY(reloaded.configured());
-        QCOMPARE(reloaded.ruleCount(), 2);
-        QCOMPARE(reloaded.enabledRuleCount(), 1);
+        QCOMPARE(reloaded.ruleCount(), 3);
+        QCOMPARE(reloaded.enabledRuleCount(), 2);
         QCOMPARE(reloaded.securityQuestion(), LockService::matrixQuestion());
         QVERIFY(reloaded.hasRecovery());
-        QVERIFY(reloaded.rules().at(0).toMap().value(QStringLiteral("hasOwnPin")).toBool());
+        bool hasOwnPin = false;
+        for (const QVariant &v : reloaded.rules()) {
+            const QVariantMap r = v.toMap();
+            if (r.value(QStringLiteral("match")).toString().contains(
+                    QStringLiteral("notepad.exe"), Qt::CaseInsensitive))
+                hasOwnPin = r.value(QStringLiteral("hasOwnPin")).toBool();
+        }
+        QVERIFY(hasOwnPin);
         QVERIFY(reloaded.verifyPin(QStringLiteral("123456")));
     }
     qunsetenv("TENDER_CONFIG_DIR");

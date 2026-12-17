@@ -9,8 +9,6 @@ Rectangle {
     property string modalTitle: ""
     property string modalContext: ""
     property var pendingAction: null
-    property string deleteRuleId: ""
-    property string deleteRuleName: ""
     property string rulePinId: ""
     property string rulePinName: ""
     property int setupQuestionIndex: 0
@@ -63,6 +61,30 @@ Rectangle {
 
     function activeError() {
         return modalError.length > 0 ? modalError : Lock.actionError
+    }
+
+    function handleTrayAction() {
+        var action = App.lockTrayAction
+        if (action.length === 0)
+            return
+        App.clearLockTrayAction()
+        if (action === "pause15")
+            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(15, pin) })
+        else if (action === "pause60")
+            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(60, pin) })
+        else if (action === "pauseUntilRestart")
+            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(0, pin) })
+        else if (action === "exit")
+            askPin("退出 Tender 需要 PIN。", function() { App.quitNow() })
+    }
+
+    Component.onCompleted: Qt.callLater(handleTrayAction)
+
+    Connections {
+        target: App
+        function onLockTrayActionChanged() {
+            page.handleTrayAction()
+        }
     }
 
     Flickable {
@@ -550,9 +572,11 @@ Rectangle {
                                     text: "删除"
                                     buttonRole: 3
                                     onClicked: {
-                                        page.deleteRuleId = modelData.id
-                                        page.deleteRuleName = modelData.name
-                                        page.openModal("confirmDelete", "删除规则")
+                                        var id = modelData.id
+                                        var name = modelData.name
+                                        page.askPin("删除规则「" + name + "」需要 PIN。", function() {
+                                            Lock.removeRule(id)
+                                        })
                                     }
                                 }
                             }
@@ -854,21 +878,6 @@ Rectangle {
                     }
                 }
 
-                // Delete confirmation
-                Column {
-                    visible: page.modalMode === "confirmDelete"
-                    width: parent.width
-                    spacing: 8
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        text: "确定删除规则「" + page.deleteRuleName + "」？删除后不再锁定该程序。"
-                        color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                    }
-                }
-
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
@@ -894,7 +903,7 @@ Rectangle {
                     }
                     Button {
                         visible: page.modalMode !== "recoveryCode" && page.modalMode !== "running"
-                        text: page.modalMode === "confirmDelete" ? "继续" : "确定"
+                        text: "确定"
                         buttonRole: 1
                         onClicked: page.confirmModal()
                     }
@@ -924,13 +933,6 @@ Rectangle {
         } else if (modalMode === "rulePin") {
             if (Lock.setRulePin(page.rulePinId, rulePinField.text))
                 closeModal()
-        } else if (modalMode === "confirmDelete") {
-            var id = page.deleteRuleId
-            var name = page.deleteRuleName
-            closeModal()
-            askPin("删除规则「" + name + "」需要 PIN。", function() {
-                Lock.removeRule(id)
-            })
         }
     }
 }

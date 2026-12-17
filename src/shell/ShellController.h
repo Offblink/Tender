@@ -90,6 +90,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(qreal settingsScrollY READ settingsScrollY WRITE setSettingsScrollY NOTIFY settingsScrollYChanged)
+    Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -239,6 +240,8 @@ public:
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
     Q_INVOKABLE bool lockApp(const QString &appId);
+    Q_INVOKABLE void clearLockTrayAction();
+    Q_INVOKABLE void quitNow();
     Q_INVOKABLE void moveTaskbarWindow(const QString &hwndStr, int toIndex);
     Q_INVOKABLE bool powerAction(const QString &action);
     Q_INVOKABLE void setTaskbarDrag(bool active);
@@ -254,6 +257,7 @@ public:
     void handleSecondInstance(const QString &command);
     qreal settingsScrollY() const { return m_settingsScrollY; }
     void setSettingsScrollY(qreal value);
+    QString lockTrayAction() const { return m_lockTrayAction; }
 
 signals:
     void settingsChanged();
@@ -279,6 +283,7 @@ signals:
     void focusSearchRequested();
     void quitRequested();
     void settingsScrollYChanged();
+    void lockTrayActionChanged();
 
 private slots:
     void onHotkeyStart();
@@ -312,6 +317,8 @@ private:
     void createTray();
     void updateTrayIcon();
     QIcon makeTrayIcon() const;
+    QString trayTooltipText() const;
+    void requestLockTrayAction(const QString &action);
     static int switcherSlots(int count, int screenHeight);
     static LRESULT CALLBACK mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
     void installClickAwayHook();
@@ -371,4 +378,5 @@ private:
 
     bool m_shutdown = false;
     qreal m_settingsScrollY = 0;
+    QString m_lockTrayAction;
 };

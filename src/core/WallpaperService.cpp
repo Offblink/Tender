@@ -390,8 +390,39 @@ struct WallpaperService::Impl
         return true;
     }
 
+    void fitCropToAspect(int &x, int &y, int &w, int &h, double target)
+    {
+        if (target <= 0.0 || w <= 0 || h <= 0)
+            return;
+        const double current = static_cast<double>(w) / h;
+        if (std::fabs(current - target) < 0.002)
+            return;
+        const double cx = x + w / 2.0;
+        const double cy = y + h / 2.0;
+        double nw = w;
+        double nh = h;
+        if (current < target) {
+            nw = nh * target;
+            if (nw > gifW) {
+                nw = gifW;
+                nh = nw / target;
+            }
+        } else {
+            nh = nw / target;
+            if (nh > gifH) {
+                nh = gifH;
+                nw = nh * target;
+            }
+        }
+        w = std::clamp(static_cast<int>(std::lround(nw)), 1, gifW);
+        h = std::clamp(static_cast<int>(std::lround(nh)), 1, gifH);
+        x = std::clamp(static_cast<int>(std::lround(cx - w / 2.0)), 0, gifW - w);
+        y = std::clamp(static_cast<int>(std::lround(cy - h / 2.0)), 0, gifH - h);
+    }
+
     void resolveCrop(const QString &cropText, int vw, int vh)
     {
+        const double dstAspect = static_cast<double>(vw) / vh;
         CropNorm crop;
         if (parseCrop(cropText, &crop)) {
             srcX = static_cast<int>(std::lround(crop.x * gifW));
@@ -402,9 +433,9 @@ struct WallpaperService::Impl
             srcY = std::clamp(srcY, 0, gifH - 1);
             srcW = std::min(srcW, gifW - srcX);
             srcH = std::min(srcH, gifH - srcY);
+            fitCropToAspect(srcX, srcY, srcW, srcH, dstAspect);
         } else {
             const double srcAspect = static_cast<double>(gifW) / gifH;
-            const double dstAspect = static_cast<double>(vw) / vh;
             if (srcAspect > dstAspect) {
                 srcW = static_cast<int>(std::lround(gifH * dstAspect));
                 srcH = gifH;
@@ -472,6 +503,15 @@ QString WallpaperService::statusText() const
     if (!d->error.isEmpty())
         return d->error;
     return QStringLiteral("未启用");
+}
+
+qreal WallpaperService::screenAspect() const
+{
+    const int vw = GetSystemMetrics(78);
+    const int vh = GetSystemMetrics(79);
+    if (vw <= 0 || vh <= 0)
+        return 0.0;
+    return qreal(vw) / qreal(vh);
 }
 
 QString WallpaperService::pickGif()

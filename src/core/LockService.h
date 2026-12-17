@@ -140,6 +140,7 @@ public:
     Q_INVOKABLE QVariantList runningApps() const;
     Q_INVOKABLE bool pause(int minutes, const QString &pin);
     Q_INVOKABLE bool resume(const QString &pin);
+    Q_INVOKABLE void resumeNow();
 
     Q_INVOKABLE void forgotPin();
     Q_INVOKABLE void submitAnswer(const QString &answer);
@@ -197,6 +198,7 @@ private:
 
     void loadSettings();
     void saveSettings() const;
+    void ensureDefaultRules();
     static bool parseRecord(const QJsonValue &value, LockPinRecord *out);
     static QJsonObject recordJson(const LockPinRecord &record);
 

@@ -52,6 +52,47 @@ Rectangle {
             + selW.toFixed(4) + "," + selH.toFixed(4)
     }
 
+    function fitSelectionToScreenAspect() {
+        var imgW = previewArea.imgW
+        var imgH = previewArea.imgH
+        if (imgW <= 0 || imgH <= 0)
+            return
+        var target = Wallpaper.screenAspect > 0
+            ? Wallpaper.screenAspect : page.width / Math.max(1, page.height)
+        if (!(target > 0))
+            return
+        var sw = selW * imgW
+        var sh = selH * imgH
+        if (sw <= 0 || sh <= 0)
+            return
+        var cx = selX * imgW + sw / 2
+        var cy = selY * imgH + sh / 2
+        var wantW = sw
+        var wantH = sh
+        if (sw / sh < target) {
+            wantW = sh * target
+            if (wantW > imgW) {
+                wantW = imgW
+                wantH = wantW / target
+            }
+        } else {
+            wantH = sw / target
+            if (wantH > imgH) {
+                wantH = imgH
+                wantW = wantH * target
+            }
+        }
+        wantW = Math.max(1, Math.min(imgW, wantW))
+        wantH = Math.max(1, Math.min(imgH, wantH))
+        var nx = Math.max(0, Math.min(imgW - wantW, cx - wantW / 2))
+        var ny = Math.max(0, Math.min(imgH - wantH, cy - wantH / 2))
+        selX = nx / imgW
+        selY = ny / imgH
+        selW = wantW / imgW
+        selH = wantH / imgH
+        applyCropSelection()
+    }
+
     Component.onCompleted: reloadInfo()
 
     Flickable {
@@ -230,7 +271,7 @@ Rectangle {
                                         page.selX = 0; page.selY = 0; page.selW = 1; page.selH = 1
                                         page.selectedCrop = ""
                                     } else {
-                                        page.applyCropSelection()
+                                        page.fitSelectionToScreenAspect()
                                     }
                                 }
                                 onCanceled: dragging = false
