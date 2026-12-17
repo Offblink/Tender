@@ -5,6 +5,9 @@
 
 #include <QObject>
 #include <QString>
+#include <QVector>
+
+class QTimer;
 
 class Settings;
 
@@ -38,7 +41,9 @@ private:
     static HotkeyHook *s_instance;
 
     void updateEnabled();
-    void sendKey(int vk, bool down);
+    bool sendKey(int vk, bool down);
+    void applyInjections(const QVector<HotkeyState::Inject> &injects);
+    void flushPendingReleases();
     void dispatchAction(const QString &action);
     void logProbe(int vk, bool down, bool injected, const HotkeyState::Result &result);
 
@@ -46,4 +51,6 @@ private:
     Settings *m_settings = nullptr;
     void *m_hook = nullptr;
     QString m_probeFile;
+    QTimer *m_retryTimer = nullptr;
+    QVector<HotkeyState::Inject> m_pendingReleases;
 };

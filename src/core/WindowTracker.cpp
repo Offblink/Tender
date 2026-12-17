@@ -22,6 +22,24 @@ qint64 nowMs()
 
 constexpr wchar_t kShellHookClass[] = L"TenderShellHookWindow";
 
+// EnumWindows-based refresh runs twice a second; cache each process's image
+// path so it does not OpenProcess + QueryFullProcessImageName for every
+// visible window on every tick.
+QString cachedProcessPath(DWORD pid)
+{
+    static QHash<DWORD, QString> cache;
+    const auto it = cache.constFind(pid);
+    if (it != cache.constEnd())
+        return it.value();
+    const QString path = winutil::processPath(pid);
+    if (!path.isEmpty()) {
+        if (cache.size() > 256)
+            cache.clear();
+        cache.insert(pid, path);
+    }
+    return path;
+}
+
 struct ChildSearch {
     DWORD pid = 0;
     bool found = false;
@@ -125,7 +143,7 @@ QList<WindowTracker::Item> WindowTracker::enumerate() const
             if (!isCandidateWindow(cand))
                 return TRUE;
 
-            const QString exe = winutil::processPath(pid);
+            const QString exe = cachedProcessPath(pid);
             QString iconExe = exe;
 
             // UWP apps are hosted by ApplicationFrameHost.exe; resolve the
@@ -136,7 +154,7 @@ QList<WindowTracker::Item> WindowTracker::enumerate() const
                 EnumChildWindows(hwnd, childEnumProc, reinterpret_cast<LPARAM>(&search));
                 if (!search.found)
                     return TRUE;
-                const QString realExe = winutil::processPath(search.pid);
+                const QString realExe = cachedProcessPath(search.pid);
                 if (QFileInfo(realExe).fileName().compare(
                         QStringLiteral("ApplicationFrameHost.exe"), Qt::CaseInsensitive) != 0)
                     iconExe = realExe;

@@ -20,6 +20,30 @@ bool HotkeyState::isCtrlKey(int vk)
     return vk == KeyLControl || vk == KeyRControl || vk == KeyControl;
 }
 
+HotkeyState::Result HotkeyState::reset()
+{
+    Result r;
+    for (int vk : m_forwardedKeys)
+        r.inject.push_back({vk, false});
+    if (m_winInjected)
+        r.inject.push_back({KeyLWin, false});
+    if (m_altInjected)
+        r.inject.push_back({KeyLMenu, false});
+    m_winDown = false;
+    m_winCombo = false;
+    m_winInjected = false;
+    m_winTabEngaged = false;
+    m_charmsKeyDown = false;
+    m_runKeyDown = false;
+    m_altDown = false;
+    m_altCombo = false;
+    m_altInjected = false;
+    m_altTabActive = false;
+    m_forwardedKeys.clear();
+    m_swallowUps.clear();
+    return r;
+}
+
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled)
 {
@@ -55,6 +79,11 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             return r; // pass through untouched
         r.swallow = true;
         if (down) {
+            // Auto-repeat while Win is held must not wipe the combo /
+            // injection state; otherwise a synthesized Win-down leaks and
+            // never gets its matching Win-up (stuck Win modifier).
+            if (m_winDown)
+                return r;
             m_winDown = true;
             m_winCombo = false;
             m_winInjected = false;
@@ -64,10 +93,9 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
-            if (m_winCombo) {
-                if (m_winInjected)
-                    r.inject.push_back({KeyLWin, false});
-            } else {
+            if (m_winInjected)
+                r.inject.push_back({KeyLWin, false});
+            if (!m_winCombo) {
                 if (m_startEnabled) {
                     r.action = QStringLiteral("start");
                 } else {
@@ -76,9 +104,11 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                 }
             }
             m_winDown = false;
+            m_winCombo = false;
             m_winInjected = false;
             m_winTabEngaged = false;
-            m_swallowUps.clear();
+            m_charmsKeyDown = false;
+            m_runKeyDown = false;
         }
         return r;
     }
@@ -89,6 +119,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             return r; // pass through untouched
         r.swallow = true;
         if (down) {
+            if (m_altDown)
+                return r; // auto-repeat: keep combo / injection state
             m_altDown = true;
             m_altCombo = false;
             m_altInjected = false;
@@ -98,13 +130,13 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                 m_altTabActive = false;
                 r.action = QStringLiteral("altTabCommit");
                 m_altCombo = true;
-            } else if (m_altCombo) {
-                if (m_altInjected)
-                    r.inject.push_back({KeyLMenu, false});
             }
+            if (m_altInjected)
+                r.inject.push_back({KeyLMenu, false});
             m_altDown = false;
+            m_altCombo = false;
             m_altInjected = false;
-            m_swallowUps.clear();
+            m_altTabActive = false;
         }
         return r;
     }

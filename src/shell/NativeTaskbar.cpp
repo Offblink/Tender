@@ -31,6 +31,21 @@ void NativeTaskbar::hide()
     // rather than SW_HIDE: hiding unloads the XAML tray tree, while the
     // invisible window keeps UI Automation able to open the native overflow
     // panel (third-party icons + their own context menus).
+    bool needsWork = false;
+    for (int i = g_hidden.size() - 1; i >= 0; --i) {
+        HWND hwnd = g_hidden.at(i).hwnd;
+        if (!IsWindow(hwnd)) {
+            g_hidden.removeAt(i);
+            needsWork = true;
+            continue;
+        }
+        const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if ((ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
+            needsWork = true;
+        }
+    }
+    if (!needsWork && !g_hidden.isEmpty())
+        return;
     for (HWND hwnd : taskbars()) {
         if (!IsWindow(hwnd))
             continue;

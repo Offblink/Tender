@@ -68,6 +68,10 @@ private slots:
     void hotkeyWinTabEnabledAndDisabled();
     void hotkeyAltTab();
     void hotkeyAltComboForwards();
+    void hotkeyWinAutoRepeatKeepsInjection();
+    void hotkeyAltAutoRepeatKeepsInjection();
+    void hotkeyResetReleasesSynthesizedKeys();
+    void hotkeyWinUpBeforeKeyUpKeepsSwallow();
     void hotkeyDisabledPassThrough();
     void weatherCityMapping();
     void weatherWlocProtocol();
@@ -766,6 +770,111 @@ void TestCore::hotkeyAltComboForwards()
     QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
     QVERIFY(!r.inject[0].down);
     QVERIFY(r.action.isEmpty());
+}
+
+void TestCore::hotkeyWinAutoRepeatKeepsInjection()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(0x45, true, false); // E down forwards Win down + E down
+    QCOMPARE(r.inject.size(), 2);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
+    QCOMPARE(r.inject[1].vk, 0x45);
+
+    // Auto-repeat of held Win must not wipe combo / injection state.
+    r = st.onKey(HotkeyState::KeyLWin, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // E release still gets its matching synthesized key-up.
+    r = st.onKey(0x45, false, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.inject.size(), 1);
+    QCOMPARE(r.inject[0].vk, 0x45);
+    QVERIFY(!r.inject[0].down);
+
+    // Win release injects the matching Win-up and does not open Start.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QCOMPARE(r.inject.size(), 1);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
+    QVERIFY(!r.inject[0].down);
+}
+
+void TestCore::hotkeyAltAutoRepeatKeepsInjection()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    auto r = st.onKey(0x73, true, false); // F4
+    QCOMPARE(r.inject.size(), 2);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
+    QCOMPARE(r.inject[1].vk, 0x73);
+
+    r = st.onKey(HotkeyState::KeyLMenu, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.inject.isEmpty());
+
+    r = st.onKey(0x73, false, false);
+    QCOMPARE(r.inject.size(), 1);
+    QVERIFY(!r.inject[0].down);
+
+    r = st.onKey(HotkeyState::KeyLMenu, false, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.inject.size(), 1);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
+    QVERIFY(!r.inject[0].down);
+}
+
+void TestCore::hotkeyResetReleasesSynthesizedKeys()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QVERIFY(st.onKey(0x45, true, false).swallow); // Win+E injected, E held
+
+    auto r = st.reset();
+    bool eUp = false;
+    bool winUp = false;
+    for (const auto &inj : r.inject) {
+        if (inj.vk == 0x45 && !inj.down)
+            eUp = true;
+        if (inj.vk == HotkeyState::KeyLWin && !inj.down)
+            winUp = true;
+    }
+    QVERIFY(eUp);
+    QVERIFY(winUp);
+    QVERIFY(!st.winDown());
+
+    // After reset ordinary keys pass through untouched.
+    r = st.onKey(0x41, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyWinUpBeforeKeyUpKeepsSwallow()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyC, true, false);
+    QCOMPARE(r.action, QStringLiteral("charms"));
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // C was swallowed while Win was held; its late key-up must stay swallowed.
+    r = st.onKey(HotkeyState::KeyC, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.inject.isEmpty());
 }
 
 void TestCore::hotkeyDisabledPassThrough()

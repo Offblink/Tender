@@ -7,9 +7,25 @@
 #include <QFile>
 #include <QMetaObject>
 #include <QTextStream>
+#include <QTimer>
+
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 namespace {
 constexpr ULONG_PTR kInjectedTag = 0x57494E38; // "WIN8"
+
+// The low-level keyboard hook runs on its own message-pumping thread so a
+// busy UI thread (QML rendering, timers, WinRT queries) can neither delay
+// keystrokes nor make Windows time out / drop the hook.
+std::mutex g_stateMutex;
+std::mutex g_pendingMutex;
+std::mutex g_hookMutex;
+std::condition_variable g_hookCv;
+std::thread g_hookThread;
+bool g_hookThreadReady = false;
+DWORD g_hookThreadId = 0;
 } // namespace
 
 HotkeyHook *HotkeyHook::s_instance = nullptr;
@@ -25,6 +41,19 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherAltTabChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &HotkeyHook::updateEnabled);
+
+    m_retryTimer = new QTimer(this);
+    m_retryTimer->setInterval(500);
+    connect(m_retryTimer, &QTimer::timeout, this, [this]() {
+        flushPendingReleases();
+        bool empty = false;
+        {
+            std::lock_guard<std::mutex> lock(g_pendingMutex);
+            empty = m_pendingReleases.isEmpty();
+        }
+        if (empty)
+            m_retryTimer->stop();
+    });
 }
 
 HotkeyHook::~HotkeyHook()
@@ -34,31 +63,94 @@ HotkeyHook::~HotkeyHook()
 
 void HotkeyHook::updateEnabled()
 {
-    m_state.setEnabled(m_settings->hotkeyStart() == QStringLiteral("win"),
-                       m_settings->hotkeyCharms() == QStringLiteral("win+c"),
-                       m_settings->switcherWinTab(),
-                       m_settings->switcherAltTab(),
-                       m_settings->hotkeyRun() == QStringLiteral("win+r"),
-                       m_settings->hotkeyTaskMgr() == QStringLiteral("win+t"));
+    // Any synthesized modifier still held must be released before changing
+    // which hotkeys are active.
+    QVector<HotkeyState::Inject> releases;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        releases = m_state.reset().inject;
+        m_state.setEnabled(m_settings->hotkeyStart() == QStringLiteral("win"),
+                           m_settings->hotkeyCharms() == QStringLiteral("win+c"),
+                           m_settings->switcherWinTab(),
+                           m_settings->switcherAltTab(),
+                           m_settings->hotkeyRun() == QStringLiteral("win+r"),
+                           m_settings->hotkeyTaskMgr() == QStringLiteral("win+t"));
+    }
+    applyInjections(releases);
 }
 
 void HotkeyHook::install()
 {
-    if (m_hook)
+    if (m_hook || g_hookThread.joinable())
         return;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        m_state.reset();
+    }
     s_instance = this;
-    m_hook = SetWindowsHookExW(WH_KEYBOARD_LL, &HotkeyHook::keyboardProc,
-                               GetModuleHandleW(nullptr), 0);
-    if (!m_hook)
+    {
+        std::lock_guard<std::mutex> lock(g_hookMutex);
+        g_hookThreadReady = false;
+        g_hookThreadId = 0;
+    }
+    g_hookThread = std::thread([this]() {
+        MSG msg;
+        PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+        HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, &HotkeyHook::keyboardProc,
+                                       GetModuleHandleW(nullptr), 0);
+        {
+            std::lock_guard<std::mutex> lock(g_hookMutex);
+            m_hook = hook;
+            g_hookThreadId = GetCurrentThreadId();
+            g_hookThreadReady = true;
+        }
+        g_hookCv.notify_all();
+        if (!hook)
+            return;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        UnhookWindowsHookEx(hook);
+    });
+    {
+        std::unique_lock<std::mutex> lock(g_hookMutex);
+        g_hookCv.wait(lock, []() { return g_hookThreadReady; });
+    }
+    if (!m_hook) {
         s_instance = nullptr;
+        if (g_hookThread.joinable())
+            g_hookThread.join();
+    }
 }
 
 void HotkeyHook::uninstall()
 {
-    if (m_hook) {
-        UnhookWindowsHookEx(static_cast<HHOOK>(m_hook));
+    if (g_hookThread.joinable()) {
+        QVector<HotkeyState::Inject> releases;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMutex);
+            releases = m_state.reset().inject;
+        }
+        applyInjections(releases);
+        flushPendingReleases();
+        DWORD tid = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_hookMutex);
+            tid = g_hookThreadId;
+        }
+        if (tid)
+            PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        g_hookThread.join();
         m_hook = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_hookMutex);
+            g_hookThreadId = 0;
+            g_hookThreadReady = false;
+        }
     }
+    if (m_retryTimer)
+        m_retryTimer->stop();
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -68,7 +160,7 @@ void HotkeyHook::setProbeFile(const QString &path)
     m_probeFile = path;
 }
 
-void HotkeyHook::sendKey(int vk, bool down)
+bool HotkeyHook::sendKey(int vk, bool down)
 {
     INPUT input{};
     input.type = INPUT_KEYBOARD;
@@ -76,7 +168,55 @@ void HotkeyHook::sendKey(int vk, bool down)
     input.ki.wScan = static_cast<WORD>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
     input.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
     input.ki.dwExtraInfo = kInjectedTag;
-    SendInput(1, &input, sizeof(input));
+    return SendInput(1, &input, sizeof(input)) == 1;
+}
+
+void HotkeyHook::applyInjections(const QVector<HotkeyState::Inject> &injects)
+{
+    bool queuedRelease = false;
+    for (const auto &inj : injects) {
+        if (!sendKey(inj.vk, inj.down) && !inj.down) {
+            // UIPI blocks SendInput while an elevated window owns the
+            // foreground. Remember failed key-ups so a synthesized modifier
+            // is never left stuck down; retry shortly until it succeeds.
+            std::lock_guard<std::mutex> lock(g_pendingMutex);
+            bool queued = false;
+            for (const auto &pending : m_pendingReleases) {
+                if (pending.vk == inj.vk) {
+                    queued = true;
+                    break;
+                }
+            }
+            if (!queued)
+                m_pendingReleases.push_back(inj);
+            queuedRelease = true;
+        }
+    }
+    if (queuedRelease) {
+        // m_retryTimer lives on the UI thread.
+        QMetaObject::invokeMethod(this, [this]() {
+            bool hasPending = false;
+            {
+                std::lock_guard<std::mutex> lock(g_pendingMutex);
+                hasPending = !m_pendingReleases.isEmpty();
+            }
+            if (hasPending && m_retryTimer && !m_retryTimer->isActive())
+                m_retryTimer->start();
+        }, Qt::QueuedConnection);
+    }
+}
+
+void HotkeyHook::flushPendingReleases()
+{
+    std::lock_guard<std::mutex> lock(g_pendingMutex);
+    if (m_pendingReleases.isEmpty())
+        return;
+    QVector<HotkeyState::Inject> remaining;
+    for (const auto &inj : m_pendingReleases) {
+        if (!sendKey(inj.vk, false))
+            remaining.push_back(inj);
+    }
+    m_pendingReleases = remaining;
 }
 
 void HotkeyHook::logProbe(int vk, bool down, bool injected, const HotkeyState::Result &result)
@@ -138,9 +278,15 @@ LRESULT CALLBACK HotkeyHook::keyboardProc(int nCode, WPARAM wParam, LPARAM lPara
     const bool down = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
     const bool injected = (kb->dwExtraInfo == kInjectedTag);
 
-    const HotkeyState::Result result = self->m_state.onKey(static_cast<int>(kb->vkCode), down, injected);
-    for (const auto &inj : result.inject)
-        self->sendKey(inj.vk, inj.down);
+    if (!injected)
+        self->flushPendingReleases();
+
+    HotkeyState::Result result;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        result = self->m_state.onKey(static_cast<int>(kb->vkCode), down, injected);
+    }
+    self->applyInjections(result.inject);
 
     self->logProbe(static_cast<int>(kb->vkCode), down, injected, result);
 

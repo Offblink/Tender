@@ -43,6 +43,9 @@ public:
     void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false,
                     bool taskMgrEnabled = false);
     Result onKey(int vk, bool down, bool injected);
+    /// Release every synthesized key still held and clear tracked state
+    /// (hook uninstall, hotkey feature disabled).
+    Result reset();
 
     bool winDown() const { return m_winDown; }
     bool altDown() const { return m_altDown; }
