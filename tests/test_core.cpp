@@ -1022,9 +1022,12 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
             return QVariantMap();
         };
         QVERIFY(service.addRoutine(QStringLiteral("单次"), QStringLiteral("09:00"),
-                                   QStringLiteral("once"), QStringLiteral("2026-12-20"), {}));
+                                   QStringLiteral("once"), QStringLiteral("2026-12-20"), {}, true));
         const QString id = byTitle(service.routines(), QStringLiteral("单次"))
                                .value(QStringLiteral("id")).toString();
+        QVERIFY(!byTitle(service.routines(), QStringLiteral("单次"))
+                     .value(QStringLiteral("skipNext")).toBool());
+        QVERIFY(!service.skipNextReminder(id));
         service.tick(QDateTime(QDate(2026, 12, 20), QTime(9, 0, 10)));
         QCOMPARE(service.activeReminders().size(), 1);
         QVERIFY(service.completeReminder(id));

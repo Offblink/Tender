@@ -371,10 +371,11 @@ Window {
         var repeat = win.routineFormRepeat
         var date = repeat === "once" ? win.routineFormDate.trim() : ""
         var days = repeat === "custom" ? win.routineFormDays : []
+        var skip = repeat === "once" ? false : win.routineFormSkipNext
         var ok = win.routineEditId.length > 0
             ? App.updateRoutine(win.routineEditId, win.routineFormTitle, t, repeat, date, days,
-                                win.routineFormSkipNext)
-            : App.addRoutine(win.routineFormTitle, t, repeat, date, days, win.routineFormSkipNext)
+                                skip)
+            : App.addRoutine(win.routineFormTitle, t, repeat, date, days, skip)
         if (!ok) {
             win.routineFormError = App.routineError.length > 0 ? App.routineError : "保存失败"
             return
@@ -1972,6 +1973,7 @@ Window {
                     }
 
                     Rectangle {
+                        visible: win.routineFormRepeat !== "once"
                         width: parent.width
                         height: 50
                         radius: Expressive.shapeMd

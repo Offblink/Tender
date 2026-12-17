@@ -272,6 +272,8 @@ bool RoutineService::load()
         r.lastTriggeredAt = obj.value(QStringLiteral("lastTriggeredAt")).toString();
         r.snoozedUntil = obj.value(QStringLiteral("snoozedUntil")).toString();
         r.skipNext = obj.value(QStringLiteral("skipNext")).toBool();
+        if (r.repeat == QStringLiteral("once"))
+            r.skipNext = false;
         if (r.id.isEmpty() || !isValidTime(r.time) || !isValidRepeat(r.repeat))
             continue;
         loaded.push_back(r);
@@ -357,7 +359,7 @@ bool RoutineService::addRoutine(const QString &title, const QString &time, const
     r.repeat = repeat;
     r.date = resolvedDate;
     r.days = parsedDays;
-    r.skipNext = skipNext;
+    r.skipNext = repeat == QStringLiteral("once") ? false : skipNext;
     QVector<Routine> next = m_routines;
     next.push_back(r);
     return commit(next);
@@ -396,7 +398,7 @@ bool RoutineService::updateRoutine(const QString &id, const QString &title, cons
     r.repeat = repeat;
     r.date = resolvedDate;
     r.days = parsedDays;
-    r.skipNext = skipNext;
+    r.skipNext = repeat == QStringLiteral("once") ? false : skipNext;
     if (scheduleChanged) {
         r.snoozedUntil.clear();
         r.lastTriggeredAt.clear();
@@ -511,17 +513,12 @@ bool RoutineService::skipNextReminder(const QString &id)
         setError(QStringLiteral("提醒不存在"));
         return false;
     }
-    const QDateTime now = QDateTime::currentDateTime();
     Routine &r = next[index];
     if (r.repeat == QStringLiteral("once")) {
-        // A one-time reminder has no later occurrence to resume: skipping it
-        // dismisses the current ring and marks this reminder done.
-        r.completed = true;
-        r.completedAt = now.toString(Qt::ISODate);
-        r.skipNext = false;
-    } else {
-        r.skipNext = true;
+        setError(QStringLiteral("单次提醒不支持下次别叫我"));
+        return false;
     }
+    r.skipNext = true;
     const bool ok = commit(next);
     if (ok) {
         clearActive(id);
@@ -611,7 +608,7 @@ void RoutineService::tick(const QDateTime &now)
                 dataChanged = true;
             } else if (now >= snoozed) {
                 r.snoozedUntil.clear();
-                if (r.skipNext) {
+                if (r.skipNext && r.repeat != QStringLiteral("once")) {
                     r.skipNext = false;
                     r.lastTriggeredAt = now.toString(Qt::ISODate);
                     dataChanged = true;
@@ -649,15 +646,11 @@ void RoutineService::tick(const QDateTime &now)
             }
         }
         if (due) {
-            if (r.skipNext) {
+            if (r.skipNext && r.repeat != QStringLiteral("once")) {
                 // "下次别叫我": consume the skip on this occurrence, stay silent,
                 // and let the following occurrence resume normally.
                 r.skipNext = false;
                 r.lastTriggeredAt = now.toString(Qt::ISODate);
-                if (r.repeat == QStringLiteral("once")) {
-                    r.completed = true;
-                    r.completedAt = now.toString(Qt::ISODate);
-                }
                 dataChanged = true;
             } else {
                 fire(r, now);

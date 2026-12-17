@@ -1149,6 +1149,7 @@ QVariantList ShellController::notifications() const
             map.insert(QStringLiteral("appName"), QStringLiteral("提醒"));
             map.insert(QStringLiteral("title"), r.value(QStringLiteral("title")));
             map.insert(QStringLiteral("body"), r.value(QStringLiteral("body")));
+            map.insert(QStringLiteral("repeat"), r.value(QStringLiteral("repeat")));
             map.insert(QStringLiteral("timeText"), r.value(QStringLiteral("time")));
             map.insert(QStringLiteral("iconKey"), QString());
             out.push_back(map);

@@ -262,6 +262,7 @@ Window {
                         }
 
                         Rectangle {
+                            visible: modelData.repeat !== "once"
                             width: 96
                             height: 30
                             radius: Expressive.shapeFull
