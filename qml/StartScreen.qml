@@ -1904,8 +1904,11 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("state")
-                                if (!dragged)
-                                    App.openStatePage()
+                                if (!dragged) {
+                                    var origin = stateStatsCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCard("states", win.x + origin.x, win.y + origin.y,
+                                                         stateStatsCard.width, stateStatsCard.height)
+                                }
                                 dragged = false
                             }
                             onCanceled: {
