@@ -9,7 +9,7 @@ Window {
     color: "transparent"
     visibility: Window.Hidden
     width: 392
-    height: Math.max(148, 24 + Math.min(items.length, 4) * 148 + Math.max(0, Math.min(items.length, 4) - 1) * 10)
+    height: 172
 
     readonly property var items: App.notifications ? App.notifications.slice(0, 4) : []
     readonly property int appIconSize: 56
@@ -30,12 +30,15 @@ Window {
         for (var i = 0; i < target.length; ++i)
             targetKeys[keyOf(target[i])] = true
 
+        // Drop stale cards while keeping the arrival order of the survivors.
         for (var j = toastModel.count - 1; j >= 0; --j) {
             var existingKey = toastModel.get(j).key
             if (!targetKeys[existingKey])
                 toastModel.remove(j)
         }
 
+        // Update existing cards in place; append brand-new cards at the bottom
+        // so the stack fills bottom-up (newest at the bottom).
         for (var t = 0; t < target.length; ++t) {
             var src = target[t]
             var row = {
@@ -59,15 +62,13 @@ Window {
                 }
             }
             if (found < 0) {
-                toastModel.insert(t, row)
+                toastModel.append(row)
                 continue
             }
-            if (found !== t)
-                toastModel.move(found, t, 1)
-            var current = toastModel.get(t)
+            var current = toastModel.get(found)
             for (var prop in row) {
                 if (current[prop] !== row[prop])
-                    toastModel.setProperty(t, prop, row[prop])
+                    toastModel.setProperty(found, prop, row[prop])
             }
         }
     }
@@ -244,8 +245,8 @@ Window {
                     font.pixelSize: Expressive.type.caption.size
                 }
 
-                // Routine reminder controls: left group (snooze stepper + 延后 + 下次别叫我),
-                // Get It pinned to the right edge.
+                // Routine reminder controls: left group (snooze stepper + 延后),
+                // Get It pinned to the right edge; the middle is intentionally empty.
                 Item {
                     visible: card.isRoutine
                     anchors.left: parent.left
@@ -347,32 +348,6 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            visible: repeat !== "once"
-                            width: 96
-                            height: 30
-                            radius: Expressive.shapeFull
-                            color: skipMouse.containsMouse
-                                ? Expressive.withAlpha(Expressive.content, 0.14)
-                                : Expressive.surfaceContainerLowLight
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: "下次别叫我"
-                                color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                                font.weight: Expressive.type.labelMedium.weight
-                            }
-
-                            MouseArea {
-                                id: skipMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: App.skipNextReminder(routineId)
-                            }
-                        }
                     }
 
                     Rectangle {
