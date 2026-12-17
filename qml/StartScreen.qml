@@ -866,9 +866,10 @@ Window {
                 Item {
                     id: startCards
                     width: flick.width
-                    height: layout.height
+                    height: canvasHeight
 
                     property string dragId: ""
+                    property string settleId: ""
                     property real pointerX: 0
                     property real pointerY: 0
                     property real pressX: 0
@@ -876,9 +877,6 @@ Window {
                     property real dragOffsetX: 0
                     property real dragOffsetY: 0
                     property bool didDrag: false
-                    property int dragIndex: -1
-                    property int targetIndex: -1
-                    property bool shiftAnim: false
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
@@ -895,9 +893,18 @@ Window {
                         return out
                     }
 
-                    readonly property var layout: buildLayout(order, flick.width)
-                    readonly property var previewLayout: (dragId.length > 0 && targetIndex >= 0)
-                        ? buildLayout(previewOrder(), flick.width) : layout
+                    readonly property var positions: computePositions()
+                    readonly property real canvasHeight: {
+                        var m = Expressive.grid.tileLarge
+                        for (var i = 0; i < order.length; ++i) {
+                            var p = positions[order[i]]
+                            if (p)
+                                m = Math.max(m, p.y + Expressive.grid.tileLarge)
+                        }
+                        if (dragId.length > 0)
+                            m = Math.max(m, dragY(dragId) + Expressive.grid.tileLarge)
+                        return m
+                    }
 
                     function cardWidth(id) {
                         if (id === "clock")
@@ -919,12 +926,29 @@ Window {
                         return Math.min(cardWidth(id), Math.max(1, flick.width))
                     }
 
-                    function buildLayout(ord, availableWidth) {
+                    function parseLayout(list) {
+                        var out = {}
+                        if (!list)
+                            return out
+                        for (var i = 0; i < list.length; ++i) {
+                            var parts = String(list[i]).split(":")
+                            if (parts.length !== 3)
+                                continue
+                            var x = parseInt(parts[1], 10)
+                            var y = parseInt(parts[2], 10)
+                            if (isNaN(x) || isNaN(y))
+                                continue
+                            if (order.indexOf(parts[0]) >= 0)
+                                out[parts[0]] = { x: x, y: y }
+                        }
+                        return out
+                    }
+
+                    function buildDefaultLayout(ord, availableWidth) {
                         var widthLimit = Math.max(1, availableWidth)
                         var slots = {}
                         var x = 0
                         var y = 0
-                        var rowCount = 1
                         var rowStep = Expressive.grid.tileLarge + win.gap
                         for (var i = 0; i < ord.length; ++i) {
                             var cid = ord[i]
@@ -932,89 +956,180 @@ Window {
                             if (x > 0 && x + w > widthLimit) {
                                 x = 0
                                 y += rowStep
-                                rowCount += 1
                             }
-                            slots[cid] = { x: x, y: y, w: w, h: Expressive.grid.tileLarge }
+                            slots[cid] = { x: x, y: y }
                             x += w + win.gap
                         }
-                        return {
-                            slots: slots,
-                            height: y + Expressive.grid.tileLarge,
-                            rowCount: rowCount
-                        }
+                        return slots
                     }
 
-                    function previewOrder() {
-                        if (dragId.length === 0 || targetIndex < 0)
-                            return order
-                        var out = []
+                    function computePositions() {
+                        var base = buildDefaultLayout(order, flick.width)
+                        var saved = parseLayout(App.startCardLayout || [])
+                        var widthLimit = Math.max(1, flick.width)
+                        var out = {}
                         for (var i = 0; i < order.length; ++i) {
-                            if (order[i] !== dragId)
-                                out.push(order[i])
+                            var id = order[i]
+                            var w = Math.min(cardWidth(id), widthLimit)
+                            var p = saved[id]
+                            if (p) {
+                                out[id] = {
+                                    x: Math.max(0, Math.min(p.x, Math.max(0, widthLimit - w))),
+                                    y: Math.max(0, p.y)
+                                }
+                            } else if (base[id]) {
+                                out[id] = { x: base[id].x, y: base[id].y }
+                            } else {
+                                out[id] = { x: 0, y: 0 }
+                            }
                         }
-                        var at = Math.max(0, Math.min(out.length, targetIndex))
-                        out.splice(at, 0, dragId)
                         return out
                     }
 
-                    function visualSlot(id) {
-                        var s = previewLayout.slots[id]
-                        if (s)
-                            return s
-                        return { x: 0, y: 0, w: 0, h: Expressive.grid.tileLarge }
+                    function maxY() {
+                        var limit = flick.height > Expressive.grid.tileLarge
+                            ? flick.height - Expressive.grid.tileLarge
+                            : Expressive.grid.tileLarge
+                        return Math.max(0, limit)
                     }
 
                     function visualSlotX(id) {
-                        return visualSlot(id).x
+                        var p = positions[id]
+                        return p ? p.x : 0
                     }
 
                     function visualSlotY(id) {
-                        return visualSlot(id).y
+                        var p = positions[id]
+                        return p ? p.y : 0
                     }
 
-                    function dropIndex(id, centerX, centerY) {
-                        var rest = []
+                    function dragX(id) {
+                        var w = fittedWidth(id)
+                        var maxX = Math.max(0, flick.width - w)
+                        return Math.max(0, Math.min(pointerX - dragOffsetX, maxX))
+                    }
+
+                    function dragY(id) {
+                        return Math.max(0, Math.min(pointerY - dragOffsetY, maxY()))
+                    }
+
+                    function rectCollides(id, x, y) {
+                        var w = fittedWidth(id)
+                        var h = Expressive.grid.tileLarge
+                        var gap = win.gap
                         for (var i = 0; i < order.length; ++i) {
-                            if (order[i] !== id)
-                                rest.push(order[i])
+                            var oid = order[i]
+                            if (oid === id)
+                                continue
+                            var p = positions[oid]
+                            if (!p)
+                                continue
+                            var ow = fittedWidth(oid)
+                            if (x < p.x + ow + gap - 0.5 && x + w + gap - 0.5 > p.x
+                                && y < p.y + h + gap - 0.5 && y + h + gap - 0.5 > p.y)
+                                return true
                         }
-                        if (rest.length === 0)
-                            return 0
-                        var lay = buildLayout(rest, flick.width)
-                        var rowStep = Expressive.grid.tileLarge + win.gap
-                        var rowIdx = Math.max(0, Math.min(lay.rowCount - 1,
-                            Math.floor(Math.max(0, centerY) / rowStep)))
-                        var rowY = rowIdx * rowStep
-                        var first = -1
-                        var last = -1
-                        for (var j = 0; j < rest.length; ++j) {
-                            var s = lay.slots[rest[j]]
-                            if (Math.abs(s.y - rowY) < 1) {
-                                if (first < 0)
-                                    first = j
-                                last = j
-                                if (centerX < s.x + s.w / 2)
-                                    return j
+                        return false
+                    }
+
+                    function snapToFree(id, rawX, rawY) {
+                        var w = fittedWidth(id)
+                        var h = Expressive.grid.tileLarge
+                        var gap = win.gap
+                        var widthLimit = Math.max(1, flick.width)
+                        var maxX = Math.max(0, widthLimit - w)
+                        var maxYv = maxY()
+                        var rx = Math.max(0, Math.min(rawX, maxX))
+                        var ry = Math.max(0, Math.min(rawY, maxYv))
+                        var snapThreshold = 12
+
+                        var xs = [0, rx]
+                        var ys = [0, ry]
+                        for (var i = 0; i < order.length; ++i) {
+                            var oid = order[i]
+                            if (oid === id)
+                                continue
+                            var p = positions[oid]
+                            if (!p)
+                                continue
+                            var ow = fittedWidth(oid)
+                            xs.push(p.x, p.x + ow + gap, p.x - w - gap)
+                            ys.push(p.y, p.y + h + gap, p.y - h - gap)
+                        }
+
+                        var bestX = Math.max(0, Math.min(Math.round(rx / gap) * gap, maxX))
+                        var bestY = Math.max(0, Math.min(Math.round(ry / gap) * gap, maxYv))
+                        var bestDx = Infinity
+                        var bestDy = Infinity
+                        for (var xi = 0; xi < xs.length; ++xi) {
+                            var vx = xs[xi]
+                            if (vx < 0 || vx > maxX)
+                                continue
+                            var dx = Math.abs(vx - rx)
+                            if (dx < bestDx) {
+                                bestDx = dx
+                                bestX = vx
                             }
                         }
-                        if (first >= 0)
-                            return last + 1
-                        return rest.length
+                        if (bestDx > snapThreshold)
+                            bestX = Math.max(0, Math.min(Math.round(rx / gap) * gap, maxX))
+                        for (var yi = 0; yi < ys.length; ++yi) {
+                            var vy = ys[yi]
+                            if (vy < 0 || vy > maxYv)
+                                continue
+                            var dy = Math.abs(vy - ry)
+                            if (dy < bestDy) {
+                                bestDy = dy
+                                bestY = vy
+                            }
+                        }
+                        if (bestDy > snapThreshold)
+                            bestY = Math.max(0, Math.min(Math.round(ry / gap) * gap, maxYv))
+                        if (!rectCollides(id, bestX, bestY))
+                            return { x: bestX, y: bestY }
+
+                        for (var gx = 0; gx <= maxX + 0.5; gx += gap)
+                            xs.push(gx)
+                        for (var gy = 0; gy <= maxYv + 0.5; gy += gap)
+                            ys.push(gy)
+                        var bx = rx
+                        var by = ry
+                        var bestDist = Infinity
+                        var found = false
+                        for (var ai = 0; ai < xs.length; ++ai) {
+                            var cx = xs[ai]
+                            if (cx < 0 || cx > maxX)
+                                continue
+                            for (var bi = 0; bi < ys.length; ++bi) {
+                                var cy = ys[bi]
+                                if (cy < 0 || cy > maxYv)
+                                    continue
+                                if (rectCollides(id, cx, cy))
+                                    continue
+                                var ddx = cx - rx
+                                var ddy = cy - ry
+                                var dist = ddx * ddx + ddy * ddy
+                                if (dist < bestDist) {
+                                    bestDist = dist
+                                    bx = cx
+                                    by = cy
+                                    found = true
+                                }
+                            }
+                        }
+                        return found ? { x: bx, y: by } : { x: rx, y: ry }
                     }
 
                     function beginDrag(id, p) {
-                        var idx = order.indexOf(id)
-                        var slot = layout.slots[id] || { x: 0, y: 0 }
-                        targetIndex = idx
+                        var pos = positions[id] || { x: 0, y: 0 }
                         pointerX = p.x
                         pointerY = p.y
                         pressX = p.x
                         pressY = p.y
-                        dragOffsetX = p.x - slot.x
-                        dragOffsetY = p.y - slot.y
+                        dragOffsetX = p.x - pos.x
+                        dragOffsetY = p.y - pos.y
                         didDrag = false
-                        shiftAnim = true
-                        dragIndex = idx
+                        settleId = ""
                         dragId = id
                     }
 
@@ -1025,42 +1140,65 @@ Window {
                         pointerY = p.y
                         if (Math.abs(p.x - pressX) > 5 || Math.abs(p.y - pressY) > 5)
                             didDrag = true
-                        if (!didDrag)
-                            return
-                        var centerX = p.x - dragOffsetX + cardWidth(id) / 2
-                        var centerY = p.y - dragOffsetY + Expressive.grid.tileLarge / 2
-                        targetIndex = dropIndex(id, centerX, centerY)
                     }
 
                     function endDrag(id) {
                         if (dragId !== id)
                             return
-                        var from = dragIndex
-                        var to = targetIndex
                         var dragged = didDrag
-                        shiftAnim = false
+                        var rawX = pointerX - dragOffsetX
+                        var rawY = pointerY - dragOffsetY
                         dragId = ""
-                        dragIndex = -1
-                        targetIndex = -1
                         didDrag = false
-                        if (dragged && from >= 0 && to >= 0 && from !== to)
-                            App.moveStartCard(id, to)
+                        if (!dragged)
+                            return
+                        var target = snapToFree(id, rawX, rawY)
+                        var next = {}
+                        for (var i = 0; i < order.length; ++i) {
+                            var cid = order[i]
+                            if (cid === id) {
+                                next[cid] = {
+                                    x: Math.round(target.x),
+                                    y: Math.round(target.y)
+                                }
+                            } else {
+                                var p = positions[cid]
+                                if (p)
+                                    next[cid] = { x: Math.round(p.x), y: Math.round(p.y) }
+                            }
+                        }
+                        var list = []
+                        for (var j = 0; j < order.length; ++j) {
+                            var cid2 = order[j]
+                            if (next[cid2])
+                                list.push(cid2 + ":" + next[cid2].x + ":" + next[cid2].y)
+                        }
+                        settleId = id
+                        settleTimer.restart()
+                        App.startCardLayout = list
+                    }
+
+                    Timer {
+                        id: settleTimer
+                        interval: 260
+                        repeat: false
+                        onTriggered: startCards.settleId = ""
                     }
 
                     Item {
                         id: clockCard
                         x: startCards.dragId === "clock"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("clock")
                             : startCards.visualSlotX("clock")
                         y: startCards.dragId === "clock"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("clock")
                             : startCards.visualSlotY("clock")
                         width: startCards.fittedWidth("clock")
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "clock" ? 20 : 0
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "clock" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "clock" && startCards.settleId === "clock"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1069,7 +1207,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "clock" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "clock" && startCards.settleId === "clock"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1096,10 +1234,10 @@ Window {
                     Rectangle {
                         id: routineCard
                         x: startCards.dragId === "reminder"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("reminder")
                             : startCards.visualSlotX("reminder")
                         y: startCards.dragId === "reminder"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("reminder")
                             : startCards.visualSlotY("reminder")
                         width: startCards.fittedWidth("reminder")
                         height: Expressive.grid.tileLarge
@@ -1109,7 +1247,7 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "reminder" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "reminder" && startCards.settleId === "reminder"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1118,7 +1256,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "reminder" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "reminder" && startCards.settleId === "reminder"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1372,10 +1510,10 @@ Window {
                         readonly property real naturalWidth: Math.max(280,
                             Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
                         x: startCards.dragId === "weather"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("weather")
                             : startCards.visualSlotX("weather")
                         y: startCards.dragId === "weather"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("weather")
                             : startCards.visualSlotY("weather")
                         width: startCards.fittedWidth("weather")
                         height: Expressive.grid.tileLarge
@@ -1385,7 +1523,7 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "weather" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "weather" && startCards.settleId === "weather"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1394,7 +1532,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "weather" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "weather" && startCards.settleId === "weather"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1667,10 +1805,10 @@ Window {
                                      stateCardLegend.implicitWidth,
                                      stateCardFooter.implicitWidth) + 40)
                         x: startCards.dragId === "state"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("state")
                             : startCards.visualSlotX("state")
                         y: startCards.dragId === "state"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("state")
                             : startCards.visualSlotY("state")
                         width: startCards.fittedWidth("state")
                         visible: width >= 200
@@ -1681,7 +1819,7 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "state" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "state" && startCards.settleId === "state"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1690,7 +1828,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "state" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "state" && startCards.settleId === "state"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1885,10 +2023,10 @@ Window {
                                      lockFooter.implicitWidth,
                                      lockHint.implicitWidth) + 40)
                         x: startCards.dragId === "lock"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("lock")
                             : startCards.visualSlotX("lock")
                         y: startCards.dragId === "lock"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("lock")
                             : startCards.visualSlotY("lock")
                         width: startCards.fittedWidth("lock")
                         visible: width >= 200
@@ -1899,7 +2037,7 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "lock" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "lock" && startCards.settleId === "lock"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -1908,7 +2046,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "lock" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "lock" && startCards.settleId === "lock"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -2046,10 +2184,10 @@ Window {
                                      usageCurrent.implicitWidth,
                                      usageFooter.implicitWidth) + 40))
                         x: startCards.dragId === "usage"
-                            ? (startCards.pointerX - startCards.dragOffsetX)
+                            ? startCards.dragX("usage")
                             : startCards.visualSlotX("usage")
                         y: startCards.dragId === "usage"
-                            ? (startCards.pointerY - startCards.dragOffsetY)
+                            ? startCards.dragY("usage")
                             : startCards.visualSlotY("usage")
                         width: startCards.fittedWidth("usage")
                         visible: width >= 200
@@ -2060,7 +2198,7 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "usage" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "usage" && startCards.settleId === "usage"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
@@ -2069,7 +2207,7 @@ Window {
                         }
 
                         Behavior on y {
-                            enabled: startCards.dragId !== "usage" && startCards.shiftAnim
+                            enabled: startCards.dragId !== "usage" && startCards.settleId === "usage"
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack

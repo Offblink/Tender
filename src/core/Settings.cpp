@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QStandardPaths>
 
 namespace {
@@ -27,6 +28,34 @@ QStringList normalizeStartCardOrder(const QStringList &input)
     for (const QString &id : defaults) {
         if (!out.contains(id))
             out.append(id);
+    }
+    return out;
+}
+
+QStringList normalizeStartCardLayout(const QStringList &input)
+{
+    static const QStringList allowed = {
+        QStringLiteral("clock"), QStringLiteral("reminder"),
+        QStringLiteral("weather"), QStringLiteral("state"),
+        QStringLiteral("lock"), QStringLiteral("usage")
+    };
+    QStringList out;
+    QSet<QString> seen;
+    for (const QString &item : input) {
+        const QStringList parts = item.split(QLatin1Char(':'));
+        if (parts.size() != 3)
+            continue;
+        const QString id = parts.at(0);
+        if (!allowed.contains(id) || seen.contains(id))
+            continue;
+        bool okX = false;
+        bool okY = false;
+        const int x = parts.at(1).toInt(&okX);
+        const int y = parts.at(2).toInt(&okY);
+        if (!okX || !okY)
+            continue;
+        seen.insert(id);
+        out.append(QStringLiteral("%1:%2:%3").arg(id).arg(x).arg(y));
     }
     return out;
 }
@@ -279,6 +308,22 @@ void Settings::setStartCardOrder(const QStringList &order)
     m_settings.setValue(QStringLiteral("start.cardOrder"), normalized);
     m_settings.sync();
     emit startCardOrderChanged();
+}
+
+QStringList Settings::startCardLayout() const
+{
+    return normalizeStartCardLayout(
+        m_settings.value(QStringLiteral("start.cardLayout")).toStringList());
+}
+
+void Settings::setStartCardLayout(const QStringList &layout)
+{
+    const QStringList normalized = normalizeStartCardLayout(layout);
+    if (startCardLayout() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("start.cardLayout"), normalized);
+    m_settings.sync();
+    emit startCardLayoutChanged();
 }
 
 QString Settings::weatherCity() const

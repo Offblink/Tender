@@ -219,6 +219,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.switcherThumbnails(), true);
         QCOMPARE(s.autostart(), false);
         QCOMPARE(s.usageEnabled(), true);
+        QCOMPARE(s.startCardLayout(), QStringList());
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("weather"),
@@ -236,6 +237,11 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
         s.setStartCardOrder({QStringLiteral("state"), QStringLiteral("weather")});
+        s.setStartCardLayout({QStringLiteral("clock:0:0"), QStringLiteral("usage:100:200"),
+                              QStringLiteral("bogus:1:2"), QStringLiteral("clock:5:5"),
+                              QStringLiteral("weather:10")});
+        QCOMPARE(s.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
+                                                   QStringLiteral("usage:100:200")}));
         s.setUsageEnabled(false);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
@@ -256,6 +262,8 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.startPinnedAppIds(),
                  (QStringList{QStringLiteral("start:1"), QStringLiteral("start:2")}));
         QCOMPARE(s2.usageEnabled(), false);
+        QCOMPARE(s2.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
+                                                    QStringLiteral("usage:100:200")}));
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),
