@@ -345,7 +345,7 @@ Window {
 
     function saveRoutine() {
         if (win.routineFormTitle.trim().length === 0) {
-            win.routineFormError = "标题不能为空"
+            win.routineFormError = "请填写标题"
             return
         }
         var t = statePad2(win.routineFormHour) + ":" + statePad2(win.routineFormMinute)
@@ -1666,7 +1666,7 @@ Window {
                     }
 
                     Text {
-                        text: "标题（必填）"
+                        text: "标题"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelMedium.size
@@ -1828,7 +1828,7 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: win.routineFormDate.length > 0
                                         ? win.routineFormDate
-                                        : "自动：" + win.autoOnceDateText()
+                                        : "最近一次 · " + win.autoOnceDateText()
                                     elide: Text.ElideRight
                                     color: win.routineFormDate.length > 0
                                         ? Expressive.contentLight
@@ -1884,7 +1884,7 @@ Window {
                         }
 
                         Text {
-                            text: "不选日期时，按今天该时间是否已过自动设为今天或明天"
+                            text: "不选日期时，自动确定为最近一次"
                             width: parent.width
                             wrapMode: Text.Wrap
                             color: Expressive.contentVariantLight

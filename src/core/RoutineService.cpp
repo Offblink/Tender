@@ -129,7 +129,7 @@ QString RoutineService::validate(const QString &title, const QString &time, cons
                                  bool completed)
 {
     if (title.trimmed().isEmpty())
-        return QStringLiteral("标题不能为空");
+        return QStringLiteral("请填写标题");
     if (!isValidTime(time))
         return QStringLiteral("时间格式应为 HH:mm");
     if (!isValidRepeat(repeat))
