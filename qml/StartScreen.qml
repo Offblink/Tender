@@ -1088,9 +1088,11 @@ Window {
                     // Weather card (whereami + 上知 data source).
                     Rectangle {
                         id: weatherCard
+                        readonly property real naturalWidth: Math.max(280,
+                            Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
                         x: 2 * (Expressive.grid.tileWide + win.gap)
                         y: 0
-                        width: Math.min(340,
+                        width: Math.min(naturalWidth,
                                          Math.max(Expressive.grid.tileWide, flick.width - x))
                         height: Expressive.grid.tileLarge
                         radius: Expressive.shapeXl
@@ -1190,6 +1192,7 @@ Window {
                             }
 
                             Row {
+                                id: weatherTempRow
                                 y: 48
                                 spacing: 18
 
@@ -1225,6 +1228,7 @@ Window {
                             }
 
                             Row {
+                                id: weatherDetailsRow
                                 visible: Weather.hasData
                                 y: 128
                                 spacing: 44
@@ -1314,10 +1318,16 @@ Window {
                     Rectangle {
                         id: stateStatsCard
                         readonly property var stats: win.monthStateStats
+                        readonly property real naturalWidth: Math.max(240,
+                            Math.max(stateCardTitle.implicitWidth,
+                                     stateCardSubtitle.implicitWidth,
+                                     stateCardCount.implicitWidth + 16
+                                         + stateCardActive.implicitWidth,
+                                     stateCardLegend.implicitWidth,
+                                     stateCardFooter.implicitWidth) + 40)
                         x: weatherCard.x + weatherCard.width + win.gap
                         y: 0
-                        width: Math.max(0, Math.min(Expressive.grid.tileWide * 2 + win.gap,
-                                                     flick.width - x))
+                        width: Math.max(0, Math.min(naturalWidth, flick.width - x))
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
                         radius: Expressive.shapeXl
@@ -1363,6 +1373,7 @@ Window {
                             }
 
                             Text {
+                                id: stateCardSubtitle
                                 anchors.top: stateCardTitle.bottom
                                 anchors.topMargin: 2
                                 text: win.currentDate.getFullYear() + "年"
@@ -1375,6 +1386,7 @@ Window {
                             }
 
                             Text {
+                                id: stateCardCount
                                 anchors.top: stateCardTitle.bottom
                                 anchors.topMargin: 26
                                 text: stateStatsCard.stats.count + " 条"
@@ -1385,6 +1397,7 @@ Window {
                             }
 
                             Text {
+                                id: stateCardActive
                                 visible: stateStatsCard.stats.count > 0
                                 anchors.right: parent.right
                                 anchors.top: stateCardTitle.bottom
@@ -1421,6 +1434,7 @@ Window {
                             }
 
                             Row {
+                                id: stateCardLegend
                                 visible: stateStatsCard.stats.top.length > 0
                                 y: 146
                                 spacing: 12
@@ -1460,6 +1474,7 @@ Window {
                             }
 
                             Text {
+                                id: stateCardFooter
                                 anchors.bottom: parent.bottom
                                 text: "查看统计"
                                 color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.72)
