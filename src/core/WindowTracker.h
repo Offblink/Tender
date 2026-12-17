@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AttentionTracker.h"
 #include "core/Win32Util.h"
 
 #include <QHash>
@@ -45,12 +46,22 @@ private:
     QList<Item> enumerate() const;
     QString iconKeyForExe(const QString &exe) const;
 
+    static LRESULT CALLBACK shellHookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    void createShellHookWindow();
+    void handleShellHook(quintptr eventCode, HWND hwnd);
+    void scheduleAttentionTimer();
+    void onAttentionTimeout();
+
     IconStore *m_icons = nullptr;
     QVariantList m_windows;
     QList<Item> m_zOrder;
     QList<HWND> m_order; // stable taskbar order
     mutable QHash<QString, QString> m_iconKeys;
     QTimer m_timer;
+    QTimer m_attentionTimer;
+    AttentionTracker m_attention;
+    HWND m_shellHookHwnd = nullptr;
+    UINT m_shellHookMessage = 0;
     bool m_suspended = false;
     void *m_eventHook = nullptr;
 };

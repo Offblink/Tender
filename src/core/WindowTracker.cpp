@@ -6,9 +6,21 @@
 #include <dwmapi.h>
 
 #include <QFileInfo>
+#include <QSet>
 #include <QVariantMap>
 
+#include <chrono>
+
 namespace {
+
+qint64 nowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+constexpr wchar_t kShellHookClass[] = L"TenderShellHookWindow";
 
 struct ChildSearch {
     DWORD pid = 0;
@@ -38,12 +50,19 @@ WindowTracker::WindowTracker(IconStore *icons, QObject *parent)
 {
     m_timer.setInterval(500);
     connect(&m_timer, &QTimer::timeout, this, &WindowTracker::refreshNow);
+    m_attentionTimer.setSingleShot(true);
+    connect(&m_attentionTimer, &QTimer::timeout, this, &WindowTracker::onAttentionTimeout);
 }
 
 WindowTracker::~WindowTracker()
 {
     if (m_eventHook)
         UnhookWinEvent(reinterpret_cast<HWINEVENTHOOK>(m_eventHook));
+    if (m_shellHookHwnd) {
+        DeregisterShellHookWindow(m_shellHookHwnd);
+        DestroyWindow(m_shellHookHwnd);
+        m_shellHookHwnd = nullptr;
+    }
 }
 
 QString WindowTracker::iconKeyForExe(const QString &exe) const
@@ -160,6 +179,17 @@ QVariantList WindowTracker::refresh()
     for (const Item &item : m_zOrder)
         byHwnd.insert(item.hwnd, item);
 
+    QSet<quintptr> alive;
+    for (HWND hwnd : current)
+        alive.insert(reinterpret_cast<quintptr>(hwnd));
+    // Activating a window ends any flash attention, matching the native taskbar.
+    for (const Item &item : m_zOrder) {
+        if (item.active)
+            m_attention.clear(reinterpret_cast<quintptr>(item.hwnd));
+    }
+    m_attention.prune(alive);
+    scheduleAttentionTimer();
+
     QVariantList next;
     for (HWND hwnd : m_order) {
         const auto it = byHwnd.constFind(hwnd);
@@ -172,6 +202,13 @@ QVariantList WindowTracker::refresh()
         map.insert(QStringLiteral("iconKey"), item.iconKey);
         map.insert(QStringLiteral("active"), item.active);
         map.insert(QStringLiteral("minimized"), item.minimized);
+        const AttentionState attention = m_attention.state(reinterpret_cast<quintptr>(item.hwnd));
+        map.insert(QStringLiteral("attention"),
+                   attention == AttentionState::Flashing
+                       ? QStringLiteral("flashing")
+                       : (attention == AttentionState::Highlighted
+                              ? QStringLiteral("highlighted")
+                              : QString()));
         next.push_back(map);
     }
 
@@ -238,6 +275,7 @@ void WindowTracker::moveWindow(const QString &hwndStr, int toIndex)
 
 void WindowTracker::startWatching()
 {
+    createShellHookWindow();
     m_timer.start();
     refresh();
 
@@ -250,6 +288,80 @@ void WindowTracker::startWatching()
     // A lightweight foreground watcher is not a QObject slot; rely on the
     // 500ms timer for background updates, plus immediate refreshes from
     // controller actions (show/hide switcher, taskbar clicks).
+}
+
+void WindowTracker::createShellHookWindow()
+{
+    if (m_shellHookHwnd)
+        return;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = &WindowTracker::shellHookWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kShellHookClass;
+    RegisterClassExW(&wc);
+    m_shellHookHwnd = CreateWindowExW(0, kShellHookClass, L"Tender Shell Hook", WS_OVERLAPPED,
+                                      0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!m_shellHookHwnd)
+        return;
+    SetWindowLongPtrW(m_shellHookHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    m_shellHookMessage = RegisterWindowMessageW(L"SHELLHOOK");
+    if (!RegisterShellHookWindow(m_shellHookHwnd)) {
+        DestroyWindow(m_shellHookHwnd);
+        m_shellHookHwnd = nullptr;
+    }
+}
+
+LRESULT CALLBACK WindowTracker::shellHookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    auto *self = reinterpret_cast<WindowTracker *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self && msg == self->m_shellHookMessage) {
+        self->handleShellHook(static_cast<quintptr>(wParam), reinterpret_cast<HWND>(lParam));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void WindowTracker::handleShellHook(quintptr eventCode, HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    const quintptr key = reinterpret_cast<quintptr>(hwnd);
+    if (eventCode == HSHELL_FLASH) {
+        const bool changed = m_attention.onFlash(key, nowMs());
+        scheduleAttentionTimer();
+        if (changed)
+            refreshNow();
+    } else if (eventCode == HSHELL_REDRAW) {
+        if (m_attention.activeFor(key)) {
+            m_attention.onRedraw(key, nowMs());
+            scheduleAttentionTimer();
+        }
+    } else if (eventCode == HSHELL_WINDOWACTIVATED || eventCode == HSHELL_WINDOWDESTROYED) {
+        if (m_attention.clear(key)) {
+            scheduleAttentionTimer();
+            refreshNow();
+        }
+    }
+}
+
+void WindowTracker::scheduleAttentionTimer()
+{
+    const auto deadline = m_attention.nextDeadline();
+    if (!deadline) {
+        m_attentionTimer.stop();
+        return;
+    }
+    const qint64 delay = qMax<qint64>(0, *deadline - nowMs()) + 10;
+    m_attentionTimer.start(static_cast<int>(qMin<qint64>(delay, 60000)));
+}
+
+void WindowTracker::onAttentionTimeout()
+{
+    const QList<quintptr> changed = m_attention.tick(nowMs());
+    scheduleAttentionTimer();
+    if (!changed.isEmpty())
+        refreshNow();
 }
 
 void WindowTracker::activateWindow(HWND hwnd)

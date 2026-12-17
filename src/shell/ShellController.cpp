@@ -1630,6 +1630,15 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
     m_tracker->refreshNow();
 }
 
+void ShellController::activateTaskbarWindow(const QString &hwndStr)
+{
+    const HWND hwnd = winutil::stringToHwnd(hwndStr);
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+    WindowTracker::activateWindow(hwnd);
+    m_tracker->refreshNow();
+}
+
 void ShellController::cycleTaskbarWindow(int delta)
 {
     const QVariantList list = m_tracker->windows();

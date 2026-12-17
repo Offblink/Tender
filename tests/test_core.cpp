@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/AttentionTracker.h"
 #include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
 #include "core/RunMatcher.h"
@@ -79,6 +80,7 @@ private slots:
     void usageTrackerPauseAndFlush();
     void usageStoreQueriesAndLegacyImport();
     void connectivityGlyph();
+    void attentionTrackerShellMessages();
 };
 
 namespace {
@@ -1645,6 +1647,59 @@ void TestCore::connectivityGlyph()
     QCOMPARE(connectivityTrayGlyph(false, true), QStringLiteral("\uF384"));
     QCOMPARE(connectivityTrayGlyph(true, true), QStringLiteral("\uE701"));
     QCOMPARE(connectivityTrayGlyph(true, false), QStringLiteral("\uE774"));
+}
+
+void TestCore::attentionTrackerShellMessages()
+{
+    AttentionTracker tracker;
+    const quintptr hwnd = 0x1234;
+    QVERIFY(tracker.state(hwnd) == AttentionState::None);
+
+    // First flash starts flashing; alternating toggles keep it flashing.
+    QVERIFY(tracker.onFlash(hwnd, 1000));
+    QVERIFY(tracker.state(hwnd) == AttentionState::Flashing);
+    QVERIFY(tracker.nextDeadline().has_value());
+    QCOMPARE(*tracker.nextDeadline(), qint64(1000) + AttentionTracker::kGraceMs);
+    QVERIFY(!tracker.onRedraw(hwnd, 1530));
+    QVERIFY(!tracker.onFlash(hwnd, 2060));
+    QVERIFY(tracker.state(hwnd) == AttentionState::Flashing);
+
+    // Not yet expired: still flashing.
+    QVERIFY(tracker.tick(2060 + AttentionTracker::kGraceMs - 1).isEmpty());
+    // Last toggle was lit -> stays highlighted.
+    const QList<quintptr> settled = tracker.tick(2060 + AttentionTracker::kGraceMs);
+    QCOMPARE(settled.size(), 1);
+    QVERIFY(tracker.state(hwnd) == AttentionState::Highlighted);
+    QVERIFY(!tracker.nextDeadline().has_value());
+
+    // Unrelated redraw after the flash ended is ignored.
+    QVERIFY(!tracker.onRedraw(hwnd, 9000));
+    QVERIFY(tracker.state(hwnd) == AttentionState::Highlighted);
+
+    // Activation (or destroy) clears the highlight.
+    QVERIFY(tracker.clear(hwnd));
+    QVERIFY(tracker.state(hwnd) == AttentionState::None);
+    QVERIFY(!tracker.clear(hwnd));
+
+    // Counted flash ending on the off toggle clears after grace.
+    QVERIFY(tracker.onFlash(7, 100));
+    tracker.onRedraw(7, 630);
+    QCOMPARE(tracker.tick(630 + AttentionTracker::kGraceMs).size(), 1);
+    QVERIFY(tracker.state(7) == AttentionState::None);
+
+    // A new flash on a highlighted window resumes flashing.
+    QVERIFY(tracker.onFlash(9, 100));
+    tracker.tick(100 + AttentionTracker::kGraceMs);
+    QVERIFY(tracker.state(9) == AttentionState::Highlighted);
+    QVERIFY(tracker.onFlash(9, 5000));
+    QVERIFY(tracker.state(9) == AttentionState::Flashing);
+
+    // Windows that disappeared from the taskbar drop their attention state.
+    QSet<quintptr> alive;
+    alive.insert(9);
+    tracker.prune(alive);
+    QVERIFY(tracker.state(9) == AttentionState::Flashing);
+    QVERIFY(tracker.state(7) == AttentionState::None);
 }
 
 QTEST_MAIN(TestCore)

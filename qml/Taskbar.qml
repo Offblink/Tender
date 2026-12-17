@@ -154,7 +154,8 @@ Window {
                     title: d.title || "",
                     iconKey: d.iconKey || "",
                     active: !!d.active,
-                    minimized: !!d.minimized
+                    minimized: !!d.minimized,
+                    attention: d.attention || ""
                 })
             } else {
                 if (found !== i)
@@ -168,6 +169,8 @@ Window {
                     windowModel.setProperty(i, "active", !!d.active)
                 if (cur.minimized !== !!d.minimized)
                     windowModel.setProperty(i, "minimized", !!d.minimized)
+                if ((cur.attention || "") !== (d.attention || ""))
+                    windowModel.setProperty(i, "attention", d.attention || "")
             }
         }
         while (windowModel.count > desired.length)
@@ -468,6 +471,22 @@ Window {
                             wheel.accepted = true
                         }
                     }
+
+                    // Dragging files over a pinned app opens/activates it so the
+                    // drop can continue into the app window itself.
+                    DropArea {
+                        anchors.fill: parent
+                        onEntered: (drag) => {
+                            if (drag.hasUrls)
+                                App.launchApp(modelData.appId)
+                        }
+                        onDropped: (drop) => {
+                            if (drop.hasUrls) {
+                                App.launchApp(modelData.appId)
+                                drop.accept(Qt.IgnoreAction)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -525,6 +544,8 @@ Window {
                     id: winSlot
                     property int delegateIndex: index
                     property bool isDragging: windowButtons.dragIndex === index
+                    readonly property string attentionState: model.attention || ""
+                    property bool flashLit: false
                     readonly property real preferredWidth: Math.min(200, Math.max(96, titleText.implicitWidth + 48))
                     readonly property bool iconOnly: width < 76
                     readonly property real shift: {
@@ -542,6 +563,14 @@ Window {
                     width: Math.max(40, Math.min(win.windowShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
+
+                    Timer {
+                        interval: 530
+                        repeat: true
+                        running: winSlot.attentionState === "flashing" && !App.reducedMotion
+                        onRunningChanged: winSlot.flashLit = running
+                        onTriggered: winSlot.flashLit = !winSlot.flashLit
+                    }
 
                     Item {
                         id: winChip
@@ -578,6 +607,22 @@ Window {
                                     duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                                 }
                             }
+                        }
+
+                        // Taskbar attention highlight (FlashWindowEx): alternates while
+                        // flashing, then stays lit until the window is activated.
+                        Rectangle {
+                            visible: winSlot.attentionState.length > 0
+                            anchors.fill: parent
+                            anchors.leftMargin: 1
+                            anchors.rightMargin: 1
+                            anchors.topMargin: 3
+                            anchors.bottomMargin: 3
+                            radius: Expressive.shapeSm
+                            color: App.accentColor
+                            opacity: winSlot.attentionState === "highlighted"
+                                ? 0.42
+                                : (App.reducedMotion ? 0.42 : (winSlot.flashLit ? 0.55 : 0.05))
                         }
 
                         Rectangle {
@@ -712,6 +757,22 @@ Window {
                                 App.cycleTaskbarWindow(wheel.angleDelta.y < 0 ? 1 : -1)
                             }
                             wheel.accepted = true
+                        }
+                    }
+
+                    // Dragging files over a taskbar window button brings that
+                    // window to the front so the drag can be dropped into it.
+                    DropArea {
+                        anchors.fill: parent
+                        onEntered: (drag) => {
+                            if (drag.hasUrls)
+                                App.activateTaskbarWindow(model.hwnd)
+                        }
+                        onDropped: (drop) => {
+                            if (drop.hasUrls) {
+                                App.activateTaskbarWindow(model.hwnd)
+                                drop.accept(Qt.IgnoreAction)
+                            }
                         }
                     }
                 }

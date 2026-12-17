@@ -228,6 +228,7 @@ public:
     Q_INVOKABLE void switcherCommit();
     Q_INVOKABLE void switcherCancel();
     Q_INVOKABLE void taskbarWindowClicked(const QString &hwndStr);
+    Q_INVOKABLE void activateTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void cycleTaskbarWindow(int delta);
     Q_INVOKABLE bool isPinnedApp(const QString &appId) const;
     Q_INVOKABLE void togglePinnedApp(const QString &appId);

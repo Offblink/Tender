@@ -12,6 +12,7 @@ set(APP_SOURCES
     src/core/Settings.h
     src/core/Settings.cpp
     src/core/ConnectivityGlyph.h
+    src/core/AttentionTracker.h
     src/core/SystemStatus.h
     src/core/SystemStatus.cpp
     src/core/WeatherProtocol.h
