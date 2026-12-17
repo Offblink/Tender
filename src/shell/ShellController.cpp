@@ -1242,8 +1242,10 @@ void ShellController::updateNotificationWindow()
                 });
     }
     m_notifyAnim->stop();
-    m_notifyAnim->setDuration(m_settings->reducedMotion() ? 1 : 220);
-    m_notifyAnim->setEasingCurve(QEasingCurve::OutCubic);
+    m_notifyAnim->setDuration(m_settings->reducedMotion() ? 1 : 180);
+    QEasingCurve curve(QEasingCurve::OutBack);
+    curve.setOvershoot(1.04);
+    m_notifyAnim->setEasingCurve(curve);
     m_notifyAnim->setStartValue(current.height());
     m_notifyAnim->setEndValue(target.height());
     m_notifyAnim->start();

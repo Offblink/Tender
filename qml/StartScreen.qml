@@ -873,6 +873,9 @@ Window {
                     property real pressX: 0
                     property real dragOffset: 0
                     property bool didDrag: false
+                    property int dragIndex: -1
+                    property int targetIndex: -1
+                    property bool shiftAnim: false
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
@@ -923,52 +926,85 @@ Window {
                         return Math.max(0, Math.min(order.length - 1, count))
                     }
 
+                    function previewOrder() {
+                        if (dragId.length === 0 || targetIndex < 0)
+                            return order
+                        var out = []
+                        for (var i = 0; i < order.length; ++i) {
+                            if (order[i] !== dragId)
+                                out.push(order[i])
+                        }
+                        var at = Math.max(0, Math.min(out.length, targetIndex))
+                        out.splice(at, 0, dragId)
+                        return out
+                    }
+
+                    function visualSlotX(id) {
+                        var ord = previewOrder()
+                        var x = 0
+                        for (var i = 0; i < ord.length; ++i) {
+                            if (ord[i] === id)
+                                return x
+                            x += cardWidth(ord[i]) + win.gap
+                        }
+                        return 0
+                    }
+
                     function beginDrag(id, p) {
-                        dragId = id
+                        var idx = order.indexOf(id)
+                        targetIndex = idx
                         pointerX = p.x
                         pressX = p.x
                         dragOffset = p.x - slotXOf(id)
                         didDrag = false
+                        shiftAnim = true
+                        dragIndex = idx
+                        dragId = id
                     }
 
                     function updateDrag(id, p) {
                         if (dragId !== id)
                             return
                         pointerX = p.x
-                        if (Math.abs(p.x - pressX) > 6)
+                        if (Math.abs(p.x - pressX) > 5)
                             didDrag = true
                         if (!didDrag)
                             return
                         var centerX = p.x - dragOffset + cardWidth(id) / 2
-                        var target = dropIndex(id, centerX)
-                        var current = order.indexOf(id)
-                        if (target !== current)
-                            App.moveStartCard(id, target)
+                        targetIndex = dropIndex(id, centerX)
                     }
 
                     function endDrag(id) {
                         if (dragId !== id)
                             return
+                        var from = dragIndex
+                        var to = targetIndex
+                        var dragged = didDrag
+                        shiftAnim = false
                         dragId = ""
+                        dragIndex = -1
+                        targetIndex = -1
                         didDrag = false
+                        if (dragged && from >= 0 && to >= 0 && from !== to)
+                            App.moveStartCard(id, to)
                     }
 
                     Item {
                         id: clockCard
                         x: startCards.dragId === "clock"
                             ? (startCards.pointerX - startCards.dragOffset)
-                            : startCards.slotXOf("clock")
+                            : startCards.visualSlotX("clock")
                         y: 0
                         width: Expressive.grid.tileLarge
                         height: Expressive.grid.tileLarge
                         z: startCards.dragId === "clock" ? 20 : 0
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "clock"
+                            enabled: startCards.dragId !== "clock" && startCards.shiftAnim
                             NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 190
+                                duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
-                                easing.overshoot: 1.03
+                                easing.overshoot: 1.04
                             }
                         }
 
@@ -992,7 +1028,7 @@ Window {
                         id: routineCard
                         x: startCards.dragId === "reminder"
                             ? (startCards.pointerX - startCards.dragOffset)
-                            : startCards.slotXOf("reminder")
+                            : startCards.visualSlotX("reminder")
                         y: 0
                         width: Expressive.grid.tileWide
                         height: Expressive.grid.tileLarge
@@ -1002,11 +1038,11 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "reminder"
+                            enabled: startCards.dragId !== "reminder" && startCards.shiftAnim
                             NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 190
+                                duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
-                                easing.overshoot: 1.03
+                                easing.overshoot: 1.04
                             }
                         }
 
@@ -1257,7 +1293,7 @@ Window {
                             Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
                         x: startCards.dragId === "weather"
                             ? (startCards.pointerX - startCards.dragOffset)
-                            : startCards.slotXOf("weather")
+                            : startCards.visualSlotX("weather")
                         y: 0
                         width: Math.min(naturalWidth,
                                          Math.max(Expressive.grid.tileWide, flick.width))
@@ -1268,11 +1304,11 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "weather"
+                            enabled: startCards.dragId !== "weather" && startCards.shiftAnim
                             NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 190
+                                duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
-                                easing.overshoot: 1.03
+                                easing.overshoot: 1.04
                             }
                         }
 
@@ -1542,7 +1578,7 @@ Window {
                                      stateCardFooter.implicitWidth) + 40)
                         x: startCards.dragId === "state"
                             ? (startCards.pointerX - startCards.dragOffset)
-                            : startCards.slotXOf("state")
+                            : startCards.visualSlotX("state")
                         y: 0
                         width: Math.max(0, Math.min(naturalWidth, flick.width))
                         visible: width >= 200
@@ -1553,11 +1589,11 @@ Window {
                         clip: true
 
                         Behavior on x {
-                            enabled: startCards.dragId !== "state"
+                            enabled: startCards.dragId !== "state" && startCards.shiftAnim
                             NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 190
+                                duration: App.reducedMotion ? 1 : 180
                                 easing.type: Easing.OutBack
-                                easing.overshoot: 1.03
+                                easing.overshoot: 1.04
                             }
                         }
 
