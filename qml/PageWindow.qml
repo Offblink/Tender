@@ -183,6 +183,12 @@ Window {
         coverOpacity = 0
         coverAngle = 0
         stage.opacity = 1
+        var front = frontLoader()
+        front.x = 0
+        front.opacity = 1
+        front.z = 1
+        front.visible = true
+        front.enabled = true
         if (App.pageCoverActive && !App.pageCoverOut)
             App.finishPageCoverIn()
         win.contentItem.forceActiveFocus()
@@ -191,6 +197,8 @@ Window {
     function finishCoverOut() {
         animating = false
         coverVisible = false
+        var front = frontLoader()
+        front.enabled = true
         App.finishPageCoverOut()
     }
 
