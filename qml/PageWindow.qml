@@ -12,7 +12,7 @@ Window {
     Rectangle {
         anchors.fill: parent
         color: Expressive.surfaceLight
-        Keys.onEscapePressed: App.closePage()
+        Keys.onEscapePressed: App.pageBack()
 
         Loader {
             id: loader
@@ -42,7 +42,7 @@ Window {
     Item {
         anchors.fill: parent
         focus: true
-        Keys.onEscapePressed: App.closePage()
+        Keys.onEscapePressed: App.pageBack()
     }
 
     onActiveChanged: {

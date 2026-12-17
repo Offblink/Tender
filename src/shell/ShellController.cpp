@@ -553,6 +553,7 @@ void ShellController::showStart()
         if (m_taskManager)
             m_taskManager->setActive(false);
         m_page.clear();
+        m_pageBackStack.clear();
         emit pageChanged();
     }
     if (!m_startWindow->isVisible())
@@ -786,6 +787,23 @@ void ShellController::setSettingsScrollY(qreal value)
     emit settingsScrollYChanged();
 }
 
+void ShellController::presentPage()
+{
+    if (!m_pageWindow)
+        return;
+    m_pageWindow->setGeometry(primaryGeometry());
+    m_pageWindow->show();
+    forceForeground(m_pageWindow);
+    if (m_page == QStringLiteral("taskmgr") && m_taskManager) {
+        // Let the page paint first, then enumerate processes and sample CPU.
+        QTimer::singleShot(30, this, [this]() {
+            if (m_page == QStringLiteral("taskmgr") && m_pageWindow
+                && m_pageWindow->isVisible())
+                m_taskManager->setActive(true);
+        });
+    }
+}
+
 void ShellController::openPage(const QString &name)
 {
     if (!m_pageWindow || lockActive())
@@ -794,32 +812,69 @@ void ShellController::openPage(const QString &name)
         closePage();
         return;
     }
-    if (!m_pageWindow->isVisible())
+
+    const bool startWasVisible = m_startWindow && m_startWindow->isVisible();
+    const bool pageWasVisible = m_pageWindow->isVisible();
+    const QString previousPage = m_page;
+    QString parent;
+    if (startWasVisible && !pageWasVisible)
+        parent = QStringLiteral("start");
+    else if (pageWasVisible && !previousPage.isEmpty() && previousPage != name)
+        parent = previousPage;
+
+    if (!pageWasVisible)
         rememberForeground();
-    if (m_startWindow && m_startWindow->isVisible())
+    if (startWasVisible)
         m_startWindow->hide();
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
-    if (name == QStringLiteral("settings") && m_page != QStringLiteral("dyn")
-        && m_page != QStringLiteral("unlock") && m_page != QStringLiteral("usage"))
+    if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
         setSettingsScrollY(0);
+    if (m_taskManager)
+        m_taskManager->setActive(false);
+
+    if (!parent.isEmpty())
+        m_pageBackStack.append(parent);
     m_page = name;
     if (name == QStringLiteral("usage") && m_usage)
         m_usage->refresh();
-    if (m_taskManager && name != QStringLiteral("taskmgr"))
-        m_taskManager->setActive(false);
     emit pageChanged();
-    m_pageWindow->setGeometry(primaryGeometry());
-    m_pageWindow->show();
-    forceForeground(m_pageWindow);
-    if (name == QStringLiteral("taskmgr") && m_taskManager) {
-        // Let the page paint first, then enumerate processes and sample CPU.
-        QTimer::singleShot(30, this, [this]() {
-            if (m_page == QStringLiteral("taskmgr") && m_pageWindow
-                && m_pageWindow->isVisible())
-                m_taskManager->setActive(true);
-        });
+    presentPage();
+}
+
+void ShellController::pageBack()
+{
+    if (!m_pageWindow || !m_pageWindow->isVisible())
+        return;
+    if (m_pageBackStack.isEmpty()) {
+        closePage();
+        return;
     }
+    const QString target = m_pageBackStack.takeLast();
+    if (target == QStringLiteral("start")) {
+        m_pageBackStack.clear();
+        if (m_taskManager)
+            m_taskManager->setActive(false);
+        m_pageWindow->hide();
+        m_page.clear();
+        emit pageChanged();
+        showStart();
+        return;
+    }
+    if (lockActive())
+        return;
+    const QString previousPage = m_page;
+    if (m_taskManager)
+        m_taskManager->setActive(false);
+    if (target == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
+        setSettingsScrollY(0);
+    m_page = target;
+    if (target == QStringLiteral("usage") && m_usage)
+        m_usage->refresh();
+    emit pageChanged();
+    presentPage();
 }
 
 void ShellController::closePage()
@@ -830,6 +885,7 @@ void ShellController::closePage()
         m_taskManager->setActive(false);
     m_pageWindow->hide();
     m_page.clear();
+    m_pageBackStack.clear();
     setSettingsScrollY(0);
     emit pageChanged();
     restorePreviousForeground();
@@ -2314,6 +2370,7 @@ void ShellController::updateLockWindowState()
             if (m_taskManager)
                 m_taskManager->setActive(false);
             m_page.clear();
+            m_pageBackStack.clear();
             emit pageChanged();
         }
         if (m_charmsWindow && m_charmsWindow->isVisible())

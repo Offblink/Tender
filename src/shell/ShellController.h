@@ -196,6 +196,7 @@ public:
     Q_INVOKABLE void charmsAction(const QString &action);
     Q_INVOKABLE void dismissCharms() { hideCharms(true); }
     Q_INVOKABLE void closePage();
+    Q_INVOKABLE void pageBack();
     Q_INVOKABLE void openAppList() { openPage(QStringLiteral("applist")); }
     Q_INVOKABLE void setAccent(const QString &name);
     Q_INVOKABLE void setThemeMode(const QString &mode);
@@ -262,6 +263,7 @@ public:
     void showCharms();
     void hideCharms(bool restoreForeground = true);
     Q_INVOKABLE void openPage(const QString &name);
+    void presentPage();
     void openUnlockForPath(const QString &path, const QString &actionHint = QString());
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
@@ -379,6 +381,7 @@ private:
     HWND m_prevForeground = nullptr;
 
     QString m_page;
+    QStringList m_pageBackStack;
     QString m_switcherMode;
     QString m_flyoutPage;
     QString m_trayMenuKind;

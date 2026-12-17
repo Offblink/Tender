@@ -95,7 +95,7 @@ Rectangle {
                 title: "文件解锁"
                 subtitle: "从资源管理器右键 Unlock 打开：强制移动、删除或重命名被占用的对象"
                 showBack: true
-                onBackClicked: App.openPage("settings")
+                onBackClicked: App.pageBack()
             }
 
             Rectangle {

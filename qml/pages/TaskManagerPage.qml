@@ -272,7 +272,7 @@ Rectangle {
             title: "任务管理器"
             subtitle: processCount + " 个进程"
             showBack: true
-            onBackClicked: App.closePage()
+            onBackClicked: App.pageBack()
         }
 
         Row {

@@ -9,9 +9,6 @@ import QtQuick
 
 QtObject {
     property bool dark: true
-    // Tracks where the usage/凤辣子 page was opened from so its back button
-    // returns to settings or simply closes the page when launched elsewhere.
-    property bool usageFromSettings: false
 
     // ---------- M3 Expressive shape scale (dp) ----------
     readonly property int shapeNone: 0

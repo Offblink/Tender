@@ -113,7 +113,7 @@ Rectangle {
                 title: "动态壁纸"
                 subtitle: "用自己的 GIF 动图或静态图片当桌面壁纸，图标照常显示和点击"
                 showBack: true
-                onBackClicked: App.openPage("settings")
+                onBackClicked: App.pageBack()
             }
 
             Rectangle {

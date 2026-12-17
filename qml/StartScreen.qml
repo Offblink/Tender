@@ -2283,10 +2283,8 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("usage")
-                                if (!dragged) {
-                                    Expressive.usageFromSettings = false
+                                if (!dragged)
                                     App.openPage("usage")
-                                }
                                 dragged = false
                             }
                             onCanceled: {

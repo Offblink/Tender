@@ -92,12 +92,7 @@ Rectangle {
                 title: "凤辣子 · 使用时长"
                 subtitle: "前台应用使用时长统计 · 今日精确时段"
                 showBack: true
-                onBackClicked: {
-                    if (Expressive.usageFromSettings)
-                        App.openPage("settings")
-                    else
-                        App.closePage()
-                }
+                onBackClicked: App.pageBack()
             }
 
             Item { width: 1; height: 4 }

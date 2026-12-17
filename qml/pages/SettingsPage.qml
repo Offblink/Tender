@@ -94,7 +94,7 @@ Rectangle {
                 width: parent.width
                 title: "设置"
                 showBack: true
-                onBackClicked: App.closePage()
+                onBackClicked: App.pageBack()
             }
 
             Item { width: 1; height: 8 }
@@ -450,7 +450,6 @@ Rectangle {
                     onClicked: {
                         page.leavingSettings = true
                         App.settingsScrollY = flick.contentY
-                        Expressive.usageFromSettings = true
                         App.openPage("usage")
                     }
                 }

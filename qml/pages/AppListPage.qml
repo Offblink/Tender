@@ -21,7 +21,7 @@ Rectangle {
             title: "全部应用"
             subtitle: App.apps.length + " 个应用"
             showBack: true
-            onBackClicked: App.closePage()
+            onBackClicked: App.pageBack()
             Item { width: 1; height: 12 }
         }
 

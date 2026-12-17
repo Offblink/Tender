@@ -111,7 +111,7 @@ Rectangle {
                 title: "状态统计"
                 subtitle: "按本月状态记录次数统计"
                 showBack: true
-                onBackClicked: App.closePage()
+                onBackClicked: App.pageBack()
             }
 
             Item { width: 1; height: 8 }

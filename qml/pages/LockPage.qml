@@ -99,7 +99,7 @@ Rectangle {
                 title: "铜雀 · 应用锁"
                 subtitle: "只遮挡屏幕的应用锁，可单独为某些程序设置 PIN"
                 showBack: true
-                onBackClicked: App.closePage()
+                onBackClicked: App.pageBack()
             }
 
             // Status card
