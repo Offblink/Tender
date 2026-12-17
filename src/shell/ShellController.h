@@ -50,13 +50,8 @@ class ShellController : public QObject
     Q_PROPERTY(QString switcherMode READ switcherMode NOTIFY switcherChanged)
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(int pageDirection READ pageDirection NOTIFY pageChanged)
-    Q_PROPERTY(bool pageZooming READ pageZooming NOTIFY pageTransitionChanged)
-    Q_PROPERTY(bool pageZoomOut READ pageZoomOut NOTIFY pageTransitionChanged)
-    Q_PROPERTY(qreal pageZoomX READ pageZoomX NOTIFY pageTransitionChanged)
-    Q_PROPERTY(qreal pageZoomY READ pageZoomY NOTIFY pageTransitionChanged)
-    Q_PROPERTY(qreal pageZoomW READ pageZoomW NOTIFY pageTransitionChanged)
-    Q_PROPERTY(qreal pageZoomH READ pageZoomH NOTIFY pageTransitionChanged)
     Q_PROPERTY(bool flyoutClosing READ flyoutClosing NOTIFY flyoutClosingChanged)
+    Q_PROPERTY(bool trayMenuClosing READ trayMenuClosing NOTIFY trayMenuClosingChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
@@ -131,13 +126,8 @@ public:
     QString switcherMode() const { return m_switcherMode; }
     QString page() const { return m_page; }
     int pageDirection() const { return m_pageDirection; }
-    bool pageZooming() const { return m_pageZooming; }
-    bool pageZoomOut() const { return m_pageZoomOut; }
-    qreal pageZoomX() const { return m_pageZoomX; }
-    qreal pageZoomY() const { return m_pageZoomY; }
-    qreal pageZoomW() const { return m_pageZoomW; }
-    qreal pageZoomH() const { return m_pageZoomH; }
     bool flyoutClosing() const { return m_flyoutClosing; }
+    bool trayMenuClosing() const { return m_trayMenuClosing; }
     bool closeOnLaunch() const;
     bool autostart() const;
     bool hotkeyStartEnabled() const;
@@ -259,6 +249,7 @@ public:
     Q_INVOKABLE void showQuickFlyout(const QString &page);
     Q_INVOKABLE void closeFlyout();
     Q_INVOKABLE void finishFlyoutClose();
+    Q_INVOKABLE void finishHideContextMenu();
     Q_INVOKABLE void showContextMenu(const QString &kind, const QString &payload, int globalX, int globalY);
     Q_INVOKABLE void toggleConnectivity(int globalX, int globalY);
     Q_INVOKABLE void hideContextMenu();
@@ -280,11 +271,7 @@ public:
     void showCharms();
     void hideCharms(bool restoreForeground = true);
     Q_INVOKABLE void openPage(const QString &name);
-    Q_INVOKABLE void openPageFromCard(const QString &name, qreal x, qreal y, qreal w, qreal h);
-    Q_INVOKABLE void finishPageZoomIn();
-    Q_INVOKABLE void finishPageZoomOut();
     void presentPage();
-    void resetPageZoom();
     void openUnlockForPath(const QString &path, const QString &actionHint = QString());
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
@@ -315,8 +302,8 @@ signals:
     void trayMenuChanged();
     void switcherChanged();
     void pageChanged();
-    void pageTransitionChanged();
     void flyoutClosingChanged();
+    void trayMenuClosingChanged();
     void focusSearchRequested();
     void quitRequested();
     void settingsScrollYChanged();
@@ -405,14 +392,6 @@ private:
 
     QString m_page;
     int m_pageDirection = 1;
-    bool m_pageZooming = false;
-    bool m_pageZoomOut = false;
-    bool m_pageFromCard = false;
-    QString m_pageCardPage;
-    qreal m_pageZoomX = 0;
-    qreal m_pageZoomY = 0;
-    qreal m_pageZoomW = 0;
-    qreal m_pageZoomH = 0;
     QStringList m_pageBackStack;
     QString m_switcherMode;
     QString m_flyoutPage;
@@ -420,6 +399,7 @@ private:
     QString m_trayMenuPayload;
     bool m_flyoutQuick = false;
     bool m_flyoutClosing = false;
+    bool m_trayMenuClosing = false;
     QVariantList m_switcherItems;
     int m_switcherIndex = 0;
     QList<HTHUMBNAIL> m_thumbnails;

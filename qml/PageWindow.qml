@@ -6,7 +6,7 @@ Window {
     id: win
     objectName: "pageWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: "transparent"
+    color: Expressive.surfaceLight
     visibility: Window.Hidden
 
     property string activePage: ""
@@ -46,22 +46,11 @@ Window {
     function stopAnimations() {
         slideAnim.stop()
         entranceAnim.stop()
-        zoomInAnim.stop()
-        zoomOutAnim.stop()
-    }
-
-    function snapStageIdentity() {
-        stage.x = 0
-        stage.y = 0
-        stageScale.xScale = 1
-        stageScale.yScale = 1
-        stage.opacity = 1
     }
 
     function resetLoaders(name) {
         animating = false
         stopAnimations()
-        snapStageIdentity()
         var front = frontLoader()
         var back = backLoader()
         back.source = ""
@@ -82,7 +71,6 @@ Window {
     function snapToActive() {
         animating = false
         stopAnimations()
-        snapStageIdentity()
         var front = frontLoader()
         var back = backLoader()
         front.x = 0
@@ -119,99 +107,11 @@ Window {
         entranceAnim.restart()
     }
 
-    function playZoomIn() {
-        if (animating || activePage === "" || !App.pageZooming || App.pageZoomOut)
-            return
-        if (App.reducedMotion) {
-            snapToActive()
-            App.finishPageZoomIn()
-            return
-        }
-        var w = Math.max(1, win.width)
-        var h = Math.max(1, win.height)
-        var front = frontLoader()
-        front.z = 1
-        front.visible = true
-        front.enabled = false
-        front.x = 0
-        front.opacity = 1
-        stage.x = App.pageZoomX
-        stage.y = App.pageZoomY
-        stageScale.xScale = Math.max(0.01, App.pageZoomW / w)
-        stageScale.yScale = Math.max(0.01, App.pageZoomH / h)
-        stage.opacity = 1
-        animating = true
-        zoomInX.target = stage
-        zoomInX.from = stage.x
-        zoomInX.to = 0
-        zoomInY.target = stage
-        zoomInY.from = stage.y
-        zoomInY.to = 0
-        zoomInSX.target = stageScale
-        zoomInSX.from = stageScale.xScale
-        zoomInSX.to = 1
-        zoomInSY.target = stageScale
-        zoomInSY.from = stageScale.yScale
-        zoomInSY.to = 1
-        zoomInAnim.restart()
-    }
-
-    function playZoomOut() {
-        if (animating || activePage === "" || !App.pageZooming || !App.pageZoomOut)
-            return
-        if (App.reducedMotion) {
-            App.finishPageZoomOut()
-            return
-        }
-        var w = Math.max(1, win.width)
-        var h = Math.max(1, win.height)
-        var front = frontLoader()
-        front.z = 1
-        front.visible = true
-        front.enabled = false
-        front.x = 0
-        front.opacity = 1
-        stage.x = 0
-        stage.y = 0
-        stageScale.xScale = 1
-        stageScale.yScale = 1
-        stage.opacity = 1
-        animating = true
-        zoomOutX.target = stage
-        zoomOutX.from = 0
-        zoomOutX.to = App.pageZoomX
-        zoomOutY.target = stage
-        zoomOutY.from = 0
-        zoomOutY.to = App.pageZoomY
-        zoomOutSX.target = stageScale
-        zoomOutSX.from = 1
-        zoomOutSX.to = Math.max(0.01, App.pageZoomW / w)
-        zoomOutSY.target = stageScale
-        zoomOutSY.from = 1
-        zoomOutSY.to = Math.max(0.01, App.pageZoomH / h)
-        zoomOutAnim.restart()
-    }
-
-    function finishZoom() {
-        snapToActive()
-        if (App.pageZooming) {
-            if (App.pageZoomOut)
-                App.finishPageZoomOut()
-            else
-                App.finishPageZoomIn()
-        }
-        win.contentItem.forceActiveFocus()
-    }
-
     function switchTo(name) {
         if (name === activePage)
             return
         if (name === "") {
             resetLoaders("")
-            return
-        }
-        if (App.pageZooming && !App.pageZoomOut) {
-            resetLoaders(name)
             return
         }
         if (!win.visible || activePage === "" || App.reducedMotion) {
@@ -306,80 +206,9 @@ Window {
             win.snapToActive()
     }
 
-    ParallelAnimation {
-        id: zoomInAnim
-        NumberAnimation {
-            id: zoomInX
-            property: "x"
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomInY
-            property: "y"
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomInSX
-            property: "xScale"
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomInSY
-            property: "yScale"
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (win.animating)
-            win.finishZoom()
-    }
-
-    ParallelAnimation {
-        id: zoomOutAnim
-        NumberAnimation {
-            id: zoomOutX
-            property: "x"
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomOutY
-            property: "y"
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomOutSX
-            property: "xScale"
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: zoomOutSY
-            property: "yScale"
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (win.animating)
-            win.finishZoom()
-    }
-
     onVisibleChanged: {
         if (visible) {
-            if (App.pageZooming && !App.pageZoomOut)
-                playZoomIn()
-            else
-                playEntrance()
+            playEntrance()
         } else if (activePage !== "") {
             resetLoaders("")
         }
@@ -395,13 +224,6 @@ Window {
         function onPageChanged() {
             win.switchTo(App.page || "")
         }
-        function onPageTransitionChanged() {
-            if (App.pageZooming && App.pageZoomOut && win.visible && win.activePage !== "")
-                win.playZoomOut()
-            else if (App.pageZooming && !App.pageZoomOut && win.visible
-                     && win.activePage !== "" && !win.animating)
-                win.playZoomIn()
-        }
     }
 
     Component.onCompleted: {
@@ -410,20 +232,9 @@ Window {
     }
 
     Rectangle {
-        id: stage
-        x: 0
-        y: 0
-        width: win.width
-        height: win.height
+        anchors.fill: parent
         color: Expressive.surfaceLight
         clip: true
-        transform: Scale {
-            id: stageScale
-            origin.x: 0
-            origin.y: 0
-            xScale: 1
-            yScale: 1
-        }
         Keys.onEscapePressed: App.pageBack()
 
         Loader {
@@ -445,18 +256,18 @@ Window {
             visible: false
             enabled: false
         }
-    }
 
-    MouseArea {
-        anchors.fill: parent
-        z: 10
-        visible: win.animating
-        enabled: win.animating
-        acceptedButtons: Qt.AllButtons
-        hoverEnabled: true
-        preventStealing: true
-        onWheel: function(wheel) {
-            wheel.accepted = true
+        MouseArea {
+            anchors.fill: parent
+            z: 10
+            visible: win.animating
+            enabled: win.animating
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            preventStealing: true
+            onWheel: function(wheel) {
+                wheel.accepted = true
+            }
         }
     }
 

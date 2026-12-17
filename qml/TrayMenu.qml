@@ -16,6 +16,156 @@ Window {
     readonly property var startPinnedIds: appIdList(App.startPinnedApps)
     readonly property var taskbarPinnedIds: appIdList(App.pinnedApps)
     readonly property var items: buildItems(kind, payload, startPinnedIds, taskbarPinnedIds)
+    readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
+    property real reveal: 0
+    property real contentOpacity: 0
+    property real contentLift: 10
+
+    function playOpen(reset) {
+        if (App.reducedMotion) {
+            openGroup.stop()
+            closeGroup.stop()
+            menuRevealAnim.stop()
+            reveal = 1
+            contentOpacity = 1
+            contentLift = 0
+            return
+        }
+        if (reset) {
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 10
+        }
+        closeGroup.stop()
+        menuRevealAnim.stop()
+        openReveal.to = 1
+        openContentOpacity.to = 1
+        openContentLift.to = 0
+        openGroup.restart()
+    }
+
+    function playClose() {
+        if (App.reducedMotion) {
+            openGroup.stop()
+            closeGroup.stop()
+            menuRevealAnim.stop()
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 10
+            App.finishHideContextMenu()
+            return
+        }
+        openGroup.stop()
+        menuRevealAnim.stop()
+        closeReveal.to = 0
+        closeContentOpacity.to = 0
+        closeGroup.restart()
+    }
+
+    function playContentReveal() {
+        if (App.reducedMotion) {
+            contentOpacity = 1
+            contentLift = 0
+            return
+        }
+        menuRevealAnim.stop()
+        contentOpacity = 0
+        contentLift = 10
+        menuOpacity.to = 1
+        menuLift.to = 0
+        menuRevealAnim.restart()
+    }
+
+    ParallelAnimation {
+        id: openGroup
+        NumberAnimation {
+            id: openReveal
+            target: win
+            property: "reveal"
+            to: 1
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: openContentOpacity
+            target: win
+            property: "contentOpacity"
+            to: 1
+            duration: 120
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: openContentLift
+            target: win
+            property: "contentLift"
+            to: 0
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    ParallelAnimation {
+        id: closeGroup
+        NumberAnimation {
+            id: closeReveal
+            target: win
+            property: "reveal"
+            to: 0
+            duration: 120
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: closeContentOpacity
+            target: win
+            property: "contentOpacity"
+            to: 0
+            duration: 90
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: if (App.trayMenuClosing)
+            App.finishHideContextMenu()
+    }
+
+    ParallelAnimation {
+        id: menuRevealAnim
+        NumberAnimation {
+            id: menuOpacity
+            target: win
+            property: "contentOpacity"
+            to: 1
+            duration: 120
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: menuLift
+            target: win
+            property: "contentLift"
+            to: 0
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    Connections {
+        target: App
+        function onTrayMenuChanged() {
+            if (win.visible && !App.trayMenuClosing && win.reveal >= 1 && !openGroup.running)
+                win.playContentReveal()
+        }
+        function onTrayMenuClosingChanged() {
+            if (App.trayMenuClosing)
+                win.playClose()
+            else if (win.visible)
+                win.playOpen(false)
+        }
+    }
 
     function appIdList(list) {
         var out = []
@@ -32,8 +182,17 @@ Window {
     }
 
     onVisibleChanged: {
-        if (visible)
+        if (visible) {
             root.forceActiveFocus()
+            playOpen(true)
+        } else {
+            openGroup.stop()
+            closeGroup.stop()
+            menuRevealAnim.stop()
+            reveal = 0
+            contentOpacity = 0
+            contentLift = 10
+        }
     }
 
     function buildItems(menuId, payloadId, startPinned, taskbarPinned) {
@@ -187,94 +346,115 @@ Window {
 
     Item {
         id: root
-        anchors.fill: parent
+        x: 0
+        y: 0
+        width: win.width
+        height: win.height
         focus: true
 
         Keys.onEscapePressed: App.hideContextMenu()
 
         Rectangle {
-            anchors.fill: parent
-            radius: Expressive.shapeLgInc
-            color: Expressive.glassRegularBg
-            border.width: 1
-            border.color: Expressive.glassBorder
+            id: panel
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: win.height * win.reveal
+            color: "transparent"
+            clip: true
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                anchors.topMargin: 1
-                height: 1
-                color: Expressive.glassHairline
-                opacity: 0.6
-            }
-        }
+            Item {
+                id: contentLayer
+                width: panel.width
+                height: win.height
+                y: win.contentLift
+                opacity: win.contentOpacity
 
-        Column {
-            id: menuColumn
-            anchors.fill: parent
-            anchors.margins: 8
-            spacing: 2
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Expressive.shapeLgInc
+                    color: Expressive.glassRegularBg
+                    border.width: 1
+                    border.color: Expressive.glassBorder
 
-            Repeater {
-                model: win.items
-                delegate: Rectangle {
-                    width: menuColumn.width
-                    height: 40
-                    radius: Expressive.shapeFull
-                    opacity: modelData.disabled ? 0.45 : 1
-                    color: rowMouse.containsMouse && !modelData.disabled
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
-                        }
-                    }
-
-                    Text {
-                        id: rowLabel
+                    Rectangle {
                         anchors.left: parent.left
-                        anchors.leftMargin: 16
-                        anchors.right: rowRight.left
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        elide: Text.ElideRight
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
-                    }
-
-                    Row {
-                        id: rowRight
                         anchors.right: parent.right
-                        anchors.rightMargin: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
-
-                        Text {
-                            visible: modelData.value !== undefined && String(modelData.value).length > 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.value !== undefined ? modelData.value : ""
-                            elide: Text.ElideRight
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
-                        }
-
+                        anchors.top: parent.top
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        anchors.topMargin: 1
+                        height: 1
+                        color: Expressive.glassHairline
+                        opacity: 0.6
                     }
+                }
 
-                    MouseArea {
-                        id: rowMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        enabled: !modelData.disabled
-                        onClicked: win.run(modelData.action, modelData.arg)
+                Column {
+                    id: menuColumn
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 2
+
+                    Repeater {
+                        model: win.items
+                        delegate: Rectangle {
+                            width: menuColumn.width
+                            height: 40
+                            radius: Expressive.shapeFull
+                            opacity: modelData.disabled ? 0.45 : 1
+                            color: rowMouse.containsMouse && !modelData.disabled
+                                ? Expressive.withAlpha(Expressive.content, 0.12)
+                                : "transparent"
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                }
+                            }
+
+                            Text {
+                                id: rowLabel
+                                anchors.left: parent.left
+                                anchors.leftMargin: 16
+                                anchors.right: rowRight.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.label
+                                elide: Text.ElideRight
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelLarge.size
+                                font.weight: Expressive.type.labelLarge.weight
+                            }
+
+                            Row {
+                                id: rowRight
+                                anchors.right: parent.right
+                                anchors.rightMargin: 14
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 6
+
+                                Text {
+                                    visible: modelData.value !== undefined && String(modelData.value).length > 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.value !== undefined ? modelData.value : ""
+                                    elide: Text.ElideRight
+                                    color: Expressive.contentVariant
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+
+                            }
+
+                            MouseArea {
+                                id: rowMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: !modelData.disabled
+                                onClicked: win.run(modelData.action, modelData.arg)
+                            }
+                        }
                     }
                 }
             }

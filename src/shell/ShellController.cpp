@@ -552,7 +552,6 @@ void ShellController::showStart()
         m_pageWindow->hide();
         if (m_taskManager)
             m_taskManager->setActive(false);
-        resetPageZoom();
         m_page.clear();
         m_pageBackStack.clear();
         emit pageChanged();
@@ -807,7 +806,7 @@ void ShellController::presentPage()
 
 void ShellController::openPage(const QString &name)
 {
-    if (!m_pageWindow || lockActive() || m_pageZooming)
+    if (!m_pageWindow || lockActive())
         return;
     if (m_page == name && m_pageWindow->isVisible()) {
         closePage();
@@ -823,8 +822,6 @@ void ShellController::openPage(const QString &name)
     else if (pageWasVisible && !previousPage.isEmpty() && previousPage != name)
         parent = previousPage;
 
-    if (!pageWasVisible && (m_pageFromCard || m_pageZooming || m_pageZoomOut))
-        resetPageZoom();
     if (!pageWasVisible)
         rememberForeground();
     if (startWasVisible)
@@ -847,88 +844,9 @@ void ShellController::openPage(const QString &name)
     presentPage();
 }
 
-void ShellController::openPageFromCard(const QString &name, qreal x, qreal y, qreal w, qreal h)
-{
-    if (!m_pageWindow || lockActive())
-        return;
-    if (m_pageWindow->isVisible() || !m_startWindow || !m_startWindow->isVisible()
-        || m_settings->reducedMotion() || w <= 0 || h <= 0) {
-        openPage(name);
-        return;
-    }
-    const QRect g = primaryGeometry();
-    const QString previousPage = m_page;
-    // Keep the start screen visible underneath while the page zooms out of the card.
-    if (m_charmsWindow && m_charmsWindow->isVisible())
-        hideCharms(false);
-    if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
-        setSettingsScrollY(0);
-    if (m_taskManager)
-        m_taskManager->setActive(false);
-    m_pageBackStack.append(QStringLiteral("start"));
-    m_page = name;
-    if (name == QStringLiteral("usage") && m_usage)
-        m_usage->refresh();
-    m_pageDirection = 1;
-    m_pageFromCard = true;
-    m_pageCardPage = name;
-    m_pageZooming = true;
-    m_pageZoomOut = false;
-    m_pageZoomX = x - g.x();
-    m_pageZoomY = y - g.y();
-    m_pageZoomW = w;
-    m_pageZoomH = h;
-    emit pageChanged();
-    presentPage();
-}
-
-void ShellController::finishPageZoomIn()
-{
-    if (!m_pageZooming || m_pageZoomOut)
-        return;
-    m_pageZooming = false;
-    if (m_startWindow && m_startWindow->isVisible())
-        m_startWindow->hide();
-    emit pageTransitionChanged();
-}
-
-void ShellController::finishPageZoomOut()
-{
-    if (!m_pageZooming || !m_pageZoomOut)
-        return;
-    m_pageZooming = false;
-    m_pageZoomOut = false;
-    m_pageFromCard = false;
-    m_pageCardPage.clear();
-    emit pageTransitionChanged();
-    if (m_taskManager)
-        m_taskManager->setActive(false);
-    if (m_pageWindow)
-        m_pageWindow->hide();
-    m_page.clear();
-    m_pageBackStack.clear();
-    emit pageChanged();
-    if (m_startWindow && m_startWindow->isVisible())
-        forceForeground(m_startWindow);
-    else
-        showStart();
-}
-
-void ShellController::resetPageZoom()
-{
-    const bool changed = m_pageZooming || m_pageZoomOut || m_pageFromCard;
-    m_pageZooming = false;
-    m_pageZoomOut = false;
-    m_pageFromCard = false;
-    m_pageCardPage.clear();
-    if (changed)
-        emit pageTransitionChanged();
-}
-
 void ShellController::pageBack()
 {
-    if (!m_pageWindow || !m_pageWindow->isVisible() || m_pageZooming)
+    if (!m_pageWindow || !m_pageWindow->isVisible())
         return;
     if (m_pageBackStack.isEmpty()) {
         closePage();
@@ -936,33 +854,10 @@ void ShellController::pageBack()
     }
     const QString target = m_pageBackStack.takeLast();
     if (target == QStringLiteral("start")) {
-        const bool fromCard = m_pageFromCard && m_page == m_pageCardPage
-            && !m_settings->reducedMotion();
-        if (fromCard) {
-            if (m_taskManager)
-                m_taskManager->setActive(false);
-            closeFlyout();
-            hideContextMenu();
-            if (m_switcherWindow && m_switcherWindow->isVisible())
-                hideSwitcher();
-            setTaskbarSuppressed(false);
-            if (m_startWindow) {
-                const QRect g = primaryGeometry();
-                const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
-                m_startWindow->setGeometry(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
-                m_startWindow->show();
-            }
-            m_pageWindow->raise();
-            m_pageZooming = true;
-            m_pageZoomOut = true;
-            emit pageTransitionChanged();
-            return;
-        }
         m_pageBackStack.clear();
         if (m_taskManager)
             m_taskManager->setActive(false);
         m_pageWindow->hide();
-        resetPageZoom();
         m_page.clear();
         emit pageChanged();
         showStart();
@@ -991,7 +886,6 @@ void ShellController::closePage()
     if (m_taskManager)
         m_taskManager->setActive(false);
     m_pageWindow->hide();
-    resetPageZoom();
     m_page.clear();
     m_pageBackStack.clear();
     setSettingsScrollY(0);
@@ -2178,6 +2072,10 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
 {
     if (!m_trayMenuWindow)
         return;
+    if (m_trayMenuClosing) {
+        m_trayMenuClosing = false;
+        emit trayMenuClosingChanged();
+    }
     m_trayMenuKind = kind;
     m_trayMenuPayload = payload;
     emit trayMenuChanged();
@@ -2209,7 +2107,7 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
 
 void ShellController::toggleConnectivity(int globalX, int globalY)
 {
-    if (m_trayMenuWindow && m_trayMenuWindow->isVisible()
+    if (m_trayMenuWindow && m_trayMenuWindow->isVisible() && !m_trayMenuClosing
         && m_trayMenuKind == QStringLiteral("connectivity")) {
         hideContextMenu();
         return;
@@ -2227,6 +2125,22 @@ void ShellController::toggleConnectivity(int globalX, int globalY)
 
 void ShellController::hideContextMenu()
 {
+    if (!m_trayMenuWindow || !m_trayMenuWindow->isVisible() || m_trayMenuClosing)
+        return;
+    if (m_settings->reducedMotion()) {
+        m_trayMenuWindow->hide();
+        return;
+    }
+    m_trayMenuClosing = true;
+    emit trayMenuClosingChanged();
+}
+
+void ShellController::finishHideContextMenu()
+{
+    if (!m_trayMenuClosing)
+        return;
+    m_trayMenuClosing = false;
+    emit trayMenuClosingChanged();
     if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
         m_trayMenuWindow->hide();
 }
@@ -2502,7 +2416,6 @@ void ShellController::updateLockWindowState()
             m_pageWindow->hide();
             if (m_taskManager)
                 m_taskManager->setActive(false);
-            resetPageZoom();
             m_page.clear();
             m_pageBackStack.clear();
             emit pageChanged();
