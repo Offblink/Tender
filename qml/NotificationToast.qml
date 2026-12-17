@@ -101,8 +101,9 @@ Window {
             displaced: Transition {
                 NumberAnimation {
                     property: "y"
-                    duration: App.reducedMotion ? 1 : 220
-                    easing.type: Easing.OutCubic
+                    duration: App.reducedMotion ? 1 : 180
+                    easing.type: Easing.OutBack
+                    easing.overshoot: 1.04
                 }
             }
 
@@ -128,6 +129,7 @@ Window {
                     from: 0
                     to: 1
                     duration: App.reducedMotion ? 1 : 180
+                    easing.type: Easing.OutCubic
                 }
 
                 // System notification cards auto-hide after 5s. Reminder cards
