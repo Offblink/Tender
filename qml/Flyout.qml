@@ -1039,10 +1039,19 @@ Window {
             property int viewYear: now.getFullYear()
             property int viewMonth: now.getMonth()
             readonly property var weekNames: ["一", "二", "三", "四", "五", "六", "日"]
-            readonly property real cellW: (width - 32) / 7
             property real gridOpacity: 1
             property var stateMap: buildStateMap(App.stateEntries)
-            property var cells: buildCells(viewYear, viewMonth, now, selectedDate, stateMap)
+            property var stateMarks: {
+                var marks = {}
+                for (var key in stateMap) {
+                    var arr = []
+                    var evs = stateMap[key]
+                    for (var i = 0; i < evs.length; ++i)
+                        arr.push(evs[i].colorHex || "#0050EF")
+                    marks[key] = arr
+                }
+                return marks
+            }
             readonly property string selectedKey: formatDate(selectedDate)
             readonly property var selectedEntries: stateMap[selectedKey] || []
             readonly property string selectedDateLabel: selectedDate.getFullYear() + "年"
@@ -1094,12 +1103,6 @@ Window {
                 }
             }
 
-            function sameDay(a, b) {
-                return a.getFullYear() === b.getFullYear()
-                    && a.getMonth() === b.getMonth()
-                    && a.getDate() === b.getDate()
-            }
-
             function pad2(n) {
                 return n < 10 ? "0" + n : "" + n
             }
@@ -1128,32 +1131,6 @@ Window {
                     })
                 }
                 return map
-            }
-
-            function buildCells(y, m, currentDate, pickedDate, map) {
-                var first = new Date(y, m, 1).getDay()
-                var offset = (first + 6) % 7
-                var list = []
-                for (var i = 0; i < 42; ++i) {
-                    var d = new Date(y, m, 1 - offset + i)
-                    var key = formatDate(d)
-                    var evs = map[key] || []
-                    var colors = []
-                    for (var j = 0; j < evs.length && j < 3; ++j)
-                        colors.push(evs[j].colorHex || "#0050EF")
-                    list.push({
-                        day: d.getDate(),
-                        y: d.getFullYear(),
-                        m: d.getMonth(),
-                        key: key,
-                        current: d.getFullYear() === y && d.getMonth() === m,
-                        today: sameDay(d, currentDate),
-                        selected: sameDay(d, pickedDate),
-                        colors: colors,
-                        count: evs.length
-                    })
-                }
-                return list
             }
 
             function resetToToday() {
@@ -1193,10 +1170,6 @@ Window {
                 viewYear = d.getFullYear()
                 viewMonth = d.getMonth()
                 selectedDate = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-            }
-
-            function selectCell(cell) {
-                selectDate(new Date(cell.y, cell.m, cell.day))
             }
 
             function moveSelected(days) {
@@ -1415,124 +1388,20 @@ Window {
                 height: 314
                 opacity: calendarPage.gridOpacity
 
-                MouseArea {
+                CalendarMonth {
                     anchors.fill: parent
-                    acceptedButtons: Qt.NoButton
-                    onWheel: (wheel) => {
-                        calendarPage.shiftMonth(wheel.angleDelta.y > 0 ? -1 : 1)
-                        wheel.accepted = true
-                    }
-                }
-
-                Row {
-                    id: weekHeader
-                    x: 16
-                    width: parent.width - 32
-                    height: 22
-
-                    Repeater {
-                        model: calendarPage.weekNames
-                        delegate: Text {
-                            width: calendarPage.cellW
-                            height: 22
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            text: modelData
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
-                        }
-                    }
-                }
-
-                Grid {
-                    id: dayGrid
-                    x: 16
-                    y: 26
-                    columns: 7
-
-                    Repeater {
-                        model: calendarPage.cells
-
-                        delegate: Item {
-                            id: dayCell
-                            property var cellData: modelData
-                            width: calendarPage.cellW
-                            height: 48
-
-                            Rectangle {
-                                id: dayCircle
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                y: 2
-                                width: 34
-                                height: 34
-                                radius: Expressive.shapeFull
-                                color: dayCell.cellData.today
-                                    ? App.accentColor
-                                    : (dayCell.cellData.selected
-                                       ? Expressive.withAlpha(App.accentColor, 0.18)
-                                       : (cellMouse.containsMouse
-                                          ? Expressive.withAlpha(Expressive.content, 0.08)
-                                          : "transparent"))
-                                border.width: dayCell.cellData.selected && !dayCell.cellData.today ? 1 : 0
-                                border.color: App.accentColor
-
-                                Behavior on color {
-                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                                }
-                            }
-
-                            Text {
-                                anchors.centerIn: dayCircle
-                                text: dayCell.cellData.day
-                                color: dayCell.cellData.today
-                                    ? App.onAccentColor
-                                    : (dayCell.cellData.selected ? App.accentColor : Expressive.content)
-                                opacity: dayCell.cellData.current ? 1.0 : 0.35
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
-                                font.weight: (dayCell.cellData.today || dayCell.cellData.selected) ? 600 : 400
-                            }
-
-                            Row {
-                                visible: dayCell.cellData.colors.length > 0
-                                anchors.top: dayCircle.bottom
-                                anchors.topMargin: 2
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                spacing: 2
-
-                                Repeater {
-                                    model: dayCell.cellData.colors
-                                    delegate: Rectangle {
-                                        width: 5
-                                        height: 5
-                                        radius: Expressive.shapeFull
-                                        color: modelData
-                                    }
-                                }
-
-                                Text {
-                                    visible: dayCell.cellData.count > 3
-                                    text: "+"
-                                    color: Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: 9
-                                    font.weight: 600
-                                }
-                            }
-
-                            MouseArea {
-                                id: cellMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: calendarPage.selectCell(dayCell.cellData)
-                                onWheel: (wheel) => {
-                                    calendarPage.shiftMonth(wheel.angleDelta.y > 0 ? -1 : 1)
-                                    wheel.accepted = true
-                                }
-                            }
-                        }
-                    }
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    today: calendarPage.now
+                    selectedDate: calendarPage.selectedDate
+                    viewYear: calendarPage.viewYear
+                    viewMonth: calendarPage.viewMonth
+                    marks: calendarPage.stateMarks
+                    cellHeight: 48
+                    dayCircleSize: 34
+                    showMarks: true
+                    onDateSelected: (d) => calendarPage.selectDate(new Date(d.getFullYear(), d.getMonth(), d.getDate()))
+                    onWheelFlipped: (delta) => calendarPage.shiftMonth(delta)
                 }
             }
 

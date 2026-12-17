@@ -128,7 +128,8 @@ QString RoutineService::validate(const QString &title, const QString &time, cons
                                  QString &date, QVector<int> &days, const QDateTime &now,
                                  bool completed)
 {
-    Q_UNUSED(title);
+    if (title.trimmed().isEmpty())
+        return QStringLiteral("标题不能为空");
     if (!isValidTime(time))
         return QStringLiteral("时间格式应为 HH:mm");
     if (!isValidRepeat(repeat))

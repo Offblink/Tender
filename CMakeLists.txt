@@ -83,6 +83,7 @@ set(QML_FILES
     qml/components/AppBar.qml
     qml/components/Tile.qml
     qml/components/ScrollBar.qml
+    qml/components/CalendarMonth.qml
     qml/pages/SettingsPage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml

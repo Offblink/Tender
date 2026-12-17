@@ -30,12 +30,16 @@ Window {
     property bool routineConfirmDelete: false
     property string routineEditId: ""
     property string routineFormTitle: ""
-    property string routineFormTime: "09:00"
+    property int routineFormHour: 9
+    property int routineFormMinute: 0
     property string routineFormRepeat: "once"
     property string routineFormDate: ""
     property var routineFormDays: [1, 2, 3, 4, 5]
     property bool routineFormSkipNext: false
     property string routineFormError: ""
+    property bool routineDatePickerOpen: false
+    property int routineCalYear: new Date().getFullYear()
+    property int routineCalMonth: new Date().getMonth()
 
     readonly property var monthStateStats: computeMonthStateStats(
         win.currentDate, App.stateEntries, App.statePresets)
@@ -123,15 +127,160 @@ Window {
         return r.skipNext ? base + " · 下次跳过" : base
     }
 
-    function normalizeRoutineTime(text) {
-        var m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim())
+    readonly property var hourValues: {
+        var out = []
+        for (var i = 0; i < 24; ++i)
+            out.push(statePad2(i))
+        return out
+    }
+
+    readonly property var minuteValues: {
+        var out = []
+        for (var i = 0; i < 60; ++i)
+            out.push(statePad2(i))
+        return out
+    }
+
+    component TimeWheel: Item {
+        id: wheel
+        property var values: []
+        property int selectedIndex: 0
+        signal selected(int index)
+
+        readonly property int rowH: 32
+        readonly property var paddedValues: ["", ""].concat(values, ["", ""])
+
+        width: 92
+        height: 160
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: parent.width - 10
+            height: wheel.rowH
+            radius: Expressive.shapeMd
+            color: Expressive.withAlpha(App.accentColor, 0.16)
+            border.width: 1
+            border.color: Expressive.withAlpha(App.accentColor, 0.55)
+        }
+
+        ListView {
+            id: listView
+            anchors.fill: parent
+            clip: true
+            interactive: true
+            model: wheel.paddedValues
+            snapMode: ListView.SnapOneItem
+            highlightRangeMode: ListView.StrictlyEnforceRange
+            highlightFollowsCurrentItem: true
+            highlightMoveDuration: 0
+            preferredHighlightBegin: (wheel.height - wheel.rowH) / 2
+            preferredHighlightEnd: (wheel.height + wheel.rowH) / 2
+            flickDeceleration: 1400
+            maximumFlickVelocity: 2600
+            boundsBehavior: Flickable.StopAtBounds
+
+            delegate: Item {
+                id: wheelRow
+                readonly property real distance: Math.abs((index - 2) * wheel.rowH - listView.contentY) / wheel.rowH
+                width: listView.width
+                height: wheel.rowH
+
+                Text {
+                    anchors.centerIn: parent
+                    text: wheel.values[index - 2] !== undefined ? wheel.values[index - 2] : ""
+                    color: wheelRow.distance < 0.5 ? App.accentColor : Expressive.contentLight
+                    opacity: Math.max(0.25, 1 - wheelRow.distance * 0.3)
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: wheelRow.distance < 0.5 ? 22 : 18
+                    font.weight: wheelRow.distance < 0.5 ? 600 : 400
+                }
+            }
+
+            onMovementEnded: {
+                var idx = Math.round(contentY / wheel.rowH)
+                idx = Math.max(0, Math.min(wheel.values.length - 1, idx))
+                listView.currentIndex = idx + 2
+                contentY = idx * wheel.rowH
+                if (idx !== wheel.selectedIndex)
+                    wheel.selected(idx)
+            }
+
+            Component.onCompleted: Qt.callLater(function() {
+                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex))
+                listView.currentIndex = idx + 2
+                listView.contentY = idx * wheel.rowH
+            })
+        }
+
+        onSelectedIndexChanged: {
+            var idx = Math.max(0, Math.min(values.length - 1, selectedIndex))
+            if (!listView.moving && !listView.flicking) {
+                listView.currentIndex = idx + 2
+                listView.contentY = idx * rowH
+            }
+        }
+
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (event) => {
+                var step = event.angleDelta.y > 0 ? -1 : 1
+                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex + step))
+                if (idx !== wheel.selectedIndex) {
+                    wheel.selected(idx)
+                    listView.currentIndex = idx + 2
+                    listView.contentY = idx * wheel.rowH
+                }
+                event.accepted = true
+            }
+        }
+    }
+
+    function parseDateKey(text) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
         if (!m)
-            return ""
-        var h = parseInt(m[1], 10)
-        var mins = parseInt(m[2], 10)
-        if (isNaN(h) || isNaN(mins) || h < 0 || h > 23 || mins < 0 || mins > 59)
-            return ""
-        return statePad2(h) + ":" + statePad2(mins)
+            return null
+        var d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10))
+        return isNaN(d.getTime()) ? null : d
+    }
+
+    function openRoutineDatePicker() {
+        var base = win.parseDateKey(win.routineFormDate)
+        var d = base ? base : new Date()
+        win.routineCalYear = d.getFullYear()
+        win.routineCalMonth = d.getMonth()
+        win.routineDatePickerOpen = true
+    }
+
+    function autoOnceDate() {
+        var now = win.currentDate
+        var target = win.routineFormHour * 60 + win.routineFormMinute
+        var nowMin = now.getHours() * 60 + now.getMinutes()
+        var offset = target > nowMin ? 0 : 1
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+    }
+
+    function autoOnceDateText() {
+        var now = win.currentDate
+        var d = win.autoOnceDate()
+        var isToday = d.getFullYear() === now.getFullYear()
+            && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+        return (isToday ? "今天" : "明天") + " · " + win.stateDateKey(d)
+    }
+
+    function pickRoutineDate(d) {
+        win.routineFormDate = win.stateDateKey(d)
+        win.routineDatePickerOpen = false
+    }
+
+    function clearRoutineDate() {
+        win.routineFormDate = ""
+        win.routineDatePickerOpen = false
+    }
+
+    function shiftRoutineCalMonth(delta) {
+        var d = new Date(win.routineCalYear, win.routineCalMonth + delta, 1)
+        win.routineCalYear = d.getFullYear()
+        win.routineCalMonth = d.getMonth()
     }
 
     function openRoutineAdd() {
@@ -141,13 +290,18 @@ Window {
             h = 23
         win.routineEditId = ""
         win.routineFormTitle = ""
-        win.routineFormTime = statePad2(h) + ":00"
+        win.routineFormHour = h
+        win.routineFormMinute = 0
         win.routineFormRepeat = "once"
         win.routineFormDate = ""
         win.routineFormDays = [1, 2, 3, 4, 5]
         win.routineFormSkipNext = false
         win.routineFormError = ""
         win.routineConfirmDelete = false
+        win.routineDatePickerOpen = false
+        var today = new Date()
+        win.routineCalYear = today.getFullYear()
+        win.routineCalMonth = today.getMonth()
         win.routineEditorOpen = true
         Qt.callLater(function() {
             if (win.routineEditorOpen)
@@ -158,13 +312,22 @@ Window {
     function openRoutineEdit(r) {
         win.routineEditId = r.id || ""
         win.routineFormTitle = r.title || ""
-        win.routineFormTime = r.time || "09:00"
+        var parts = String(r.time || "09:00").split(":")
+        var h = parseInt(parts[0], 10)
+        var m = parseInt(parts[1], 10)
+        win.routineFormHour = (isNaN(h) || h < 0 || h > 23) ? 9 : h
+        win.routineFormMinute = (isNaN(m) || m < 0 || m > 59) ? 0 : m
         win.routineFormRepeat = r.repeat || "once"
         win.routineFormDate = r.date || ""
         win.routineFormDays = r.days ? r.days.slice() : [1, 2, 3, 4, 5]
         win.routineFormSkipNext = !!r.skipNext
         win.routineFormError = ""
         win.routineConfirmDelete = false
+        win.routineDatePickerOpen = false
+        var baseDate = win.parseDateKey(win.routineFormDate)
+        var calBase = baseDate ? baseDate : new Date()
+        win.routineCalYear = calBase.getFullYear()
+        win.routineCalMonth = calBase.getMonth()
         win.routineEditorOpen = true
         Qt.callLater(function() {
             if (win.routineEditorOpen)
@@ -175,16 +338,17 @@ Window {
     function closeRoutineEditor() {
         win.routineEditorOpen = false
         win.routineConfirmDelete = false
+        win.routineDatePickerOpen = false
         win.routineFormError = ""
         root.forceActiveFocus()
     }
 
     function saveRoutine() {
-        var t = normalizeRoutineTime(win.routineFormTime)
-        if (t.length === 0) {
-            win.routineFormError = "时间格式应为 HH:mm"
+        if (win.routineFormTitle.trim().length === 0) {
+            win.routineFormError = "标题不能为空"
             return
         }
+        var t = statePad2(win.routineFormHour) + ":" + statePad2(win.routineFormMinute)
         var repeat = win.routineFormRepeat
         var date = repeat === "once" ? win.routineFormDate.trim() : ""
         var days = repeat === "custom" ? win.routineFormDays : []
@@ -1502,7 +1666,7 @@ Window {
                     }
 
                     Text {
-                        text: "时间"
+                        text: "标题（必填）"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelMedium.size
@@ -1514,26 +1678,66 @@ Window {
                         radius: Expressive.shapeMd
                         color: Expressive.surfaceContainerLowLight
                         border.width: 1
-                        border.color: routineTimeInput.activeFocus
+                        border.color: routineTitleInput.activeFocus
                             ? App.accentColor
                             : Expressive.outlineVariantLight
 
                         TextInput {
-                            id: routineTimeInput
+                            id: routineTitleInput
                             anchors.fill: parent
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             verticalAlignment: TextInput.AlignVCenter
-                            text: win.routineFormTime
+                            text: win.routineFormTitle
                             color: Expressive.contentLight
                             selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
                             selectedTextColor: Expressive.contentLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
                             selectByMouse: true
-                            onTextEdited: win.routineFormTime = text
+                            onTextEdited: win.routineFormTitle = text
                             Keys.onReturnPressed: win.saveRoutine()
                             Keys.onEnterPressed: win.saveRoutine()
+                        }
+                    }
+
+                    Text {
+                        text: "时间"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 160
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            TimeWheel {
+                                id: hourWheel
+                                values: win.hourValues
+                                selectedIndex: win.routineFormHour
+                                onSelected: (index) => win.routineFormHour = index
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: ":"
+                                color: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 24
+                                font.weight: 600
+                            }
+
+                            TimeWheel {
+                                id: minuteWheel
+                                values: win.minuteValues
+                                selectedIndex: win.routineFormMinute
+                                onSelected: (index) => win.routineFormMinute = index
+                            }
                         }
                     }
 
@@ -1594,43 +1798,95 @@ Window {
                         spacing: 4
 
                         Text {
-                            text: "日期（可选）"
+                            text: "日期"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelMedium.size
                         }
 
-                        Rectangle {
+                        Item {
                             width: parent.width
                             height: 40
-                            radius: Expressive.shapeMd
-                            color: Expressive.surfaceContainerLowLight
-                            border.width: 1
-                            border.color: routineDateInput.activeFocus
-                                ? App.accentColor
-                                : Expressive.outlineVariantLight
 
-                            TextInput {
-                                id: routineDateInput
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                verticalAlignment: TextInput.AlignVCenter
-                                text: win.routineFormDate
-                                color: Expressive.contentLight
-                                selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
-                                selectedTextColor: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
-                                selectByMouse: true
-                                onTextEdited: win.routineFormDate = text
-                                Keys.onReturnPressed: win.saveRoutine()
-                                Keys.onEnterPressed: win.saveRoutine()
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.rightMargin: clearDateBtn.visible ? 78 : 0
+                                height: 40
+                                radius: Expressive.shapeMd
+                                color: Expressive.surfaceContainerLowLight
+                                border.width: 1
+                                border.color: win.routineDatePickerOpen
+                                    ? App.accentColor
+                                    : Expressive.outlineVariantLight
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 12
+                                    anchors.right: dateIcon.left
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: win.routineFormDate.length > 0
+                                        ? win.routineFormDate
+                                        : "自动：" + win.autoOnceDateText()
+                                    elide: Text.ElideRight
+                                    color: win.routineFormDate.length > 0
+                                        ? Expressive.contentLight
+                                        : Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                }
+
+                                Text {
+                                    id: dateIcon
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "\uE787"
+                                    color: Expressive.contentVariantLight
+                                    font.family: "Segoe MDL2 Assets"
+                                    font.pixelSize: 14
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: win.openRoutineDatePicker()
+                                }
+                            }
+
+                            Rectangle {
+                                id: clearDateBtn
+                                visible: win.routineFormDate.length > 0
+                                anchors.right: parent.right
+                                width: 70
+                                height: 40
+                                radius: Expressive.shapeFull
+                                color: clearDateMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                    : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "自动"
+                                    color: Expressive.primaryLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                    font.weight: Expressive.type.labelMedium.weight
+                                }
+
+                                MouseArea {
+                                    id: clearDateMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.clearRoutineDate()
+                                }
                             }
                         }
 
                         Text {
-                            text: "留空 = 最近一次（今天或明天）"
+                            text: "不选日期时，按今天该时间是否已过自动设为今天或明天"
+                            width: parent.width
+                            wrapMode: Text.Wrap
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -1689,42 +1945,6 @@ Window {
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    Text {
-                        text: "标题（可选）"
-                        color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: 40
-                        radius: Expressive.shapeMd
-                        color: Expressive.surfaceContainerLowLight
-                        border.width: 1
-                        border.color: routineTitleInput.activeFocus
-                            ? App.accentColor
-                            : Expressive.outlineVariantLight
-
-                        TextInput {
-                            id: routineTitleInput
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            verticalAlignment: TextInput.AlignVCenter
-                            text: win.routineFormTitle
-                            color: Expressive.contentLight
-                            selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
-                            selectedTextColor: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            selectByMouse: true
-                            onTextEdited: win.routineFormTitle = text
-                            Keys.onReturnPressed: win.saveRoutine()
-                            Keys.onEnterPressed: win.saveRoutine()
                         }
                     }
 
@@ -1891,6 +2111,179 @@ Window {
                                     hoverEnabled: true
                                     onClicked: win.saveRoutine()
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                visible: win.routineDatePickerOpen
+                z: 5
+                onClicked: win.routineDatePickerOpen = false
+            }
+
+            Rectangle {
+                id: routineDatePopup
+                visible: win.routineDatePickerOpen
+                z: 6
+                width: 340
+                height: routineDatePopupColumn.implicitHeight + 36
+                anchors.centerIn: parent
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerLowest
+                border.width: 1
+                border.color: Expressive.outlineVariantLight
+
+                MouseArea { anchors.fill: parent }
+
+                Column {
+                    id: routineDatePopupColumn
+                    x: 20
+                    y: 18
+                    width: parent.width - 40
+                    spacing: 8
+
+                    Item {
+                        width: parent.width
+                        height: 30
+
+                        Text {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: win.routineCalYear + "年" + (win.routineCalMonth + 1) + "月"
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.titleMedium.size
+                            font.weight: Expressive.type.titleMedium.weight
+                        }
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+
+                            Rectangle {
+                                width: 28
+                                height: 28
+                                radius: Expressive.shapeFull
+                                color: calPrevMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                                    : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "\uE76B"
+                                    color: Expressive.contentLight
+                                    font.family: "Segoe MDL2 Assets"
+                                    font.pixelSize: 11
+                                }
+
+                                MouseArea {
+                                    id: calPrevMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.shiftRoutineCalMonth(-1)
+                                }
+                            }
+
+                            Rectangle {
+                                width: 28
+                                height: 28
+                                radius: Expressive.shapeFull
+                                color: calNextMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                                    : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "\uE76C"
+                                    color: Expressive.contentLight
+                                    font.family: "Segoe MDL2 Assets"
+                                    font.pixelSize: 11
+                                }
+
+                                MouseArea {
+                                    id: calNextMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.shiftRoutineCalMonth(1)
+                                }
+                            }
+                        }
+                    }
+
+                    CalendarMonth {
+                        width: parent.width
+                        today: new Date()
+                        selectedDate: win.parseDateKey(win.routineFormDate)
+                            ? win.parseDateKey(win.routineFormDate) : new Date()
+                        viewYear: win.routineCalYear
+                        viewMonth: win.routineCalMonth
+                        marks: ({})
+                        minDate: new Date(new Date().getFullYear(),
+                                          new Date().getMonth(), new Date().getDate())
+                        cellHeight: 32
+                        dayCircleSize: 26
+                        showMarks: false
+                        onDateSelected: (d) => win.pickRoutineDate(d)
+                        onWheelFlipped: (delta) => win.shiftRoutineCalMonth(delta)
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 32
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            width: 92
+                            height: 32
+                            radius: Expressive.shapeFull
+                            color: calClearMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "自动"
+                                color: Expressive.primaryLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                                font.weight: Expressive.type.labelMedium.weight
+                            }
+
+                            MouseArea {
+                                id: calClearMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: win.clearRoutineDate()
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            width: 64
+                            height: 32
+                            radius: Expressive.shapeFull
+                            color: calCloseMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "关闭"
+                                color: Expressive.primaryLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                                font.weight: Expressive.type.labelMedium.weight
+                            }
+
+                            MouseArea {
+                                id: calCloseMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: win.routineDatePickerOpen = false
                             }
                         }
                     }

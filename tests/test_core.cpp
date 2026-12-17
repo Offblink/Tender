@@ -929,6 +929,8 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-validate.json"));
         RoutineService service(path);
         QVERIFY(service.routines().isEmpty());
+        QVERIFY(!service.addRoutine(QStringLiteral("  "), QStringLiteral("09:00"),
+                                    QStringLiteral("daily"), QString(), {}));
         QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("25:00"),
                                     QStringLiteral("daily"), QString(), {}));
         QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("09:00"),
