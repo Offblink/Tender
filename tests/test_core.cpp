@@ -1092,7 +1092,26 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         QCOMPARE(service.activeReminders().size(), 1);
     }
 
-    // Snooze: only sets snoozedUntil, preserves original time, re-fires after expiry.
+    // Two reminders active at once: completing one must leave the other active.
+ {
+ const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-multi.json"));
+ RoutineService service(path);
+ service.tick(QDateTime(QDate(2026, 12, 20), QTime(7, 0)));
+ QVERIFY(service.addRoutine(QStringLiteral("第一个"), QStringLiteral("08:00"),
+ QStringLiteral("daily"), QString(), {}));
+ QVERIFY(service.addRoutine(QStringLiteral("第二个"), QStringLiteral("08:00"),
+ QStringLiteral("daily"), QString(), {}));
+ service.tick(QDateTime(QDate(2026, 12, 20), QTime(8, 0, 10)));
+ QCOMPARE(service.activeReminders().size(), 2);
+ const QVariantList active = service.activeReminders();
+ const QString keepId = active.at(0).toMap().value(QStringLiteral("id")).toString();
+ const QString doneId = active.at(1).toMap().value(QStringLiteral("id")).toString();
+ QVERIFY(service.completeReminder(doneId));
+ QCOMPARE(service.activeReminders().size(), 1);
+ QCOMPARE(service.activeReminders().at(0).toMap().value(QStringLiteral("id")).toString(),
+ keepId);
+ }
+ // Snooze: only sets snoozedUntil, preserves original time, re-fires after expiry.
     {
         const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-snooze.json"));
         RoutineService service(path);

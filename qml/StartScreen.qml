@@ -254,76 +254,6 @@ Window {
         }
     }
 
-    component CardDragHandle: Item {
-        id: handle
-        property string cardId: ""
-        property Item dragRoot: null
-        property color tint: Expressive.content
-
-        width: 24
-        height: 24
-        opacity: handleMouse.containsMouse ? 1 : 0.55
-
-        Rectangle {
-            anchors.fill: parent
-            radius: Expressive.shapeFull
-            color: Expressive.withAlpha(handle.tint, handleMouse.containsMouse ? 0.24 : 0.12)
-            border.width: 1
-            border.color: Expressive.withAlpha(handle.tint, 0.30)
-        }
-
-        Column {
-            anchors.centerIn: parent
-            spacing: 3
-
-            Repeater {
-                model: 3
-                delegate: Row {
-                    spacing: 3
-                    Rectangle {
-                        width: 3
-                        height: 3
-                        radius: 1.5
-                        color: handle.tint
-                    }
-                    Rectangle {
-                        width: 3
-                        height: 3
-                        radius: 1.5
-                        color: handle.tint
-                    }
-                }
-            }
-        }
-
-        MouseArea {
-            id: handleMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            preventStealing: true
-            onPressed: (mouse) => {
-                if (!handle.dragRoot)
-                    return
-                handle.dragRoot.beginDrag(handle.cardId,
-                    handle.mapToItem(handle.dragRoot, mouse.x, mouse.y))
-            }
-            onPositionChanged: (mouse) => {
-                if (!pressed || !handle.dragRoot)
-                    return
-                handle.dragRoot.updateDrag(handle.cardId,
-                    handle.mapToItem(handle.dragRoot, mouse.x, mouse.y))
-            }
-            onReleased: {
-                if (handle.dragRoot)
-                    handle.dragRoot.endDrag(handle.cardId)
-            }
-            onCanceled: {
-                if (handle.dragRoot)
-                    handle.dragRoot.endDrag(handle.cardId)
-            }
-        }
-    }
-
     function parseDateKey(text) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
         if (!m)
@@ -1052,16 +982,8 @@ Window {
                             centerText: win.clockText
                             backTitle: "日期"
                             backText: win.dateText
-                        }
-
-                        CardDragHandle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.topMargin: 12
-                            anchors.rightMargin: 12
-                            cardId: "clock"
                             dragRoot: startCards
-                            tint: App.onAccentColor
+                            dragCardId: "clock"
                         }
                     }
 
@@ -1086,6 +1008,24 @@ Window {
                                 easing.type: Easing.OutBack
                                 easing.overshoot: 1.03
                             }
+                        }
+
+ MouseArea {
+    anchors.fill: parent
+    acceptedButtons: Qt.LeftButton
+    preventStealing: true
+    onPressed: (mouse) => {
+        var p = mapToItem(startCards, mouse.x, mouse.y)
+        startCards.beginDrag("reminder", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("reminder", p)
+                            }
+                            onReleased: startCards.endDrag("reminder")
+                            onCanceled: startCards.endDrag("reminder")
                         }
 
                         Item {
@@ -1175,11 +1115,38 @@ Window {
                                         ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.10)
                                         : "transparent"
 
-                                    MouseArea {
-                                        id: routineRowMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: win.openRoutineEdit(modelData)
+ MouseArea {
+    id: routineRowMouse
+    anchors.fill: parent
+    hoverEnabled: true
+    preventStealing: true
+    property bool dragged: false
+
+                                        onPressed: (mouse) => {
+                                            dragged = false
+                                            var p = mapToItem(startCards, mouse.x, mouse.y)
+                                            startCards.beginDrag("reminder", p)
+                                        }
+                                        onPositionChanged: (mouse) => {
+                                            if (!pressed)
+                                                return
+                                            var p = mapToItem(startCards, mouse.x, mouse.y)
+                                            startCards.updateDrag("reminder", p)
+                                            if (startCards.didDrag)
+                                                dragged = true
+                                        }
+                                        onReleased: (mouse) => {
+                                            if (startCards.didDrag)
+                                                dragged = true
+                                            startCards.endDrag("reminder")
+                                            if (!dragged)
+                                                win.openRoutineEdit(modelData)
+                                            dragged = false
+                                        }
+                                        onCanceled: {
+                                            startCards.endDrag("reminder")
+                                            dragged = false
+                                        }
                                     }
 
                                     Rectangle {
@@ -1281,15 +1248,6 @@ Window {
                             }
                         }
 
-                        CardDragHandle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.topMargin: 18
-                            anchors.rightMargin: 48
-                            cardId: "reminder"
-                            dragRoot: startCards
-                            tint: Expressive.contentSecondaryContainer
-                        }
                     }
 
                     // Weather card (whereami + 上知 data source).
@@ -1318,12 +1276,49 @@ Window {
                             }
                         }
 
-                        MouseArea {
-                            id: weatherCardMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            onClicked: Weather.refresh()
+ MouseArea {
+    id: weatherCardMouse
+    anchors.fill: parent
+    hoverEnabled: true
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    preventStealing: true
+    property bool dragActive: false
+                            property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragActive = false
+                                dragged = false
+                                if (mouse.button === Qt.LeftButton) {
+                                    var p = mapToItem(startCards, mouse.x, mouse.y)
+                                    startCards.beginDrag("weather", p)
+                                    dragActive = true
+                                }
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!dragActive || !pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("weather", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (dragActive) {
+                                    if (startCards.didDrag)
+                                        dragged = true
+                                    startCards.endDrag("weather")
+                                    dragActive = false
+                                }
+                                if (!dragged)
+                                    Weather.refresh()
+                                dragged = false
+                            }
+                            onCanceled: {
+                                if (dragActive)
+                                    startCards.endDrag("weather")
+                                dragActive = false
+                                dragged = false
+                            }
                         }
 
                         Rectangle {
@@ -1532,15 +1527,6 @@ Window {
                             }
                         }
 
-                        CardDragHandle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.topMargin: 24
-                            anchors.rightMargin: 58
-                            cardId: "weather"
-                            dragRoot: startCards
-                            tint: Expressive.contentTertiaryContainer
-                        }
                     }
 
                     // State statistics card (click opens the stats page).
@@ -1575,12 +1561,39 @@ Window {
                             }
                         }
 
-                        MouseArea {
-                            id: stateCardMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton
-                            onClicked: App.openStatePage()
+ MouseArea {
+    id: stateCardMouse
+    anchors.fill: parent
+    hoverEnabled: true
+    acceptedButtons: Qt.LeftButton
+    preventStealing: true
+    property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragged = false
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.beginDrag("state", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("state", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (startCards.didDrag)
+                                    dragged = true
+                                startCards.endDrag("state")
+                                if (!dragged)
+                                    App.openStatePage()
+                                dragged = false
+                            }
+                            onCanceled: {
+                                startCards.endDrag("state")
+                                dragged = false
+                            }
                         }
 
                         Rectangle {
@@ -1724,15 +1737,6 @@ Window {
                             }
                         }
 
-                        CardDragHandle {
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.topMargin: 16
-                            anchors.rightMargin: 46
-                            cardId: "state"
-                            dragRoot: startCards
-                            tint: Expressive.contentPrimaryContainer
-                        }
                     }
                 }
 

@@ -13,7 +13,7 @@ Wag（Windows + Apple + Google）是 Windows 11 桌面外壳实验：原生 **C+
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期（点击时间区域弹出月历，支持月份切换与回到今天）；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
 - **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Wag\states.json`（首次启动自动迁移旧 `schedules.json`）。
 - **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒，支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Wag 通知卡片并播放系统提示音；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Wag\routines.json`。
-- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；多条通知增删时参考任务栏用位移平滑让位，仅新出现的卡片渐显；窗口高度同步动画。通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
+- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Wag 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
@@ -95,6 +95,9 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | [Metro.css](https://github.com/Offblink/Metro.css) | 设计 token 与强调色盘来源；`tools/gen_metro_qml.py` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`，`tools/check_tokens.py` 校验同步 |
 | [Gasp-Design](https://github.com/Offblink/Gasp-Design) | 任务栏 / 开始屏拖动重排、磁吸让位等动效参考 |
+| [Get-It](https://github.com/Offblink/Get-It) | 提醒（routine）模块设计参考：单时间提醒、到点弹窗、延后（snooze 不改原时间）、Get It 完成、休眠补提醒与系统提示音 |
+| [颜心 ColorHeart](https://github.com/Offblink/ColorHeart) | 状态/心情记录与月历统计参考：每日心情上色、月度分布与统计 |
+| [Flow / TaskFlow](https://github.com/Offblink/Flow) | 任务卡片列表交互参考：完成语义、手动排序/置顶、删除确认与状态展示 |
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
 | [Stratos（上知）](https://github.com/Offblink/Stratos) | 天气数据源：`t.weather.itboy.net` 接口与城市代码 |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 开始屏中文应用与文件名的离线拼音匹配：`tools/gen_pinyin_data.py` 从 `pinyin.txt` 生成 `src/core/PinyinData.inc`（MIT） |

@@ -23,6 +23,9 @@ Item {
     signal clicked()
     signal rightClicked(real globalX, real globalY)
 
+    property Item dragRoot: null
+    property string dragCardId: ""
+
     width: tileSize === "small" ? Expressive.grid.tile : Expressive.grid.tileWide
     height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
 
@@ -188,12 +191,51 @@ Item {
         }
     }
 
-    MouseArea {
-        id: mouse
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+ MouseArea {
+    id: mouse
+    anchors.fill: parent
+    hoverEnabled: true
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    preventStealing: root.dragRoot !== null && root.dragCardId.length > 0
+    property bool dragActive: false
+        property bool dragged: false
+
+        onPressed: (event) => {
+            dragActive = false
+            dragged = false
+            if (root.dragRoot && root.dragCardId.length > 0 && event.button === Qt.LeftButton) {
+                var p = mouse.mapToItem(root.dragRoot, event.x, event.y)
+                root.dragRoot.beginDrag(root.dragCardId, p)
+                dragActive = true
+            }
+        }
+        onPositionChanged: (event) => {
+            if (!dragActive || !pressed || !root.dragRoot)
+                return
+            var p = mouse.mapToItem(root.dragRoot, event.x, event.y)
+            root.dragRoot.updateDrag(root.dragCardId, p)
+            if (root.dragRoot.didDrag)
+                dragged = true
+        }
+        onReleased: (event) => {
+            if (dragActive && root.dragRoot) {
+                if (root.dragRoot.didDrag)
+                    dragged = true
+                root.dragRoot.endDrag(root.dragCardId)
+                dragActive = false
+            }
+        }
+        onCanceled: {
+            if (dragActive && root.dragRoot)
+                root.dragRoot.endDrag(root.dragCardId)
+            dragActive = false
+            dragged = false
+        }
         onClicked: (event) => {
+            if (dragged) {
+                dragged = false
+                return
+            }
             if (event.button === Qt.RightButton) {
                 var p = mouse.mapToGlobal(event.x, event.y)
                 root.rightClicked(p.x, p.y)
@@ -203,7 +245,7 @@ Item {
         }
     }
 
-    scale: mouse.pressed ? 0.96 : 1.0
+    scale: mouse.pressed && !mouse.dragActive ? 0.96 : 1.0
     Behavior on scale {
         NumberAnimation {
             duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
