@@ -1199,6 +1199,7 @@ void TestCore::lockServiceSetupRulesAndPersistence()
         QVERIFY(lock.configured());
         QVERIFY(lock.verifyPin(QStringLiteral("123456")));
         QVERIFY(!lock.verifyPin(QStringLiteral("654321")));
+        QVERIFY(!lock.runningApps().isEmpty());
         QVERIFY(lock.verifyPin(QStringLiteral("123456")));
         QVERIFY(lock.addRule(QStringLiteral("exe"), QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
                              QStringLiteral("记事本")));
