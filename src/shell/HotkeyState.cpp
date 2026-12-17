@@ -147,6 +147,14 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     // modifier was released.
     if (!down && m_swallowUps.contains(vk)) {
         m_swallowUps.remove(vk);
+        // Handled combos (Win+C / Win+R) keep their key-up swallowed here,
+        // so their key-down latch must be cleared before the dedicated
+        // branch below is reached; otherwise a second press while Win is
+        // still held never fires.
+        if (vk == KeyC)
+            m_charmsKeyDown = false;
+        else if (vk == KeyR)
+            m_runKeyDown = false;
         r.swallow = true;
         return r;
     }

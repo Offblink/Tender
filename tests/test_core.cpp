@@ -61,6 +61,8 @@ private slots:
     void hotkeyWinTap();
     void hotkeyWinComboForwards();
     void hotkeyWinCharms();
+    void hotkeyWinCharmsRetriggersAfterRelease();
+    void hotkeyWinRRetriggersAfterRelease();
     void hotkeyWinR();
     void hotkeyCtrlShiftEsc();
     void hotkeyWinT();
@@ -506,6 +508,52 @@ void TestCore::hotkeyWinCharms()
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
     QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyWinCharmsRetriggersAfterRelease()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyC, true, false);
+    QCOMPARE(r.action, QStringLiteral("charms"));
+
+    // Release C only (Win stays held): the swallowed key-up must clear the
+    // latch so a second C press fires Charms again.
+    r = st.onKey(HotkeyState::KeyC, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyC, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("charms"));
+
+    r = st.onKey(HotkeyState::KeyC, false, false);
+    QVERIFY(r.swallow);
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.action.isEmpty());
+}
+
+void TestCore::hotkeyWinRRetriggersAfterRelease()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyR, true, false);
+    QCOMPARE(r.action, QStringLiteral("run"));
+
+    r = st.onKey(HotkeyState::KeyR, false, false);
+    QVERIFY(r.swallow);
+
+    r = st.onKey(HotkeyState::KeyR, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("run"));
+
+    st.onKey(HotkeyState::KeyR, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
 }
 
 void TestCore::hotkeyWinR()
