@@ -460,6 +460,66 @@ Rectangle {
                 }
             }
 
+            // Sub-options: TongQue app lock.
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: lockRowMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 72
+                    spacing: 2
+                    Text {
+                        text: "铜雀 · 应用锁"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        text: Lock.configured
+                            ? Lock.statusText + (Lock.ruleCount > 0 ? " · " + Lock.ruleCount + " 条规则" : "")
+                            : "为程序设置 PIN，切到该程序时自动遮挡"
+                        width: parent.width
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                }
+                MouseArea {
+                    id: lockRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {
+                        page.leavingSettings = true
+                        App.settingsScrollY = flick.contentY
+                        App.openPage("lock")
+                    }
+                }
+            }
+
             ToggleRow {
                 label: "文件解锁（资源管理器右键菜单）"
                 checked: Unlock.contextMenuEnabled

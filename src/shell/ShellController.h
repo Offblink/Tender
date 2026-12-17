@@ -69,6 +69,7 @@ class ShellController : public QObject
     Q_PROPERTY(QVariantList pinnedApps READ pinnedApps NOTIFY pinnedAppsChanged)
     Q_PROPERTY(QVariantList startPinnedApps READ startPinnedApps NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QStringList startCardOrder READ startCardOrder NOTIFY startCardOrderChanged)
+    Q_PROPERTY(QStringList trayOrder READ trayOrder NOTIFY trayOrderChanged)
     Q_PROPERTY(QStringList startCardLayout READ startCardLayout WRITE setStartCardLayout NOTIFY startCardLayoutChanged)
     Q_PROPERTY(QStringList startAppOrder READ startAppOrder WRITE setStartAppOrder NOTIFY startAppOrderChanged)
     Q_PROPERTY(QVariantList fileResults READ fileResults NOTIFY fileResultsChanged)
@@ -149,6 +150,7 @@ public:
     QVariantList pinnedApps() const;
     QVariantList startPinnedApps() const;
     QStringList startCardOrder() const;
+    QStringList trayOrder() const;
     QStringList startCardLayout() const;
     void setStartCardLayout(const QStringList &layout);
     QStringList startAppOrder() const;
@@ -269,6 +271,7 @@ public:
     Q_INVOKABLE void toggleTrayOverflow();
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
+    Q_INVOKABLE void moveTrayItem(const QString &kind, int toIndex);
     Q_INVOKABLE bool lockApp(const QString &appId);
     Q_INVOKABLE void clearLockTrayAction();
     Q_INVOKABLE void quitNow();
@@ -303,6 +306,7 @@ signals:
     void pinnedAppsChanged();
     void startPinnedAppsChanged();
     void startCardOrderChanged();
+    void trayOrderChanged();
     void startCardLayoutChanged();
     void startAppOrderChanged();
     void fileResultsChanged();

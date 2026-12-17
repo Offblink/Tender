@@ -32,6 +32,24 @@ QStringList normalizeStartCardOrder(const QStringList &input)
     return out;
 }
 
+QStringList normalizeTrayOrder(const QStringList &input)
+{
+    static const QStringList defaults = {
+        QStringLiteral("connectivity"), QStringLiteral("volume"),
+        QStringLiteral("brightness"), QStringLiteral("battery")
+    };
+    QStringList out;
+    for (const QString &id : input) {
+        if (defaults.contains(id) && !out.contains(id))
+            out.append(id);
+    }
+    for (const QString &id : defaults) {
+        if (!out.contains(id))
+            out.append(id);
+    }
+    return out;
+}
+
 QStringList normalizeStartCardLayout(const QStringList &input)
 {
     static const QStringList allowed = {
@@ -338,6 +356,22 @@ void Settings::setStartCardOrder(const QStringList &order)
     m_settings.setValue(QStringLiteral("start.cardOrder"), normalized);
     m_settings.sync();
     emit startCardOrderChanged();
+}
+
+QStringList Settings::trayOrder() const
+{
+    return normalizeTrayOrder(
+        m_settings.value(QStringLiteral("taskbar.trayOrder")).toStringList());
+}
+
+void Settings::setTrayOrder(const QStringList &order)
+{
+    const QStringList normalized = normalizeTrayOrder(order);
+    if (trayOrder() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("taskbar.trayOrder"), normalized);
+    m_settings.sync();
+    emit trayOrderChanged();
 }
 
 QStringList Settings::startCardLayout() const

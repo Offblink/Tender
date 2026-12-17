@@ -239,6 +239,10 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage")}));
+        QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("connectivity"),
+                                             QStringLiteral("volume"),
+                                             QStringLiteral("brightness"),
+                                             QStringLiteral("battery")}));
 
         s.setAccent(QStringLiteral("teal"));
         s.setReducedMotion(true);
@@ -259,6 +263,12 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setStartAppOrder({QStringLiteral("b"), QStringLiteral("a"),
                             QStringLiteral("b"), QStringLiteral(" ")});
         QCOMPARE(s.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
+        s.setTrayOrder({QStringLiteral("battery"), QStringLiteral("bogus"),
+                        QStringLiteral("volume"), QStringLiteral("battery")});
+        QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("battery"),
+                                             QStringLiteral("volume"),
+                                             QStringLiteral("connectivity"),
+                                             QStringLiteral("brightness")}));
         s.setUsageEnabled(false);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
@@ -283,6 +293,10 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
                                                     QStringLiteral("usage:100:200")}));
         QCOMPARE(s2.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
+        QCOMPARE(s2.trayOrder(), (QStringList{QStringLiteral("battery"),
+                                              QStringLiteral("volume"),
+                                              QStringLiteral("connectivity"),
+                                              QStringLiteral("brightness")}));
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),

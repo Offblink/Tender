@@ -885,231 +885,307 @@ Window {
                 }
             }
 
-            // Connectivity module: Wi-Fi / Bluetooth / Mobile hotspot merged into one menu.
-            Item {
-                width: 34
+            // Connectivity / volume / brightness / battery: drag to reorder,
+            // siblings slide aside magnet-style (same feel as taskbar buttons).
+            Row {
+                id: statusRow
                 height: 40
+                spacing: 2
+                property int dragIndex: -1
+                property int targetIndex: -1
+                property bool shiftAnim: false
+                property real pointerX: 0
+                property real dragOffset: 0
+                property real pressX: 0
+                property var slotWidths: []
+                property int widthsRev: 0
 
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: connMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
+                function setSlotWidth(i, w) {
+                    if (slotWidths[i] === w)
+                        return
+                    slotWidths[i] = w
+                    widthsRev++
                 }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: Status.connectivityGlyph
-                    color: Expressive.content
-                    opacity: (Status.networkConnected || Status.wifiEnabled
-                              || Status.bluetoothEnabled || Status.hotspotEnabled)
-                        ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
-
-                Rectangle {
-                    visible: Status.hotspotEnabled
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.rightMargin: 7
-                    anchors.bottomMargin: 8
-                    width: 6
-                    height: 6
-                    radius: Expressive.shapeFull
-                    color: App.accentColor
-                }
-
-                MouseArea {
-                    id: connMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        var gp = mapToGlobal(event.x, event.y)
-                        if (event.button === Qt.RightButton) {
-                            App.showContextMenu("connectivity", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleConnectivity(Math.round(gp.x), Math.round(gp.y))
+                function targetAt(dragLeft) {
+                    var D = dragIndex
+                    if (D < 0)
+                        return 0
+                    var n = slotWidths.length
+                    var best = 0
+                    var bestDist = 1e9
+                    var x = 0
+                    var t = 0
+                    for (var i = 0; i < n; ++i) {
+                        if (i === D)
+                            continue
+                        var d = Math.abs(x - dragLeft)
+                        if (d < bestDist) {
+                            bestDist = d
+                            best = t
                         }
+                        x += (slotWidths[i] || 0) + spacing
+                        t++
+                    }
+                    if (Math.abs(x - dragLeft) < bestDist)
+                        best = t
+                    return best
+                }
+                function shiftFor(index) {
+                    widthsRev
+                    var D = dragIndex
+                    var H = targetIndex
+                    if (D < 0 || H < 0 || index === D)
+                        return 0
+                    var step = (slotWidths[D] || 0) + spacing
+                    if (D < H && index > D && index <= H)
+                        return -step
+                    if (D > H && index >= H && index < D)
+                        return step
+                    return 0
+                }
+                function activate(kind, gx, gy) {
+                    if (kind === "connectivity")
+                        App.toggleConnectivity(Math.round(gx), Math.round(gy))
+                    else if (kind === "volume")
+                        App.toggleFlyout("volume")
+                    else if (kind === "brightness")
+                        App.toggleFlyout("brightness")
+                    else if (kind === "battery")
+                        App.toggleFlyout("battery")
+                }
+                onVisibleChanged: {
+                    if (!visible) {
+                        dragIndex = -1
+                        targetIndex = -1
+                        shiftAnim = false
                     }
                 }
-            }
 
-            Item {
-                width: 34
-                height: 40
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: volMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: Status.volumeMuted ? "\uE74F" : "\uE767"
-                    color: Expressive.content
-                    opacity: Status.volumeAvailable ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
-
-                MouseArea {
-                    id: volMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("volume", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("volume")
+                Repeater {
+                    model: App.trayOrder
+                    delegate: Item {
+                        id: chipSlot
+                        property string kind: modelData
+                        property bool isDragging: statusRow.dragIndex === index
+                        readonly property real shift: {
+                            statusRow.widthsRev
+                            return statusRow.shiftFor(index)
                         }
-                    }
-                    onWheel: (wheel) => {
-                        Status.stepVolume(wheel.angleDelta.y > 0 ? 2 : -2)
-                        App.showQuickFlyout("volume")
-                    }
-                }
-            }
+                        width: kind === "battery" ? (batteryRow.implicitWidth + 10) : 34
+                        height: statusRow.height
+                        z: isDragging ? 20 : 0
 
-            Item {
-                width: 34
-                height: 40
+                        Component.onCompleted: statusRow.setSlotWidth(index, width)
+                        onWidthChanged: statusRow.setSlotWidth(index, width)
 
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: brightMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
+                        Item {
+                            id: chip
+                            width: chipSlot.width
+                            height: chipSlot.height
+                            x: chipSlot.isDragging
+                                ? (statusRow.pointerX - statusRow.dragOffset - chipSlot.x)
+                                : chipSlot.shift
 
-                Text {
-                    anchors.centerIn: parent
-                    text: "\uE706"
-                    color: Expressive.content
-                    opacity: Status.brightnessSupported ? 1.0 : 0.38
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 15
-                }
+                            Behavior on x {
+                                enabled: !chipSlot.isDragging && statusRow.shiftAnim
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : 180
+                                    easing.type: Easing.OutBack
+                                    easing.overshoot: 1.04
+                                }
+                            }
 
-                MouseArea {
-                    id: brightMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("brightness", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("brightness")
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                radius: Expressive.shapeFull
+                                color: (chipMouse.containsMouse || chipSlot.isDragging)
+                                    ? Expressive.withAlpha(Expressive.content, 0.12)
+                                    : "transparent"
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: chipSlot.kind === "connectivity"
+                                anchors.centerIn: parent
+                                text: Status.connectivityGlyph
+                                color: Expressive.content
+                                opacity: (Status.networkConnected || Status.wifiEnabled
+                                          || Status.bluetoothEnabled || Status.hotspotEnabled)
+                                    ? 1.0 : 0.38
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 15
+                            }
+
+                            Rectangle {
+                                visible: chipSlot.kind === "connectivity" && Status.hotspotEnabled
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.rightMargin: 7
+                                anchors.bottomMargin: 8
+                                width: 6
+                                height: 6
+                                radius: Expressive.shapeFull
+                                color: App.accentColor
+                            }
+
+                            Text {
+                                visible: chipSlot.kind === "volume"
+                                anchors.centerIn: parent
+                                text: Status.volumeMuted ? "\uE74F" : "\uE767"
+                                color: Expressive.content
+                                opacity: Status.volumeAvailable ? 1.0 : 0.38
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 15
+                            }
+
+                            Text {
+                                visible: chipSlot.kind === "brightness"
+                                anchors.centerIn: parent
+                                text: "\uE706"
+                                color: Expressive.content
+                                opacity: Status.brightnessSupported ? 1.0 : 0.38
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 15
+                            }
+
+                            Row {
+                                id: batteryRow
+                                visible: chipSlot.kind === "battery"
+                                anchors.centerIn: parent
+                                spacing: 5
+
+                                // Battery outline + fill.
+                                Item {
+                                    width: 22
+                                    height: 12
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 20
+                                        height: 11
+                                        radius: 3
+                                        color: "transparent"
+                                        border.width: 1.5
+                                        border.color: Expressive.content
+                                    }
+
+                                    Rectangle {
+                                        x: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Status.batteryPercent >= 0
+                                            ? Math.max(1, 14 * Math.min(1, Status.batteryPercent / 100))
+                                            : 0
+                                        height: 6
+                                        radius: 1.5
+                                        color: Status.batteryCharging ? App.accentColor : Expressive.content
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 20
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 2
+                                        height: 5
+                                        radius: 1
+                                        color: Expressive.content
+                                    }
+                                }
+
+                                Text {
+                                    visible: Status.batteryCharging
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "\uE945"
+                                    color: Expressive.content
+                                    font.family: "Segoe MDL2 Assets"
+                                    font.pixelSize: 13
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "—"
+                                    color: Expressive.content
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: 500
+                                }
+                            }
                         }
-                    }
-                    onWheel: (wheel) => {
-                        Status.stepBrightness(wheel.angleDelta.y > 0 ? 5 : -5)
-                        App.showQuickFlyout("brightness")
-                    }
-                }
-            }
 
-            Item {
-                id: batteryItem
-                width: batteryRow.implicitWidth + 10
-                height: 40
+                        MouseArea {
+                            id: chipMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            property bool didDrag: false
 
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: Expressive.shapeFull
-                    color: batteryMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Row {
-                    id: batteryRow
-                    anchors.centerIn: parent
-                    spacing: 5
-
-                    // Battery outline + fill.
-                    Item {
-                        width: 22
-                        height: 12
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 20
-                            height: 11
-                            radius: 3
-                            color: "transparent"
-                            border.width: 1.5
-                            border.color: Expressive.content
-                        }
-
-                        Rectangle {
-                            x: 3
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Status.batteryPercent >= 0
-                                ? Math.max(1, 14 * Math.min(1, Status.batteryPercent / 100))
-                                : 0
-                            height: 6
-                            radius: 1.5
-                            color: Status.batteryCharging ? App.accentColor : Expressive.content
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 20
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 2
-                            height: 5
-                            radius: 1
-                            color: Expressive.content
-                        }
-                    }
-
-                    Text {
-                        visible: Status.batteryCharging
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "\uE945"
-                        color: Expressive.content
-                        font.family: "Segoe MDL2 Assets"
-                        font.pixelSize: 13
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "—"
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: 11
-                        font.weight: 500
-                    }
-                }
-
-                MouseArea {
-                    id: batteryMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: (event) => {
-                        if (event.button === Qt.RightButton) {
-                            var gp = mapToGlobal(event.x, event.y)
-                            App.showContextMenu("battery", "", Math.round(gp.x), Math.round(gp.y))
-                        } else {
-                            App.toggleFlyout("battery")
+                            onPressed: (ev) => {
+                                if (ev.button !== Qt.LeftButton)
+                                    return
+                                var p = mapToItem(statusRow, ev.x, ev.y)
+                                statusRow.targetIndex = index
+                                statusRow.pointerX = p.x
+                                statusRow.pressX = p.x
+                                statusRow.dragOffset = p.x - chipSlot.x
+                                didDrag = false
+                                statusRow.shiftAnim = true
+                                statusRow.dragIndex = index
+                            }
+                            onPositionChanged: (ev) => {
+                                if (statusRow.dragIndex !== index)
+                                    return
+                                var p = mapToItem(statusRow, ev.x, ev.y)
+                                statusRow.pointerX = p.x
+                                var dragLeft = p.x - statusRow.dragOffset
+                                statusRow.targetIndex = statusRow.targetAt(dragLeft)
+                                if (Math.abs(p.x - statusRow.pressX) > 4)
+                                    didDrag = true
+                            }
+                            onReleased: (ev) => {
+                                if (statusRow.dragIndex === index) {
+                                    var to = statusRow.targetIndex
+                                    var dragged = didDrag
+                                    statusRow.shiftAnim = false
+                                    statusRow.dragIndex = -1
+                                    statusRow.targetIndex = -1
+                                    didDrag = false
+                                    if (dragged) {
+                                        if (to !== index)
+                                            App.moveTrayItem(chipSlot.kind, to)
+                                        return
+                                    }
+                                }
+                                var gp = mapToGlobal(ev.x, ev.y)
+                                if (ev.button === Qt.RightButton) {
+                                    App.showContextMenu(chipSlot.kind, "", Math.round(gp.x), Math.round(gp.y))
+                                } else {
+                                    statusRow.activate(chipSlot.kind, gp.x, gp.y)
+                                }
+                            }
+                            onCanceled: {
+                                statusRow.shiftAnim = false
+                                statusRow.dragIndex = -1
+                                statusRow.targetIndex = -1
+                                didDrag = false
+                            }
+                            onWheel: (wheel) => {
+                                if (statusRow.dragIndex >= 0)
+                                    return
+                                if (chipSlot.kind === "volume") {
+                                    Status.stepVolume(wheel.angleDelta.y > 0 ? 2 : -2)
+                                    App.showQuickFlyout("volume")
+                                } else if (chipSlot.kind === "brightness") {
+                                    Status.stepBrightness(wheel.angleDelta.y > 0 ? 5 : -5)
+                                    App.showQuickFlyout("brightness")
+                                }
+                            }
                         }
                     }
                 }

@@ -256,6 +256,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::startPinnedAppsChanged);
     connect(m_settings, &Settings::startCardOrderChanged, this,
             &ShellController::startCardOrderChanged);
+    connect(m_settings, &Settings::trayOrderChanged, this, &ShellController::trayOrderChanged);
     connect(m_settings, &Settings::startCardLayoutChanged, this,
             &ShellController::startCardLayoutChanged);
     connect(m_settings, &Settings::startAppOrderChanged, this,
@@ -840,7 +841,8 @@ void ShellController::openPage(const QString &name)
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -870,7 +872,8 @@ void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, q
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -988,7 +991,8 @@ void ShellController::pageBack()
     if (m_taskManager)
         m_taskManager->setActive(false);
     if (target == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     m_page = target;
     if (target == QStringLiteral("usage") && m_usage)
@@ -1882,6 +1886,11 @@ QStringList ShellController::startCardOrder() const
     return m_settings->startCardOrder();
 }
 
+QStringList ShellController::trayOrder() const
+{
+    return m_settings->trayOrder();
+}
+
 QStringList ShellController::startCardLayout() const
 {
     return m_settings->startCardLayout();
@@ -2027,6 +2036,19 @@ void ShellController::moveStartCard(const QString &cardId, int toIndex)
     m_settings->setStartCardOrder(order);
 }
 
+void ShellController::moveTrayItem(const QString &kind, int toIndex)
+{
+    QStringList order = m_settings->trayOrder();
+    const int from = order.indexOf(kind);
+    if (from < 0)
+        return;
+    toIndex = qBound(0, toIndex, order.size() - 1);
+    if (from == toIndex)
+        return;
+    order.move(from, toIndex);
+    m_settings->setTrayOrder(order);
+}
+
 void ShellController::moveTaskbarWindow(const QString &hwndStr, int toIndex)
 {
     m_tracker->moveWindow(hwndStr, toIndex);
@@ -2121,7 +2143,7 @@ void ShellController::showFlyout(const QString &page)
         barH = qMax(0, g.height() - screen->availableGeometry().height());
     }
     const int availH = qMax(200, g.height() - barH - 20);
-    int h = compact ? 164 : (batteryPage ? 276 : (weatherPage ? 460 : (hotspotPage ? 380 : (calendarPage ? 580 : 520))));
+    int h = compact ? 164 : (batteryPage ? 276 : (weatherPage ? 460 : (hotspotPage ? 276 : (calendarPage ? 580 : 520))));
     h = qMin(h, availH);
     m_flyoutWindow->setGeometry(g.x() + g.width() - w - 16,
                                 g.y() + g.height() - barH - h - 10,
@@ -2412,7 +2434,6 @@ void ShellController::createTray()
         return;
     auto *menu = new QMenu();
     menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
-    menu->addAction(QStringLiteral("全部应用"), this, [this]() { openPage(QStringLiteral("applist")); });
     menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("退出"), this, [this]() {
