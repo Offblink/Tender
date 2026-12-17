@@ -246,7 +246,7 @@ public:
     void showStart();
     void showCharms();
     void hideCharms(bool restoreForeground = true);
-    void openPage(const QString &name);
+    Q_INVOKABLE void openPage(const QString &name);
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
 
