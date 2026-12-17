@@ -6,6 +6,8 @@
 #include "core/StateService.h"
 #include "core/RoutineService.h"
 #include "core/Settings.h"
+#include "core/LockService.h"
+#include "core/UnlockService.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "shell/HotkeyState.h"
@@ -68,6 +70,9 @@ private slots:
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
     void routineServiceRecurrenceCompletionAndSnooze();
+    void lockCryptoAndMatching();
+    void lockServiceSetupRulesAndPersistence();
+    void unlockValidationAndSyncOps();
 };
 
 namespace {
@@ -195,7 +200,7 @@ void TestCore::settingsDefaultsAndPersistence()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    qputenv("WAG_CONFIG_DIR", dir.path().toUtf8());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
 
     {
         Settings s;
@@ -212,7 +217,8 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("weather"),
-                                                  QStringLiteral("state")}));
+                                                  QStringLiteral("state"),
+                                                  QStringLiteral("lock")}));
 
         s.setAccent(QStringLiteral("teal"));
         s.setReducedMotion(true);
@@ -227,7 +233,8 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("clock"),
-                                                  QStringLiteral("reminder")}));
+                                                  QStringLiteral("reminder"),
+                                                  QStringLiteral("lock")}));
     }
     {
         Settings s2;
@@ -243,9 +250,10 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),
-                                                   QStringLiteral("reminder")}));
+                                                   QStringLiteral("reminder"),
+                                                   QStringLiteral("lock")}));
     }
-    qunsetenv("WAG_CONFIG_DIR");
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 void TestCore::searchRanking()
@@ -520,7 +528,7 @@ void TestCore::hotkeyCtrlShiftEsc()
     QVERIFY(!st.onKey(HotkeyState::KeyLShift, false, false).swallow);
     QVERIFY(!st.onKey(HotkeyState::KeyLControl, false, false).swallow);
 
-    // Even when the Wag task manager hotkey is disabled, Ctrl+Shift+Esc passes.
+    // Even when the Tender task manager hotkey is disabled, Ctrl+Shift+Esc passes.
     HotkeyState off;
     off.setEnabled(true, true, true, true, false, false);
     QVERIFY(!off.onKey(HotkeyState::KeyLControl, true, false).swallow);
@@ -1135,6 +1143,131 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         service.tick(snoozed.addSecs(1));
         QCOMPARE(service.activeReminders().size(), 1);
     }
+}
+
+
+void TestCore::lockCryptoAndMatching()
+{
+    LockPinRecord record;
+    record.iterations = 1000;
+    record.salt = QByteArray::fromBase64("AAECAwQFBgcICQoLDA0ODw==");
+    record.hash = QByteArray::fromBase64("bjhJERvo0wcGNCIGZuk8Vdv9dekj8001cWgFRkwKfq8=");
+    QVERIFY(LockService::verifyRecord(record, QStringLiteral("123456")));
+    QVERIFY(!LockService::verifyRecord(record, QStringLiteral("123457")));
+
+    const LockPinRecord created = LockService::createRecord(QStringLiteral("aB3dE9"));
+    QVERIFY(created.isValid());
+    QCOMPARE(created.iterations, 200000);
+    QVERIFY(LockService::verifyRecord(created, QStringLiteral("aB3dE9")));
+    QVERIFY(!LockService::verifyRecord(created, QStringLiteral("aB3dE0")));
+
+    QCOMPARE(LockService::normalizeRecovery(QStringLiteral("o1l- 2_3")), QStringLiteral("01123"));
+    QCOMPARE(LockService::normalizeAnswer(QStringLiteral("  \uFF21\uFF22\uFF23\u3000 D ")),
+             QStringLiteral("abc d"));
+    QCOMPARE(LockService::canonicalizeAnswer(LockService::matrixQuestion(), QStringLiteral("2.25")),
+             QStringLiteral("9/4"));
+    QCOMPARE(LockService::canonicalizeAnswer(LockService::matrixQuestion(), QStringLiteral("9/4")),
+             QStringLiteral("9/4"));
+    QCOMPARE(LockService::canonicalizeAnswer(QStringLiteral("自定义"), QStringLiteral("  Hello  World ")),
+             QStringLiteral("hello world"));
+
+    QVERIFY(LockService::exeMatches(QStringLiteral("C:\\Tools\\App.exe"),
+                                    QStringLiteral("\\\\?\\c:\\tools\\app.exe ")));
+    QVERIFY(!LockService::exeMatches(QStringLiteral("C:\\Tools\\App.exe"),
+                                     QStringLiteral("C:\\Tools\\Other.exe")));
+    QVERIFY(LockService::packageMatches(QStringLiteral("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+                                        QStringLiteral("microsoft.windowscalculator_8wekyb3d8bbwe!app")));
+    QVERIFY(LockService::packageMatches(QStringLiteral("Microsoft.WindowsCalculator_8wekyb3d8bbwe"),
+                                        QStringLiteral("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")));
+    QVERIFY(!LockService::packageMatches(QStringLiteral("Other"), QStringLiteral("A!B")));
+}
+
+void TestCore::lockServiceSetupRulesAndPersistence()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        LockService lock;
+        QVERIFY(!lock.configured());
+        QVERIFY(!lock.completeSetup(QStringLiteral("12345"), QStringLiteral("12345"),
+                                    LockService::matrixQuestion(), QStringLiteral("9/4")));
+        QVERIFY(!lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123457"),
+                                    LockService::matrixQuestion(), QStringLiteral("9/4")));
+        QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
+                                   LockService::matrixQuestion(), QStringLiteral("2.25")));
+        QVERIFY(lock.configured());
+        QVERIFY(lock.verifyPin(QStringLiteral("123456")));
+        QVERIFY(!lock.verifyPin(QStringLiteral("654321")));
+        QVERIFY(lock.verifyPin(QStringLiteral("123456")));
+        QVERIFY(lock.addRule(QStringLiteral("exe"), QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
+                             QStringLiteral("记事本")));
+        QVERIFY(!lock.addRule(QStringLiteral("exe"), QStringLiteral("c:/windows/system32/notepad.exe"),
+                              QStringLiteral("重复")));
+        QVERIFY(lock.addRule(QStringLiteral("package"), QStringLiteral("Contoso.App_123!App"),
+                             QStringLiteral("商店应用")));
+        QCOMPARE(lock.ruleCount(), 2);
+        QCOMPARE(lock.enabledRuleCount(), 2);
+        const QString id = lock.rules().at(0).toMap().value(QStringLiteral("id")).toString();
+        QVERIFY(lock.setRulePin(id, QStringLiteral("abc123")));
+        QVERIFY(lock.rules().at(0).toMap().value(QStringLiteral("hasOwnPin")).toBool());
+        QVERIFY(lock.setRuleEnabled(id, false));
+        QCOMPARE(lock.enabledRuleCount(), 1);
+        QVERIFY(lock.pause(15, QStringLiteral("123456")));
+        QVERIFY(lock.paused());
+        QVERIFY(lock.resume(QStringLiteral("123456")));
+        QVERIFY(!lock.paused());
+        lock.regenerateRecovery();
+        QCOMPARE(lock.lastRecoveryCode().size(), 8);
+        QVERIFY(lock.hasRecovery());
+        QVERIFY(LockService::normalizeRecovery(lock.lastRecoveryCode()).size() == 8);
+    }
+    {
+        LockService reloaded;
+        QVERIFY(reloaded.configured());
+        QCOMPARE(reloaded.ruleCount(), 2);
+        QCOMPARE(reloaded.enabledRuleCount(), 1);
+        QCOMPARE(reloaded.securityQuestion(), LockService::matrixQuestion());
+        QVERIFY(reloaded.hasRecovery());
+        QVERIFY(reloaded.rules().at(0).toMap().value(QStringLiteral("hasOwnPin")).toBool());
+        QVERIFY(reloaded.verifyPin(QStringLiteral("123456")));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::unlockValidationAndSyncOps()
+{
+    QString error;
+    QVERIFY(UnlockService::validateName(QStringLiteral("new name.txt"), &error));
+    QVERIFY(!UnlockService::validateName(QString(), &error));
+    QVERIFY(!UnlockService::validateName(QStringLiteral("a/b"), &error));
+    QVERIFY(!UnlockService::validateName(QStringLiteral("CON"), &error));
+    QVERIFY(!UnlockService::validateName(QStringLiteral("trailing."), &error));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString file = dir.filePath(QStringLiteral("unlock-test.txt"));
+    {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+    }
+    const QVariantMap scan = UnlockService::scanSync(file);
+    QVERIFY(scan.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(scan.value(QStringLiteral("name")).toString(), QStringLiteral("unlock-test.txt"));
+
+    const QString renamed = dir.filePath(QStringLiteral("unlock-renamed.txt"));
+    QString message;
+    QCOMPARE(UnlockService::runSync(QStringLiteral("rename"), file,
+                                    QStringLiteral("unlock-renamed.txt"), false, &message), 0);
+    QVERIFY(QFileInfo::exists(renamed));
+    QVERIFY(!QFileInfo::exists(file));
+
+    QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), renamed, QString(), false, &message), 0);
+    QVERIFY(!QFileInfo::exists(renamed));
+
+    QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), dir.filePath(QStringLiteral("missing.txt")),
+                                    QString(), false, &message), 2);
 }
 
 QTEST_MAIN(TestCore)

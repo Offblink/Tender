@@ -11,7 +11,7 @@
 /// Reminder ("提醒") store + scheduler. Each routine has a single HH:mm time,
 /// a recurrence preset (once / daily / weekdays / weekends / custom weekdays),
 /// completion semantics for the current occurrence, and Get It style snooze.
-/// Persists to %APPDATA%/Wag/routines.json (or the WAG_CONFIG_DIR override).
+/// Persists to %APPDATA%/Tender/routines.json (or the TENDER_CONFIG_DIR override).
 class RoutineService : public QObject
 {
     Q_OBJECT

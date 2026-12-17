@@ -132,7 +132,7 @@ bool isWindowOurs(HWND hwnd)
     if (pid == GetCurrentProcessId())
         return true;
     // Treat other instances of the shell exe as ours too: a temporary/second
-    // Wag window (e.g. screenshot or test instance) must not look like a
+    // Tender window (e.g. screenshot or test instance) must not look like a
     // foreign fullscreen app and suppress the real taskbar.
     static const QString selfName =
         QFileInfo(processPath(GetCurrentProcessId())).fileName();

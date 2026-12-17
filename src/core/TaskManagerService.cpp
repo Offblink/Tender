@@ -302,7 +302,7 @@ bool TaskManagerService::endTask(int pid)
         return false;
     }
     if (pid == int(GetCurrentProcessId())) {
-        setError(QStringLiteral("不能结束 Wag 本身"));
+        setError(QStringLiteral("不能结束 Tender 本身"));
         return false;
     }
 

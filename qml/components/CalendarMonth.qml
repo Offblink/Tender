@@ -1,5 +1,5 @@
 import QtQuick
-import Wag
+import Tender
 
 /// Reusable Monday-first month grid. Used by the taskbar calendar flyout and
 /// the reminder date picker. The parent owns viewYear/viewMonth/selectedDate;

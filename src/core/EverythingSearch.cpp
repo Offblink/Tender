@@ -22,7 +22,7 @@
 namespace {
 
 constexpr wchar_t kEverythingWindowClass[] = L"EVERYTHING_TASKBAR_NOTIFICATION";
-constexpr wchar_t kReplyWindowClass[] = L"WagEverythingReply";
+constexpr wchar_t kReplyWindowClass[] = L"TenderEverythingReply";
 constexpr DWORD kCopyDataQuery2W = 18;
 constexpr DWORD kQueryFlagFolder = 0x00000001;      // EVERYTHING_IPC_FOLDER
 constexpr DWORD kQueryRequestName = 0x00000001;     // NAME
@@ -371,7 +371,7 @@ void EverythingSearch::runQuery(void *replyHwndPtr, ReplyContext &ctx, quint64 i
                 m_lastLaunchTick = now;
                 const std::wstring path = exe.toStdWString();
                 const std::wstring args = QStringLiteral("-startup").toStdWString();
-                // -startup keeps Everything tray-only so it never steals focus from Wag.
+                // -startup keeps Everything tray-only so it never steals focus from Tender.
                 ShellExecuteW(nullptr, L"open", path.c_str(), args.c_str(), nullptr, SW_HIDE);
                 launched = true;
             }

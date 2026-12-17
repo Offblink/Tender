@@ -1,5 +1,5 @@
 import QtQuick
-import Wag
+import Tender
 
 /// Minimal vertical scrollbar for a Flickable (ListView inherits Flickable).
 Item {

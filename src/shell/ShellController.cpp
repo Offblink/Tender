@@ -9,6 +9,9 @@
 #include "core/TaskManagerService.h"
 #include "core/StateService.h"
 #include "core/RoutineService.h"
+#include "core/LockService.h"
+#include "core/WallpaperService.h"
+#include "core/UnlockService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -296,6 +299,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     });
     m_routines->start();
 
+    m_lock = new LockService(this);
+    connect(m_lock, &LockService::overlayVisibleChanged, this,
+            &ShellController::updateLockWindowState);
+    m_wallpaper = new WallpaperService(m_settings, this);
+    m_unlock = new UnlockService(this);
+
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
@@ -448,7 +457,7 @@ QString ShellController::fileSearchStatus() const
 
 QString ShellController::version() const
 {
-    return QStringLiteral("0.1.0");
+    return QStringLiteral("0.2.0");
 }
 
 QString ShellController::qtVersion() const
@@ -483,6 +492,8 @@ void ShellController::initWindows(bool galleryOnly)
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
+    if (m_lock)
+        m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
     applyTheme();
 
     if (galleryOnly) {
@@ -522,6 +533,8 @@ void ShellController::restorePreviousForeground()
 
 void ShellController::showStart()
 {
+    if (lockActive())
+        return;
     if (!m_startWindow)
         return;
     closeFlyout();
@@ -735,7 +748,7 @@ void ShellController::charmsAction(const QString &action)
 
 void ShellController::openPage(const QString &name)
 {
-    if (!m_pageWindow)
+    if (!m_pageWindow || lockActive())
         return;
     if (m_page == name && m_pageWindow->isVisible()) {
         closePage();
@@ -1020,7 +1033,7 @@ bool ShellController::endTask(int pid)
 
 void ShellController::showRun(const QString &initialQuery)
 {
-    if (!m_runWindow || !m_runService)
+    if (!m_runWindow || !m_runService || lockActive())
         return;
     if (m_runWindow->isVisible()) {
         forceForeground(m_runWindow);
@@ -1284,7 +1297,7 @@ void ShellController::applyTheme()
     if (!m_engine)
         return;
     if (QObject *expressive = m_engine->singletonInstance<QObject *>(
-            QStringLiteral("Wag"), QStringLiteral("Expressive"))) {
+            QStringLiteral("Tender"), QStringLiteral("Expressive"))) {
         if (expressive->property("dark").toBool() != d)
             expressive->setProperty("dark", d);
     }
@@ -1493,11 +1506,15 @@ void ShellController::updateThumbnails()
 
 void ShellController::onHotkeyStart()
 {
+    if (lockActive())
+        return;
     toggleStart();
 }
 
 void ShellController::onHotkeyCharms()
 {
+    if (lockActive())
+        return;
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(true);
     else
@@ -1506,6 +1523,8 @@ void ShellController::onHotkeyCharms()
 
 void ShellController::onWinTabShow()
 {
+    if (lockActive())
+        return;
     // Sticky toggle: first Win+Tab opens; another Win+Tab closes it.
     if (m_switcherMode == QStringLiteral("win")
         && m_switcherWindow && m_switcherWindow->isVisible()) {
@@ -1517,6 +1536,8 @@ void ShellController::onWinTabShow()
 
 void ShellController::onAltTabShow(bool backward)
 {
+    if (lockActive())
+        return;
     showSwitcher(QStringLiteral("alt"), backward);
 }
 
@@ -1975,6 +1996,11 @@ void ShellController::updateTaskbarVisibilityForFullscreen()
 {
     if (!m_taskbarWindow || m_shutdown)
         return;
+    if (lockActive()) {
+        if (m_taskbarWindow && m_taskbarWindow->isVisible())
+            m_taskbarWindow->hide();
+        return;
+    }
     if (m_settings->taskbarMode() != QStringLiteral("metro"))
         return;
     const HWND barHwnd = reinterpret_cast<HWND>(m_taskbarWindow->winId());
@@ -1999,7 +2025,7 @@ void ShellController::setTaskbarSuppressed(bool suppressed)
             m_taskbarWindow->hide();
         return;
     }
-    if (!m_taskbarWindow || m_shutdown
+    if (!m_taskbarWindow || m_shutdown || lockActive()
         || m_settings->taskbarMode() != QStringLiteral("metro"))
         return;
     m_taskbarWindow->show();
@@ -2051,7 +2077,7 @@ void ShellController::createTray()
     menu->addAction(QStringLiteral("退出"), this, [this]() { emit quitRequested(); });
 
     m_tray = new QSystemTrayIcon(this);
-    m_tray->setToolTip(QStringLiteral("Wag"));
+    m_tray->setToolTip(QStringLiteral("Tender"));
     m_tray->setContextMenu(menu);
     m_tray->setIcon(makeTrayIcon());
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
@@ -2070,12 +2096,16 @@ void ShellController::start(bool enableHookAndTray)
         m_hook->install();
         createTray();
     }
+    if (m_lock)
+        m_lock->start();
     if (m_notifyService) {
         if (m_settings->notifyTakeover())
             m_notifyService->setEnabled(true);
         else
             NotificationService::restoreNativeBanners(m_settings);
     }
+    if (m_wallpaper)
+        m_wallpaper->startFromSettings();
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -2152,6 +2182,45 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         hideContextMenu();
 }
 
+bool ShellController::lockActive() const
+{
+    return m_lock && m_lock->overlayVisible();
+}
+
+void ShellController::updateLockWindowState()
+{
+    if (!m_lock)
+        return;
+    if (m_lock->overlayVisible()) {
+        if (m_startWindow && m_startWindow->isVisible())
+            m_startWindow->hide();
+        if (m_pageWindow && m_pageWindow->isVisible()) {
+            m_pageWindow->hide();
+            if (m_taskManager)
+                m_taskManager->setActive(false);
+            m_page.clear();
+            emit pageChanged();
+        }
+        if (m_charmsWindow && m_charmsWindow->isVisible())
+            hideCharms(false);
+        if (m_switcherWindow && m_switcherWindow->isVisible())
+            hideSwitcher();
+        if (m_flyoutWindow && m_flyoutWindow->isVisible())
+            closeFlyout();
+        if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
+            hideContextMenu();
+        if (m_runWindow && m_runWindow->isVisible())
+            hideRunWindow(false);
+        if (m_notifyWindow && m_notifyWindow->isVisible())
+            m_notifyWindow->hide();
+        if (m_taskbarWindow && m_taskbarWindow->isVisible())
+            m_taskbarWindow->hide();
+        return;
+    }
+    // Restore taskbar according to mode / fullscreen state when the lock is released.
+    applyTaskbarMode();
+}
+
 void ShellController::shutdown()
 {
     if (m_shutdown)
@@ -2163,6 +2232,10 @@ void ShellController::shutdown()
         m_notifyService->shutdown();
     if (m_routines)
         m_routines->stop();
+    if (m_lock)
+        m_lock->stop();
+    if (m_wallpaper)
+        m_wallpaper->shutdown();
     if (m_taskManager)
         m_taskManager->setActive(false);
     if (m_notifyWindow && m_notifyWindow->isVisible())
@@ -2188,6 +2261,11 @@ void ShellController::shutdown()
 
 void ShellController::handleSecondInstance(const QString &command)
 {
+    if (lockActive()) {
+        if (m_lock)
+            m_lock->reassertOverlayFocus();
+        return;
+    }
     if (command.contains(QStringLiteral("settings")))
         openPage(QStringLiteral("settings"));
     else

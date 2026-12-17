@@ -16,7 +16,7 @@ QStringList normalizeStartCardOrder(const QStringList &input)
 {
     static const QStringList defaults = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("weather"), QStringLiteral("state")
+        QStringLiteral("weather"), QStringLiteral("state"), QStringLiteral("lock")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -29,26 +29,64 @@ QStringList normalizeStartCardOrder(const QStringList &input)
     }
     return out;
 }
+
+void copyDirectoryFiles(const QString &from, const QString &to)
+{
+    QDir src(from);
+    if (!src.exists())
+        return;
+    QDir().mkpath(to);
+    const QStringList entries = src.entryList(QDir::Files | QDir::NoDotAndDotDot);
+    for (const QString &name : entries) {
+        const QString target = QDir(to).filePath(name);
+        if (!QFileInfo::exists(target))
+            QFile::copy(src.filePath(name), target);
+    }
+}
 } // namespace
 
 Settings::Settings(QObject *parent)
     : QObject(parent)
     , m_settings(configFile(), QSettings::IniFormat)
 {
+    // Re-assert the autostart entry on the renamed executable and remove legacy names.
+    if (autostart())
+        writeAutostartRegistry(true);
 }
 
 QString Settings::configDir()
 {
-    const QString overrideDir = qEnvironmentVariable("WAG_CONFIG_DIR");
-    QString dir;
+    const QString overrideDir = qEnvironmentVariable("TENDER_CONFIG_DIR");
     if (!overrideDir.isEmpty()) {
-        dir = overrideDir;
+        QDir().mkpath(overrideDir);
+        return overrideDir;
+    }
+    const QString legacyOverride = qEnvironmentVariable("WAG_CONFIG_DIR");
+    if (!legacyOverride.isEmpty()) {
+        QDir().mkpath(legacyOverride);
+        return legacyOverride;
+    }
+
+    const QString appData = qEnvironmentVariable("APPDATA");
+    QString dir;
+    QString legacyDir;
+    if (!appData.isEmpty()) {
+        dir = QDir(appData).filePath(QStringLiteral("Tender"));
+        legacyDir = QDir(appData).filePath(QStringLiteral("Wag"));
     } else {
-        const QString appData = qEnvironmentVariable("APPDATA");
-        if (!appData.isEmpty())
-            dir = QDir(appData).filePath(QStringLiteral("Wag"));
-        else
-            dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    }
+
+    static bool migrated = false;
+    if (!migrated) {
+        migrated = true;
+        if (!legacyDir.isEmpty()) {
+            const bool fresh = !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("config.ini")))
+                && !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("states.json")))
+                && !QFileInfo::exists(QDir(dir).filePath(QStringLiteral("routines.json")));
+            if (fresh)
+                copyDirectoryFiles(legacyDir, dir);
+        }
     }
     QDir().mkpath(dir);
     return dir;
@@ -308,6 +346,45 @@ void Settings::setRunLast(const QString &value)
     m_settings.sync();
 }
 
+QString Settings::dynPath() const
+{
+    return m_settings.value(QStringLiteral("dyn.path")).toString();
+}
+
+void Settings::setDynPath(const QString &value)
+{
+    if (dynPath() == value)
+        return;
+    m_settings.setValue(QStringLiteral("dyn.path"), value);
+    m_settings.sync();
+}
+
+QString Settings::dynCrop() const
+{
+    return m_settings.value(QStringLiteral("dyn.crop")).toString();
+}
+
+void Settings::setDynCrop(const QString &value)
+{
+    if (dynCrop() == value)
+        return;
+    m_settings.setValue(QStringLiteral("dyn.crop"), value);
+    m_settings.sync();
+}
+
+bool Settings::dynActive() const
+{
+    return m_settings.value(QStringLiteral("dyn.active"), false).toBool();
+}
+
+void Settings::setDynActive(bool value)
+{
+    if (dynActive() == value)
+        return;
+    m_settings.setValue(QStringLiteral("dyn.active"), value);
+    m_settings.sync();
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())
@@ -316,10 +393,11 @@ void Settings::writeAutostartRegistry(bool enabled)
                   QSettings::NativeFormat);
     if (enabled) {
         const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        run.setValue(QStringLiteral("Wag"), QStringLiteral("\"%1\"").arg(exe));
+        run.setValue(QStringLiteral("Tender"), QStringLiteral("\"%1\"").arg(exe));
     } else {
-        run.remove(QStringLiteral("Wag"));
+        run.remove(QStringLiteral("Tender"));
     }
+    run.remove(QStringLiteral("Wag"));
     run.remove(QStringLiteral("11To8"));
 }
 

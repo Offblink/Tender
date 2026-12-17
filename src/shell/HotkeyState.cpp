@@ -203,7 +203,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Win+R -> Wag Run box (handled, not forwarded).
+    // Win+R -> Tender Run box (handled, not forwarded).
     if (m_winDown && !m_altDown && vk == KeyR && m_runEnabled) {
         r.swallow = true;
         if (down) {
@@ -219,7 +219,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Win+T -> Wag task manager (handled, not forwarded).
+    // Win+T -> Tender task manager (handled, not forwarded).
     if (m_winDown && !m_altDown && vk == KeyT && m_taskMgrEnabled) {
         r.swallow = true;
         if (down) {

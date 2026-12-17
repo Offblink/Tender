@@ -1,6 +1,9 @@
 #include "core/AppRegistry.h"
 #include "core/EverythingSearch.h"
 #include "core/IconProvider.h"
+#include "core/LockService.h"
+#include "core/UnlockService.h"
+#include "core/WallpaperService.h"
 #include "core/NotificationService.h"
 #include "core/RunService.h"
 #include "core/Settings.h"
@@ -36,14 +39,14 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
-    QCoreApplication::setApplicationName(QStringLiteral("Wag"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
-    QCoreApplication::setOrganizationName(QStringLiteral("Wag"));
+    QCoreApplication::setApplicationName(QStringLiteral("Tender"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Tender"));
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Wag — Metro shell for Windows 11"));
+    parser.setApplicationDescription(QStringLiteral("Tender — Windows 11 expressive shell"));
     parser.addHelpOption();
     parser.addVersionOption();
 
@@ -83,7 +86,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states)"),
+                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states|lock|dyn|unlock)"),
                                QStringLiteral("page"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
@@ -124,6 +127,52 @@ int main(int argc, char **argv)
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
                                            QStringLiteral("Open the native tray overflow panel on launch"));
+    QCommandLineOption lockPreviewOpt(QStringLiteral("lock-preview"),
+                                      QStringLiteral("Show the lock overlay preview on launch"));
+    QCommandLineOption lockPreviewNameOpt(QStringLiteral("lock-preview-name"),
+                                          QStringLiteral("App name shown in the lock overlay preview"),
+                                          QStringLiteral("name"));
+    QCommandLineOption lockTestOpt(QStringLiteral("lock-test"),
+                                   QStringLiteral("Treat an exe as foreground target for lock testing"),
+                                   QStringLiteral("exe"));
+    QCommandLineOption lockTestPidOpt(QStringLiteral("lock-test-pid"),
+                                      QStringLiteral("Target pid for --lock-test"),
+                                      QStringLiteral("pid"));
+    QCommandLineOption unlockScanOpt(QStringLiteral("unlock-scan"),
+                                     QStringLiteral("Scan file/folder holders and write JSON to a file and exit"),
+                                     QStringLiteral("path"));
+    QCommandLineOption unlockScanOutOpt(QStringLiteral("unlock-scan-out"),
+                                        QStringLiteral("Output JSON path for --unlock-scan"),
+                                        QStringLiteral("file"));
+    QCommandLineOption unlockActionOpt(QStringLiteral("unlock-action"),
+                                       QStringLiteral("Run delete/move/rename on a path and exit (0 ok, 4 scheduled)"),
+                                       QStringLiteral("action"));
+    QCommandLineOption unlockPathOpt(QStringLiteral("unlock-path"),
+                                     QStringLiteral("Path for --unlock-action"),
+                                     QStringLiteral("path"));
+    QCommandLineOption unlockDestOpt(QStringLiteral("unlock-dest"),
+                                     QStringLiteral("Destination directory or new name for --unlock-action"),
+                                     QStringLiteral("dest"));
+    QCommandLineOption unlockAllowSystemOpt(QStringLiteral("unlock-allow-system"),
+                                            QStringLiteral("Allow deleting under system directories"));
+    QCommandLineOption unlockScheduleOpt(QStringLiteral("unlock-schedule"),
+                                         QStringLiteral("Internal elevated helper: queue manifest entries for reboot"),
+                                         QStringLiteral("manifest"));
+    QCommandLineOption unlockLogOpt(QStringLiteral("unlock-log"),
+                                    QStringLiteral("Log path for --unlock-schedule"),
+                                    QStringLiteral("file"));
+    QCommandLineOption dynApplyOpt(QStringLiteral("dyn-apply"),
+                                   QStringLiteral("Apply a GIF wallpaper, wait, report, and stop"),
+                                   QStringLiteral("gif"));
+    QCommandLineOption dynCropOpt(QStringLiteral("dyn-crop"),
+                                  QStringLiteral("Normalized crop x,y,w,h for --dyn-apply"),
+                                  QStringLiteral("crop"));
+    QCommandLineOption dynProbeOpt(QStringLiteral("dyn-probe"),
+                                   QStringLiteral("Write wallpaper status JSON for --dyn-apply"),
+                                   QStringLiteral("file"));
+    QCommandLineOption dynSecondsOpt(QStringLiteral("dyn-seconds"),
+                                     QStringLiteral("Wait milliseconds before stopping --dyn-apply"),
+                                     QStringLiteral("ms"));
 
     parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
@@ -132,7 +181,11 @@ int main(int argc, char **argv)
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
-                       showFlyoutOpt, showMenuOpt, showTrayOverflowOpt});
+                       showFlyoutOpt, showMenuOpt, showTrayOverflowOpt,
+                       lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
+                       unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
+                       unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
+                       dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -160,10 +213,87 @@ int main(int argc, char **argv)
         RunService service(&settings);
         service.setQuery(parser.value(runExecuteOpt));
         if (!service.executeRaw(false)) {
-            qWarning("Wag run: %s", qPrintable(service.error()));
+            qWarning("Tender run: %s", qPrintable(service.error()));
             return 1;
         }
         return 0;
+    }
+
+    if (parser.isSet(unlockScheduleOpt)) {
+        QString err;
+        const int rc = UnlockService::runScheduleSync(parser.value(unlockScheduleOpt),
+                                                      parser.value(unlockLogOpt), &err);
+        if (!err.isEmpty())
+            qWarning("Tender unlock-schedule: %s", qPrintable(err));
+        return rc;
+    }
+
+    if (parser.isSet(unlockScanOpt)) {
+        const QVariantMap result = UnlockService::scanSync(parser.value(unlockScanOpt), 6000);
+        QJsonObject root;
+        root.insert(QStringLiteral("ok"), result.value(QStringLiteral("ok")).toBool());
+        root.insert(QStringLiteral("error"), result.value(QStringLiteral("error")).toString());
+        root.insert(QStringLiteral("note"), result.value(QStringLiteral("note")).toString());
+        root.insert(QStringLiteral("timedOut"), result.value(QStringLiteral("timedOut")).toBool());
+        root.insert(QStringLiteral("path"), result.value(QStringLiteral("path")).toString());
+        root.insert(QStringLiteral("name"), result.value(QStringLiteral("name")).toString());
+        root.insert(QStringLiteral("isDir"), result.value(QStringLiteral("isDir")).toBool());
+        QJsonArray rows;
+        for (const QVariant &v : result.value(QStringLiteral("holders")).toList()) {
+            const QVariantMap m = v.toMap();
+            QJsonObject row;
+            row.insert(QStringLiteral("pid"), m.value(QStringLiteral("pid")).toInt());
+            row.insert(QStringLiteral("name"), m.value(QStringLiteral("name")).toString());
+            row.insert(QStringLiteral("imagePath"), m.value(QStringLiteral("imagePath")).toString());
+            row.insert(QStringLiteral("sessionId"), m.value(QStringLiteral("sessionId")).toInt());
+            row.insert(QStringLiteral("restartable"), m.value(QStringLiteral("restartable")).toBool());
+            row.insert(QStringLiteral("source"), m.value(QStringLiteral("source")).toString());
+            row.insert(QStringLiteral("heldPath"), m.value(QStringLiteral("heldPath")).toString());
+            row.insert(QStringLiteral("critical"), m.value(QStringLiteral("critical")).toBool());
+            rows.append(row);
+        }
+        root.insert(QStringLiteral("holders"), rows);
+        if (parser.isSet(unlockScanOutOpt)) {
+            QFile out(parser.value(unlockScanOutOpt));
+            if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                return 1;
+            out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        }
+        return result.value(QStringLiteral("ok")).toBool() ? 0 : 1;
+    }
+
+    if (parser.isSet(unlockActionOpt)) {
+        QString message;
+        const int rc = UnlockService::runSync(parser.value(unlockActionOpt),
+                                              parser.value(unlockPathOpt),
+                                              parser.value(unlockDestOpt),
+                                              parser.isSet(unlockAllowSystemOpt), &message);
+        if (!message.isEmpty())
+            qWarning("Tender unlock: %s", qPrintable(message));
+        return rc;
+    }
+
+    if (parser.isSet(dynApplyOpt)) {
+        Settings settings;
+        WallpaperService wallpaper(&settings);
+        const bool ok = wallpaper.apply(parser.value(dynApplyOpt), parser.value(dynCropOpt));
+        const int ms = parser.isSet(dynSecondsOpt) ? parser.value(dynSecondsOpt).toInt() : 1500;
+        QEventLoop loop;
+        QTimer::singleShot(ms > 0 ? ms : 500, &loop, &QEventLoop::quit);
+        loop.exec();
+        if (parser.isSet(dynProbeOpt)) {
+            QJsonObject root;
+            root.insert(QStringLiteral("ok"), ok);
+            root.insert(QStringLiteral("active"), wallpaper.active());
+            root.insert(QStringLiteral("error"), wallpaper.error());
+            root.insert(QStringLiteral("status"), wallpaper.statusText());
+            root.insert(QStringLiteral("gifPath"), wallpaper.gifPath());
+            QFile out(parser.value(dynProbeOpt));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+                out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        }
+        wallpaper.stop();
+        return ok ? 0 : 1;
     }
 
     if (parser.isSet(taskProbeOpt)) {
@@ -199,7 +329,7 @@ int main(int argc, char **argv)
         const int pid = parser.value(taskEndOpt).toInt(&parsed);
         TaskManagerService service(nullptr);
         if (!parsed || !service.endTask(pid)) {
-            qWarning("Wag taskmgr: %s", qPrintable(service.error()));
+            qWarning("Tender taskmgr: %s", qPrintable(service.error()));
             return 1;
         }
         return 0;
@@ -299,15 +429,15 @@ int main(int argc, char **argv)
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!allowMultiple && !galleryOnly) {
         QLocalSocket probe;
-        probe.connectToServer(QStringLiteral("Wag.SingleInstance"));
+        probe.connectToServer(QStringLiteral("Tender.SingleInstance"));
         if (probe.waitForConnected(200)) {
             probe.write("show\n");
             probe.flush();
             probe.waitForBytesWritten(200);
             return 0;
         }
-        QLocalServer::removeServer(QStringLiteral("Wag.SingleInstance"));
-        server.listen(QStringLiteral("Wag.SingleInstance"));
+        QLocalServer::removeServer(QStringLiteral("Tender.SingleInstance"));
+        server.listen(QStringLiteral("Tender.SingleInstance"));
     }
 
     auto *icons = new IconStore();
@@ -330,6 +460,9 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);
+    engine.rootContext()->setContextProperty(QStringLiteral("Lock"), controller.lockService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Wallpaper"), controller.wallpaperService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Unlock"), controller.unlockService());
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -340,15 +473,15 @@ int main(int argc, char **argv)
     });
 
     if (galleryOnly) {
-        engine.loadFromModule(QStringLiteral("Wag"), QStringLiteral("Gallery"));
+        engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("Gallery"));
         if (engine.rootObjects().isEmpty())
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "RunWindow", "PageWindow"})
-            engine.loadFromModule(QStringLiteral("Wag"), QString::fromLatin1(name));
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "RunWindow", "PageWindow", "LockOverlay"})
+            engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
-            qWarning("Wag: failed to load QML windows");
+            qWarning("Tender: failed to load QML windows");
             return 1;
         }
         controller.initWindows(false);
@@ -387,6 +520,14 @@ int main(int argc, char **argv)
             controller.showTestNotification();
         if (parser.isSet(showRunOpt))
             controller.showRun(parser.value(runQueryOpt));
+        if (parser.isSet(lockTestOpt)) {
+            const QString pidText = parser.value(lockTestPidOpt);
+            bool pidOk = false;
+            const int pid = pidText.toInt(&pidOk);
+            controller.lockService()->simulateTarget(parser.value(lockTestOpt), pidOk ? pid : 0);
+        }
+        if (parser.isSet(lockPreviewOpt))
+            controller.lockService()->previewOverlay(parser.value(lockPreviewNameOpt));
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

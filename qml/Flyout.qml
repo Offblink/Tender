@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Wag
+import Tender
 
 Window {
     id: win

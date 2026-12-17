@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Wag
+import Tender
 
 Window {
     id: win
@@ -26,6 +26,12 @@ Window {
                     return "pages/TaskManagerPage.qml"
                 if (App.page === "states")
                     return "pages/StateStatsPage.qml"
+                if (App.page === "lock")
+                    return "pages/LockPage.qml"
+                if (App.page === "dyn")
+                    return "pages/DynSettingsPage.qml"
+                if (App.page === "unlock")
+                    return "pages/UnlockSettingsPage.qml"
                 return ""
             }
         }

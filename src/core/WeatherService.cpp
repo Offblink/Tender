@@ -259,7 +259,7 @@ void WeatherService::requestGeocode(double lat, double lon, bool proxyEnabled)
     query.addQueryItem(QStringLiteral("accept-language"), QStringLiteral("zh"));
     url.setQuery(query);
     QNetworkRequest req(url);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Wag/0.1 (whereami)"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Tender/0.1 (whereami)"));
     req.setRawHeader("Accept", "application/json");
     req.setTransferTimeout(12000);
     QNetworkReply *reply = nam->get(req);

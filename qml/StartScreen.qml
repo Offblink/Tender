@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Wag
+import Tender
 
 Window {
     id: win
@@ -879,7 +879,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "weather", "state"]
+                        var defaults = ["clock", "reminder", "weather", "state", "lock"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -901,6 +901,8 @@ Window {
                             return weatherCard.width
                         if (id === "state")
                             return stateStatsCard.width
+                        if (id === "lock")
+                            return lockCard.width
                         return 0
                     }
 
@@ -1773,6 +1775,156 @@ Window {
                             }
                         }
 
+                    }
+
+                    // App lock (Tongque) card: opens the lock management page.
+                    Rectangle {
+                        id: lockCard
+                        readonly property real naturalWidth: Math.max(240,
+                            Math.max(lockTitle.implicitWidth, lockSubtitle.implicitWidth,
+                                     lockCount.implicitWidth + 16 + lockBadge.implicitWidth,
+                                     lockFooter.implicitWidth,
+                                     lockHint.implicitWidth) + 40)
+                        x: startCards.dragId === "lock"
+                            ? (startCards.pointerX - startCards.dragOffset)
+                            : startCards.visualSlotX("lock")
+                        y: 0
+                        width: Math.max(0, Math.min(naturalWidth, flick.width))
+                        visible: width >= 200
+                        height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "lock" ? 20 : 0
+                        radius: Expressive.shapeXl
+                        color: Expressive.tertiaryContainer
+                        clip: true
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "lock" && startCards.shiftAnim
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        MouseArea {
+                            id: lockCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            preventStealing: true
+                            property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragged = false
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.beginDrag("lock", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("lock", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (startCards.didDrag)
+                                    dragged = true
+                                startCards.endDrag("lock")
+                                if (!dragged)
+                                    App.openPage("lock")
+                                dragged = false
+                            }
+                            onCanceled: {
+                                startCards.endDrag("lock")
+                                dragged = false
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                            visible: lockCardMouse.containsMouse
+                        }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Text {
+                                id: lockTitle
+                                text: "铜雀"
+                                color: Expressive.contentTertiaryContainer
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.titleMedium.size
+                                font.weight: Expressive.type.titleMedium.weight
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                text: "\uE72E"
+                                color: Expressive.contentTertiaryContainer
+                                opacity: 0.7
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 13
+                            }
+
+                            Text {
+                                id: lockSubtitle
+                                anchors.top: lockTitle.bottom
+                                anchors.topMargin: 2
+                                text: "应用锁 · " + Lock.statusText
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                id: lockCount
+                                anchors.top: lockTitle.bottom
+                                anchors.topMargin: 26
+                                text: !Lock.configured ? "未设置" : (Lock.enabledRuleCount + " 条规则")
+                                color: Expressive.contentTertiaryContainer
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 34
+                                font.weight: 500
+                            }
+
+                            Text {
+                                id: lockBadge
+                                visible: Lock.configured
+                                anchors.right: parent.right
+                                anchors.top: lockTitle.bottom
+                                anchors.topMargin: 42
+                                text: Lock.paused ? "已暂停" : (Lock.overlayVisible ? "已锁定" : "待命")
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                id: lockHint
+                                visible: !Lock.configured
+                                y: 122
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: "点击设置 PIN 与要锁的程序"
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.75)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+
+                            Text {
+                                id: lockFooter
+                                anchors.bottom: parent.bottom
+                                text: "管理"
+                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
                     }
                 }
 

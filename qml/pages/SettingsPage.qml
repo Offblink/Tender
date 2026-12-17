@@ -1,5 +1,5 @@
 import QtQuick
-import Wag
+import Tender
 
 Rectangle {
     id: page
@@ -187,7 +187,7 @@ Rectangle {
             }
 
             ToggleRow {
-                label: "接管系统通知（原生横幅静音，Wag 自绘弹窗）"
+                label: "接管系统通知（原生横幅静音，Tender 自绘弹窗）"
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
@@ -205,7 +205,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后会关闭 Windows 原生通知横幅，由 Wag 弹出通知卡片；通知仍保留在 Win+N 通知中心。点击卡片打开来源应用，Get It 收起该通知。"
+                text: "开启后会关闭 Windows 原生通知横幅，由 Tender 弹出通知卡片；通知仍保留在 Win+N 通知中心。点击卡片打开来源应用，Get It 收起该通知。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -237,12 +237,12 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyCharmsEnabled(c)
             }
             ToggleRow {
-                label: "Win+R 打开 Wag 运行框"
+                label: "Win+R 打开 Tender 运行框"
                 checked: App.hotkeyRunEnabled
                 onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
             ToggleRow {
-                label: "Win+T 打开 Wag 任务管理器（Ctrl+Shift+Esc 留给系统）"
+                label: "Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）"
                 checked: App.hotkeyTaskMgrEnabled
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
@@ -287,10 +287,127 @@ Rectangle {
                 onToggled: (c) => {
                     if (c)
                         confirmDialog.show("切换任务栏",
-                            "将隐藏 Windows 原生任务栏并由 Wag 接管。退出 Wag 或用 --restore-taskbar 会恢复原生任务栏。",
+                            "将隐藏 Windows 原生任务栏并由 Tender 接管。退出 Tender 或用 --restore-taskbar 会恢复原生任务栏。",
                             "切换", "取消")
                     else
                         App.setTaskbarMode("native")
+                }
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "扩展工具"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            // Sub-options: dynamic wallpaper (Dyn) and file unlock (Unlock).
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: dynRowMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 72
+                    spacing: 2
+                    Text {
+                        text: "动态壁纸"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        text: Wallpaper.active ? "正在桌面播放 · " + Wallpaper.statusText : "用自己的 GIF 当桌面壁纸，图标照常显示"
+                        width: parent.width
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                }
+                MouseArea {
+                    id: dynRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: App.openPage("dyn")
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: unlockRowMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 72
+                    spacing: 2
+                    Text {
+                        text: "文件解锁"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        text: "找出占用进程，强制移动 / 删除 / 重命名被占用的对象"
+                        width: parent.width
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                }
+                MouseArea {
+                    id: unlockRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: App.openPage("unlock")
                 }
             }
 
@@ -306,7 +423,7 @@ Rectangle {
 
             Text {
                 width: parent.width
-                text: "Wag " + App.version
+                text: "Tender " + App.version
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.body.size

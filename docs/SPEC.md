@@ -1,10 +1,10 @@
-# Wag — 用 Metro 语言重写 Windows 11 外壳
+# Tender — Windows 11 桌面外壳（原 Wag）
 
-Wag = Windows + Apple + Google。
+Tender 在原有外壳能力上集成了铜雀应用锁（开始屏卡片）、动态壁纸与文件解锁（设置页子选项）。
 
 - 状态：v0.2（2026-12-14，已定范围）
-- 名称：**Wag**（Win11 → Win8；CMake 项目名 `Wag`，可执行文件 `Wag.exe`）
-- 当前落点：`C:\Users\37549\Desktop\Vibe Coding\useful\Wag\`（用户自建仓库）
+- 名称：**Tender**（原 Wag；CMake 项目名 `Tender`，可执行文件 `Tender.exe`）
+- 当前落点：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender\`（用户自建仓库）
 - 设计规格唯一来源：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Metro.css`（`shared/tokens.css` + `skills/metro-design/SKILL.md`）
 - 技术栈：C++20 + Qt 6（Qt Quick / QML）+ Win32 + CMake + Ninja + MSVC 2022 Build Tools
 - 平台：Windows 11（本机 10.0.26300，x64）
@@ -83,7 +83,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 
 用户选的范围包含任务栏，但起步深度是**覆盖层**。规格按两阶段落：
 
-- **默认**（`taskbar.mode = native`）：保留 Win11 原生任务栏，Wag 只做 Start 屏 / charms / 内置页 / 切换器。
+- **默认**（`taskbar.mode = native`）：保留 Win11 原生任务栏，Tender 只做 Start 屏 / charms / 内置页 / 切换器。
 - **可选**（`taskbar.mode = metro`）：隐藏 `Shell_TrayWnd`（及多屏 `Shell_SecondaryTrayWnd`），自绘 Metro 任务栏并用 `SHAppBarMessage` 占底边。本质是「组件替代」，放在 M4，带一键回退（退出/崩溃/`--restore-taskbar` 都恢复原生任务栏）。
 
 ## 4. 架构
@@ -93,7 +93,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 单进程；不注入任何目标进程；全部用户态、当前用户权限（UAC 不要求）。常驻托盘（`QSystemTrayIcon`：打开设置、退出）。
 
 ```
-                 +---------------------- Wag.exe (单进程, C++20 + Qt6) ----------------------+
+                 +---------------------- Tender.exe (单进程, C++20 + Qt6) ----------------------+
   Win / Win+C -->| HotkeyHook (WH_KEYBOARD_LL, 主线程消息泵)                                  |
   Alt+Tab       |      │ Start / charms / Alt+Tab / Win+Tab 状态机                             |
   Win+Tab       |      v                                                                     |
@@ -118,7 +118,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 ### 4.2 目录结构
 
 ```
-C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
+C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
 ├─ SPEC.md                      本文件
 ├─ CMakeLists.txt
 ├─ CMakePresets.json            windows-msvc-debug / windows-msvc-release
@@ -176,13 +176,13 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 - 固定/置顶：磁贴区上方显示「已置顶」区（来自 `start.pinned`，与任务栏 `taskbar.pinned` 分开）；已置顶应用从下方原应用分组中移除（不重复显示）；右键任意应用磁贴/搜索结果/全部应用弹出菜单：打开文件位置（仅 .lnk）、置顶到启动页↔取消置顶、固定到任务栏↔从任务栏取消固定（菜单文字按当前固定状态实时切换）。
 - 启动：Win32 快捷方式 `ShellExecuteW`；UWP 用 `IApplicationActivationManager::ActivateApplication`；失败时在屏内显示错误行（Caption + `red` token）。
 - 导航：方向键/`WASD` 在磁贴间移动，`Enter` 启动，`Esc` 关闭；在 Start 屏直接键入可打印字符 → 焦点跳入搜索框；`Tab` 在搜索框与网格间切换。
-- 搜索：即时过滤应用名（不区分大小写、前缀优先 + 子串）+ 经本机 Everything IPC 搜索全机文件与文件夹（异步、120ms 防抖、250ms IPC 超时；「应用」与「文件与文件夹」分区显示，目录带文件夹字形图标，点击打开、右键在资源管理器中定位）；结果显示为 56px 行（图标 + 名称 + 路径/发布者 Caption）；底部常驻「在互联网搜索」Bing 行；`Enter` 启动首个应用、否则打开首个文件、否则打开互联网搜索；无结果时显示空态标题（Subtitle）；Everything 未运行时 Wag 自动以 `-startup` 托盘方式拉起本机安装的 Everything 并等待索引就绪，未安装时给出状态提示；`Esc` 关闭。
+- 搜索：即时过滤应用名（不区分大小写、前缀优先 + 子串）+ 经本机 Everything IPC 搜索全机文件与文件夹（异步、120ms 防抖、250ms IPC 超时；「应用」与「文件与文件夹」分区显示，目录带文件夹字形图标，点击打开、右键在资源管理器中定位）；结果显示为 56px 行（图标 + 名称 + 路径/发布者 Caption）；底部常驻「在互联网搜索」Bing 行；`Enter` 启动首个应用、否则打开首个文件、否则打开互联网搜索；无结果时显示空态标题（Subtitle）；Everything 未运行时 Tender 自动以 `-startup` 托盘方式拉起本机安装的 Everything 并等待索引就绪，未安装时给出状态提示；`Esc` 关闭。
 - 唤起延迟目标：从钩子收到 Win 抬起到窗口可见 ≤ 100ms（窗口常驻隐藏预热，不在唤起时创建）。
 
 ### 5.2 Charms（M3）
 
 - 形态：右侧 86px 宽，纯 chrome 黑底，5 个动作（宽 66，图标 20 + 文字 12，竖排）：搜索、共享、开始、设备、设置；250ms 左滑入，再按 `Win+C` / `Esc` / 点外部关闭。
-- 触发：`Win+C`（本机实测无系统响应，**默认拦截**），或从 Wag 自己的窗口内打开。
+- 触发：`Win+C`（本机实测无系统响应，**默认拦截**），或从 Tender 自己的窗口内打开。
 - 动作（全部真实调用，不做占位）：
   - 搜索 → 打开 Start 屏并聚焦搜索框。
   - 开始 → 切换 Start 屏。
@@ -192,7 +192,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 
 ### 5.3 内置页面（M3）
 
-所有 Wag 自己的窗口遵守 Metro「无窗口容器」：无边框、无标题栏，用 `PageHeader` 的返回箭头返回；`Esc` 返回/关闭。
+所有 Tender 自己的窗口遵守 Metro「无窗口容器」：无边框、无标题栏，用 `PageHeader` 的返回箭头返回；`Esc` 返回/关闭。
 
 - **SettingsPage**：
   - 外观：20 色 accent 色板（点击切换，立即生效并持久化）；减少动效开关（reduced motion 时所有时长→1ms）。
@@ -209,7 +209,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 - 窗口列表：`EnumWindows` + 可见 + 非 cloaked（`DwmGetWindowAttribute(DWMWA_CLOAKED)`）+ 有标题 + 非 toolwindow；事件驱动 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_CREATE / DESTROY / NAMECHANGE)` + 500ms 兜底轮询。
 - 交互：点击窗口按钮 → `SetForegroundWindow`（失败时 `AttachThreadInput` 兜底）；点击当前活动按钮 → 最小化。
 - 多显示器：v1 仅主屏任务栏。
-- 退出/崩溃恢复：退出时 `ShowWindow(native, SW_SHOW)` + `ABM_REMOVE`；提供 `Wag.exe --restore-taskbar` 无条件恢复。
+- 退出/崩溃恢复：退出时 `ShowWindow(native, SW_SHOW)` + `ABM_REMOVE`；提供 `Tender.exe --restore-taskbar` 无条件恢复。
 
 ### 5.5 切换器（M5）
 
@@ -223,7 +223,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 
 **窗口列表（复用 WindowTracker）**
 
-- 候选：可见、非 cloaked、有标题、非 toolwindow、非 Wag 自己的窗口；排除「无 app 资格」窗口。
+- 候选：可见、非 cloaked、有标题、非 toolwindow、非 Tender 自己的窗口；排除「无 app 资格」窗口。
 - UWP 归并：`ApplicationFrameHost.exe` 的空壳窗口替换为其实际内容窗口，取真实标题与图标（按进程/AUMID）。
 - 每个顶层窗口一项；稳定的 z 序（最近使用在前：前台窗口放首项，其余按 z 序）。
 
@@ -242,7 +242,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 
 - `SetForegroundWindow`（必要时 `ShowWindow(SW_RESTORE)` + `AttachThreadInput` 兜底）；失败记日志并保留选择器，不静默丢键。
 
-### 5.6 配置（`%APPDATA%\Wag\config.ini`，QSettings IniFormat）
+### 5.6 配置（`%APPDATA%\Tender\config.ini`，QSettings IniFormat）
 
 | key | 默认 | 说明 |
 |---|---|---|
@@ -254,8 +254,8 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 | `autostart` | `false` | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 | `start.closeOnLaunch` | `true` | 启动应用后收起 Start 屏 |
 | `start.showAllApps` | `true` | 显示「全部应用」入口 |
-| `switcher.altTab` | `true` | Alt+Tab 由 Wag 接管 |
-| `switcher.winTab` | `true` | Win+Tab 由 Wag 接管 |
+| `switcher.altTab` | `true` | Alt+Tab 由 Tender 接管 |
+| `switcher.winTab` | `true` | Win+Tab 由 Tender 接管 |
 | `switcher.thumbnails` | `true` | Alt+Tab 卡片显示 DWM 实时缩略图 |
 
 ### 5.7 快捷键总表
@@ -285,7 +285,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 | 隐藏原生任务栏 | `FindWindowW(L"Shell_TrayWnd")` / `Shell_SecondaryTrayWnd` + `ShowWindow` | explorer 重启恢复 → 守护重隐藏；退出必恢复 |
 | AppBar | `SHAppBarMessage(ABM_NEW/QUERYPOS/SETPOS/REMOVE)` | 需非提权；`ABN_POSCHANGED` 走 `nativeEventFilter` |
 | 自启动 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | 用户可关 |
-| 单实例 | 命名互斥体 `Local\Wag.SingleInstance` + `QLocalServer` 转发 | 第二实例仅唤起并退出 |
+| 单实例 | 命名互斥体 `Local\Tender.SingleInstance` + `QLocalServer` 转发 | 第二实例仅唤起并退出 |
 
 ## 7. Token → QML 映射（Metro.qml）
 
@@ -297,7 +297,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Wag\
 
 | 里程碑 | 交付物 | 验收 |
 |---|---|---|
-| M0 工具链 | 装 Qt 6.x（MSVC 2022 64-bit）+ CMake；CMakePresets；空 QML 窗口可跑 | `cmake --preset windows-msvc-release && cmake --build --preset windows-msvc-release` 成功；`Wag.exe` 起窗不崩 |
+| M0 工具链 | 装 Qt 6.x（MSVC 2022 64-bit）+ CMake；CMakePresets；空 QML 窗口可跑 | `cmake --preset windows-msvc-release && cmake --build --preset windows-msvc-release` 成功；`Tender.exe` 起窗不崩 |
 | M1 Token + 控件 | `Metro.qml`（生成）+ 全部通用控件 + 控件画廊窗口 | `check_tokens.py` 通过；截图对照 Metro.css 组件 demo 逐组件复核；IME 中文输入实测记录 |
 | M2 Start 屏 | 覆盖层 + Win 键钩子 + 快捷方式/UWP 枚举 + 搜索 + 启动 | 真机：单击 Win 显/隐、组合键不劫持、搜索启动真实应用、Esc 关闭；记录唤起延迟 |
 | M3 Charms + 页面 | charms 5 动作 + SettingsPage + AppListPage | 逐动作真机触发；accent 切换持久化；重启后配置生效 |

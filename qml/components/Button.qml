@@ -1,5 +1,5 @@
 import QtQuick
-import Wag
+import Tender
 
 Rectangle {
     id: root

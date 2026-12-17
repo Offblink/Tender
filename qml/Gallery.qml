@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Window
-import Wag
+import Tender
 
 Window {
     id: win
@@ -9,7 +9,7 @@ Window {
     height: 860
     visible: true
     color: Expressive.paper
-    title: "Wag · Metro 组件"
+    title: "Tender · Metro 组件"
 
     property bool toggleOn: true
     property bool toggleOff: false
@@ -35,7 +35,7 @@ Window {
 
                 PageHeader {
                     width: parent.width
-                    title: "Wag · Metro 组件"
+                    title: "Tender · Metro 组件"
                     subtitle: "token 来自 Expressive.css · 直角 / 纯色 / 排版即层级"
                 }
 
@@ -132,7 +132,7 @@ Window {
                         centerText: "1920 × 1080"
                         flipable: true
                         backTitle: "系统"
-                        backText: "Windows 11 · Wag"
+                        backText: "Windows 11 · Tender"
                     }
                     Tile {
                         tileSize: "large"

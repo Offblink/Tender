@@ -1,0 +1,345 @@
+import QtQuick
+import Tender
+
+Rectangle {
+    id: page
+    color: Expressive.paper
+
+    property string selectedPath: Wallpaper.gifPath
+    property string selectedCrop: Wallpaper.crop
+    property var gifInfo: ({})
+    property string localError: ""
+    property real selX: 0
+    property real selY: 0
+    property real selW: 1
+    property real selH: 1
+
+    function fileUrl(p) {
+        return "file:///" + encodeURI(String(p).replace(/\\/g, "/"))
+    }
+
+    function parseCrop() {
+        var parts = String(selectedCrop).split(",")
+        if (parts.length === 4) {
+            var x = parseFloat(parts[0]), y = parseFloat(parts[1])
+            var w = parseFloat(parts[2]), h = parseFloat(parts[3])
+            if (!isNaN(x) && !isNaN(y) && !isNaN(w) && !isNaN(h) && w > 0 && h > 0) {
+                selX = Math.max(0, Math.min(1, x))
+                selY = Math.max(0, Math.min(1, y))
+                selW = Math.max(0.001, Math.min(1 - selX, w))
+                selH = Math.max(0.001, Math.min(1 - selY, h))
+                return
+            }
+        }
+        selX = 0; selY = 0; selW = 1; selH = 1
+    }
+
+    function reloadInfo() {
+        localError = ""
+        parseCrop()
+        if (selectedPath.length === 0) {
+            gifInfo = ({});
+            return
+        }
+        var info = Wallpaper.inspectGif(selectedPath)
+        gifInfo = info
+        if (!info.ok)
+            localError = info.error
+    }
+
+    function applyCropSelection() {
+        selectedCrop = selX.toFixed(4) + "," + selY.toFixed(4) + ","
+            + selW.toFixed(4) + "," + selH.toFixed(4)
+    }
+
+    Component.onCompleted: reloadInfo()
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        contentHeight: col.height + 120
+        clip: true
+
+        Column {
+            id: col
+            x: 48
+            y: 32
+            width: flick.width - 96
+            spacing: 16
+
+            PageHeader {
+                width: parent.width
+                title: "动态壁纸"
+                subtitle: "用自己的 GIF 当桌面壁纸，图标照常显示和点击"
+                showBack: true
+                onBackClicked: App.openPage("settings")
+            }
+
+            Rectangle {
+                width: parent.width
+                height: previewCol.implicitHeight + 40
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    id: previewCol
+                    x: 20
+                    y: 20
+                    width: parent.width - 40
+                    spacing: 12
+
+                    Row {
+                        width: parent.width
+                        spacing: 10
+                        Text {
+                            text: "预览与选区"
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.titleMedium.size
+                            font.weight: Expressive.type.titleMedium.weight
+                        }
+                        Item { width: parent.width - 300; height: 1 }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Wallpaper.active ? "正在桌面播放" : "未启用"
+                            color: Wallpaper.active ? App.accentColor : Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                    }
+
+                    Item {
+                        id: previewArea
+                        width: parent.width
+                        height: 300
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Expressive.shapeLg
+                            color: Expressive.surfaceContainerLowest
+                            border.width: 1
+                            border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.4)
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: page.selectedPath.length === 0
+                                text: "选择一张 GIF 动图开始"
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.body.size
+                            }
+                        }
+
+                        readonly property real imgW: gifInfo.width > 0 ? gifInfo.width : 1
+                        readonly property real imgH: gifInfo.height > 0 ? gifInfo.height : 1
+                        readonly property real scaleFactor: Math.min(
+                            (width - 24) / imgW, (height - 24) / imgH)
+                        readonly property real dispW: imgW * scaleFactor
+                        readonly property real dispH: imgH * scaleFactor
+                        readonly property real dispX: (width - dispW) / 2
+                        readonly property real dispY: (height - dispH) / 2
+
+                        AnimatedImage {
+                            visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                            x: previewArea.dispX
+                            y: previewArea.dispY
+                            width: previewArea.dispW
+                            height: previewArea.dispH
+                            source: page.selectedPath.length > 0 ? page.fileUrl(page.selectedPath) : ""
+                            fillMode: Image.Stretch
+                            playing: true
+                            cache: false
+                        }
+
+                        Item {
+                            id: cropLayer
+                            visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                            x: previewArea.dispX
+                            y: previewArea.dispY
+                            width: previewArea.dispW
+                            height: previewArea.dispH
+
+                            // Dim outside the crop selection.
+                            Rectangle {
+                                x: 0; y: 0
+                                width: parent.width; height: page.selY * parent.height
+                                color: Expressive.withAlpha("#000000", 0.45)
+                            }
+                            Rectangle {
+                                x: 0; y: (page.selY + page.selH) * parent.height
+                                width: parent.width
+                                height: parent.height - y
+                                color: Expressive.withAlpha("#000000", 0.45)
+                            }
+                            Rectangle {
+                                x: 0; y: page.selY * parent.height
+                                width: page.selX * parent.width
+                                height: page.selH * parent.height
+                                color: Expressive.withAlpha("#000000", 0.45)
+                            }
+                            Rectangle {
+                                x: (page.selX + page.selW) * parent.width
+                                y: page.selY * parent.height
+                                width: parent.width - x
+                                height: page.selH * parent.height
+                                color: Expressive.withAlpha("#000000", 0.45)
+                            }
+
+                            Rectangle {
+                                x: page.selX * parent.width
+                                y: page.selY * parent.height
+                                width: page.selW * parent.width
+                                height: page.selH * parent.height
+                                color: "transparent"
+                                border.width: 2
+                                border.color: App.accentColor
+                                radius: 2
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                property real startX: 0
+                                property real startY: 0
+                                property bool dragging: false
+                                onPressed: (mouse) => {
+                                    startX = Math.max(0, Math.min(1, mouse.x / width))
+                                    startY = Math.max(0, Math.min(1, mouse.y / height))
+                                    dragging = true
+                                    page.selX = startX
+                                    page.selY = startY
+                                    page.selW = 0.001
+                                    page.selH = 0.001
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (!dragging || !pressed)
+                                        return
+                                    var cx = Math.max(0, Math.min(1, mouse.x / width))
+                                    var cy = Math.max(0, Math.min(1, mouse.y / height))
+                                    page.selX = Math.min(startX, cx)
+                                    page.selY = Math.min(startY, cy)
+                                    page.selW = Math.max(0.001, Math.abs(cx - startX))
+                                    page.selH = Math.max(0.001, Math.abs(cy - startY))
+                                }
+                                onReleased: {
+                                    dragging = false
+                                    if (page.selW * width < 6 || page.selH * height < 6) {
+                                        page.selX = 0; page.selY = 0; page.selW = 1; page.selH = 1
+                                        page.selectedCrop = ""
+                                    } else {
+                                        page.applyCropSelection()
+                                    }
+                                }
+                                onCanceled: dragging = false
+                            }
+                        }
+                    }
+
+                    Row {
+                        spacing: 10
+                        Text {
+                            visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: gifInfo.width + " × " + gifInfo.height + " · " + gifInfo.frames + " 帧"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: page.selectedCrop.length > 0
+                                ? "选区：" + Math.round(page.selW * 100) + "% × "
+                                  + Math.round(page.selH * 100) + "%"
+                                : "整图居中铺满屏幕"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                    }
+
+                    Row {
+                        spacing: 8
+                        Button {
+                            text: "选择动图…"
+                            buttonRole: 2
+                            onClicked: {
+                                var p = Wallpaper.pickGif()
+                                if (p.length > 0) {
+                                    page.selectedPath = p
+                                    page.selectedCrop = ""
+                                    page.reloadInfo()
+                                }
+                            }
+                        }
+                        Button {
+                            text: "清除选区（铺满）"
+                            buttonRole: 3
+                            visible: page.selectedCrop.length > 0
+                            onClicked: {
+                                page.selectedCrop = ""
+                                page.parseCrop()
+                            }
+                        }
+                        Button {
+                            text: "应用壁纸"
+                            buttonRole: 1
+                            enabled: page.selectedPath.length > 0 && gifInfo.ok === true
+                            onClicked: {
+                                page.localError = ""
+                                if (!Wallpaper.apply(page.selectedPath, page.selectedCrop))
+                                    page.localError = Wallpaper.error
+                            }
+                        }
+                        Button {
+                            text: "停止"
+                            buttonRole: 2
+                            visible: Wallpaper.active
+                            onClicked: Wallpaper.stop()
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: page.selectedPath.length > 0
+                        text: page.selectedPath
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: page.localError.length > 0 || Wallpaper.error.length > 0
+                        text: page.localError.length > 0 ? page.localError : Wallpaper.error
+                        color: Expressive.error
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "在预览图上拖出矩形，就只把这块铺满桌面；松手后按屏幕比例自动成形。取消选区则整图居中铺满，不变形。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+            }
+        }
+    }
+
+    ScrollBar {
+        target: flick
+        anchors.top: flick.top
+        anchors.bottom: flick.bottom
+        anchors.topMargin: 32
+        anchors.bottomMargin: 32
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+    }
+}

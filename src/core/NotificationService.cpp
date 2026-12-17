@@ -604,13 +604,13 @@ void NotificationService::injectTestNotification()
 {
     for (int i = m_notifications.size() - 1; i >= 0; --i) {
         if (m_notifications.at(i).toMap().value(QStringLiteral("appId")).toString()
-            == QStringLiteral("Wag.Test"))
+            == QStringLiteral("Tender.Test"))
             m_notifications.removeAt(i);
     }
     QVariantMap map;
     map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
-    map.insert(QStringLiteral("appId"), QStringLiteral("Wag.Test"));
-    map.insert(QStringLiteral("appName"), QStringLiteral("Wag"));
+    map.insert(QStringLiteral("appId"), QStringLiteral("Tender.Test"));
+    map.insert(QStringLiteral("appName"), QStringLiteral("Tender"));
     map.insert(QStringLiteral("title"), QStringLiteral("自定义系统通知"));
     map.insert(QStringLiteral("body"), QStringLiteral("点击卡片打开来源应用，Get It 收起这条通知。"));
     map.insert(QStringLiteral("timeText"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
@@ -646,7 +646,7 @@ void NotificationService::workerMain()
         }
         if (status != UserNotificationListenerAccessStatus::Allowed) {
             const QString message = status == UserNotificationListenerAccessStatus::Denied
-                ? QStringLiteral("Windows 通知访问权限被拒绝，请在 设置 → 隐私和安全性 → 通知 中允许 Wag")
+                ? QStringLiteral("Windows 通知访问权限被拒绝，请在 设置 → 隐私和安全性 → 通知 中允许 Tender")
                 : QStringLiteral("尚未授予 Windows 通知访问权限");
             QMetaObject::invokeMethod(this, [this, message]() { onWorkerError(message); },
                                       Qt::QueuedConnection);

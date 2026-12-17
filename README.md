@@ -1,21 +1,24 @@
-# Wag
+# Tender
 
-Wag（Windows + Apple + Google）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。
+Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。
 
 ![开始屏幕](docs/shots/start.png)
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、电源菜单（关机/重启）；顶部四张卡片（时钟 / 提醒 / 天气 / 状态）右上角有拖拽把手，可横向拖动重排，其余卡片平滑让位，顺序持久化到 `start.cardOrder`；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁）可直接按住拖动重排，其余卡片平滑让位，顺序持久化到 `start.cardOrder`；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），再次 Win+C 或 Esc 关闭。
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期（点击时间区域弹出月历，支持月份切换与回到今天）；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
-- **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Wag\states.json`（首次启动自动迁移旧 `schedules.json`）。
-- **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒，支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Wag 通知卡片并播放系统提示音；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Wag\routines.json`。
-- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
+- **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Tender\states.json`（首次启动自动迁移旧 `schedules.json`）。
+- **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒，支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Tender 通知卡片并播放系统提示音；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Tender\routines.json`。
+- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
-- **任务管理器（Win+T）**：用 Win+T 打开 Wag 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
+- **任务管理器（Win+T）**：用 Win+T 打开 Tender 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
+- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
+- **动态壁纸（设置 → 扩展工具）**：用 GIF 做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
+- **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
 
@@ -31,7 +34,7 @@ ctest --preset windows-msvc-release --output-on-failure
 powershell -NoProfile -File tools/package.ps1
 ```
 
-产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Wag.exe`。配置位于 `%APPDATA%\Wag\config.ini`，状态数据位于 `%APPDATA%\Wag\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Wag\routines.json`，可用环境变量 `WAG_CONFIG_DIR` 覆盖目录。
+产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Tender.exe`。配置位于 `%APPDATA%\Tender\config.ini`，状态数据位于 `%APPDATA%\Tender\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Tender\routines.json`，可用环境变量 `TENDER_CONFIG_DIR` 覆盖目录（首次启动自动从旧 `%APPDATA%\Wag` 复制配置与数据）。
 
 ## 命令行
 
@@ -51,6 +54,9 @@ powershell -NoProfile -File tools/package.ps1
 | `--show-tray-overflow` / `--show-notification` | 打开通知区溢出面板 / 显示测试通知卡片 |
 | `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` | 写出通知 / 系统状态 / 天气 JSON 后退出 |
 | `--search-probe <file> --search-query <q>` | 通过 Everything 搜索并写出 JSON 后退出 |
+| `--lock-preview [--lock-preview-name <name>]` / `--lock-test <exe>` | 显示应用锁遮罩预览 / 模拟被锁程序 |
+| `--unlock-scan <path> [--unlock-scan-out <file>]` / `--unlock-action <delete\|move\|rename> --unlock-path <path> [--unlock-dest <x>]` | 扫描文件占用 / 执行强制操作 |
+| `--dyn-apply <gif> [--dyn-crop x,y,w,h] [--dyn-probe <file>]` | 应用动态壁纸并报告状态后停止 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志 |
 | `--no-hook` / `--allow-multiple` / `--quit-after <ms>` | 冒烟测试：不装钩子 / 跳过多实例保护 / 定时退出 |
 | `--grab-window <objectName> --grab-file <png> [--grab-delay ms]` | 抓取指定 QML 窗口保存 PNG 后退出 |
@@ -111,7 +117,7 @@ powershell -NoProfile -File tools/package.ps1
 - 替代任务栏隐藏原生任务栏时保留其透明窗口（`WS_EX_LAYERED` alpha=0 + 穿透）以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起。
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
 - 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；结束父进程时会级联结束其子进程（受保护子进程可能失败并提示）。
-- 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Wag 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
+- 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Tender 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 
 ## 许可

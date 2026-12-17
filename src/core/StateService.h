@@ -7,7 +7,7 @@
 
 /// Local state store: one entry per day, tagged with a preset state (which maps
 /// to a display color), with manual ordering inside each day. Persists to
-/// %APPDATA%/Wag/states.json (or the WAG_CONFIG_DIR override) with atomic
+/// %APPDATA%/Tender/states.json (or the TENDER_CONFIG_DIR override) with atomic
 /// writes. Legacy schedules.json (v1/v2) is migrated on first load.
 class StateService : public QObject
 {

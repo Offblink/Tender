@@ -1,0 +1,273 @@
+#pragma once
+
+#include <QByteArray>
+#include <QDateTime>
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+
+#include <optional>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+class QQuickWindow;
+
+struct LockPinRecord
+{
+    QString algo = QStringLiteral("PBKDF2-SHA256");
+    int iterations = 200000;
+    QByteArray salt;
+    QByteArray hash;
+
+    bool isValid() const { return !salt.isEmpty() && !hash.isEmpty(); }
+};
+
+struct LockSecurityQuestion
+{
+    QString question;
+    bool custom = false;
+    int iterations = 200000;
+    QByteArray salt;
+    QByteArray hash;
+
+    bool isValid() const { return !question.isEmpty() && !salt.isEmpty() && !hash.isEmpty(); }
+};
+
+struct LockRule
+{
+    QString id;
+    QString kind = QStringLiteral("exe"); // exe | package
+    QString match;
+    QString name;
+    bool enabled = true;
+    std::optional<LockPinRecord> pin;
+};
+
+/// Tender "铜雀" app lock: foreground watcher, per-monitor overlay, PIN/security-question/recovery unlock.
+class LockService : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool configured READ configured NOTIFY changed)
+    Q_PROPERTY(bool paused READ paused NOTIFY changed)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY changed)
+    Q_PROPERTY(QString pauseText READ pauseText NOTIFY changed)
+    Q_PROPERTY(QVariantList rules READ rules NOTIFY changed)
+    Q_PROPERTY(int ruleCount READ ruleCount NOTIFY changed)
+    Q_PROPERTY(int enabledRuleCount READ enabledRuleCount NOTIFY changed)
+    Q_PROPERTY(QString securityQuestion READ securityQuestion NOTIFY changed)
+    Q_PROPERTY(bool hasRecovery READ hasRecovery NOTIFY changed)
+    Q_PROPERTY(QStringList questionPresets READ questionPresets CONSTANT)
+    Q_PROPERTY(QString lastRecoveryCode READ lastRecoveryCode NOTIFY changed)
+    Q_PROPERTY(QString actionError READ actionError NOTIFY changed)
+    Q_PROPERTY(bool migratedFromTongQue READ migratedFromTongQue CONSTANT)
+
+    Q_PROPERTY(bool overlayVisible READ overlayVisible NOTIFY overlayVisibleChanged)
+    Q_PROPERTY(QString overlayAppName READ overlayAppName NOTIFY overlayChanged)
+    Q_PROPERTY(QString overlayStage READ overlayStage NOTIFY overlayChanged)
+    Q_PROPERTY(int pinLength READ pinLength NOTIFY overlayChanged)
+    Q_PROPERTY(int pinFilled READ pinFilled NOTIFY overlayChanged)
+    Q_PROPERTY(QString overlayError READ overlayError NOTIFY overlayChanged)
+    Q_PROPERTY(QString overlayQuestion READ overlayQuestion NOTIFY overlayChanged)
+    Q_PROPERTY(bool overlayHasRecovery READ overlayHasRecovery NOTIFY overlayChanged)
+    Q_PROPERTY(int shakeTick READ shakeTick NOTIFY overlayChanged)
+    Q_PROPERTY(int overlayCenterX READ overlayCenterX NOTIFY overlayChanged)
+    Q_PROPERTY(int overlayCenterY READ overlayCenterY NOTIFY overlayChanged)
+
+public:
+    struct PinGuard
+    {
+        int fails = 0;
+        QDateTime cooldownUntil;
+    };
+
+    explicit LockService(QObject *parent = nullptr);
+    ~LockService() override;
+
+    void start();
+    void stop();
+    void setOverlayWindow(QQuickWindow *window);
+
+    bool configured() const;
+    bool paused() const;
+    QString statusText() const;
+    QString pauseText() const;
+    QVariantList rules() const;
+    int ruleCount() const;
+    int enabledRuleCount() const;
+    QString securityQuestion() const;
+    bool hasRecovery() const;
+    QStringList questionPresets() const;
+    QString lastRecoveryCode() const { return m_lastRecoveryCode; }
+    QString actionError() const { return m_actionError; }
+    bool migratedFromTongQue() const { return m_migrated; }
+
+    bool overlayVisible() const { return m_overlayVisible; }
+    QString overlayAppName() const;
+    QString overlayStage() const;
+    int pinLength() const { return m_pinLength; }
+    int pinFilled() const { return m_pinBuffer.size(); }
+    QString overlayError() const { return m_overlayError; }
+    QString overlayQuestion() const { return m_overlayQuestion; }
+    bool overlayHasRecovery() const { return m_hasRecovery; }
+    int shakeTick() const { return m_shakeTick; }
+    int overlayCenterX() const { return m_overlayCenterX; }
+    int overlayCenterY() const { return m_overlayCenterY; }
+
+    Q_INVOKABLE void clearActionError() { setActionError(QString()); }
+    Q_INVOKABLE bool completeSetup(const QString &pin, const QString &confirm,
+                                   const QString &question, const QString &answer);
+    Q_INVOKABLE bool verifyPin(const QString &pin);
+    Q_INVOKABLE bool changePin(const QString &oldPin, const QString &newPin, const QString &confirm);
+    Q_INVOKABLE bool setSecurityQuestion(const QString &question, const QString &answer);
+    Q_INVOKABLE void regenerateRecovery();
+    Q_INVOKABLE void clearRecoveryCode();
+    Q_INVOKABLE bool addRule(const QString &kind, const QString &match, const QString &name);
+    Q_INVOKABLE bool removeRule(const QString &id);
+    Q_INVOKABLE bool setRuleEnabled(const QString &id, bool enabled);
+    Q_INVOKABLE bool setRulePin(const QString &id, const QString &pin);
+    Q_INVOKABLE QString pickExecutable();
+    Q_INVOKABLE QVariantList runningApps() const;
+    Q_INVOKABLE bool pause(int minutes, const QString &pin);
+    Q_INVOKABLE bool resume(const QString &pin);
+
+    Q_INVOKABLE void forgotPin();
+    Q_INVOKABLE void submitAnswer(const QString &answer);
+    Q_INVOKABLE void recoveryRequest();
+    Q_INVOKABLE void submitRecovery(const QString &code);
+    Q_INVOKABLE void cancelReset();
+    Q_INVOKABLE void submitNewPin(const QString &pin, const QString &confirm);
+    Q_INVOKABLE void exitLockedApp();
+    Q_INVOKABLE void reassertOverlayFocus();
+
+    // Test / CLI helpers.
+    void simulateTarget(const QString &target, int pid = 0);
+    void previewOverlay(const QString &appName);
+
+    static QByteArray derivePbkdf2(const QString &secret, const QByteArray &salt, int iterations);
+    static LockPinRecord createRecord(const QString &secret);
+    static bool verifyRecord(const LockPinRecord &record, const QString &secret);
+    static QString normalizeRecovery(const QString &input);
+    static QString normalizeAnswer(const QString &input);
+    static QString canonicalizeAnswer(const QString &question, const QString &answer);
+    static QString matrixQuestion();
+    static bool packageMatches(const QString &ruleMatch, const QString &aumid);
+    static QString normalizeMatchPath(const QString &path);
+    static bool exeMatches(const QString &ruleMatch, const QString &path);
+
+signals:
+    void changed();
+    void overlayVisibleChanged();
+    void overlayChanged();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private slots:
+    void onTick();
+    void submitPinBuffer();
+
+private:
+    struct ForegroundInfo
+    {
+        HWND hwnd = nullptr;
+        int pid = 0;
+        QString path;
+        QString name;
+        QString aumid;
+        bool valid = false;
+    };
+
+    struct ClosingState
+    {
+        QString ruleId;
+        int pid = 0;
+        QDateTime until;
+    };
+
+    void loadSettings();
+    void saveSettings() const;
+    static bool parseRecord(const QJsonValue &value, LockPinRecord *out);
+    static QJsonObject recordJson(const LockPinRecord &record);
+
+    void handleForeground(HWND hwnd);
+    void refreshLock();
+    ForegroundInfo resolveForeground(HWND hwnd) const;
+    static bool isOwnProcessWindow(HWND hwnd);
+    static bool processGone(int pid);
+    static bool hasVisibleTopLevelWindow(int pid);
+    void pruneUnlocked();
+    bool isUnlocked(const LockRule &rule, const ForegroundInfo &info);
+    void beginUnlocked(const LockRule &rule, int pid);
+    void showOverlay(const LockRule &rule, HWND targetHwnd, int pid);
+    void hideOverlay();
+    void forceOverlayForeground();
+    void reassertOverlay();
+    void updateOverlayGeometry();
+    HWND overlayHwnd() const;
+    QString stageName() const;
+    void setActionError(const QString &error);
+    bool validatePinString(const QString &pin) const;
+    bool verifyRulePin(const LockRule &rule, const QString &pin, QString *error);
+    bool verifyAnswer(const QString &answer, QString *error);
+    bool verifyRecoveryCode(const QString &code, QString *error);
+    void resetPinForRule(const LockRule &rule, const QString &newPin);
+    bool closingActive();
+    static void closeProcessWindows(int pid);
+    static QString aumidForPid(DWORD pid);
+
+    static LockService *s_active;
+    static HWINEVENTHOOK s_hook;
+
+    bool m_started = false;
+    bool m_shuttingDown = false;
+    bool m_migrated = false;
+
+    bool m_hasPin = false;
+    LockPinRecord m_pin;
+    LockSecurityQuestion m_question;
+    bool m_hasRecovery = false;
+    LockPinRecord m_recovery;
+    QList<LockRule> m_rules;
+    int m_pinLength = 6;
+    QDateTime m_pausedUntil;
+    bool m_pausedUntilRestart = false;
+
+    QHash<QString, int> m_unlockedPids;
+    QHash<QString, PinGuard> m_guards;
+    ForegroundInfo m_current;
+    std::optional<LockRule> m_lockedRule;
+    HWND m_lockedHwnd = nullptr;
+    int m_lockedPid = 0;
+    ClosingState m_closing;
+    bool m_forcedTarget = false;
+    HWND m_lastForeground = nullptr;
+    bool m_wasPaused = false;
+
+    QPointer<QQuickWindow> m_overlayWindow;
+    bool m_overlayVisible = false;
+    QString m_pinBuffer;
+    QString m_overlayError;
+    QString m_overlayQuestion;
+    int m_shakeTick = 0;
+    int m_overlayCenterX = 0;
+    int m_overlayCenterY = 0;
+
+    enum class Stage { Pin, ResetQuestion, ResetRecovery, ResetNewPin };
+    Stage m_stage = Stage::Pin;
+
+    QString m_actionError;
+    QString m_lastRecoveryCode;
+
+    QTimer m_tick;
+};

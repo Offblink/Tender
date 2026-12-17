@@ -1,0 +1,937 @@
+import QtQuick
+import Tender
+
+Rectangle {
+    id: page
+    color: Expressive.paper
+
+    property string modalMode: ""
+    property string modalTitle: ""
+    property string modalContext: ""
+    property var pendingAction: null
+    property string deleteRuleId: ""
+    property string deleteRuleName: ""
+    property string rulePinId: ""
+    property string rulePinName: ""
+    property int setupQuestionIndex: 0
+    property bool setupCustom: false
+    property string selectedQuestion: Lock.questionPresets[0]
+    property bool questionCustom: false
+    property var runningApps: []
+    property string runningQuery: ""
+    property string modalError: ""
+
+    function openModal(mode, title) {
+        modalMode = mode
+        modalTitle = title
+        modalError = ""
+        Lock.clearActionError()
+    }
+
+    function closeModal() {
+        modalMode = ""
+        pendingAction = null
+        modalError = ""
+        Lock.clearActionError()
+    }
+
+    function askPin(context, action) {
+        modalContext = context
+        pendingAction = action
+        pinModalField.clear()
+        openModal("pin", "验证 PIN")
+    }
+
+    function openRunningApps() {
+        runningApps = Lock.runningApps()
+        runningQuery = ""
+        runningSearch.clear()
+        openModal("running", "从运行中选择程序")
+    }
+
+    function filteredRunning() {
+        var q = runningQuery.toLowerCase()
+        var out = []
+        for (var i = 0; i < runningApps.length; ++i) {
+            var a = runningApps[i]
+            if (q.length === 0 || String(a.name).toLowerCase().indexOf(q) >= 0
+                || String(a.path).toLowerCase().indexOf(q) >= 0)
+                out.push(a)
+        }
+        return out
+    }
+
+    function activeError() {
+        return modalError.length > 0 ? modalError : Lock.actionError
+    }
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        contentHeight: col.height + 120
+        clip: true
+
+        Column {
+            id: col
+            x: 48
+            y: 32
+            width: flick.width - 96
+            spacing: 16
+
+            PageHeader {
+                width: parent.width
+                title: "铜雀 · 应用锁"
+                subtitle: "只遮挡屏幕的应用锁，可单独为某些程序设置 PIN"
+                showBack: true
+                onBackClicked: App.closePage()
+            }
+
+            // Status card
+            Rectangle {
+                width: parent.width
+                height: statusCol.implicitHeight + 40
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    id: statusCol
+                    x: 20
+                    y: 20
+                    width: parent.width - 40
+                    spacing: 10
+
+                    Row {
+                        spacing: 10
+                        Text {
+                            text: "\uE72E"
+                            color: App.accentColor
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 22
+                        }
+                        Text {
+                            text: Lock.statusText
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.titleMedium.size
+                            font.weight: Expressive.type.titleMedium.weight
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: !Lock.configured
+                            ? "尚未设置 PIN。完成设置后，被锁程序出现在前台时会盖住整个屏幕，输入 PIN 才放行。"
+                            : (Lock.paused
+                                ? "锁定已暂停（" + Lock.pauseText + "）。恢复后继续生效。"
+                                : (Lock.enabledRuleCount > 0
+                                    ? "正在待命：" + Lock.enabledRuleCount + " 个程序已启用锁定。"
+                                    : "还没有启用任何锁定规则。"))
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+
+                    Row {
+                        visible: Lock.configured
+                        spacing: 8
+
+                        Button {
+                            visible: !Lock.paused
+                            text: "暂停 15 分钟"
+                            buttonRole: 2
+                            onClicked: askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(15, pin) })
+                        }
+                        Button {
+                            visible: !Lock.paused
+                            text: "暂停 1 小时"
+                            buttonRole: 2
+                            onClicked: askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(60, pin) })
+                        }
+                        Button {
+                            visible: !Lock.paused
+                            text: "直到重启"
+                            buttonRole: 2
+                            onClicked: askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(0, pin) })
+                        }
+                        Button {
+                            visible: Lock.paused
+                            text: "恢复锁定"
+                            buttonRole: 1
+                            onClicked: askPin("恢复锁定需要 PIN。", function(pin) { Lock.resume(pin) })
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "只遮挡屏幕，不会让程序停止运行；任务管理器可以结束 Tender。忘记 PIN 可用密保问题或恢复码重置。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Text {
+                        visible: Lock.migratedFromTongQue
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "已从铜雀导入现有 PIN、密保问题与规则。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+            }
+
+            // First-run setup
+            Rectangle {
+                visible: !Lock.configured
+                width: parent.width
+                height: setupCol.implicitHeight + 40
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    id: setupCol
+                    x: 20
+                    y: 20
+                    width: parent.width - 40
+                    spacing: 12
+
+                    Text {
+                        text: "设置 PIN 与密保问题"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "PIN 为 6 位数字或英文字母。密保问题用于锁定时忘记 PIN 的重置。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                    Row {
+                        width: parent.width
+                        spacing: 12
+                        InputField {
+                            id: setupPinField
+                            width: (parent.width - 12) / 2
+                            placeholderText: "PIN（6 位数字或英文字母）"
+                            echoMode: TextInput.Password
+                            maxLength: 6
+                            onEdited: Lock.clearActionError()
+                        }
+                        InputField {
+                            id: setupConfirmField
+                            width: (parent.width - 12) / 2
+                            placeholderText: "再输一次 PIN"
+                            echoMode: TextInput.Password
+                            maxLength: 6
+                            onEdited: Lock.clearActionError()
+                        }
+                    }
+
+                    Text {
+                        text: "密保问题"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                    }
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: Lock.questionPresets
+                            delegate: Rectangle {
+                                width: Math.min(parent.width, qLabel.implicitWidth + 28)
+                                height: 36
+                                radius: Expressive.shapeFull
+                                color: page.setupQuestionIndex === index
+                                    ? App.accentColor : Expressive.surfaceContainerHighLight
+                                Text {
+                                    id: qLabel
+                                    anchors.centerIn: parent
+                                    width: Math.min(page.width - 200, implicitWidth)
+                                    elide: Text.ElideRight
+                                    text: modelData
+                                    color: page.setupQuestionIndex === index
+                                        ? App.onAccentColor : Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.caption.size
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: page.setupQuestionIndex = index
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: customLabel.implicitWidth + 28
+                            height: 36
+                            radius: Expressive.shapeFull
+                            color: page.setupCustom ? App.accentColor : Expressive.surfaceContainerHighLight
+                            Text {
+                                id: customLabel
+                                anchors.centerIn: parent
+                                text: "自定义"
+                                color: page.setupCustom ? App.onAccentColor : Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                            MouseArea { anchors.fill: parent; onClicked: page.setupCustom = true }
+                        }
+                    }
+                    InputField {
+                        id: setupCustomQuestionField
+                        visible: page.setupCustom
+                        width: parent.width
+                        placeholderText: "输入密保问题"
+                        maxLength: 80
+                        onEdited: Lock.clearActionError()
+                    }
+                    InputField {
+                        id: setupAnswerField
+                        width: parent.width
+                        placeholderText: "密保答案"
+                        maxLength: 64
+                        onEdited: Lock.clearActionError()
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: Lock.actionError.length > 0
+                        text: Lock.actionError
+                        color: Expressive.error
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                    Button {
+                        text: "完成设置"
+                        buttonRole: 1
+                        onClicked: {
+                            var q = page.setupCustom ? setupCustomQuestionField.text
+                                                     : Lock.questionPresets[page.setupQuestionIndex]
+                            Lock.completeSetup(setupPinField.text, setupConfirmField.text, q,
+                                               setupAnswerField.text)
+                        }
+                    }
+                }
+            }
+
+            // Security section
+            Column {
+                visible: Lock.configured
+                width: parent.width
+                spacing: 12
+
+                Text {
+                    text: "安全"
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: Expressive.type.titleMedium.weight
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: securityRow.implicitHeight + 32
+                    radius: Expressive.shapeLg
+                    color: Expressive.surfaceContainerLowLight
+                    border.width: 1
+                    border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                    Column {
+                        id: securityRow
+                        x: 16
+                        y: 16
+                        width: parent.width - 32
+                        spacing: 12
+
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Button {
+                                text: "修改 PIN"
+                                buttonRole: 2
+                                onClicked: {
+                                    oldPinField.clear(); newPinField.clear(); newPinConfirmField.clear()
+                                    openModal("changePin", "修改 PIN")
+                                }
+                            }
+                            Button {
+                                text: "修改密保问题"
+                                buttonRole: 2
+                                onClicked: askPin("修改密保问题需要 PIN。", function() {
+                                    questionAnswerField.clear(); customQuestionField.clear()
+                                    page.selectedQuestion = Lock.securityQuestion.length > 0
+                                        ? Lock.securityQuestion : Lock.questionPresets[0]
+                                    page.questionCustom = Lock.questionPresets.indexOf(Lock.securityQuestion) < 0
+                                        && Lock.securityQuestion.length > 0
+                                    openModal("question", "修改密保问题")
+                                })
+                            }
+                            Button {
+                                text: Lock.hasRecovery ? "重新生成恢复码" : "生成恢复码"
+                                buttonRole: 2
+                                onClicked: askPin("生成恢复码需要 PIN。", function() {
+                                    Lock.regenerateRecovery()
+                                    openModal("recoveryCode", "备用恢复码")
+                                })
+                            }
+                        }
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: "当前密保问题：" + (Lock.securityQuestion.length > 0 ? Lock.securityQuestion : "未设置")
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: Lock.hasRecovery ? "已设置 8 位备用恢复码（旧码在重新生成后失效）。" : "尚未生成备用恢复码。"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                    }
+                }
+            }
+
+            // Rules section
+            Column {
+                width: parent.width
+                spacing: 12
+
+                Row {
+                    width: parent.width
+                    height: 40
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "要锁的程序"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+                    Item { width: parent.width - 340; height: 1 }
+                    Button {
+                        text: "选择 exe…"
+                        buttonRole: 2
+                        onClicked: {
+                            var path = Lock.pickExecutable()
+                            if (path.length > 0)
+                                Lock.addRule("exe", path, "")
+                        }
+                    }
+                    Item { width: 8; height: 1 }
+                    Button {
+                        text: "从运行中选择…"
+                        buttonRole: 2
+                        onClicked: page.openRunningApps()
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: Lock.actionError.length > 0 && page.modalMode.length === 0
+                    text: Lock.actionError
+                    color: Expressive.error
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+
+                Text {
+                    visible: Lock.rules.length === 0
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: "还没有要锁的程序。可以添加 exe，或从正在运行的程序里选择。"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+
+                Repeater {
+                    model: Lock.rules
+                    delegate: Rectangle {
+                        width: parent.width
+                        height: ruleCol.implicitHeight + 28
+                        radius: Expressive.shapeLg
+                        color: Expressive.surfaceContainerLowLight
+                        border.width: 1
+                        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                        Column {
+                            id: ruleCol
+                            x: 16
+                            y: 14
+                            width: parent.width - 32
+                            spacing: 8
+
+                            Row {
+                                width: parent.width
+                                spacing: 10
+
+                                Column {
+                                    width: parent.width - 150
+                                    spacing: 2
+                                    Row {
+                                        spacing: 8
+                                        Text {
+                                            text: modelData.name
+                                            color: Expressive.contentLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.bodyMedium.size
+                                            font.weight: 600
+                                        }
+                                        Rectangle {
+                                            visible: modelData.hasOwnPin
+                                            height: 20
+                                            width: ownPinText.implicitWidth + 14
+                                            radius: Expressive.shapeFull
+                                            color: Expressive.withAlpha(App.accentColor, 0.18)
+                                            Text {
+                                                id: ownPinText
+                                                anchors.centerIn: parent
+                                                text: "独立 PIN"
+                                                color: Expressive.contentLight
+                                                font.family: Expressive.fontFamily
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideMiddle
+                                        text: modelData.kind === "package" ? "商店应用 · " + modelData.match
+                                                                           : modelData.match
+                                        color: Expressive.contentVariantLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+                                }
+
+                                Toggle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: modelData.enabled
+                                    onToggled: (c) => {
+                                        if (c) {
+                                            Lock.setRuleEnabled(modelData.id, true)
+                                        } else {
+                                            page.askPin("关闭这条规则的锁定需要 PIN。", function() {
+                                                Lock.setRuleEnabled(modelData.id, false)
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                spacing: 8
+                                Button {
+                                    text: modelData.hasOwnPin ? "修改独立 PIN" : "设置独立 PIN"
+                                    buttonRole: 3
+                                    onClicked: page.askPin("设置独立 PIN 需要先验证主 PIN。", function() {
+                                        page.rulePinId = modelData.id
+                                        page.rulePinName = modelData.name
+                                        rulePinField.clear()
+                                        page.openModal("rulePin", "独立 PIN · " + modelData.name)
+                                    })
+                                }
+                                Button {
+                                    text: "删除"
+                                    buttonRole: 3
+                                    onClicked: {
+                                        page.deleteRuleId = modelData.id
+                                        page.deleteRuleName = modelData.name
+                                        page.openModal("confirmDelete", "删除规则")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ScrollBar {
+        target: flick
+        anchors.top: flick.top
+        anchors.bottom: flick.bottom
+        anchors.topMargin: 32
+        anchors.bottomMargin: 32
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+    }
+
+    // ---------------- Modal ----------------
+    Item {
+        anchors.fill: parent
+        visible: page.modalMode.length > 0
+        z: 1000
+
+        Rectangle {
+            anchors.fill: parent
+            color: Expressive.withAlpha("#000000", 0.5)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: page.closeModal()
+            }
+        }
+
+        Rectangle {
+            id: modalCard
+            width: 520
+            height: Math.min(page.height - 120, modalCol.implicitHeight + 48)
+            anchors.centerIn: parent
+            radius: Expressive.shapeXl
+            color: Expressive.surfaceContainerHighLight
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.4)
+
+            Column {
+                id: modalCol
+                x: 24
+                y: 24
+                width: parent.width - 48
+                spacing: 12
+
+                Text {
+                    width: parent.width
+                    text: page.modalTitle
+                    wrapMode: Text.Wrap
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.subtitle.size
+                    font.weight: Expressive.type.subtitle.weight
+                }
+
+                Text {
+                    visible: page.modalContext.length > 0 && page.modalMode === "pin"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: page.modalContext
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+
+                // PIN prompt
+                Column {
+                    visible: page.modalMode === "pin"
+                    width: parent.width
+                    spacing: 10
+                    InputField {
+                        id: pinModalField
+                        width: parent.width
+                        placeholderText: "输入 PIN"
+                        echoMode: TextInput.Password
+                        maxLength: 6
+                        onAccepted: page.confirmModal()
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                }
+
+                // Change PIN
+                Column {
+                    visible: page.modalMode === "changePin"
+                    width: parent.width
+                    spacing: 10
+                    InputField {
+                        id: oldPinField
+                        width: parent.width
+                        placeholderText: "当前 PIN"
+                        echoMode: TextInput.Password
+                        maxLength: 6
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                    InputField {
+                        id: newPinField
+                        width: parent.width
+                        placeholderText: "新 PIN（6 位数字或英文字母）"
+                        echoMode: TextInput.Password
+                        maxLength: 6
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                    InputField {
+                        id: newPinConfirmField
+                        width: parent.width
+                        placeholderText: "再输一次新 PIN"
+                        echoMode: TextInput.Password
+                        maxLength: 6
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                }
+
+                // Security question
+                Column {
+                    visible: page.modalMode === "question"
+                    width: parent.width
+                    spacing: 10
+                    Flow {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: Lock.questionPresets
+                            delegate: Rectangle {
+                                width: Math.min(parent.width, ql.implicitWidth + 24)
+                                height: 34
+                                radius: Expressive.shapeFull
+                                color: page.selectedQuestion === modelData
+                                    ? App.accentColor : Expressive.surfaceContainerLowLight
+                                Text {
+                                    id: ql
+                                    anchors.centerIn: parent
+                                    text: modelData
+                                    color: page.selectedQuestion === modelData
+                                        ? App.onAccentColor : Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.caption.size
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: page.selectedQuestion = modelData
+                                }
+                            }
+                        }
+                    }
+                    InputField {
+                        id: customQuestionField
+                        width: parent.width
+                        placeholderText: "或者输入自定义问题"
+                        maxLength: 80
+                        onTextChanged: {
+                            if (text.length > 0)
+                                page.selectedQuestion = text
+                        }
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                    InputField {
+                        id: questionAnswerField
+                        width: parent.width
+                        placeholderText: "密保答案"
+                        maxLength: 64
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                }
+
+                // Recovery code display
+                Column {
+                    visible: page.modalMode === "recoveryCode"
+                    width: parent.width
+                    spacing: 10
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "请立即保存这串恢复码。它只显示这一次，重新生成后旧码失效。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 64
+                        radius: Expressive.shapeLg
+                        color: Expressive.surfaceContainerLowLight
+                        Text {
+                            anchors.centerIn: parent
+                            text: Lock.lastRecoveryCode
+                            color: Expressive.contentLight
+                            font.family: "Consolas"
+                            font.pixelSize: 26
+                            font.weight: 600
+                            font.letterSpacing: 3
+                        }
+                    }
+                }
+
+                // Rule PIN
+                Column {
+                    visible: page.modalMode === "rulePin"
+                    width: parent.width
+                    spacing: 10
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "为「" + page.rulePinName + "」设置独立 PIN。设置后主 PIN 不能解锁它；留空并保存可清除独立 PIN。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                    InputField {
+                        id: rulePinField
+                        width: parent.width
+                        placeholderText: "独立 PIN（留空清除）"
+                        echoMode: TextInput.Password
+                        maxLength: 6
+                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                    }
+                }
+
+                // Running apps
+                Column {
+                    visible: page.modalMode === "running"
+                    width: parent.width
+                    spacing: 10
+                    InputField {
+                        id: runningSearch
+                        width: parent.width
+                        placeholderText: "搜索程序名称或路径"
+                        onEdited: page.runningQuery = text
+                    }
+                    Flickable {
+                        width: parent.width
+                        height: 300
+                        contentHeight: runningCol.height
+                        clip: true
+                        Column {
+                            id: runningCol
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: page.filteredRunning()
+                                delegate: Rectangle {
+                                    width: parent.width
+                                    height: 52
+                                    radius: Expressive.shapeMd
+                                    color: rowMouse.containsMouse
+                                        ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                        : Expressive.surfaceContainerLowLight
+                                    Column {
+                                        x: 12
+                                        y: 8
+                                        width: parent.width - 24
+                                        spacing: 1
+                                        Text {
+                                            width: parent.width
+                                            elide: Text.ElideRight
+                                            text: modelData.name
+                                            color: Expressive.contentLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.bodyMedium.size
+                                            font.weight: 500
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            elide: Text.ElideMiddle
+                                            text: modelData.path.length > 0 ? modelData.path : modelData.aumid
+                                            color: Expressive.contentVariantLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: rowMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: {
+                                            if (Lock.addRule(modelData.kind, modelData.match, modelData.name)) {
+                                                page.closeModal()
+                                            } else {
+                                                page.modalError = Lock.actionError
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                visible: page.filteredRunning().length === 0
+                                text: "没有匹配的运行中程序"
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+                        }
+                    }
+                }
+
+                // Delete confirmation
+                Column {
+                    visible: page.modalMode === "confirmDelete"
+                    width: parent.width
+                    spacing: 8
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "确定删除规则「" + page.deleteRuleName + "」？删除后不再锁定该程序。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: activeError().length > 0
+                    text: activeError()
+                    color: Expressive.error
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: 8
+
+                    Button {
+                        text: page.modalMode === "recoveryCode" ? "我已保存" : "取消"
+                        buttonRole: 2
+                        onClicked: {
+                            if (page.modalMode === "recoveryCode")
+                                Lock.clearRecoveryCode()
+                            page.closeModal()
+                        }
+                    }
+                    Button {
+                        visible: page.modalMode !== "recoveryCode" && page.modalMode !== "running"
+                        text: page.modalMode === "confirmDelete" ? "继续" : "确定"
+                        buttonRole: 1
+                        onClicked: page.confirmModal()
+                    }
+                }
+            }
+        }
+    }
+
+    function confirmModal() {
+        modalError = ""
+        if (modalMode === "pin") {
+            var pin = pinModalField.text
+            if (Lock.verifyPin(pin)) {
+                var action = pendingAction
+                closeModal()
+                if (action)
+                    action(pin)
+            }
+        } else if (modalMode === "changePin") {
+            if (Lock.changePin(oldPinField.text, newPinField.text, newPinConfirmField.text))
+                closeModal()
+        } else if (modalMode === "question") {
+            var selected = customQuestionField.text.trim().length > 0
+                ? customQuestionField.text.trim() : page.selectedQuestion
+            if (Lock.setSecurityQuestion(selected, questionAnswerField.text))
+                closeModal()
+        } else if (modalMode === "rulePin") {
+            if (Lock.setRulePin(page.rulePinId, rulePinField.text))
+                closeModal()
+        } else if (modalMode === "confirmDelete") {
+            var id = page.deleteRuleId
+            var name = page.deleteRuleName
+            closeModal()
+            askPin("删除规则「" + name + "」需要 PIN。", function() {
+                Lock.removeRule(id)
+            })
+        }
+    }
+}

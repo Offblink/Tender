@@ -28,6 +28,9 @@ class RunService;
 class TaskManagerService;
 class StateService;
 class RoutineService;
+class LockService;
+class WallpaperService;
+class UnlockService;
 
 class ShellController : public QObject
 {
@@ -96,6 +99,9 @@ public:
     void initWindows(bool galleryOnly);
     void start(bool enableHookAndTray);
     void shutdown();
+    LockService *lockService() const { return m_lock; }
+    WallpaperService *wallpaperService() const { return m_wallpaper; }
+    UnlockService *unlockService() const { return m_unlock; }
 
     QString accentName() const;
     QString themeMode() const;
@@ -294,6 +300,8 @@ private:
     void updateNotificationWindow();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
+    void updateLockWindowState();
+    bool lockActive() const;
     void applyTheme();
     void createTray();
     void updateTrayIcon();
@@ -313,6 +321,9 @@ private:
     TaskManagerService *m_taskManager = nullptr;
     StateService *m_states = nullptr;
     RoutineService *m_routines = nullptr;
+    LockService *m_lock = nullptr;
+    WallpaperService *m_wallpaper = nullptr;
+    UnlockService *m_unlock = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;

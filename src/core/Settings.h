@@ -88,6 +88,13 @@ public:
     QString runLast() const;
     void setRunLast(const QString &value);
 
+    QString dynPath() const;
+    void setDynPath(const QString &value);
+    QString dynCrop() const;
+    void setDynCrop(const QString &value);
+    bool dynActive() const;
+    void setDynActive(bool value);
+
 signals:
     void accentChanged();
     void themeModeChanged();

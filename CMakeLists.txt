@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Wag VERSION 0.1.0 LANGUAGES CXX)
+project(Tender VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +36,12 @@ set(APP_SOURCES
     src/core/StateService.cpp
     src/core/RoutineService.h
     src/core/RoutineService.cpp
+    src/core/LockService.h
+    src/core/LockService.cpp
+    src/core/WallpaperService.h
+    src/core/WallpaperService.cpp
+    src/core/UnlockService.h
+    src/core/UnlockService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -84,7 +90,12 @@ set(QML_FILES
     qml/components/Tile.qml
     qml/components/ScrollBar.qml
     qml/components/CalendarMonth.qml
+    qml/components/InputField.qml
+    qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
+    qml/pages/LockPage.qml
+    qml/pages/DynSettingsPage.qml
+    qml/pages/UnlockSettingsPage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
@@ -93,12 +104,12 @@ set(QML_FILES
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_executable(Wag WIN32 src/main.cpp)
-set_target_properties(Wag PROPERTIES OUTPUT_NAME "Wag")
-target_include_directories(Wag PRIVATE src)
+qt_add_executable(Tender WIN32 src/main.cpp)
+set_target_properties(Tender PROPERTIES OUTPUT_NAME "Tender")
+target_include_directories(Tender PRIVATE src)
 
-qt_add_qml_module(Wag
-    URI Wag
+qt_add_qml_module(Tender
+    URI Tender
     VERSION 1.0
     QML_FILES ${QML_FILES}
     SOURCES ${APP_SOURCES}
@@ -111,14 +122,15 @@ endif()
 if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
     set(_cppwinrt_inc "${_winsdk_inc}/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
     if(EXISTS "${_cppwinrt_inc}")
-        target_include_directories(Wag PRIVATE "${_cppwinrt_inc}")
+        target_include_directories(Tender PRIVATE "${_cppwinrt_inc}")
     endif()
 endif()
-target_compile_definitions(Wag PRIVATE _WIN32_WINNT=0x0A00)
-target_link_libraries(Wag PRIVATE
+target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
+target_link_libraries(Tender PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
     runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid psapi
+    bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp
 )
 
 # ---- tests ----
@@ -126,9 +138,10 @@ option(BUILD_TESTING "Build tests" ON)
 if(BUILD_TESTING)
     enable_testing()
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
-    qt_add_executable(WagTests
+    qt_add_executable(TenderTests
         tests/test_core.cpp
         src/core/Settings.h src/core/Settings.cpp
+        src/core/Win32Util.h src/core/Win32Util.cpp
         src/core/SearchService.h src/core/SearchService.cpp
         src/core/Pinyin.h src/core/Pinyin.cpp src/core/PinyinData.inc
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp
@@ -136,12 +149,16 @@ if(BUILD_TESTING)
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/core/StateService.h src/core/StateService.cpp
         src/core/RoutineService.h src/core/RoutineService.cpp
+        src/core/LockService.h src/core/LockService.cpp
+        src/core/UnlockService.h src/core/UnlockService.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
-    target_include_directories(WagTests PRIVATE src)
-    target_link_libraries(WagTests PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME core COMMAND WagTests)
+    target_include_directories(TenderTests PRIVATE src)
+    target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
+    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Test
+        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32)
+    add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")
     find_package(Python3 COMPONENTS Interpreter)
