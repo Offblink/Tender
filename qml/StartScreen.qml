@@ -20,7 +20,7 @@ Window {
     property bool powerMenuOpen: false
     property string powerActionName: ""
     property var appsModel: App.apps
-    property var groups: groupApps(appsModel, App.startPinnedApps)
+    property var groups: groupApps(appsModel, App.startPinnedApps, App.startAppOrder)
     property var flatApps: flattenApps(appsModel, App.startPinnedApps)
     property int cols: Math.max(1, Math.floor((flick.width + gap) / (tileSize + gap)))
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
@@ -427,7 +427,7 @@ Window {
         return map
     }
 
-    function groupApps(list, pinnedList) {
+    function groupApps(list, pinnedList, appOrder) {
         var pinned = pinnedIdMap(pinnedList)
         var order = []
         var map = {}
@@ -445,10 +445,50 @@ Window {
             }
         }
         order.sort()
+        var rank = {}
+        if (appOrder) {
+            for (var r = 0; r < appOrder.length; r++) {
+                if (!rank.hasOwnProperty(appOrder[r]))
+                    rank[appOrder[r]] = r
+            }
+        }
         var out = []
-        for (var j = 0; j < order.length; j++)
-            out.push({ group: order[j], items: map[order[j]] })
+        for (var j = 0; j < order.length; j++) {
+            var items = map[order[j]]
+            if (appOrder && appOrder.length > 0) {
+                var indexed = []
+                for (var q = 0; q < items.length; q++) {
+                    var id = items[q].appId
+                    indexed.push({
+                        item: items[q],
+                        rank: rank.hasOwnProperty(id) ? rank[id] : 1000000 + q
+                    })
+                }
+                indexed.sort(function(x, y) { return x.rank - y.rank })
+                var sorted = []
+                for (var s = 0; s < indexed.length; s++)
+                    sorted.push(indexed[s].item)
+                items = sorted
+            }
+            out.push({ group: order[j], items: items })
+        }
         return out
+    }
+
+    function commitGroupOrder(groupName, orderedIds) {
+        var out = []
+        var groups = win.groups || []
+        for (var i = 0; i < groups.length; i++) {
+            var g = groups[i]
+            if (g.group === groupName) {
+                for (var j = 0; j < orderedIds.length; j++)
+                    out.push(orderedIds[j])
+            } else {
+                for (var k = 0; k < g.items.length; k++)
+                    out.push(g.items[k].appId)
+            }
+        }
+        App.startAppOrder = out
     }
 
     function flattenApps(list, pinnedList) {
@@ -1354,7 +1394,10 @@ Window {
                                 anchors.topMargin: 6
                                 anchors.left: parent.left
                                 anchors.right: parent.right
-                                anchors.bottom: parent.bottom
+                                height: Math.min(contentHeight,
+                                    Math.max(0, parent.height
+                                        - (routineSub.y + routineSub.height + 6) - 4))
+                                interactive: contentHeight > height
                                 clip: true
                                 spacing: 2
                                 model: App.routines
@@ -2553,6 +2596,8 @@ Window {
                 Repeater {
                     model: win.groups
                     delegate: Column {
+                        id: groupColumn
+                        property string groupName: modelData.group
                         width: flick.width
                         spacing: 8
 
@@ -2564,25 +2609,15 @@ Window {
                             font.weight: Expressive.type.labelLarge.weight
                         }
 
-                        Item {
-                            width: flick.width
-                            height: Math.max(1, Math.ceil(modelData.items.length / win.cols))
-                                * (win.tileSize + win.gap) - win.gap
-
-                            Repeater {
-                                model: modelData.items
-                                delegate: Tile {
-                                    x: (index % win.cols) * (win.tileSize + win.gap)
-                                    y: Math.floor(index / win.cols) * (win.tileSize + win.gap)
-                                    tileSize: "small"
-                                    title: modelData.name
-                                    iconSource: modelData.iconKey.length > 0
-                                        ? "image://icon/" + modelData.iconKey : ""
-                                    selected: win.selectedAppId === modelData.appId
-                                    onClicked: App.launchApp(modelData.appId)
-                                    onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
-                                }
-                            }
+                        ReorderTileGrid {
+                            width: parent.width
+                            items: modelData.items
+                            columns: win.cols
+                            cellSize: win.tileSize
+                            gap: win.gap
+                            selectedAppId: win.selectedAppId
+                            onOrderCommitted: (appId, toIndex, ids) =>
+                                win.commitGroupOrder(groupColumn.groupName, ids)
                         }
                     }
                 }

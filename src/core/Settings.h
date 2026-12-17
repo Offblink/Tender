@@ -23,6 +23,7 @@ class Settings : public QObject
     Q_PROPERTY(QStringList startPinnedAppIds READ startPinnedAppIds WRITE setStartPinnedAppIds NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QStringList startCardOrder READ startCardOrder WRITE setStartCardOrder NOTIFY startCardOrderChanged)
     Q_PROPERTY(QStringList startCardLayout READ startCardLayout WRITE setStartCardLayout NOTIFY startCardLayoutChanged)
+    Q_PROPERTY(QStringList startAppOrder READ startAppOrder WRITE setStartAppOrder NOTIFY startAppOrderChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
     Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
@@ -79,6 +80,8 @@ public:
     void setStartCardOrder(const QStringList &order);
     QStringList startCardLayout() const;
     void setStartCardLayout(const QStringList &layout);
+    QStringList startAppOrder() const;
+    void setStartAppOrder(const QStringList &order);
 
     QString weatherCity() const;
     void setWeatherCity(const QString &value);
@@ -124,6 +127,7 @@ signals:
     void startPinnedAppsChanged();
     void startCardOrderChanged();
     void startCardLayoutChanged();
+    void startAppOrderChanged();
     void weatherCityChanged();
     void notifyTakeoverChanged();
     void usageEnabledChanged();

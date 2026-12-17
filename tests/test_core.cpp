@@ -220,6 +220,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.autostart(), false);
         QCOMPARE(s.usageEnabled(), true);
         QCOMPARE(s.startCardLayout(), QStringList());
+        QCOMPARE(s.startAppOrder(), QStringList());
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("weather"),
@@ -242,6 +243,9 @@ void TestCore::settingsDefaultsAndPersistence()
                               QStringLiteral("weather:10")});
         QCOMPARE(s.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
                                                    QStringLiteral("usage:100:200")}));
+        s.setStartAppOrder({QStringLiteral("b"), QStringLiteral("a"),
+                            QStringLiteral("b"), QStringLiteral(" ")});
+        QCOMPARE(s.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
         s.setUsageEnabled(false);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
@@ -264,6 +268,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.usageEnabled(), false);
         QCOMPARE(s2.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
                                                     QStringLiteral("usage:100:200")}));
+        QCOMPARE(s2.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),

@@ -61,6 +61,7 @@ class ShellController : public QObject
     Q_PROPERTY(QVariantList startPinnedApps READ startPinnedApps NOTIFY startPinnedAppsChanged)
     Q_PROPERTY(QStringList startCardOrder READ startCardOrder NOTIFY startCardOrderChanged)
     Q_PROPERTY(QStringList startCardLayout READ startCardLayout WRITE setStartCardLayout NOTIFY startCardLayoutChanged)
+    Q_PROPERTY(QStringList startAppOrder READ startAppOrder WRITE setStartAppOrder NOTIFY startAppOrderChanged)
     Q_PROPERTY(QVariantList fileResults READ fileResults NOTIFY fileResultsChanged)
     Q_PROPERTY(bool fileSearchBusy READ fileSearchBusy NOTIFY fileSearchStateChanged)
     Q_PROPERTY(bool fileSearchAvailable READ fileSearchAvailable NOTIFY fileSearchStateChanged)
@@ -134,6 +135,8 @@ public:
     QStringList startCardOrder() const;
     QStringList startCardLayout() const;
     void setStartCardLayout(const QStringList &layout);
+    QStringList startAppOrder() const;
+    void setStartAppOrder(const QStringList &order);
     QVariantList fileResults() const;
     bool fileSearchBusy() const;
     bool fileSearchAvailable() const;
@@ -274,6 +277,7 @@ signals:
     void startPinnedAppsChanged();
     void startCardOrderChanged();
     void startCardLayoutChanged();
+    void startAppOrderChanged();
     void fileResultsChanged();
     void fileSearchStateChanged();
     void notifyStateChanged();

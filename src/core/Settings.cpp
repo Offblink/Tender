@@ -60,6 +60,20 @@ QStringList normalizeStartCardLayout(const QStringList &input)
     return out;
 }
 
+QStringList normalizeAppOrder(const QStringList &input)
+{
+    QStringList out;
+    QSet<QString> seen;
+    for (const QString &item : input) {
+        const QString id = item.trimmed();
+        if (id.isEmpty() || seen.contains(id))
+            continue;
+        seen.insert(id);
+        out.append(id);
+    }
+    return out;
+}
+
 void copyDirectoryFiles(const QString &from, const QString &to)
 {
     QDir src(from);
@@ -324,6 +338,22 @@ void Settings::setStartCardLayout(const QStringList &layout)
     m_settings.setValue(QStringLiteral("start.cardLayout"), normalized);
     m_settings.sync();
     emit startCardLayoutChanged();
+}
+
+QStringList Settings::startAppOrder() const
+{
+    return normalizeAppOrder(
+        m_settings.value(QStringLiteral("start.appOrder")).toStringList());
+}
+
+void Settings::setStartAppOrder(const QStringList &order)
+{
+    const QStringList normalized = normalizeAppOrder(order);
+    if (startAppOrder() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("start.appOrder"), normalized);
+    m_settings.sync();
+    emit startAppOrderChanged();
 }
 
 QString Settings::weatherCity() const

@@ -6,7 +6,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）自由二维摆放：可拖到任意位置、允许留空（第一行不必填满），松手按卡片宽度吸附到相邻边缘/间距并自动避让重叠，位置持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 流式生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」应用卡片支持按住拖动排序（按网格流式重排，非自由摆放，顺序写回 `start.pinned`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）自由二维摆放：可拖到任意位置、允许留空（第一行不必填满），松手按卡片宽度吸附到相邻边缘/间距并自动避让重叠，位置持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 流式生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」与各组全部应用卡片均支持按住拖动排序（按网格流式重排，非自由摆放；已置顶顺序写回 `start.pinned`，全部应用顺序写回 `start.appOrder`）；提醒卡片可拖动区域覆盖标题与列表下方空白（列表项可拖动、点击仍编辑，勾选与新建按钮保留原交互）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），再次 Win+C 或 Esc 关闭。
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
@@ -78,6 +78,7 @@ powershell -NoProfile -File tools/package.ps1
 | `usage.enabled` | `true` | 凤辣子使用时长统计开关 |
 | `start.cardOrder` | 6 项默认 | 开始屏顶部卡片顺序（缺省排布与新增卡片补齐依据） |
 | `start.cardLayout` | 空 | 开始屏卡片自由位置 `id:x:y` 列表（拖拽后写入） |
+| `start.appOrder` | 空 | 开始屏「全部应用」各组卡片的自定义顺序（appId 列表） |
 | `autostart` | `false` | 开机自启 |
 | `weather.city` | 自动定位 | 手动指定城市名或 9 位城市代码 |
 | `run.history` / `run.last` | 自动记录 | 运行框历史（最多 20 条）/ 上次输入 |

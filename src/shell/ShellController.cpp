@@ -257,6 +257,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::startCardOrderChanged);
     connect(m_settings, &Settings::startCardLayoutChanged, this,
             &ShellController::startCardLayoutChanged);
+    connect(m_settings, &Settings::startAppOrderChanged, this,
+            &ShellController::startAppOrderChanged);
 
     m_fileSearch = new EverythingSearch(this);
     connect(m_fileSearch, &EverythingSearch::resultsChanged, this, &ShellController::fileResultsChanged);
@@ -1691,6 +1693,16 @@ QStringList ShellController::startCardLayout() const
 void ShellController::setStartCardLayout(const QStringList &layout)
 {
     m_settings->setStartCardLayout(layout);
+}
+
+QStringList ShellController::startAppOrder() const
+{
+    return m_settings->startAppOrder();
+}
+
+void ShellController::setStartAppOrder(const QStringList &order)
+{
+    m_settings->setStartAppOrder(order);
 }
 
 QVariantList ShellController::startPinnedApps() const
