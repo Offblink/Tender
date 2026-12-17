@@ -270,6 +270,11 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyCharmsEnabled(c)
             }
             ToggleRow {
+                label: "Win+S 打开设置"
+                checked: App.hotkeySettingsEnabled
+                onToggled: (c) => App.setHotkeySettingsEnabled(c)
+            }
+            ToggleRow {
                 label: "Win+R 打开 Tender 运行框"
                 checked: App.hotkeyRunEnabled
                 onToggled: (c) => App.setHotkeyRunEnabled(c)

@@ -34,6 +34,7 @@ HotkeyState::Result HotkeyState::reset()
     m_winInjected = false;
     m_winTabEngaged = false;
     m_charmsKeyDown = false;
+    m_settingsKeyDown = false;
     m_runKeyDown = false;
     m_altDown = false;
     m_altCombo = false;
@@ -45,7 +46,7 @@ HotkeyState::Result HotkeyState::reset()
 }
 
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
-                             bool taskMgrEnabled)
+                             bool taskMgrEnabled, bool settingsEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -53,6 +54,7 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_altTabEnabled = altTab;
     m_runEnabled = runEnabled;
     m_taskMgrEnabled = taskMgrEnabled;
+    m_settingsEnabled = settingsEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -61,7 +63,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     if (injected)
         return r;
 
-    const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled;
+    const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled;
 
     // Shift and Ctrl are passed through untouched; only tracked for modifiers.
     if (isShiftKey(vk)) {
@@ -89,6 +91,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_winInjected = false;
             m_winTabEngaged = false;
             m_charmsKeyDown = false;
+            m_settingsKeyDown = false;
             m_runKeyDown = false;
             m_forwardedKeys.clear();
             m_swallowUps.clear();
@@ -108,6 +111,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_winInjected = false;
             m_winTabEngaged = false;
             m_charmsKeyDown = false;
+            m_settingsKeyDown = false;
             m_runKeyDown = false;
         }
         return r;
@@ -153,6 +157,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         // still held never fires.
         if (vk == KeyC)
             m_charmsKeyDown = false;
+        else if (vk == KeyS)
+            m_settingsKeyDown = false;
         else if (vk == KeyR)
             m_runKeyDown = false;
         r.swallow = true;
@@ -239,6 +245,22 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
         } else {
             m_charmsKeyDown = false;
+        }
+        return r;
+    }
+
+    // Win+S -> Tender settings (handled, not forwarded).
+    if (m_winDown && !m_altDown && vk == KeyS && m_settingsEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyS);
+            if (!m_settingsKeyDown) {
+                m_settingsKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("settings");
+            }
+        } else {
+            m_settingsKeyDown = false;
         }
         return r;
     }

@@ -28,6 +28,7 @@ public:
 signals:
     void startTapped();
     void charmsTapped();
+    void settingsTapped();
     void runTapped();
     void taskMgrTapped();
     void winTabShow();

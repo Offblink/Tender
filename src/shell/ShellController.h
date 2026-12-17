@@ -61,6 +61,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool hotkeySettingsEnabled READ hotkeySettingsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherAltTabEnabled READ switcherAltTabEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherWinTabEnabled READ switcherWinTabEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherThumbnailsEnabled READ switcherThumbnailsEnabled NOTIFY settingsChanged)
@@ -140,6 +141,7 @@ public:
     bool autostart() const;
     bool hotkeyStartEnabled() const;
     bool hotkeyCharmsEnabled() const;
+    bool hotkeySettingsEnabled() const;
     bool switcherAltTabEnabled() const;
     bool switcherWinTabEnabled() const;
     bool switcherThumbnailsEnabled() const;
@@ -219,6 +221,7 @@ public:
     Q_INVOKABLE void setAutostart(bool value);
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
+    Q_INVOKABLE void setHotkeySettingsEnabled(bool value);
     Q_INVOKABLE void setSwitcherAltTab(bool value);
     Q_INVOKABLE void setSwitcherWinTab(bool value);
     Q_INVOKABLE void setSwitcherThumbnails(bool value);

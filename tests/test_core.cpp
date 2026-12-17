@@ -61,6 +61,7 @@ private slots:
     void hotkeyWinTap();
     void hotkeyWinComboForwards();
     void hotkeyWinCharms();
+    void hotkeyWinSettings();
     void hotkeyWinCharmsRetriggersAfterRelease();
     void hotkeyWinRRetriggersAfterRelease();
     void hotkeyWinR();
@@ -221,6 +222,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.accent(), QStringLiteral("cobalt"));
         QCOMPARE(s.hotkeyStart(), QStringLiteral("win"));
         QCOMPARE(s.hotkeyCharms(), QStringLiteral("win+c"));
+        QCOMPARE(s.hotkeySettings(), QStringLiteral("win+s"));
         QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
@@ -243,6 +245,7 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setTaskbarMode(QStringLiteral("metro"));
         s.setTaskbarMode(QStringLiteral("bogus"));
         s.setHotkeyStart(QStringLiteral("off"));
+        s.setHotkeySettings(QStringLiteral("off"));
         s.setHotkeyTaskMgr(QStringLiteral("off"));
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
@@ -270,6 +273,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.reducedMotion(), true);
         QCOMPARE(s2.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s2.hotkeyStart(), QStringLiteral("off"));
+        QCOMPARE(s2.hotkeySettings(), QStringLiteral("off"));
         QCOMPARE(s2.hotkeyTaskMgr(), QStringLiteral("off"));
         QCOMPARE(s2.switcherThumbnails(), false);
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
@@ -503,6 +507,39 @@ void TestCore::hotkeyWinCharms()
     r = st.onKey(HotkeyState::KeyC, false, false);
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyWinSettings()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyS, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("settings"));
+    QVERIFY(r.inject.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyS, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Releasing S while Win is still held must allow a second Win+S.
+    r = st.onKey(HotkeyState::KeyS, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyS, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("settings"));
+
+    r = st.onKey(HotkeyState::KeyS, false, false);
+    QVERIFY(r.swallow);
 
     r = st.onKey(HotkeyState::KeyLWin, false, false);
     QVERIFY(r.swallow);

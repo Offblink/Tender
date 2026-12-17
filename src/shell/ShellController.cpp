@@ -240,6 +240,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::reducedMotionChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeySettingsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
@@ -322,6 +323,15 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
+    connect(m_hook, &HotkeyHook::settingsTapped, this, [this]() {
+        if (!m_pageWindow || lockActive())
+            return;
+        if (m_page == QStringLiteral("settings") && m_pageWindow->isVisible()) {
+            forceForeground(m_pageWindow);
+            return;
+        }
+        openPage(QStringLiteral("settings"));
+    });
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
         if (m_runWindow && m_runWindow->isVisible())
@@ -1033,6 +1043,16 @@ void ShellController::setHotkeyStartEnabled(bool value)
 void ShellController::setHotkeyCharmsEnabled(bool value)
 {
     m_settings->setHotkeyCharms(value ? QStringLiteral("win+c") : QStringLiteral("off"));
+}
+
+bool ShellController::hotkeySettingsEnabled() const
+{
+    return m_settings->hotkeySettings() == QStringLiteral("win+s");
+}
+
+void ShellController::setHotkeySettingsEnabled(bool value)
+{
+    m_settings->setHotkeySettings(value ? QStringLiteral("win+s") : QStringLiteral("off"));
 }
 
 void ShellController::setSwitcherAltTab(bool value)

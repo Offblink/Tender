@@ -214,6 +214,22 @@ void Settings::setHotkeyCharms(const QString &value)
     emit hotkeyCharmsChanged();
 }
 
+QString Settings::hotkeySettings() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.settings"),
+                                       QStringLiteral("win+s")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+s");
+}
+
+void Settings::setHotkeySettings(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+s");
+    if (hotkeySettings() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.settings"), v);
+    emit hotkeySettingsChanged();
+}
+
 QString Settings::hotkeyRun() const
 {
     const QString v = m_settings.value(QStringLiteral("hotkey.run"), QStringLiteral("win+r")).toString();
