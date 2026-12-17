@@ -246,9 +246,25 @@ Rectangle {
                                 property real startX: 0
                                 property real startY: 0
                                 property bool dragging: false
+                                property bool moving: false
+                                property real moveOffsetX: 0
+                                property real moveOffsetY: 0
+                                cursorShape: moving ? Qt.ClosedHandCursor : Qt.CrossCursor
                                 onPressed: (mouse) => {
-                                    startX = Math.max(0, Math.min(1, mouse.x / width))
-                                    startY = Math.max(0, Math.min(1, mouse.y / height))
+                                    var mx = Math.max(0, Math.min(1, mouse.x / width))
+                                    var my = Math.max(0, Math.min(1, mouse.y / height))
+                                    if (page.selectedCrop.length > 0
+                                        && mx >= page.selX && mx <= page.selX + page.selW
+                                        && my >= page.selY && my <= page.selY + page.selH) {
+                                        moving = true
+                                        dragging = false
+                                        moveOffsetX = mx - page.selX
+                                        moveOffsetY = my - page.selY
+                                        return
+                                    }
+                                    moving = false
+                                    startX = mx
+                                    startY = my
                                     dragging = true
                                     page.selX = startX
                                     page.selY = startY
@@ -256,16 +272,30 @@ Rectangle {
                                     page.selH = 0.001
                                 }
                                 onPositionChanged: (mouse) => {
-                                    if (!dragging || !pressed)
+                                    if (!pressed)
                                         return
                                     var cx = Math.max(0, Math.min(1, mouse.x / width))
                                     var cy = Math.max(0, Math.min(1, mouse.y / height))
+                                    if (moving) {
+                                        page.selX = Math.max(0,
+                                            Math.min(1 - page.selW, cx - moveOffsetX))
+                                        page.selY = Math.max(0,
+                                            Math.min(1 - page.selH, cy - moveOffsetY))
+                                        return
+                                    }
+                                    if (!dragging)
+                                        return
                                     page.selX = Math.min(startX, cx)
                                     page.selY = Math.min(startY, cy)
                                     page.selW = Math.max(0.001, Math.abs(cx - startX))
                                     page.selH = Math.max(0.001, Math.abs(cy - startY))
                                 }
                                 onReleased: {
+                                    if (moving) {
+                                        moving = false
+                                        page.applyCropSelection()
+                                        return
+                                    }
                                     dragging = false
                                     if (page.selW * width < 6 || page.selH * height < 6) {
                                         page.selX = 0; page.selY = 0; page.selW = 1; page.selH = 1
@@ -274,7 +304,10 @@ Rectangle {
                                         page.fitSelectionToScreenAspect()
                                     }
                                 }
-                                onCanceled: dragging = false
+                                onCanceled: {
+                                    dragging = false
+                                    moving = false
+                                }
                             }
                         }
                     }

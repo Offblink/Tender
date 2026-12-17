@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <vector>
 
+extern "C" __declspec(dllimport) BOOL WINAPI EndTask(HWND hWnd, BOOL fShutDown, BOOL fForce);
+
 namespace {
 
 const char *kMatrixQuestion = "矩阵乘法的指数 \u03c9 的下界是多少？（填分数，如 a/b）";
@@ -847,15 +849,6 @@ bool LockService::resume(const QString &pin)
     return true;
 }
 
-void LockService::resumeNow()
-{
-    m_pausedUntil = QDateTime();
-    m_pausedUntilRestart = false;
-    m_lastForeground = nullptr;
-    saveSettings();
-    emit changed();
-}
-
 QString LockService::pickExecutable()
 {
     return QFileDialog::getOpenFileName(nullptr, QStringLiteral("选择要锁的程序"), QString(),
@@ -1385,7 +1378,8 @@ void LockService::closeProcessWindows(int pid)
         GetWindowThreadProcessId(hwnd, &wpid);
         if (wpid != c->pid)
             return TRUE;
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        if (!PostMessageW(hwnd, WM_CLOSE, 0, 0))
+            EndTask(hwnd, FALSE, FALSE);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&ctx));
 }

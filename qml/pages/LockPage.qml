@@ -68,13 +68,7 @@ Rectangle {
         if (action.length === 0)
             return
         App.clearLockTrayAction()
-        if (action === "pause15")
-            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(15, pin) })
-        else if (action === "pause60")
-            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(60, pin) })
-        else if (action === "pauseUntilRestart")
-            askPin("暂停锁定需要 PIN。", function(pin) { Lock.pause(0, pin) })
-        else if (action === "exit")
+        if (action === "exit")
             askPin("退出 Tender 需要 PIN。", function() { App.quitNow() })
     }
 

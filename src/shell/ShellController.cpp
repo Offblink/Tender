@@ -302,7 +302,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_lock = new LockService(this);
     connect(m_lock, &LockService::overlayVisibleChanged, this,
             &ShellController::updateLockWindowState);
-    connect(m_lock, &LockService::changed, this, &ShellController::updateTrayIcon);
     m_wallpaper = new WallpaperService(m_settings, this);
     m_unlock = new UnlockService(m_settings, this);
 
@@ -2099,18 +2098,10 @@ QIcon ShellController::makeTrayIcon() const
     return QIcon(pm);
 }
 
-QString ShellController::trayTooltipText() const
-{
-    return (m_lock && m_lock->paused()) ? QStringLiteral("Tender · 已暂停")
-                                        : QStringLiteral("Tender · 待命");
-}
-
 void ShellController::updateTrayIcon()
 {
-    if (!m_tray)
-        return;
-    m_tray->setIcon(makeTrayIcon());
-    m_tray->setToolTip(trayTooltipText());
+    if (m_tray)
+        m_tray->setIcon(makeTrayIcon());
 }
 
 void ShellController::createTray()
@@ -2118,18 +2109,9 @@ void ShellController::createTray()
     if (m_tray)
         return;
     auto *menu = new QMenu();
-    menu->addAction(QStringLiteral("打开设置"), this, [this]() { openPage(QStringLiteral("settings")); });
-    menu->addSeparator();
-    QAction *pause15 = menu->addAction(QStringLiteral("暂停 15 分钟"), this,
-                                       [this]() { requestLockTrayAction(QStringLiteral("pause15")); });
-    QAction *pause60 = menu->addAction(QStringLiteral("暂停 1 小时"), this,
-                                       [this]() { requestLockTrayAction(QStringLiteral("pause60")); });
-    QAction *pauseRestart = menu->addAction(QStringLiteral("暂停直到重启"), this,
-                                            [this]() { requestLockTrayAction(QStringLiteral("pauseUntilRestart")); });
-    QAction *resume = menu->addAction(QStringLiteral("立即恢复"), this, [this]() {
-        if (m_lock)
-            m_lock->resumeNow();
-    });
+    menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
+    menu->addAction(QStringLiteral("全部应用"), this, [this]() { openPage(QStringLiteral("applist")); });
+    menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("退出"), this, [this]() {
         if (m_lock && m_lock->configured())
@@ -2137,23 +2119,14 @@ void ShellController::createTray()
         else
             emit quitRequested();
     });
-    connect(menu, &QMenu::aboutToShow, this,
-            [this, pause15, pause60, pauseRestart, resume]() {
-                const bool configured = m_lock && m_lock->configured();
-                const bool paused = m_lock && m_lock->paused();
-                pause15->setEnabled(configured);
-                pause60->setEnabled(configured);
-                pauseRestart->setEnabled(configured);
-                resume->setEnabled(paused);
-            });
 
     m_tray = new QSystemTrayIcon(this);
-    m_tray->setToolTip(trayTooltipText());
+    m_tray->setToolTip(QStringLiteral("Tender"));
     m_tray->setContextMenu(menu);
     m_tray->setIcon(makeTrayIcon());
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger)
-            openPage(QStringLiteral("settings"));
+            toggleStart();
     });
     m_tray->show();
 }
