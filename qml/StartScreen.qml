@@ -254,6 +254,76 @@ Window {
         }
     }
 
+    component CardDragHandle: Item {
+        id: handle
+        property string cardId: ""
+        property Item dragRoot: null
+        property color tint: Expressive.content
+
+        width: 24
+        height: 24
+        opacity: handleMouse.containsMouse ? 1 : 0.55
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Expressive.shapeFull
+            color: Expressive.withAlpha(handle.tint, handleMouse.containsMouse ? 0.24 : 0.12)
+            border.width: 1
+            border.color: Expressive.withAlpha(handle.tint, 0.30)
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 3
+
+            Repeater {
+                model: 3
+                delegate: Row {
+                    spacing: 3
+                    Rectangle {
+                        width: 3
+                        height: 3
+                        radius: 1.5
+                        color: handle.tint
+                    }
+                    Rectangle {
+                        width: 3
+                        height: 3
+                        radius: 1.5
+                        color: handle.tint
+                    }
+                }
+            }
+        }
+
+        MouseArea {
+            id: handleMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            preventStealing: true
+            onPressed: (mouse) => {
+                if (!handle.dragRoot)
+                    return
+                handle.dragRoot.beginDrag(handle.cardId,
+                    handle.mapToItem(handle.dragRoot, mouse.x, mouse.y))
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed || !handle.dragRoot)
+                    return
+                handle.dragRoot.updateDrag(handle.cardId,
+                    handle.mapToItem(handle.dragRoot, mouse.x, mouse.y))
+            }
+            onReleased: {
+                if (handle.dragRoot)
+                    handle.dragRoot.endDrag(handle.cardId)
+            }
+            onCanceled: {
+                if (handle.dragRoot)
+                    handle.dragRoot.endDrag(handle.cardId)
+            }
+        }
+    }
+
     function parseDateKey(text) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
         if (!m)
@@ -864,32 +934,159 @@ Window {
                 spacing: 24
 
                 Item {
+                    id: startCards
                     width: flick.width
                     height: Expressive.grid.tileLarge
 
-                    Tile {
-                        x: 0
+                    property string dragId: ""
+                    property real pointerX: 0
+                    property real pressX: 0
+                    property real dragOffset: 0
+                    property bool didDrag: false
+
+                    readonly property var order: {
+                        var raw = App.startCardOrder || []
+                        var defaults = ["clock", "reminder", "weather", "state"]
+                        var out = []
+                        for (var i = 0; i < raw.length; ++i) {
+                            if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
+                                out.push(raw[i])
+                        }
+                        for (var j = 0; j < defaults.length; ++j) {
+                            if (out.indexOf(defaults[j]) < 0)
+                                out.push(defaults[j])
+                        }
+                        return out
+                    }
+
+                    function cardWidth(id) {
+                        if (id === "clock")
+                            return clockCard.width
+                        if (id === "reminder")
+                            return routineCard.width
+                        if (id === "weather")
+                            return weatherCard.width
+                        if (id === "state")
+                            return stateStatsCard.width
+                        return 0
+                    }
+
+                    function slotXOf(id) {
+                        var x = 0
+                        for (var i = 0; i < order.length; ++i) {
+                            if (order[i] === id)
+                                return x
+                            x += cardWidth(order[i]) + win.gap
+                        }
+                        return 0
+                    }
+
+                    function dropIndex(id, centerX) {
+                        var count = 0
+                        for (var i = 0; i < order.length; ++i) {
+                            var cid = order[i]
+                            if (cid === id)
+                                continue
+                            if (slotXOf(cid) + cardWidth(cid) / 2 < centerX)
+                                count++
+                        }
+                        return Math.max(0, Math.min(order.length - 1, count))
+                    }
+
+                    function beginDrag(id, p) {
+                        dragId = id
+                        pointerX = p.x
+                        pressX = p.x
+                        dragOffset = p.x - slotXOf(id)
+                        didDrag = false
+                    }
+
+                    function updateDrag(id, p) {
+                        if (dragId !== id)
+                            return
+                        pointerX = p.x
+                        if (Math.abs(p.x - pressX) > 6)
+                            didDrag = true
+                        if (!didDrag)
+                            return
+                        var centerX = p.x - dragOffset + cardWidth(id) / 2
+                        var target = dropIndex(id, centerX)
+                        var current = order.indexOf(id)
+                        if (target !== current)
+                            App.moveStartCard(id, target)
+                    }
+
+                    function endDrag(id) {
+                        if (dragId !== id)
+                            return
+                        dragId = ""
+                        didDrag = false
+                    }
+
+                    Item {
+                        id: clockCard
+                        x: startCards.dragId === "clock"
+                            ? (startCards.pointerX - startCards.dragOffset)
+                            : startCards.slotXOf("clock")
                         y: 0
-                        tileSize: "large"
-                        flipable: true
-                        tileColor: App.accentColor
-                        foreground: App.onAccentColor
-                        title: "时钟"
-                        centerText: win.clockText
-                        backTitle: "日期"
-                        backText: win.dateText
+                        width: Expressive.grid.tileLarge
+                        height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "clock" ? 20 : 0
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "clock"
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 190
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.03
+                            }
+                        }
+
+                        Tile {
+                            anchors.fill: parent
+                            tileSize: "large"
+                            flipable: true
+                            tileColor: App.accentColor
+                            foreground: App.onAccentColor
+                            title: "时钟"
+                            centerText: win.clockText
+                            backTitle: "日期"
+                            backText: win.dateText
+                        }
+
+                        CardDragHandle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 12
+                            anchors.rightMargin: 12
+                            cardId: "clock"
+                            dragRoot: startCards
+                            tint: App.onAccentColor
+                        }
                     }
 
                     // Reminder ("提醒") module: single time per routine, sorted by time.
                     Rectangle {
                         id: routineCard
-                        x: Expressive.grid.tileWide + win.gap
+                        x: startCards.dragId === "reminder"
+                            ? (startCards.pointerX - startCards.dragOffset)
+                            : startCards.slotXOf("reminder")
                         y: 0
                         width: Expressive.grid.tileWide
                         height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "reminder" ? 20 : 0
                         radius: Expressive.shapeXl
                         color: Expressive.secondaryContainer
                         clip: true
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "reminder"
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 190
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.03
+                            }
+                        }
 
                         Item {
                             anchors.fill: parent
@@ -1083,6 +1280,16 @@ Window {
                                 anchors.rightMargin: -10
                             }
                         }
+
+                        CardDragHandle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 18
+                            anchors.rightMargin: 48
+                            cardId: "reminder"
+                            dragRoot: startCards
+                            tint: Expressive.contentSecondaryContainer
+                        }
                     }
 
                     // Weather card (whereami + 上知 data source).
@@ -1090,14 +1297,26 @@ Window {
                         id: weatherCard
                         readonly property real naturalWidth: Math.max(280,
                             Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
-                        x: 2 * (Expressive.grid.tileWide + win.gap)
+                        x: startCards.dragId === "weather"
+                            ? (startCards.pointerX - startCards.dragOffset)
+                            : startCards.slotXOf("weather")
                         y: 0
                         width: Math.min(naturalWidth,
-                                         Math.max(Expressive.grid.tileWide, flick.width - x))
+                                         Math.max(Expressive.grid.tileWide, flick.width))
                         height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "weather" ? 20 : 0
                         radius: Expressive.shapeXl
                         color: Expressive.tertiaryContainer
                         clip: true
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "weather"
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 190
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.03
+                            }
+                        }
 
                         MouseArea {
                             id: weatherCardMouse
@@ -1312,6 +1531,16 @@ Window {
                                 font.pixelSize: Expressive.type.caption.size
                             }
                         }
+
+                        CardDragHandle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 24
+                            anchors.rightMargin: 58
+                            cardId: "weather"
+                            dragRoot: startCards
+                            tint: Expressive.contentTertiaryContainer
+                        }
                     }
 
                     // State statistics card (click opens the stats page).
@@ -1325,14 +1554,26 @@ Window {
                                          + stateCardActive.implicitWidth,
                                      stateCardLegend.implicitWidth,
                                      stateCardFooter.implicitWidth) + 40)
-                        x: weatherCard.x + weatherCard.width + win.gap
+                        x: startCards.dragId === "state"
+                            ? (startCards.pointerX - startCards.dragOffset)
+                            : startCards.slotXOf("state")
                         y: 0
-                        width: Math.max(0, Math.min(naturalWidth, flick.width - x))
+                        width: Math.max(0, Math.min(naturalWidth, flick.width))
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "state" ? 20 : 0
                         radius: Expressive.shapeXl
                         color: Expressive.primaryContainer
                         clip: true
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "state"
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 190
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.03
+                            }
+                        }
 
                         MouseArea {
                             id: stateCardMouse
@@ -1481,6 +1722,16 @@ Window {
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
                             }
+                        }
+
+                        CardDragHandle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 16
+                            anchors.rightMargin: 46
+                            cardId: "state"
+                            dragRoot: startCards
+                            tint: Expressive.contentPrimaryContainer
                         }
                     }
                 }

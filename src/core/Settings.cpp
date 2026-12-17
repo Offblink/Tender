@@ -11,6 +11,24 @@ const QString kHotkeyStart = QStringLiteral("win");
 const QString kHotkeyCharms = QStringLiteral("win+c");
 const QString kTaskbarNative = QStringLiteral("native");
 const QString kTaskbarMetro = QStringLiteral("metro");
+
+QStringList normalizeStartCardOrder(const QStringList &input)
+{
+    static const QStringList defaults = {
+        QStringLiteral("clock"), QStringLiteral("reminder"),
+        QStringLiteral("weather"), QStringLiteral("state")
+    };
+    QStringList out;
+    for (const QString &id : input) {
+        if (defaults.contains(id) && !out.contains(id))
+            out.append(id);
+    }
+    for (const QString &id : defaults) {
+        if (!out.contains(id))
+            out.append(id);
+    }
+    return out;
+}
 } // namespace
 
 Settings::Settings(QObject *parent)
@@ -206,6 +224,22 @@ void Settings::setStartPinnedAppIds(const QStringList &ids)
     m_settings.setValue(QStringLiteral("start.pinned"), ids);
     m_settings.sync();
     emit startPinnedAppsChanged();
+}
+
+QStringList Settings::startCardOrder() const
+{
+    return normalizeStartCardOrder(
+        m_settings.value(QStringLiteral("start.cardOrder")).toStringList());
+}
+
+void Settings::setStartCardOrder(const QStringList &order)
+{
+    const QStringList normalized = normalizeStartCardOrder(order);
+    if (startCardOrder() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("start.cardOrder"), normalized);
+    m_settings.sync();
+    emit startCardOrderChanged();
 }
 
 QString Settings::weatherCity() const

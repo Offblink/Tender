@@ -209,6 +209,10 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.switcherWinTab(), true);
         QCOMPARE(s.switcherThumbnails(), true);
         QCOMPARE(s.autostart(), false);
+        QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
+                                                  QStringLiteral("reminder"),
+                                                  QStringLiteral("weather"),
+                                                  QStringLiteral("state")}));
 
         s.setAccent(QStringLiteral("teal"));
         s.setReducedMotion(true);
@@ -219,6 +223,11 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
+        s.setStartCardOrder({QStringLiteral("state"), QStringLiteral("weather")});
+        QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
+                                                  QStringLiteral("weather"),
+                                                  QStringLiteral("clock"),
+                                                  QStringLiteral("reminder")}));
     }
     {
         Settings s2;
@@ -231,6 +240,10 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
         QCOMPARE(s2.startPinnedAppIds(),
                  (QStringList{QStringLiteral("start:1"), QStringLiteral("start:2")}));
+        QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
+                                                   QStringLiteral("weather"),
+                                                   QStringLiteral("clock"),
+                                                   QStringLiteral("reminder")}));
     }
     qunsetenv("WAG_CONFIG_DIR");
 }

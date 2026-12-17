@@ -21,6 +21,7 @@ class Settings : public QObject
     Q_PROPERTY(bool switcherThumbnails READ switcherThumbnails WRITE setSwitcherThumbnails NOTIFY switcherThumbnailsChanged)
     Q_PROPERTY(QStringList pinnedAppIds READ pinnedAppIds WRITE setPinnedAppIds NOTIFY pinnedAppsChanged)
     Q_PROPERTY(QStringList startPinnedAppIds READ startPinnedAppIds WRITE setStartPinnedAppIds NOTIFY startPinnedAppsChanged)
+    Q_PROPERTY(QStringList startCardOrder READ startCardOrder WRITE setStartCardOrder NOTIFY startCardOrderChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
 
@@ -72,6 +73,8 @@ public:
     bool hasPinnedKey() const;
     QStringList startPinnedAppIds() const;
     void setStartPinnedAppIds(const QStringList &ids);
+    QStringList startCardOrder() const;
+    void setStartCardOrder(const QStringList &order);
 
     QString weatherCity() const;
     void setWeatherCity(const QString &value);
@@ -101,6 +104,7 @@ signals:
     void switcherThumbnailsChanged();
     void pinnedAppsChanged();
     void startPinnedAppsChanged();
+    void startCardOrderChanged();
     void weatherCityChanged();
     void notifyTakeoverChanged();
 

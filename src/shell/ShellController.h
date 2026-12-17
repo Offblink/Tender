@@ -14,6 +14,7 @@ class QQuickWindow;
 class QQuickCloseEvent;
 class QQmlApplicationEngine;
 class QPropertyAnimation;
+class QVariantAnimation;
 class QSystemTrayIcon;
 class Settings;
 class AppRegistry;
@@ -54,6 +55,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString taskbarMode READ taskbarMode NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList pinnedApps READ pinnedApps NOTIFY pinnedAppsChanged)
     Q_PROPERTY(QVariantList startPinnedApps READ startPinnedApps NOTIFY startPinnedAppsChanged)
+    Q_PROPERTY(QStringList startCardOrder READ startCardOrder NOTIFY startCardOrderChanged)
     Q_PROPERTY(QVariantList fileResults READ fileResults NOTIFY fileResultsChanged)
     Q_PROPERTY(bool fileSearchBusy READ fileSearchBusy NOTIFY fileSearchStateChanged)
     Q_PROPERTY(bool fileSearchAvailable READ fileSearchAvailable NOTIFY fileSearchStateChanged)
@@ -118,6 +120,7 @@ public:
     QString taskbarMode() const;
     QVariantList pinnedApps() const;
     QVariantList startPinnedApps() const;
+    QStringList startCardOrder() const;
     QVariantList fileResults() const;
     bool fileSearchBusy() const;
     bool fileSearchAvailable() const;
@@ -227,6 +230,7 @@ public:
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
     Q_INVOKABLE void toggleTrayOverflow();
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
+    Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
     Q_INVOKABLE void moveTaskbarWindow(const QString &hwndStr, int toIndex);
     Q_INVOKABLE bool powerAction(const QString &action);
     Q_INVOKABLE void setTaskbarDrag(bool active);
@@ -247,6 +251,7 @@ signals:
     void windowsChanged();
     void pinnedAppsChanged();
     void startPinnedAppsChanged();
+    void startCardOrderChanged();
     void fileResultsChanged();
     void fileSearchStateChanged();
     void notifyStateChanged();
@@ -331,6 +336,7 @@ private:
     QTimer m_themeTimer;
     QTimer m_flyoutAutoHideTimer;
     QTimer m_fullscreenTimer;
+    QVariantAnimation *m_notifyAnim = nullptr;
     bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
 

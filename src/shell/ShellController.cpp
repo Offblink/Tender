@@ -22,6 +22,7 @@
 #include <winstring.h>
 
 #include <QAbstractAnimation>
+#include <QVariantAnimation>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -247,6 +248,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);
+    connect(m_settings, &Settings::startCardOrderChanged, this,
+            &ShellController::startCardOrderChanged);
 
     m_fileSearch = new EverythingSearch(this);
     connect(m_fileSearch, &EverythingSearch::resultsChanged, this, &ShellController::fileResultsChanged);
@@ -1196,6 +1199,8 @@ void ShellController::updateNotificationWindow()
         return;
     const int count = qMin(4, notifications().size());
     if (count <= 0) {
+        if (m_notifyAnim)
+            m_notifyAnim->stop();
         if (m_notifyWindow->isVisible())
             m_notifyWindow->hide();
         return;
@@ -1212,10 +1217,36 @@ void ShellController::updateNotificationWindow()
         avail = primaryGeometry();
     const int marginX = 16;
     const int marginY = 24;
-    m_notifyWindow->setGeometry(avail.x() + avail.width() - w - marginX,
-                                avail.y() + avail.height() - h - marginY, w, h);
-    m_notifyWindow->show();
-    m_notifyWindow->raise();
+    const QRect target(avail.x() + avail.width() - w - marginX,
+                       avail.y() + avail.height() - h - marginY, w, h);
+    if (!m_notifyWindow->isVisible()) {
+        if (m_notifyAnim)
+            m_notifyAnim->stop();
+        m_notifyWindow->setGeometry(target);
+        m_notifyWindow->show();
+        m_notifyWindow->raise();
+        return;
+    }
+    const QRect current = m_notifyWindow->geometry();
+    if (current == target)
+        return;
+    if (!m_notifyAnim) {
+        m_notifyAnim = new QVariantAnimation(this);
+        connect(m_notifyAnim, &QVariantAnimation::valueChanged, this,
+                [this, target](const QVariant &value) {
+                    if (!m_notifyWindow)
+                        return;
+                    const int hh = value.toInt();
+                    m_notifyWindow->setGeometry(target.x(), target.bottom() + 1 - hh,
+                                                target.width(), hh);
+                });
+    }
+    m_notifyAnim->stop();
+    m_notifyAnim->setDuration(m_settings->reducedMotion() ? 1 : 220);
+    m_notifyAnim->setEasingCurve(QEasingCurve::OutCubic);
+    m_notifyAnim->setStartValue(current.height());
+    m_notifyAnim->setEndValue(target.height());
+    m_notifyAnim->start();
 }
 
 QString ShellController::themeMode() const
@@ -1580,6 +1611,11 @@ QVariantList ShellController::pinnedApps() const
     return out;
 }
 
+QStringList ShellController::startCardOrder() const
+{
+    return m_settings->startCardOrder();
+}
+
 QVariantList ShellController::startPinnedApps() const
 {
     QVariantList out;
@@ -1659,6 +1695,19 @@ void ShellController::movePinnedApp(const QString &appId, int toIndex)
             order.append(id);
     }
     m_settings->setPinnedAppIds(order);
+}
+
+void ShellController::moveStartCard(const QString &cardId, int toIndex)
+{
+    QStringList order = m_settings->startCardOrder();
+    const int from = order.indexOf(cardId);
+    if (from < 0)
+        return;
+    toIndex = qBound(0, toIndex, order.size() - 1);
+    if (from == toIndex)
+        return;
+    order.move(from, toIndex);
+    m_settings->setStartCardOrder(order);
 }
 
 void ShellController::moveTaskbarWindow(const QString &hwndStr, int toIndex)
