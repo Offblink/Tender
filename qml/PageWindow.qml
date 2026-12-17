@@ -6,12 +6,15 @@ Window {
     id: win
     objectName: "pageWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: Expressive.surfaceLight
+    color: "transparent"
     visibility: Window.Hidden
 
     property string activePage: ""
     property bool animating: false
     property bool frontIsA: true
+    property bool coverVisible: false
+    property real coverAngle: 0
+    property real coverOpacity: 1
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
 
@@ -46,6 +49,8 @@ Window {
     function stopAnimations() {
         slideAnim.stop()
         entranceAnim.stop()
+        coverInAnim.stop()
+        coverOutAnim.stop()
     }
 
     function resetLoaders(name) {
@@ -65,6 +70,10 @@ Window {
         front.x = 0
         front.opacity = 1
         front.z = 1
+        stage.opacity = (App.pageCoverActive && !App.pageCoverOut && name !== "") ? 0 : 1
+        coverVisible = false
+        coverAngle = 0
+        coverOpacity = 1
         activePage = name
     }
 
@@ -84,6 +93,8 @@ Window {
         back.x = 0
         back.opacity = 0
         back.z = 0
+        stage.opacity = 1
+        coverVisible = false
     }
 
     function playEntrance() {
@@ -92,6 +103,7 @@ Window {
         var front = frontLoader()
         var dir = App.pageDirection >= 0 ? 1 : -1
         var offset = dir * win.width * 0.10
+        stage.opacity = 1
         front.z = 1
         front.visible = true
         front.enabled = false
@@ -107,11 +119,90 @@ Window {
         entranceAnim.restart()
     }
 
+    function playCoverIn() {
+        if (animating || activePage === "" || !App.pageCoverActive || App.pageCoverOut)
+            return
+        if (App.reducedMotion) {
+            stage.opacity = 1
+            coverVisible = false
+            App.finishPageCoverIn()
+            return
+        }
+        var front = frontLoader()
+        front.z = 1
+        front.visible = true
+        front.enabled = false
+        front.x = 0
+        front.opacity = 1
+        stage.opacity = 0
+        coverAngle = 0
+        coverOpacity = 1
+        coverVisible = true
+        animating = true
+        coverInPage.target = stage
+        coverInPage.from = 0
+        coverInPage.to = 1
+        coverInAngle.target = win
+        coverInAngle.from = 0
+        coverInAngle.to = -105
+        coverInFade.from = 1
+        coverInFade.to = 0
+        coverInAnim.restart()
+    }
+
+    function playCoverOut() {
+        if (animating || activePage === "" || !App.pageCoverActive || !App.pageCoverOut)
+            return
+        if (App.reducedMotion) {
+            App.finishPageCoverOut()
+            return
+        }
+        var front = frontLoader()
+        front.z = 1
+        front.visible = true
+        front.enabled = false
+        stage.opacity = 1
+        coverAngle = -105
+        coverOpacity = 0
+        coverVisible = true
+        animating = true
+        coverOutPage.target = stage
+        coverOutPage.from = 1
+        coverOutPage.to = 0
+        coverOutAngle.target = win
+        coverOutAngle.from = -105
+        coverOutAngle.to = 0
+        coverOutFade.from = 0
+        coverOutFade.to = 1
+        coverOutAnim.restart()
+    }
+
+    function finishCoverIn() {
+        animating = false
+        coverVisible = false
+        coverOpacity = 0
+        coverAngle = 0
+        stage.opacity = 1
+        if (App.pageCoverActive && !App.pageCoverOut)
+            App.finishPageCoverIn()
+        win.contentItem.forceActiveFocus()
+    }
+
+    function finishCoverOut() {
+        animating = false
+        coverVisible = false
+        App.finishPageCoverOut()
+    }
+
     function switchTo(name) {
         if (name === activePage)
             return
         if (name === "") {
             resetLoaders("")
+            return
+        }
+        if (App.pageCoverActive && !App.pageCoverOut) {
+            resetLoaders(name)
             return
         }
         if (!win.visible || activePage === "" || App.reducedMotion) {
@@ -135,6 +226,7 @@ Window {
         out.enabled = false
         out.x = 0
         out.opacity = 1
+        stage.opacity = 1
         activePage = name
         animating = true
         slideOutX.target = out
@@ -206,9 +298,72 @@ Window {
             win.snapToActive()
     }
 
+    ParallelAnimation {
+        id: coverInAnim
+        NumberAnimation {
+            id: coverInPage
+            property: "opacity"
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: coverInAngle
+            property: "coverAngle"
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        SequentialAnimation {
+            PauseAnimation { duration: 110 }
+            NumberAnimation {
+                id: coverInFade
+                target: win
+                property: "coverOpacity"
+                from: 1
+                to: 0
+                duration: 110
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: win.bellEase
+            }
+        }
+        onFinished: if (win.animating)
+            win.finishCoverIn()
+    }
+
+    ParallelAnimation {
+        id: coverOutAnim
+        NumberAnimation {
+            id: coverOutPage
+            property: "opacity"
+            duration: 170
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: coverOutAngle
+            property: "coverAngle"
+            duration: 210
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: coverOutFade
+            property: "coverOpacity"
+            duration: 160
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: if (win.animating)
+            win.finishCoverOut()
+    }
+
     onVisibleChanged: {
         if (visible) {
-            playEntrance()
+            if (App.pageCoverActive && !App.pageCoverOut)
+                playCoverIn()
+            else
+                playEntrance()
         } else if (activePage !== "") {
             resetLoaders("")
         }
@@ -224,6 +379,10 @@ Window {
         function onPageChanged() {
             win.switchTo(App.page || "")
         }
+        function onPageCoverChanged() {
+            if (App.pageCoverActive && App.pageCoverOut && win.visible && win.activePage !== "")
+                win.playCoverOut()
+        }
     }
 
     Component.onCompleted: {
@@ -232,9 +391,11 @@ Window {
     }
 
     Rectangle {
+        id: stage
         anchors.fill: parent
         color: Expressive.surfaceLight
         clip: true
+        opacity: 1
         Keys.onEscapePressed: App.pageBack()
 
         Loader {
@@ -256,18 +417,49 @@ Window {
             visible: false
             enabled: false
         }
+    }
 
-        MouseArea {
-            anchors.fill: parent
-            z: 10
-            visible: win.animating
-            enabled: win.animating
-            acceptedButtons: Qt.AllButtons
-            hoverEnabled: true
-            preventStealing: true
-            onWheel: function(wheel) {
-                wheel.accepted = true
-            }
+    Rectangle {
+        id: cover
+        x: App.pageCover.x !== undefined ? App.pageCover.x : 0
+        y: App.pageCover.y !== undefined ? App.pageCover.y : 0
+        width: App.pageCover.w !== undefined ? App.pageCover.w : 0
+        height: App.pageCover.h !== undefined ? App.pageCover.h : 0
+        radius: App.pageCover.radius !== undefined ? App.pageCover.radius : 0
+        color: App.pageCover.color !== undefined ? App.pageCover.color : Expressive.surfaceLight
+        visible: win.coverVisible
+        opacity: win.coverOpacity
+        z: 5
+        transform: Rotation {
+            origin.x: 0
+            origin.y: cover.height / 2
+            axis { x: 0; y: 1; z: 0 }
+            angle: win.coverAngle
+        }
+
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: 20
+            anchors.top: parent.top
+            anchors.topMargin: 18
+            text: App.pageCover.title !== undefined ? App.pageCover.title : ""
+            color: Expressive.content
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.titleMedium.size
+            font.weight: Expressive.type.titleMedium.weight
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        z: 10
+        visible: win.animating
+        enabled: win.animating
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        preventStealing: true
+        onWheel: function(wheel) {
+            wheel.accepted = true
         }
     }
 

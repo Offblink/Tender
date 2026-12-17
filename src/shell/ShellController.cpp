@@ -552,6 +552,7 @@ void ShellController::showStart()
         m_pageWindow->hide();
         if (m_taskManager)
             m_taskManager->setActive(false);
+        resetPageCover();
         m_page.clear();
         m_pageBackStack.clear();
         emit pageChanged();
@@ -806,7 +807,7 @@ void ShellController::presentPage()
 
 void ShellController::openPage(const QString &name)
 {
-    if (!m_pageWindow || lockActive())
+    if (!m_pageWindow || lockActive() || m_pageCoverActive)
         return;
     if (m_page == name && m_pageWindow->isVisible()) {
         closePage();
@@ -844,9 +845,94 @@ void ShellController::openPage(const QString &name)
     presentPage();
 }
 
+void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, qreal w, qreal h,
+                                       qreal radius, const QColor &color, const QString &title)
+{
+    if (!m_pageWindow || lockActive())
+        return;
+    if (m_pageWindow->isVisible() || !m_startWindow || !m_startWindow->isVisible()
+        || m_settings->reducedMotion() || w <= 0 || h <= 0) {
+        openPage(name);
+        return;
+    }
+    const QRect g = primaryGeometry();
+    const QString previousPage = m_page;
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
+    if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
+        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage"))
+        setSettingsScrollY(0);
+    if (m_taskManager)
+        m_taskManager->setActive(false);
+    m_pageBackStack.append(QStringLiteral("start"));
+    m_page = name;
+    if (name == QStringLiteral("usage") && m_usage)
+        m_usage->refresh();
+    m_pageDirection = 1;
+    m_pageFromCover = true;
+    m_pageCoverPage = name;
+    m_pageCover = QVariantMap{
+        {QStringLiteral("x"), x - g.x()},
+        {QStringLiteral("y"), y - g.y()},
+        {QStringLiteral("w"), w},
+        {QStringLiteral("h"), h},
+        {QStringLiteral("radius"), radius},
+        {QStringLiteral("color"), color},
+        {QStringLiteral("title"), title},
+    };
+    m_pageCoverActive = true;
+    m_pageCoverOut = false;
+    emit pageCoverChanged();
+    emit pageChanged();
+    presentPage();
+}
+
+void ShellController::finishPageCoverIn()
+{
+    if (!m_pageCoverActive || m_pageCoverOut)
+        return;
+    m_pageCoverActive = false;
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    emit pageCoverChanged();
+}
+
+void ShellController::finishPageCoverOut()
+{
+    if (!m_pageCoverActive || !m_pageCoverOut)
+        return;
+    m_pageCoverActive = false;
+    m_pageCoverOut = false;
+    m_pageFromCover = false;
+    m_pageCoverPage.clear();
+    emit pageCoverChanged();
+    if (m_taskManager)
+        m_taskManager->setActive(false);
+    if (m_pageWindow)
+        m_pageWindow->hide();
+    m_page.clear();
+    m_pageBackStack.clear();
+    emit pageChanged();
+    if (m_startWindow && m_startWindow->isVisible())
+        forceForeground(m_startWindow);
+    else
+        showStart();
+}
+
+void ShellController::resetPageCover()
+{
+    const bool changed = m_pageCoverActive || m_pageCoverOut || m_pageFromCover;
+    m_pageCoverActive = false;
+    m_pageCoverOut = false;
+    m_pageFromCover = false;
+    m_pageCoverPage.clear();
+    if (changed)
+        emit pageCoverChanged();
+}
+
 void ShellController::pageBack()
 {
-    if (!m_pageWindow || !m_pageWindow->isVisible())
+    if (!m_pageWindow || !m_pageWindow->isVisible() || m_pageCoverActive)
         return;
     if (m_pageBackStack.isEmpty()) {
         closePage();
@@ -854,10 +940,33 @@ void ShellController::pageBack()
     }
     const QString target = m_pageBackStack.takeLast();
     if (target == QStringLiteral("start")) {
+        const bool fromCover = m_pageFromCover && m_page == m_pageCoverPage
+            && !m_settings->reducedMotion();
+        if (fromCover) {
+            if (m_taskManager)
+                m_taskManager->setActive(false);
+            closeFlyout();
+            hideContextMenu();
+            if (m_switcherWindow && m_switcherWindow->isVisible())
+                hideSwitcher();
+            setTaskbarSuppressed(false);
+            if (m_startWindow) {
+                const QRect g = primaryGeometry();
+                const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
+                m_startWindow->setGeometry(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
+                m_startWindow->show();
+            }
+            m_pageWindow->raise();
+            m_pageCoverActive = true;
+            m_pageCoverOut = true;
+            emit pageCoverChanged();
+            return;
+        }
         m_pageBackStack.clear();
         if (m_taskManager)
             m_taskManager->setActive(false);
         m_pageWindow->hide();
+        resetPageCover();
         m_page.clear();
         emit pageChanged();
         showStart();
@@ -886,6 +995,7 @@ void ShellController::closePage()
     if (m_taskManager)
         m_taskManager->setActive(false);
     m_pageWindow->hide();
+    resetPageCover();
     m_page.clear();
     m_pageBackStack.clear();
     setSettingsScrollY(0);
@@ -2416,6 +2526,7 @@ void ShellController::updateLockWindowState()
             m_pageWindow->hide();
             if (m_taskManager)
                 m_taskManager->setActive(false);
+            resetPageCover();
             m_page.clear();
             m_pageBackStack.clear();
             emit pageChanged();

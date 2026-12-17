@@ -19,50 +19,6 @@ Window {
     property string selectedAppId: ""
     property bool powerMenuOpen: false
     property string powerActionName: ""
-    property string pendingCardPage: ""
-    property string lastCardId: ""
-    property bool cardFlipping: false
-    readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
-
-    function cardItem(id) {
-        if (id === "lock")
-            return lockCard
-        if (id === "usage")
-            return usageCard
-        if (id === "state")
-            return stateStatsCard
-        return null
-    }
-
-    function playCardOpen(cardId, pageName) {
-        if (win.cardFlipping)
-            return
-        var card = cardItem(cardId)
-        if (!card || App.reducedMotion) {
-            win.lastCardId = ""
-            App.openPage(pageName)
-            return
-        }
-        win.lastCardId = cardId
-        win.pendingCardPage = pageName
-        win.cardFlipping = true
-        card.flipAngle = -90
-        card.flipOpacity = 0
-        cardOpenTimer.restart()
-    }
-
-    Timer {
-        id: cardOpenTimer
-        interval: 130
-        repeat: false
-        onTriggered: {
-            var page = win.pendingCardPage
-            win.pendingCardPage = ""
-            win.cardFlipping = false
-            if (page !== "")
-                App.openPage(page)
-        }
-    }
     property var appsModel: App.apps
     property var groups: groupApps(appsModel, App.startPinnedApps, App.startAppOrder)
     property var flatApps: flattenApps(appsModel, App.startPinnedApps)
@@ -1904,29 +1860,6 @@ Window {
                         radius: Expressive.shapeXl
                         color: Expressive.primaryContainer
                         clip: true
-                        property real flipAngle: 0
-                        property real flipOpacity: 1
-                        opacity: flipOpacity
-                        transform: Rotation {
-                            origin.x: stateStatsCard.width / 2
-                            origin.y: stateStatsCard.height / 2
-                            axis { x: 0; y: 1; z: 0 }
-                            angle: stateStatsCard.flipAngle
-                        }
-                        Behavior on flipAngle {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 130
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
-                        Behavior on flipOpacity {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 110
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "state" && startCards.settleId === "state"
@@ -1971,8 +1904,12 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("state")
-                                if (!dragged)
-                                    win.playCardOpen("state", "states")
+                                if (!dragged) {
+                                    var origin = stateStatsCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCover("states", win.x + origin.x, win.y + origin.y,
+                                                          stateStatsCard.width, stateStatsCard.height,
+                                                          stateStatsCard.radius, stateStatsCard.color, "状态")
+                                }
                                 dragged = false
                             }
                             onCanceled: {
@@ -2145,29 +2082,6 @@ Window {
                         radius: Expressive.shapeXl
                         color: Expressive.tertiaryContainer
                         clip: true
-                        property real flipAngle: 0
-                        property real flipOpacity: 1
-                        opacity: flipOpacity
-                        transform: Rotation {
-                            origin.x: lockCard.width / 2
-                            origin.y: lockCard.height / 2
-                            axis { x: 0; y: 1; z: 0 }
-                            angle: lockCard.flipAngle
-                        }
-                        Behavior on flipAngle {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 130
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
-                        Behavior on flipOpacity {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 110
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "lock" && startCards.settleId === "lock"
@@ -2212,8 +2126,12 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("lock")
-                                if (!dragged)
-                                    win.playCardOpen("lock", "lock")
+                                if (!dragged) {
+                                    var origin = lockCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCover("lock", win.x + origin.x, win.y + origin.y,
+                                                          lockCard.width, lockCard.height,
+                                                          lockCard.radius, lockCard.color, "铜雀")
+                                }
                                 dragged = false
                             }
                             onCanceled: {
@@ -2329,29 +2247,6 @@ Window {
                         radius: Expressive.shapeXl
                         color: Expressive.surfaceContainerHigh
                         clip: true
-                        property real flipAngle: 0
-                        property real flipOpacity: 1
-                        opacity: flipOpacity
-                        transform: Rotation {
-                            origin.x: usageCard.width / 2
-                            origin.y: usageCard.height / 2
-                            axis { x: 0; y: 1; z: 0 }
-                            angle: usageCard.flipAngle
-                        }
-                        Behavior on flipAngle {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 130
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
-                        Behavior on flipOpacity {
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 110
-                                easing.type: Easing.BezierSpline
-                                easing.bezierCurve: win.bellEase
-                            }
-                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "usage" && startCards.settleId === "usage"
@@ -2396,8 +2291,12 @@ Window {
                                 if (startCards.didDrag)
                                     dragged = true
                                 startCards.endDrag("usage")
-                                if (!dragged)
-                                    win.playCardOpen("usage", "usage")
+                                if (!dragged) {
+                                    var origin = usageCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCover("usage", win.x + origin.x, win.y + origin.y,
+                                                          usageCard.width, usageCard.height,
+                                                          usageCard.radius, usageCard.color, "凤辣子")
+                                }
                                 dragged = false
                             }
                             onCanceled: {
@@ -3532,14 +3431,6 @@ Window {
             App.searchFiles("")
             if (!Weather.hasData && !Weather.loading)
                 Weather.refresh()
-            if (win.lastCardId !== "") {
-                var card = win.cardItem(win.lastCardId)
-                win.lastCardId = ""
-                if (card && !App.reducedMotion) {
-                    card.flipAngle = 0
-                    card.flipOpacity = 1
-                }
-            }
             root.forceActiveFocus()
         } else {
             App.searchFiles("")

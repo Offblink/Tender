@@ -4,11 +4,13 @@
 
 #include <dwmapi.h>
 
+#include <QColor>
 #include <QList>
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
+#include <QVariantMap>
 
 class QQuickWindow;
 class QQuickCloseEvent;
@@ -52,6 +54,9 @@ class ShellController : public QObject
     Q_PROPERTY(int pageDirection READ pageDirection NOTIFY pageChanged)
     Q_PROPERTY(bool flyoutClosing READ flyoutClosing NOTIFY flyoutClosingChanged)
     Q_PROPERTY(bool trayMenuClosing READ trayMenuClosing NOTIFY trayMenuClosingChanged)
+    Q_PROPERTY(QVariantMap pageCover READ pageCover NOTIFY pageCoverChanged)
+    Q_PROPERTY(bool pageCoverActive READ pageCoverActive NOTIFY pageCoverChanged)
+    Q_PROPERTY(bool pageCoverOut READ pageCoverOut NOTIFY pageCoverChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
@@ -128,6 +133,9 @@ public:
     int pageDirection() const { return m_pageDirection; }
     bool flyoutClosing() const { return m_flyoutClosing; }
     bool trayMenuClosing() const { return m_trayMenuClosing; }
+    QVariantMap pageCover() const { return m_pageCover; }
+    bool pageCoverActive() const { return m_pageCoverActive; }
+    bool pageCoverOut() const { return m_pageCoverOut; }
     bool closeOnLaunch() const;
     bool autostart() const;
     bool hotkeyStartEnabled() const;
@@ -271,7 +279,12 @@ public:
     void showCharms();
     void hideCharms(bool restoreForeground = true);
     Q_INVOKABLE void openPage(const QString &name);
+    Q_INVOKABLE void openPageFromCover(const QString &name, qreal x, qreal y, qreal w, qreal h,
+                                       qreal radius, const QColor &color, const QString &title);
+    Q_INVOKABLE void finishPageCoverIn();
+    Q_INVOKABLE void finishPageCoverOut();
     void presentPage();
+    void resetPageCover();
     void openUnlockForPath(const QString &path, const QString &actionHint = QString());
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
@@ -302,6 +315,7 @@ signals:
     void trayMenuChanged();
     void switcherChanged();
     void pageChanged();
+    void pageCoverChanged();
     void flyoutClosingChanged();
     void trayMenuClosingChanged();
     void focusSearchRequested();
@@ -392,6 +406,11 @@ private:
 
     QString m_page;
     int m_pageDirection = 1;
+    bool m_pageCoverActive = false;
+    bool m_pageCoverOut = false;
+    bool m_pageFromCover = false;
+    QString m_pageCoverPage;
+    QVariantMap m_pageCover;
     QStringList m_pageBackStack;
     QString m_switcherMode;
     QString m_flyoutPage;
