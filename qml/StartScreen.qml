@@ -1090,7 +1090,7 @@ Window {
                         id: weatherCard
                         x: 2 * (Expressive.grid.tileWide + win.gap)
                         y: 0
-                        width: Math.min(Expressive.grid.tileWide * 2 + win.gap,
+                        width: Math.min(340,
                                          Math.max(Expressive.grid.tileWide, flick.width - x))
                         height: Expressive.grid.tileLarge
                         radius: Expressive.shapeXl
