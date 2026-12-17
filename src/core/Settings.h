@@ -16,7 +16,6 @@ class Settings : public QObject
     Q_PROPERTY(QString taskbarMode READ taskbarMode WRITE setTaskbarMode NOTIFY taskbarModeChanged)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch WRITE setCloseOnLaunch NOTIFY closeOnLaunchChanged)
-    Q_PROPERTY(bool showAllApps READ showAllApps WRITE setShowAllApps NOTIFY showAllAppsChanged)
     Q_PROPERTY(bool switcherAltTab READ switcherAltTab WRITE setSwitcherAltTab NOTIFY switcherAltTabChanged)
     Q_PROPERTY(bool switcherWinTab READ switcherWinTab WRITE setSwitcherWinTab NOTIFY switcherWinTabChanged)
     Q_PROPERTY(bool switcherThumbnails READ switcherThumbnails WRITE setSwitcherThumbnails NOTIFY switcherThumbnailsChanged)
@@ -59,9 +58,6 @@ public:
     bool closeOnLaunch() const;
     void setCloseOnLaunch(bool value);
 
-    bool showAllApps() const;
-    void setShowAllApps(bool value);
-
     bool switcherAltTab() const;
     void setSwitcherAltTab(bool value);
 
@@ -100,7 +96,6 @@ signals:
     void taskbarModeChanged();
     void autostartChanged();
     void closeOnLaunchChanged();
-    void showAllAppsChanged();
     void switcherAltTabChanged();
     void switcherWinTabChanged();
     void switcherThumbnailsChanged();

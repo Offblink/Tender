@@ -9,42 +9,31 @@ Rectangle {
     property int viewYear: now.getFullYear()
     property int viewMonth: now.getMonth()
     readonly property var summary: buildMonthStats(
-        viewYear, viewMonth, App.scheduleEvents, App.scheduleStates)
+        viewYear, viewMonth, App.stateEntries, App.statePresets)
 
     function pad2(n) {
         return n < 10 ? "0" + n : "" + n
     }
 
-    function eventMinutes(e) {
-        var s = String(e.start || "").split(":")
-        var en = String(e.end || "").split(":")
-        if (s.length !== 2 || en.length !== 2)
-            return 0
-        var sm = parseInt(s[0], 10) * 60 + parseInt(s[1], 10)
-        var em = parseInt(en[0], 10) * 60 + parseInt(en[1], 10)
-        if (isNaN(sm) || isNaN(em) || em <= sm)
-            return 0
-        return em - sm
-    }
-
-    function buildMonthStats(y, m, list, palette) {
+    function buildMonthStats(y, m, list, presets) {
         var prefix = y + "-" + pad2(m + 1)
         var byName = {}
         var order = []
-        var p = palette || []
+        var daySets = {}
+        var p = presets || []
         for (var i = 0; i < p.length; ++i) {
             byName[p[i].name] = {
                 name: p[i].name,
                 label: p[i].label || p[i].name,
                 color: p[i].color,
                 count: 0,
-                minutes: 0,
+                days: 0,
                 percent: 0
             }
             order.push(p[i].name)
+            daySets[p[i].name] = {}
         }
         var totalCount = 0
-        var totalMin = 0
         var days = {}
         if (list) {
             for (var j = 0; j < list.length; ++j) {
@@ -58,49 +47,37 @@ Rectangle {
                         label: e.stateLabel || name,
                         color: e.colorHex || "#FFB900",
                         count: 0,
-                        minutes: 0,
+                        days: 0,
                         percent: 0
                     }
                     order.push(name)
+                    daySets[name] = {}
                 }
-                var d = eventMinutes(e)
                 byName[name].count += 1
-                byName[name].minutes += d
-                totalCount += 1
-                totalMin += d
+                daySets[name][e.date] = true
                 days[e.date] = true
+                totalCount += 1
             }
         }
         var active = []
         for (var k = 0; k < order.length; ++k) {
             var st = byName[order[k]]
             if (st.count > 0) {
-                st.percent = totalMin > 0 ? st.minutes / totalMin : 0
+                st.days = Object.keys(daySets[st.name] || {}).length
+                st.percent = totalCount > 0 ? st.count / totalCount : 0
                 active.push(st)
             }
         }
         active.sort(function(a, b) {
-            if (a.minutes !== b.minutes)
-                return b.minutes - a.minutes
+            if (a.count !== b.count)
+                return b.count - a.count
             return a.name < b.name ? -1 : 1
         })
-        var dayCount = 0
-        for (var key in days)
-            dayCount++
         return {
             active: active,
             totalCount: totalCount,
-            totalMin: totalMin,
-            activeDays: dayCount
+            activeDays: Object.keys(days).length
         }
-    }
-
-    function formatMinutes(min) {
-        if (min <= 0)
-            return "0 分钟"
-        if (min < 60)
-            return Math.round(min) + " 分钟"
-        return (Math.round(min / 60 * 10) / 10) + " 小时"
     }
 
     function shiftMonth(delta) {
@@ -131,8 +108,8 @@ Rectangle {
 
             PageHeader {
                 width: parent.width
-                title: "日程状态统计"
-                subtitle: "按日程起止时长累计，重叠日程分别计入"
+                title: "状态统计"
+                subtitle: "按本月状态记录次数统计"
                 showBack: true
                 onBackClicked: App.closePage()
             }
@@ -188,20 +165,20 @@ Rectangle {
                         spacing: 4
 
                         Text {
-                            text: "日程数量"
+                            text: "状态记录"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
                         }
                         Text {
-                            text: page.summary.totalCount + " 个"
+                            text: page.summary.totalCount + " 条"
                             color: Expressive.contentLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: 28
                             font.weight: 500
                         }
                         Text {
-                            text: page.summary.activeDays + " 天有日程"
+                            text: page.summary.activeDays + " 天有记录"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -224,20 +201,23 @@ Rectangle {
                         spacing: 4
 
                         Text {
-                            text: "日程总时长"
+                            text: "记录天数"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
                         }
                         Text {
-                            text: page.formatMinutes(page.summary.totalMin)
+                            text: page.summary.activeDays + " 天"
                             color: Expressive.contentLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: 28
                             font.weight: 500
                         }
                         Text {
-                            text: "按起止时间累计"
+                            text: page.summary.activeDays > 0
+                                ? "日均 " + (Math.round(page.summary.totalCount
+                                                        / page.summary.activeDays * 10) / 10) + " 条"
+                                : "按有记录的天数"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -298,7 +278,7 @@ Rectangle {
                     spacing: 12
 
                     Text {
-                        text: "状态分布（按日程时长）"
+                        text: "状态分布（按记录次数）"
                         color: Expressive.contentLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.titleMedium.size
@@ -306,15 +286,15 @@ Rectangle {
                     }
 
                     Text {
-                        visible: page.summary.totalMin === 0
-                        text: "这个月还没有日程"
+                        visible: page.summary.totalCount === 0
+                        text: "这个月还没有状态"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
                     Rectangle {
-                        visible: page.summary.totalMin > 0
+                        visible: page.summary.totalCount > 0
                         width: parent.width
                         height: 18
                         radius: Expressive.shapeFull
@@ -414,8 +394,8 @@ Rectangle {
                             anchors.right: parent.right
                             anchors.rightMargin: 16
                             anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.count + " 个 · " + page.formatMinutes(modelData.minutes)
-                                + " · " + Math.round(modelData.percent * 100) + "%"
+                            text: modelData.count + " 条 · " + modelData.days + " 天 · "
+                                + Math.round(modelData.percent * 100) + "%"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelMedium.size

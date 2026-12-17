@@ -26,42 +26,37 @@ Window {
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd yyyy-MM-dd")
     property date currentDate: new Date()
-    property string screenInfo: win.screen
-        ? (Math.round(win.screen.width) + " × " + Math.round(win.screen.height)
-           + "  @" + Math.round(win.screen.devicePixelRatio * 100) + "%")
-        : ""
+    property bool routineEditorOpen: false
+    property bool routineConfirmDelete: false
+    property string routineEditId: ""
+    property string routineFormTitle: ""
+    property string routineFormTime: "09:00"
+    property string routineFormRepeat: "once"
+    property string routineFormDate: ""
+    property var routineFormDays: [1, 2, 3, 4, 5]
+    property bool routineFormSkipNext: false
+    property string routineFormError: ""
 
-    readonly property var monthScheduleStats: computeMonthScheduleStats(
-        win.currentDate, App.scheduleEvents, App.scheduleStates)
+    readonly property var monthStateStats: computeMonthStateStats(
+        win.currentDate, App.stateEntries, App.statePresets)
 
-    function schedulePad2(n) {
+    function statePad2(n) {
         return n < 10 ? "0" + n : "" + n
     }
 
-    function scheduleEventMinutes(e) {
-        var s = String(e.start || "").split(":")
-        var en = String(e.end || "").split(":")
-        if (s.length !== 2 || en.length !== 2)
-            return 0
-        var sm = parseInt(s[0], 10) * 60 + parseInt(s[1], 10)
-        var em = parseInt(en[0], 10) * 60 + parseInt(en[1], 10)
-        if (isNaN(sm) || isNaN(em) || em <= sm)
-            return 0
-        return em - sm
+    function stateDateKey(d) {
+        return d.getFullYear() + "-" + statePad2(d.getMonth() + 1) + "-" + statePad2(d.getDate())
     }
 
-    function computeMonthScheduleStats(nowDate, list, palette) {
-        var prefix = nowDate.getFullYear() + "-" + schedulePad2(nowDate.getMonth() + 1)
-        var mins = {}
+    function computeMonthStateStats(nowDate, list, presets) {
+        var prefix = nowDate.getFullYear() + "-" + statePad2(nowDate.getMonth() + 1)
         var counts = {}
         var hexByName = {}
         var labelByName = {}
         var days = {}
         var totalCount = 0
-        var totalMin = 0
-        var p = palette || []
+        var p = presets || []
         for (var i = 0; i < p.length; ++i) {
-            mins[p[i].name] = 0
             counts[p[i].name] = 0
             hexByName[p[i].name] = p[i].color
             labelByName[p[i].name] = p[i].label || p[i].name
@@ -72,40 +67,38 @@ Window {
                 if (!e || !e.date || String(e.date).indexOf(prefix) !== 0)
                     continue
                 var name = e.state || "happy"
-                if (mins[name] === undefined) {
-                    mins[name] = 0
+                if (counts[name] === undefined) {
                     counts[name] = 0
                     hexByName[name] = e.colorHex || "#FFB900"
                     labelByName[name] = e.stateLabel || name
                 }
-                var d = scheduleEventMinutes(e)
-                mins[name] += d
                 counts[name] += 1
-                totalMin += d
                 totalCount += 1
                 days[e.date] = true
             }
         }
         var segments = []
-        for (var key in mins) {
+        for (var key in counts) {
             if (counts[key] > 0) {
                 segments.push({
                     name: key,
                     label: labelByName[key] || key,
                     color: hexByName[key] || "#0050EF",
-                    minutes: mins[key],
                     count: counts[key],
-                    percent: totalMin > 0 ? mins[key] / totalMin : 0
+                    percent: totalCount > 0 ? counts[key] / totalCount : 0
                 })
             }
         }
-        segments.sort(function(a, b) { return b.minutes - a.minutes })
+        segments.sort(function(a, b) {
+            if (a.count !== b.count)
+                return b.count - a.count
+            return a.name < b.name ? -1 : 1
+        })
         var dayCount = 0
         for (var k in days)
             dayCount++
         return {
             count: totalCount,
-            totalMin: totalMin,
             segments: segments,
             top: segments.slice(0, 3),
             activeStates: segments.length,
@@ -113,12 +106,120 @@ Window {
         }
     }
 
-    function formatScheduleMinutes(min) {
-        if (min <= 0)
-            return "0 分钟"
-        if (min < 60)
-            return Math.round(min) + " 分钟"
-        return (Math.round(min / 60 * 10) / 10) + " 小时"
+    function routineDone(r) {
+        if (!r)
+            return false
+        if (r.repeat === "once")
+            return !!r.completed
+        return r.lastDoneDate === stateDateKey(win.currentDate)
+    }
+
+    function routineBadge(r) {
+        if (!r)
+            return ""
+        var base = r.repeat === "once" && r.date && r.date.length >= 10
+            ? "单次 · " + r.date.substring(5)
+            : (r.repeatLabel || "")
+        return r.skipNext ? base + " · 下次跳过" : base
+    }
+
+    function normalizeRoutineTime(text) {
+        var m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim())
+        if (!m)
+            return ""
+        var h = parseInt(m[1], 10)
+        var mins = parseInt(m[2], 10)
+        if (isNaN(h) || isNaN(mins) || h < 0 || h > 23 || mins < 0 || mins > 59)
+            return ""
+        return statePad2(h) + ":" + statePad2(mins)
+    }
+
+    function openRoutineAdd() {
+        var nowD = new Date()
+        var h = nowD.getHours() + 1
+        if (h > 23)
+            h = 23
+        win.routineEditId = ""
+        win.routineFormTitle = ""
+        win.routineFormTime = statePad2(h) + ":00"
+        win.routineFormRepeat = "once"
+        win.routineFormDate = ""
+        win.routineFormDays = [1, 2, 3, 4, 5]
+        win.routineFormSkipNext = false
+        win.routineFormError = ""
+        win.routineConfirmDelete = false
+        win.routineEditorOpen = true
+        Qt.callLater(function() {
+            if (win.routineEditorOpen)
+                routineTitleInput.forceActiveFocus()
+        })
+    }
+
+    function openRoutineEdit(r) {
+        win.routineEditId = r.id || ""
+        win.routineFormTitle = r.title || ""
+        win.routineFormTime = r.time || "09:00"
+        win.routineFormRepeat = r.repeat || "once"
+        win.routineFormDate = r.date || ""
+        win.routineFormDays = r.days ? r.days.slice() : [1, 2, 3, 4, 5]
+        win.routineFormSkipNext = !!r.skipNext
+        win.routineFormError = ""
+        win.routineConfirmDelete = false
+        win.routineEditorOpen = true
+        Qt.callLater(function() {
+            if (win.routineEditorOpen)
+                routineTitleInput.forceActiveFocus()
+        })
+    }
+
+    function closeRoutineEditor() {
+        win.routineEditorOpen = false
+        win.routineConfirmDelete = false
+        win.routineFormError = ""
+        root.forceActiveFocus()
+    }
+
+    function saveRoutine() {
+        var t = normalizeRoutineTime(win.routineFormTime)
+        if (t.length === 0) {
+            win.routineFormError = "时间格式应为 HH:mm"
+            return
+        }
+        var repeat = win.routineFormRepeat
+        var date = repeat === "once" ? win.routineFormDate.trim() : ""
+        var days = repeat === "custom" ? win.routineFormDays : []
+        var ok = win.routineEditId.length > 0
+            ? App.updateRoutine(win.routineEditId, win.routineFormTitle, t, repeat, date, days,
+                                win.routineFormSkipNext)
+            : App.addRoutine(win.routineFormTitle, t, repeat, date, days, win.routineFormSkipNext)
+        if (!ok) {
+            win.routineFormError = App.routineError.length > 0 ? App.routineError : "保存失败"
+            return
+        }
+        win.closeRoutineEditor()
+    }
+
+    function deleteRoutine() {
+        if (win.routineEditId.length > 0 && !App.removeRoutine(win.routineEditId)) {
+            win.routineFormError = App.routineError.length > 0 ? App.routineError : "删除失败"
+            return
+        }
+        win.closeRoutineEditor()
+    }
+
+    function toggleRoutineDay(day) {
+        var current = win.routineFormDays ? win.routineFormDays.slice() : []
+        var idx = current.indexOf(day)
+        if (idx >= 0)
+            current.splice(idx, 1)
+        else
+            current.push(day)
+        current.sort(function(a, b) { return a - b })
+        win.routineFormDays = current
+    }
+
+    function toggleRoutineDone(r) {
+        App.setRoutineDone(r.id, !win.routineDone(r))
     }
 
     Timer {
@@ -328,6 +429,13 @@ Window {
         focus: true
 
         Keys.onPressed: (event) => {
+            if (win.routineEditorOpen) {
+                if (event.key === Qt.Key_Escape) {
+                    win.closeRoutineEditor()
+                    event.accepted = true
+                }
+                return
+            }
             if (event.key === Qt.Key_Escape) {
                 if (win.powerMenuOpen) {
                     win.powerMenuOpen = false
@@ -588,28 +696,209 @@ Window {
                         backText: win.dateText
                     }
 
-                    Tile {
+                    // Reminder ("提醒") module: single time per routine, sorted by time.
+                    Rectangle {
+                        id: routineCard
                         x: Expressive.grid.tileWide + win.gap
                         y: 0
-                        tileSize: "wide"
-                        flipable: true
-                        tileColor: Expressive.secondaryContainer
-                        foreground: Expressive.contentSecondaryContainer
-                        title: "显示器"
-                        centerText: win.screenInfo
-                        backTitle: "系统"
-                        backText: "Windows 11 · Wag 0.1.0"
-                    }
+                        width: Expressive.grid.tileWide
+                        height: Expressive.grid.tileLarge
+                        radius: Expressive.shapeXl
+                        color: Expressive.secondaryContainer
+                        clip: true
 
-                    Tile {
-                        visible: App.showAllApps
-                        x: Expressive.grid.tileWide + win.gap
-                        y: Expressive.grid.tile + win.gap
-                        tileSize: "wide"
-                        title: "全部应用"
-                        glyph: "\uE71D"
-                        glyphIsIcon: true
-                        onClicked: App.openAppList()
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 16
+
+                            Item {
+                                id: routineHeader
+                                width: parent.width
+                                height: 28
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "提醒"
+                                    color: Expressive.contentSecondaryContainer
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.titleMedium.size
+                                    font.weight: Expressive.type.titleMedium.weight
+                                }
+
+                                Item {
+                                    id: routineAddButton
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 28
+                                    height: 28
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: Expressive.shapeFull
+                                        color: routineAddMouse.containsMouse
+                                            ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.16)
+                                            : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.08)
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "\uE710"
+                                        color: Expressive.contentSecondaryContainer
+                                        font.family: "Segoe MDL2 Assets"
+                                        font.pixelSize: 11
+                                    }
+
+                                    MouseArea {
+                                        id: routineAddMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: win.openRoutineAdd()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                id: routineSub
+                                anchors.top: routineHeader.bottom
+                                anchors.topMargin: 2
+                                width: parent.width
+                                text: App.routines.length > 0
+                                    ? "按时间排序 · " + App.routines.length + " 条"
+                                    : "定时弹出通知提醒"
+                                elide: Text.ElideRight
+                                color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+
+                            ListView {
+                                id: routineList
+                                visible: App.routines.length > 0
+                                anchors.top: routineSub.bottom
+                                anchors.topMargin: 6
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                clip: true
+                                spacing: 2
+                                model: App.routines
+
+                                delegate: Rectangle {
+                                    id: routineRow
+                                    readonly property bool done: win.routineDone(modelData)
+                                    width: routineList.width - 10
+                                    height: 40
+                                    radius: Expressive.shapeMd
+                                    color: routineRowMouse.containsMouse
+                                        ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.10)
+                                        : "transparent"
+
+                                    MouseArea {
+                                        id: routineRowMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        onClicked: win.openRoutineEdit(modelData)
+                                    }
+
+                                    Rectangle {
+                                        id: doneCircle
+                                        x: 4
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 20
+                                        height: 20
+                                        radius: Expressive.shapeFull
+                                        color: routineRow.done ? App.accentColor : "transparent"
+                                        border.width: 1.5
+                                        border.color: routineRow.done
+                                            ? App.accentColor
+                                            : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.5)
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: routineRow.done
+                                            text: "\uE73E"
+                                            color: App.onAccentColor
+                                            font.family: "Segoe MDL2 Assets"
+                                            font.pixelSize: 10
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            onClicked: win.toggleRoutineDone(modelData)
+                                        }
+                                    }
+
+                                    Column {
+                                        x: 32
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width - 32 - 2
+                                        spacing: 0
+
+                                        Row {
+                                            width: parent.width
+                                            spacing: 6
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: modelData.time
+                                                color: routineRow.done
+                                                    ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
+                                                    : Expressive.contentSecondaryContainer
+                                                font.family: Expressive.fontFamily
+                                                font.pixelSize: Expressive.type.bodyMedium.size
+                                                font.weight: 600
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - 42
+                                                text: modelData.title.length > 0 ? modelData.title : "提醒"
+                                                elide: Text.ElideRight
+                                                color: routineRow.done
+                                                    ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
+                                                    : Expressive.contentSecondaryContainer
+                                                font.family: Expressive.fontFamily
+                                                font.pixelSize: Expressive.type.bodyMedium.size
+                                                font.strikeout: routineRow.done
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            text: win.routineBadge(modelData)
+                                            elide: Text.ElideRight
+                                            color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.7)
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: App.routines.length === 0
+                                anchors.top: routineSub.bottom
+                                anchors.topMargin: 26
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: "还没有提醒\n点右上角 + 添加"
+                                color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                                lineHeight: 1.2
+                            }
+
+                            ScrollBar {
+                                target: routineList
+                                active: routineList.visible
+                                anchors.top: routineList.top
+                                anchors.bottom: routineList.bottom
+                                anchors.right: parent.right
+                                anchors.rightMargin: -10
+                            }
+                        }
                     }
 
                     // Weather card (whereami + 上知 data source).
@@ -837,10 +1126,10 @@ Window {
                         }
                     }
 
-                    // Schedule state statistics card (click opens the stats page).
+                    // State statistics card (click opens the stats page).
                     Rectangle {
-                        id: scheduleStatsCard
-                        readonly property var stats: win.monthScheduleStats
+                        id: stateStatsCard
+                        readonly property var stats: win.monthStateStats
                         x: weatherCard.x + weatherCard.width + win.gap
                         y: 0
                         width: Math.max(0, Math.min(Expressive.grid.tileWide * 2 + win.gap,
@@ -852,18 +1141,18 @@ Window {
                         clip: true
 
                         MouseArea {
-                            id: scheduleCardMouse
+                            id: stateCardMouse
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton
-                            onClicked: App.openSchedulePage()
+                            onClicked: App.openStatePage()
                         }
 
                         Rectangle {
                             anchors.fill: parent
                             radius: parent.radius
                             color: Expressive.withAlpha(Expressive.content, 0.06)
-                            visible: scheduleCardMouse.containsMouse
+                            visible: stateCardMouse.containsMouse
                         }
 
                         Item {
@@ -871,8 +1160,8 @@ Window {
                             anchors.margins: 20
 
                             Text {
-                                id: scheduleCardTitle
-                                text: "日程状态"
+                                id: stateCardTitle
+                                text: "状态"
                                 color: Expressive.contentPrimaryContainer
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.titleMedium.size
@@ -890,20 +1179,21 @@ Window {
                             }
 
                             Text {
-                                anchors.top: scheduleCardTitle.bottom
+                                anchors.top: stateCardTitle.bottom
                                 anchors.topMargin: 2
                                 text: win.currentDate.getFullYear() + "年"
                                     + (win.currentDate.getMonth() + 1) + "月 · "
-                                    + scheduleStatsCard.stats.count + " 个日程"
+                                    + stateStatsCard.stats.count + " 条状态 · "
+                                    + stateStatsCard.stats.activeDays + " 天"
                                 color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.labelMedium.size
                             }
 
                             Text {
-                                anchors.top: scheduleCardTitle.bottom
+                                anchors.top: stateCardTitle.bottom
                                 anchors.topMargin: 26
-                                text: win.formatScheduleMinutes(scheduleStatsCard.stats.totalMin)
+                                text: stateStatsCard.stats.count + " 条"
                                 color: Expressive.contentPrimaryContainer
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: 34
@@ -911,18 +1201,18 @@ Window {
                             }
 
                             Text {
-                                visible: scheduleStatsCard.stats.count > 0
+                                visible: stateStatsCard.stats.count > 0
                                 anchors.right: parent.right
-                                anchors.top: scheduleCardTitle.bottom
+                                anchors.top: stateCardTitle.bottom
                                 anchors.topMargin: 42
-                                text: scheduleStatsCard.stats.activeStates + " 种状态"
+                                text: stateStatsCard.stats.activeStates + " 种状态"
                                 color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.labelMedium.size
                             }
 
                             Rectangle {
-                                visible: scheduleStatsCard.stats.totalMin > 0
+                                visible: stateStatsCard.stats.count > 0
                                 y: 122
                                 width: parent.width
                                 height: 10
@@ -936,7 +1226,7 @@ Window {
                                     spacing: 0
 
                                     Repeater {
-                                        model: scheduleStatsCard.stats.segments
+                                        model: stateStatsCard.stats.segments
                                         delegate: Rectangle {
                                             width: modelData.percent * parent.width
                                             height: parent.height
@@ -947,12 +1237,12 @@ Window {
                             }
 
                             Row {
-                                visible: scheduleStatsCard.stats.top.length > 0
+                                visible: stateStatsCard.stats.top.length > 0
                                 y: 146
                                 spacing: 12
 
                                 Repeater {
-                                    model: scheduleStatsCard.stats.top
+                                    model: stateStatsCard.stats.top
                                     delegate: Row {
                                         spacing: 5
 
@@ -976,10 +1266,10 @@ Window {
                             }
 
                             Text {
-                                visible: scheduleStatsCard.stats.count === 0
+                                visible: stateStatsCard.stats.count === 0
                                 y: 122
                                 width: parent.width
-                                text: "还没有日程\n点击查看统计"
+                                text: "还没有状态\n点击查看统计"
                                 color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.75)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.bodyMedium.size
@@ -1172,6 +1462,440 @@ Window {
                 ? "Ctrl+Enter · " + App.fileSearchStatus
                 : "Ctrl+Enter 使用默认浏览器打开 Bing 搜索"
             onClicked: App.openWebSearch(win.query)
+        }
+
+        Rectangle {
+            id: routineEditor
+            visible: win.routineEditorOpen
+            anchors.fill: parent
+            z: 120
+            color: Expressive.withAlpha(Expressive.content, 0.45)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.closeRoutineEditor()
+            }
+
+            Rectangle {
+                id: routineEditorCard
+                width: 420
+                height: routineEditorColumn.implicitHeight + 48
+                anchors.centerIn: parent
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerHighLight
+
+                MouseArea { anchors.fill: parent }
+
+                Column {
+                    id: routineEditorColumn
+                    x: 24
+                    y: 24
+                    width: parent.width - 48
+                    spacing: 10
+
+                    Text {
+                        text: win.routineEditId.length > 0 ? "编辑提醒" : "添加提醒"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.titleMedium.size
+                        font.weight: Expressive.type.titleMedium.weight
+                    }
+
+                    Text {
+                        text: "时间"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 40
+                        radius: Expressive.shapeMd
+                        color: Expressive.surfaceContainerLowLight
+                        border.width: 1
+                        border.color: routineTimeInput.activeFocus
+                            ? App.accentColor
+                            : Expressive.outlineVariantLight
+
+                        TextInput {
+                            id: routineTimeInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: win.routineFormTime
+                            color: Expressive.contentLight
+                            selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                            selectedTextColor: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            selectByMouse: true
+                            onTextEdited: win.routineFormTime = text
+                            Keys.onReturnPressed: win.saveRoutine()
+                            Keys.onEnterPressed: win.saveRoutine()
+                        }
+                    }
+
+                    Text {
+                        text: "重复"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { name: "once", label: "单次" },
+                                { name: "daily", label: "每天" },
+                                { name: "weekdays", label: "工作日" },
+                                { name: "weekends", label: "周末" },
+                                { name: "custom", label: "自定义" }
+                            ]
+                            delegate: Rectangle {
+                                id: repeatChip
+                                readonly property bool selected: win.routineFormRepeat === modelData.name
+                                width: repeatChipLabel.implicitWidth + 24
+                                height: 32
+                                radius: Expressive.shapeFull
+                                color: repeatChip.selected
+                                    ? Expressive.withAlpha(App.accentColor, 0.18)
+                                    : Expressive.surfaceContainerLowLight
+                                border.width: repeatChip.selected ? 1.5 : 1
+                                border.color: repeatChip.selected
+                                    ? App.accentColor
+                                    : Expressive.outlineVariantLight
+
+                                Text {
+                                    id: repeatChipLabel
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                    font.weight: repeatChip.selected ? 600 : 400
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: win.routineFormRepeat = modelData.name
+                                }
+                            }
+                        }
+                    }
+
+                    Column {
+                        visible: win.routineFormRepeat === "once"
+                        width: parent.width
+                        spacing: 4
+
+                        Text {
+                            text: "日期（可选）"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 40
+                            radius: Expressive.shapeMd
+                            color: Expressive.surfaceContainerLowLight
+                            border.width: 1
+                            border.color: routineDateInput.activeFocus
+                                ? App.accentColor
+                                : Expressive.outlineVariantLight
+
+                            TextInput {
+                                id: routineDateInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                verticalAlignment: TextInput.AlignVCenter
+                                text: win.routineFormDate
+                                color: Expressive.contentLight
+                                selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                                selectedTextColor: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                                selectByMouse: true
+                                onTextEdited: win.routineFormDate = text
+                                Keys.onReturnPressed: win.saveRoutine()
+                                Keys.onEnterPressed: win.saveRoutine()
+                            }
+                        }
+
+                        Text {
+                            text: "留空 = 最近一次（今天或明天）"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                    }
+
+                    Column {
+                        visible: win.routineFormRepeat === "custom"
+                        width: parent.width
+                        spacing: 4
+
+                        Text {
+                            text: "星期"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+
+                        Row {
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { day: 1, label: "一" }, { day: 2, label: "二" },
+                                    { day: 3, label: "三" }, { day: 4, label: "四" },
+                                    { day: 5, label: "五" }, { day: 6, label: "六" },
+                                    { day: 7, label: "日" }
+                                ]
+                                delegate: Rectangle {
+                                    id: dayChip
+                                    readonly property bool selected:
+                                        (win.routineFormDays || []).indexOf(modelData.day) >= 0
+                                    width: 36
+                                    height: 32
+                                    radius: Expressive.shapeFull
+                                    color: dayChip.selected
+                                        ? Expressive.withAlpha(App.accentColor, 0.18)
+                                        : Expressive.surfaceContainerLowLight
+                                    border.width: dayChip.selected ? 1.5 : 1
+                                    border.color: dayChip.selected
+                                        ? App.accentColor
+                                        : Expressive.outlineVariantLight
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.labelMedium.size
+                                        font.weight: dayChip.selected ? 600 : 400
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: win.toggleRoutineDay(modelData.day)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "标题（可选）"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 40
+                        radius: Expressive.shapeMd
+                        color: Expressive.surfaceContainerLowLight
+                        border.width: 1
+                        border.color: routineTitleInput.activeFocus
+                            ? App.accentColor
+                            : Expressive.outlineVariantLight
+
+                        TextInput {
+                            id: routineTitleInput
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            verticalAlignment: TextInput.AlignVCenter
+                            text: win.routineFormTitle
+                            color: Expressive.contentLight
+                            selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                            selectedTextColor: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            selectByMouse: true
+                            onTextEdited: win.routineFormTitle = text
+                            Keys.onReturnPressed: win.saveRoutine()
+                            Keys.onEnterPressed: win.saveRoutine()
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 50
+                        radius: Expressive.shapeMd
+                        color: Expressive.surfaceContainerLowLight
+                        border.width: 1
+                        border.color: win.routineFormSkipNext
+                            ? App.accentColor
+                            : Expressive.outlineVariantLight
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: win.routineFormSkipNext = !win.routineFormSkipNext
+                        }
+
+                        Rectangle {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20
+                            height: 20
+                            radius: Expressive.shapeFull
+                            color: win.routineFormSkipNext ? App.accentColor : "transparent"
+                            border.width: 1.5
+                            border.color: win.routineFormSkipNext
+                                ? App.accentColor
+                                : Expressive.outlineVariantLight
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: win.routineFormSkipNext
+                                text: "\uE73E"
+                                color: App.onAccentColor
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        Column {
+                            x: 44
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 44 - 12
+                            spacing: 1
+
+                            Text {
+                                text: "下次别叫我"
+                                color: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: "仅跳过最近一次，之后自动恢复"
+                                elide: Text.ElideRight
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: win.routineFormError.length > 0
+                        width: parent.width
+                        text: win.routineFormError
+                        wrapMode: Text.Wrap
+                        color: Expressive.error
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 36
+
+                        Rectangle {
+                            visible: win.routineEditId.length > 0
+                            width: win.routineConfirmDelete ? 104 : 72
+                            height: 36
+                            anchors.left: parent.left
+                            radius: Expressive.shapeFull
+                            color: win.routineConfirmDelete
+                                ? Expressive.error
+                                : (routineDeleteMouse.containsMouse
+                                   ? Expressive.withAlpha(Expressive.error, 0.12)
+                                   : "transparent")
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: win.routineConfirmDelete ? "确认删除" : "删除"
+                                color: win.routineConfirmDelete
+                                    ? Expressive.contentError
+                                    : Expressive.error
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelLarge.size
+                                font.weight: Expressive.type.labelLarge.weight
+                            }
+
+                            MouseArea {
+                                id: routineDeleteMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    if (win.routineConfirmDelete)
+                                        win.deleteRoutine()
+                                    else
+                                        win.routineConfirmDelete = true
+                                }
+                            }
+                        }
+
+                        Row {
+                            anchors.right: parent.right
+                            spacing: 8
+
+                            Rectangle {
+                                width: 72
+                                height: 36
+                                radius: Expressive.shapeFull
+                                color: routineCancelMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                    : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "取消"
+                                    color: Expressive.primaryLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelLarge.size
+                                    font.weight: Expressive.type.labelLarge.weight
+                                }
+
+                                MouseArea {
+                                    id: routineCancelMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.closeRoutineEditor()
+                                }
+                            }
+
+                            Rectangle {
+                                width: 80
+                                height: 36
+                                radius: Expressive.shapeFull
+                                color: routineSaveMouse.pressed
+                                    ? Qt.darker(App.accentColor, 1.12)
+                                    : App.accentColor
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "保存"
+                                    color: App.onAccentColor
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelLarge.size
+                                    font.weight: Expressive.type.labelLarge.weight
+                                }
+
+                                MouseArea {
+                                    id: routineSaveMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.saveRoutine()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Dialog {

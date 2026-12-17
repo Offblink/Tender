@@ -6,12 +6,13 @@ Wag（Windows + Apple + Google）是 Windows 11 桌面外壳实验：原生 **C+
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟/显示器磁贴、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、电源菜单（关机/重启）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、电源菜单（关机/重启）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），再次 Win+C 或 Esc 关闭。
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期（点击时间区域弹出月历，支持月份切换与回到今天）；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
-- **日历与日程**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每个日程有开始/结束时分、可选标题和状态（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种状态映射到固定颜色），同一天可多条并允许重叠；月历日期下方显示当天日程颜色点（最多 3 个，更多显示 `+`），点击日期在月历下方查看/添加/编辑/删除当天日程（默认下一个整点→1 小时）。今天有日程时任务栏时钟旁显示色点；开始屏幕显示本月日程状态统计卡片，点击打开日程状态统计页（按月统计日程数量、总时长、状态分布与明细）。数据保存于 `%APPDATA%\Wag\schedules.json`。
+- **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Wag\states.json`（首次启动自动迁移旧 `schedules.json`）。
+- **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒，支持当日完成勾选；每条只有单个 `HH:mm` 时间，重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几（单次日期可留空 = 最近一次，默认今天未到则今天、否则明天）。到点弹出 Wag 通知卡片并播放系统提示音；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Wag\routines.json`。
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Wag 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 从通知中心移除）；通知仍保留在 Win+N。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Wag 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Wag 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
@@ -30,7 +31,7 @@ ctest --preset windows-msvc-release --output-on-failure
 powershell -NoProfile -File tools/package.ps1
 ```
 
-产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Wag.exe`。配置位于 `%APPDATA%\Wag\config.ini`，日程数据位于 `%APPDATA%\Wag\schedules.json`，可用环境变量 `WAG_CONFIG_DIR` 覆盖目录。
+产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Wag.exe`。配置位于 `%APPDATA%\Wag\config.ini`，状态数据位于 `%APPDATA%\Wag\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Wag\routines.json`，可用环境变量 `WAG_CONFIG_DIR` 覆盖目录。
 
 ## 命令行
 
@@ -40,7 +41,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr\|schedule` | 启动时打开设置 / 全部应用 / 任务管理器 / 日程状态统计页 |
+| `--show-page settings\|applist\|taskmgr\|states` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -107,7 +108,7 @@ powershell -NoProfile -File tools/package.ps1
 - 替代任务栏隐藏原生任务栏时保留其透明窗口（`WS_EX_LAYERED` alpha=0 + 穿透）以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起。
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
 - 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；结束父进程时会级联结束其子进程（受保护子进程可能失败并提示）。
-- 日程仅保存在本机 JSON，只支持单日内时段（不支持跨午夜、全天、重复日程与提醒）；颜色统计按日程时长累计，重叠日程分别计入。
+- 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Wag 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 
 ## 许可

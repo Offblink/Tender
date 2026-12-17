@@ -3,7 +3,8 @@
 #include "core/EverythingSearch.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
-#include "core/ScheduleService.h"
+#include "core/StateService.h"
+#include "core/RoutineService.h"
 #include "core/Settings.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
@@ -65,7 +66,8 @@ private slots:
     void hotkeyDisabledPassThrough();
     void weatherCityMapping();
     void weatherWlocProtocol();
-    void scheduleServiceValidationAndPersistence();
+    void stateServiceValidationOrderingAndMigration();
+    void routineServiceRecurrenceCompletionAndSnooze();
 };
 
 namespace {
@@ -203,7 +205,6 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
-        QCOMPARE(s.showAllApps(), true);
         QCOMPARE(s.switcherAltTab(), true);
         QCOMPARE(s.switcherWinTab(), true);
         QCOMPARE(s.switcherThumbnails(), true);
@@ -811,75 +812,292 @@ void TestCore::weatherWlocProtocol()
     QCOMPARE(median.longitude, 4.0);
 }
 
-void TestCore::scheduleServiceValidationAndPersistence()
+void TestCore::stateServiceValidationOrderingAndMigration()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).filePath(QStringLiteral("schedules.json"));
-    ScheduleService service(path);
-    QVERIFY(service.events().isEmpty());
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("states.json"));
+    StateService service(path);
+    QVERIFY(service.entries().isEmpty());
 
-    QVERIFY(!service.addSchedule(QStringLiteral("2026-02-30"), QStringLiteral("09:00"),
-                                 QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("happy")));
-    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("25:00"),
-                                 QStringLiteral("26:00"), QStringLiteral("x"),
-                                 QStringLiteral("happy")));
-    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("10:00"),
-                                 QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("happy")));
-    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("11:00"),
-                                 QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("happy")));
-    QVERIFY(!service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
-                                 QStringLiteral("10:00"), QStringLiteral("x"),
-                                 QStringLiteral("not-a-state")));
-    QVERIFY(service.events().isEmpty());
+    QVERIFY(!service.addState(QStringLiteral("2026-02-30"), QStringLiteral("x"),
+                              QStringLiteral("happy")));
+    QVERIFY(!service.addState(QStringLiteral("2026-12-16"), QStringLiteral("x"),
+                              QStringLiteral("not-a-state")));
+    QVERIFY(service.entries().isEmpty());
 
-    QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("14:00"),
-                                QStringLiteral("15:00"), QStringLiteral("下午"),
-                                QStringLiteral("calm")));
-    QVERIFY(service.addSchedule(QStringLiteral("2026-12-16"), QStringLiteral("09:00"),
-                                QStringLiteral("10:30"), QStringLiteral("上午"),
-                                QStringLiteral("happy")));
-    QCOMPARE(service.events().size(), 2);
-    QCOMPARE(service.events().at(0).toMap().value(QStringLiteral("start")).toString(),
-             QStringLiteral("09:00"));
-    QCOMPARE(service.events().at(1).toMap().value(QStringLiteral("state")).toString(),
-             QStringLiteral("calm"));
+    QVERIFY(service.addState(QStringLiteral("2026-12-16"), QStringLiteral("第一"),
+                             QStringLiteral("happy")));
+    QVERIFY(service.addState(QStringLiteral("2026-12-16"), QStringLiteral("第二"),
+                             QStringLiteral("calm")));
+    QVERIFY(service.addState(QStringLiteral("2026-12-16"), QStringLiteral("第三"),
+                             QStringLiteral("focused")));
+    QVERIFY(service.addState(QStringLiteral("2026-12-15"), QStringLiteral("前一天"),
+                             QStringLiteral("excited")));
+    QCOMPARE(service.entries().size(), 4);
+    auto idsForDate = [&](const QString &date) {
+        QStringList ids;
+        for (const QVariant &v : service.entries()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("date")).toString() == date)
+                ids.append(m.value(QStringLiteral("id")).toString());
+        }
+        return ids;
+    };
+    const QStringList order0 = idsForDate(QStringLiteral("2026-12-16"));
+    QCOMPARE(order0.size(), 3);
 
-    ScheduleService reloaded(path);
-    QCOMPARE(reloaded.events().size(), 2);
-    const QString id = reloaded.events().at(0).toMap().value(QStringLiteral("id")).toString();
-    QVERIFY(!id.isEmpty());
-    QVERIFY(reloaded.updateSchedule(id, QStringLiteral("2026-12-16"), QStringLiteral("08:00"),
-                                    QStringLiteral("09:30"), QStringLiteral("改名"),
-                                    QStringLiteral("excited")));
-    QCOMPARE(reloaded.events().at(0).toMap().value(QStringLiteral("title")).toString(),
+    // Move down / up within the same date.
+    QVERIFY(service.moveState(order0.at(0), 1));
+    const QStringList order1 = idsForDate(QStringLiteral("2026-12-16"));
+    QCOMPARE(order1.at(0), order0.at(1));
+    QCOMPARE(order1.at(1), order0.at(0));
+    QVERIFY(service.moveState(order1.at(1), -1));
+    const QStringList order2 = idsForDate(QStringLiteral("2026-12-16"));
+    QCOMPARE(order2, order0);
+    QVERIFY(!service.moveState(order2.at(0), -1)); // already at top
+
+    // Pin to top.
+    QVERIFY(service.pinState(order2.at(2)));
+    const QStringList order3 = idsForDate(QStringLiteral("2026-12-16"));
+    QCOMPARE(order3.at(0), order2.at(2));
+    QVERIFY(!service.pinState(order3.at(0))); // already pinned
+
+    // Update title/state; reload persistence.
+    const QString firstId = order3.at(0);
+    QVERIFY(service.updateState(firstId, QStringLiteral("2026-12-16"), QStringLiteral("改名"),
+                                QStringLiteral("angry")));
+    QVERIFY(!service.updateState(QStringLiteral("missing"), QStringLiteral("2026-12-16"),
+                                 QStringLiteral("x"), QStringLiteral("happy")));
+    StateService reloaded(path);
+    QCOMPARE(reloaded.entries().size(), 4);
+    QCOMPARE(reloaded.entries().at(1).toMap().value(QStringLiteral("title")).toString(),
              QStringLiteral("改名"));
-    QVERIFY(!reloaded.updateSchedule(QStringLiteral("missing"), QStringLiteral("2026-12-16"),
-                                     QStringLiteral("08:00"), QStringLiteral("09:00"),
-                                     QStringLiteral("x"), QStringLiteral("happy")));
-    QVERIFY(reloaded.removeSchedule(id));
-    QCOMPARE(reloaded.events().size(), 1);
+    QCOMPARE(reloaded.entries().at(1).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("angry"));
+    QVERIFY(reloaded.removeState(firstId));
+    QCOMPARE(reloaded.entries().size(), 3);
+    QCOMPARE(StateService::labelForState(QStringLiteral("calm")), QStringLiteral("平静"));
+    QCOMPARE(StateService::accentForState(QStringLiteral("calm")), QStringLiteral("cyan"));
 
-    ScheduleService finalReload(path);
-    QCOMPARE(finalReload.events().size(), 1);
-    QCOMPARE(finalReload.events().at(0).toMap().value(QStringLiteral("state")).toString(),
-             QStringLiteral("calm"));
-    QCOMPARE(ScheduleService::labelForState(QStringLiteral("calm")), QStringLiteral("平静"));
-    QCOMPARE(ScheduleService::accentForState(QStringLiteral("calm")), QStringLiteral("cyan"));
-
-    // Legacy v1 entries stored an accent color; loading maps it to the matching state.
-    const QString legacyPath = QDir(dir.path()).filePath(QStringLiteral("legacy.json"));
-    QFile legacy(legacyPath);
+    // Legacy schedules.json (v2 state field and v1 color field) migrates preserving
+    // date/title/state and ordering by the old start time.
+    QTemporaryDir legacyDir;
+    QVERIFY(legacyDir.isValid());
+    const QString legacyFile = QDir(legacyDir.path()).filePath(QStringLiteral("schedules.json"));
+    QFile legacy(legacyFile);
     QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    legacy.write(R"({"version":1,"events":[{"id":"old","date":"2026-12-20","start":"09:00","end":"10:00","title":"旧","color":"cobalt"}]})");
+    legacy.write(R"({"version":2,"events":[
+        {"id":"late","date":"2026-12-20","start":"14:00","end":"15:00","title":"下午","state":"calm"},
+        {"id":"early","date":"2026-12-20","start":"09:00","end":"10:00","title":"上午","state":"happy"},
+        {"id":"old","date":"2026-12-20","start":"12:00","end":"13:00","title":"旧","color":"cobalt"}
+    ]})");
     legacy.close();
-    ScheduleService migrated(legacyPath);
-    QCOMPARE(migrated.events().size(), 1);
-    QCOMPARE(migrated.events().at(0).toMap().value(QStringLiteral("state")).toString(),
+    const QString migratedPath = QDir(legacyDir.path()).filePath(QStringLiteral("states.json"));
+    StateService migrated(migratedPath);
+    QCOMPARE(migrated.entries().size(), 3);
+    QCOMPARE(migrated.entries().at(0).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("early"));
+    QCOMPARE(migrated.entries().at(1).toMap().value(QStringLiteral("state")).toString(),
              QStringLiteral("focused"));
+    QCOMPARE(migrated.entries().at(1).toMap().value(QStringLiteral("order")).toInt(), 1);
+    QCOMPARE(migrated.entries().at(2).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("late"));
+    QVERIFY(QFile::exists(legacyFile));
+    QVERIFY(QFile::exists(migratedPath));
+}
+
+void TestCore::routineServiceRecurrenceCompletionAndSnooze()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    // Static helpers.
+    QCOMPARE(RoutineService::resolveOnceDate(QStringLiteral("09:00"),
+                                             QDateTime(QDate(2026, 12, 17), QTime(8, 0))),
+             QStringLiteral("2026-12-17"));
+    QCOMPARE(RoutineService::resolveOnceDate(QStringLiteral("09:00"),
+                                             QDateTime(QDate(2026, 12, 17), QTime(10, 0))),
+             QStringLiteral("2026-12-18"));
+    QCOMPARE(RoutineService::repeatLabel(QStringLiteral("weekdays"), {}),
+             QStringLiteral("工作日"));
+    QCOMPARE(RoutineService::repeatLabel(QStringLiteral("custom"), {1, 3, 5}),
+             QStringLiteral("周一三五"));
+
+    // Validation.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-validate.json"));
+        RoutineService service(path);
+        QVERIFY(service.routines().isEmpty());
+        QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("25:00"),
+                                    QStringLiteral("daily"), QString(), {}));
+        QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("09:00"),
+                                    QStringLiteral("bogus"), QString(), {}));
+        QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("09:00"),
+                                    QStringLiteral("custom"), QString(), {}));
+        QVERIFY(!service.addRoutine(QStringLiteral("x"), QStringLiteral("09:00"),
+                                    QStringLiteral("once"), QStringLiteral("2020-01-01"), {}));
+        QVERIFY(service.addRoutine(QStringLiteral("x"), QStringLiteral("09:00"),
+                                   QStringLiteral("custom"), QString(), {1, 3, 5}));
+        QVariantMap row = service.routines().at(0).toMap();
+        QCOMPARE(row.value(QStringLiteral("repeatLabel")).toString(), QStringLiteral("周一三五"));
+        QCOMPARE(row.value(QStringLiteral("time")).toString(), QStringLiteral("09:00"));
+    }
+
+    // Daily recurrence: fires once, completes today's occurrence, resets next day.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-daily.json"));
+        RoutineService service(path);
+        const QDate day(2026, 12, 20);
+        service.tick(QDateTime(day, QTime(7, 0)));
+        QVERIFY(service.addRoutine(QStringLiteral("起床"), QStringLiteral("08:00"),
+                                   QStringLiteral("daily"), QString(), {}));
+        const QString id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+        service.tick(QDateTime(day, QTime(8, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+        service.tick(QDateTime(day, QTime(8, 0, 30)));
+        QCOMPARE(service.activeReminders().size(), 1);
+        QVERIFY(service.completeReminder(id));
+        QVERIFY(service.activeReminders().isEmpty());
+        QCOMPARE(service.routines().at(0).toMap().value(QStringLiteral("lastDoneDate")).toString(),
+                 QStringLiteral("2026-12-20"));
+        service.tick(QDateTime(day, QTime(8, 0, 40)));
+        QVERIFY(service.activeReminders().isEmpty());
+        service.tick(QDateTime(day.addDays(1), QTime(8, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+
+    // Weekdays / weekends / custom day matching + catch-up after a long gap.
+    {
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-weekday.json")));
+        service.tick(QDateTime(QDate(2026, 12, 19), QTime(7, 0))); // Saturday
+        QVERIFY(service.addRoutine(QStringLiteral("工作日提醒"), QStringLiteral("09:00"),
+                                   QStringLiteral("weekdays"), QString(), {}));
+        service.tick(QDateTime(QDate(2026, 12, 19), QTime(9, 0, 10)));
+        QVERIFY(service.activeReminders().isEmpty());
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(9, 0, 10))); // Monday
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+    {
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-weekend.json")));
+        service.tick(QDateTime(QDate(2026, 12, 18), QTime(7, 0))); // Friday
+        QVERIFY(service.addRoutine(QStringLiteral("周末提醒"), QStringLiteral("10:00"),
+                                   QStringLiteral("weekends"), QString(), {}));
+        service.tick(QDateTime(QDate(2026, 12, 19), QTime(10, 0, 10))); // Saturday
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+    {
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-custom.json")));
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(7, 0))); // Monday
+        QVERIFY(service.addRoutine(QStringLiteral("自定义"), QStringLiteral("11:00"),
+                                   QStringLiteral("custom"), QString(), {3})); // Wednesday
+        service.tick(QDateTime(QDate(2026, 12, 22), QTime(11, 0, 10))); // Tuesday
+        QVERIFY(service.activeReminders().isEmpty());
+        service.tick(QDateTime(QDate(2026, 12, 23), QTime(11, 0, 10))); // Wednesday
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+    {
+        // Catch-up: app slept across the scheduled time.
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-catchup.json")));
+        service.tick(QDateTime(QDate(2026, 12, 20), QTime(7, 0)));
+        QVERIFY(service.addRoutine(QStringLiteral("补提醒"), QStringLiteral("08:00"),
+                                   QStringLiteral("daily"), QString(), {}));
+        service.tick(QDateTime(QDate(2026, 12, 20), QTime(9, 30)));
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+
+    // Once routine: explicit date, completes permanently, default date = nearest.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-once.json"));
+        RoutineService service(path);
+        service.tick(QDateTime(QDate(2026, 12, 17), QTime(7, 0)));
+        auto byTitle = [](const QVariantList &list, const QString &title) {
+            for (const QVariant &v : list) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("title")).toString() == title)
+                    return m;
+            }
+            return QVariantMap();
+        };
+        QVERIFY(service.addRoutine(QStringLiteral("单次"), QStringLiteral("09:00"),
+                                   QStringLiteral("once"), QStringLiteral("2026-12-20"), {}));
+        const QString id = byTitle(service.routines(), QStringLiteral("单次"))
+                               .value(QStringLiteral("id")).toString();
+        service.tick(QDateTime(QDate(2026, 12, 20), QTime(9, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+        QVERIFY(service.completeReminder(id));
+        QCOMPARE(byTitle(service.routines(), QStringLiteral("单次"))
+                     .value(QStringLiteral("completed")).toBool(),
+                 true);
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(9, 0, 10)));
+        QVERIFY(service.activeReminders().isEmpty());
+        RoutineService reloaded(path);
+        QCOMPARE(reloaded.routines().size(), 1);
+        QVERIFY(byTitle(reloaded.routines(), QStringLiteral("单次"))
+                    .value(QStringLiteral("completed")).toBool());
+    }
+    {
+        // Empty once date resolves to the nearest upcoming occurrence (today/tomorrow).
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-default-date.json")));
+        QVERIFY(service.addRoutine(QStringLiteral("默认单次"), QStringLiteral("09:00"),
+                                   QStringLiteral("once"), QString(), {}));
+        const QDate resolved = QDate::fromString(
+            service.routines().at(0).toMap().value(QStringLiteral("date")).toString(),
+            QStringLiteral("yyyy-MM-dd"));
+        QVERIFY(resolved.isValid());
+        const QDate today = QDate::currentDate();
+        QVERIFY(resolved == today || resolved == today.addDays(1));
+    }
+
+    // "下次别叫我": skip only the next occurrence, then resume automatically.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-skip.json"));
+        RoutineService service(path);
+        const QDate day(2026, 12, 20);
+        service.tick(QDateTime(day, QTime(7, 0)));
+        QVERIFY(service.addRoutine(QStringLiteral("闹钟"), QStringLiteral("08:00"),
+                                   QStringLiteral("daily"), QString(), {}, true));
+        const QString id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+        service.tick(QDateTime(day, QTime(8, 0, 10)));
+        QVERIFY(service.activeReminders().isEmpty());
+        QVERIFY(!service.routines().at(0).toMap().value(QStringLiteral("skipNext")).toBool());
+        service.tick(QDateTime(day.addDays(1), QTime(8, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+        // Skip next from a ringing reminder: hides it and skips the following occurrence.
+        QVERIFY(service.skipNextReminder(id));
+        QVERIFY(service.activeReminders().isEmpty());
+        QVERIFY(service.routines().at(0).toMap().value(QStringLiteral("skipNext")).toBool());
+        service.tick(QDateTime(day.addDays(2), QTime(8, 0, 10)));
+        QVERIFY(service.activeReminders().isEmpty());
+        QVERIFY(!service.routines().at(0).toMap().value(QStringLiteral("skipNext")).toBool());
+        service.tick(QDateTime(day.addDays(3), QTime(8, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
+
+    // Snooze: only sets snoozedUntil, preserves original time, re-fires after expiry.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-snooze.json"));
+        RoutineService service(path);
+        const QDateTime now = QDateTime::currentDateTime();
+        const QDateTime target = now.addSecs(65);
+        const QString time = target.time().toString(QStringLiteral("HH:mm"));
+        QVERIFY(service.addRoutine(QStringLiteral("延后测试"), time,
+                                   QStringLiteral("daily"), QString(), {}));
+        service.tick(target);
+        QCOMPARE(service.activeReminders().size(), 1);
+        const QString id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+        QVERIFY(service.snoozeReminder(id, 10));
+        QVERIFY(service.activeReminders().isEmpty());
+        QVariantMap row = service.routines().at(0).toMap();
+        QCOMPARE(row.value(QStringLiteral("time")).toString(), time);
+        QVERIFY(!row.value(QStringLiteral("snoozedUntil")).toString().isEmpty());
+        const QDateTime snoozed = QDateTime::fromString(
+            row.value(QStringLiteral("snoozedUntil")).toString(), Qt::ISODate);
+        service.tick(snoozed.addSecs(-60));
+        QVERIFY(service.activeReminders().isEmpty());
+        service.tick(snoozed.addSecs(1));
+        QCOMPARE(service.activeReminders().size(), 1);
+    }
 }
 
 QTEST_MAIN(TestCore)

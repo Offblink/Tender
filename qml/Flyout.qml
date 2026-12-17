@@ -1041,19 +1041,18 @@ Window {
             readonly property var weekNames: ["一", "二", "三", "四", "五", "六", "日"]
             readonly property real cellW: (width - 32) / 7
             property real gridOpacity: 1
-            property var eventMap: buildEventMap(App.scheduleEvents)
-            property var cells: buildCells(viewYear, viewMonth, now, selectedDate, eventMap)
+            property var stateMap: buildStateMap(App.stateEntries)
+            property var cells: buildCells(viewYear, viewMonth, now, selectedDate, stateMap)
             readonly property string selectedKey: formatDate(selectedDate)
-            readonly property var selectedEvents: eventMap[selectedKey] || []
+            readonly property var selectedEntries: stateMap[selectedKey] || []
             readonly property string selectedDateLabel: selectedDate.getFullYear() + "年"
                 + (selectedDate.getMonth() + 1) + "月" + selectedDate.getDate() + "日 周"
                 + weekNames[(selectedDate.getDay() + 6) % 7]
             property bool editorOpen: false
+            property bool confirmDelete: false
             property string editId: ""
             property string formDate: ""
             property string formTitle: ""
-            property string formStart: "09:00"
-            property string formEnd: "10:00"
             property string formState: "happy"
             property string formError: ""
 
@@ -1062,6 +1061,7 @@ Window {
                     resetToToday()
                 } else {
                     editorOpen = false
+                    confirmDelete = false
                     formError = ""
                 }
             }
@@ -1108,27 +1108,7 @@ Window {
                 return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate())
             }
 
-            function parseMinutes(text) {
-                var m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim())
-                if (!m)
-                    return -1
-                var h = parseInt(m[1], 10)
-                var mins = parseInt(m[2], 10)
-                if (isNaN(h) || isNaN(mins) || h < 0 || h > 23 || mins < 0 || mins > 59)
-                    return -1
-                return h * 60 + mins
-            }
-
-            function normalizeTime(text) {
-                var total = parseMinutes(text)
-                if (total < 0)
-                    return ""
-                var h = Math.floor(total / 60)
-                var mins = total % 60
-                return (h < 10 ? "0" : "") + h + ":" + (mins < 10 ? "0" : "") + mins
-            }
-
-            function buildEventMap(list) {
+            function buildStateMap(list) {
                 var map = {}
                 if (!list)
                     return map
@@ -1142,10 +1122,8 @@ Window {
                 }
                 for (var key in map) {
                     map[key].sort(function(a, b) {
-                        if (a.start !== b.start)
-                            return a.start < b.start ? -1 : 1
-                        if (a.end !== b.end)
-                            return a.end < b.end ? -1 : 1
+                        if (a.order !== b.order)
+                            return a.order < b.order ? -1 : 1
                         return String(a.id).localeCompare(String(b.id))
                     })
                 }
@@ -1185,6 +1163,7 @@ Window {
                 viewMonth = t.getMonth()
                 selectedDate = new Date(t.getFullYear(), t.getMonth(), t.getDate())
                 editorOpen = false
+                confirmDelete = false
                 formError = ""
                 gridOpacity = 1
             }
@@ -1227,41 +1206,33 @@ Window {
                 fadeMonth()
             }
 
-            function defaultTimes() {
-                var nowD = new Date()
-                var startH = 9
-                if (sameDay(selectedDate, nowD)) {
-                    startH = nowD.getHours() + 1
-                    if (startH > 22)
-                        startH = 22
+            function pickDefaultState() {
+                var presets = App.statePresets || []
+                var used = {}
+                for (var i = 0; i < selectedEntries.length; ++i)
+                    used[selectedEntries[i].state] = true
+                for (var j = 0; j < presets.length; ++j) {
+                    if (!used[presets[j].name])
+                        return presets[j].name
                 }
-                return {
-                    start: pad2(startH) + ":00",
-                    end: pad2(startH + 1) + ":00"
-                }
+                return presets.length > 0 ? presets[0].name : "happy"
             }
 
-            function pickDefaultState() {
-                var palette = App.scheduleStates || []
-                var used = {}
-                for (var i = 0; i < selectedEvents.length; ++i)
-                    used[selectedEvents[i].state] = true
-                for (var j = 0; j < palette.length; ++j) {
-                    if (!used[palette[j].name])
-                        return palette[j].name
-                }
-                return palette.length > 0 ? palette[0].name : "happy"
+            function moveEntry(id, delta) {
+                App.moveState(id, delta)
+            }
+
+            function pinEntry(id) {
+                App.pinState(id)
             }
 
             function openAdd() {
-                var times = defaultTimes()
                 editId = ""
                 formDate = selectedKey
                 formTitle = ""
-                formStart = times.start
-                formEnd = times.end
                 formState = pickDefaultState()
                 formError = ""
+                confirmDelete = false
                 editorOpen = true
                 Qt.callLater(function() {
                     if (calendarPage.editorOpen)
@@ -1273,10 +1244,9 @@ Window {
                 editId = ev.id || ""
                 formDate = ev.date || selectedKey
                 formTitle = ev.title || ""
-                formStart = ev.start || "09:00"
-                formEnd = ev.end || "10:00"
                 formState = ev.state || "happy"
                 formError = ""
+                confirmDelete = false
                 editorOpen = true
                 Qt.callLater(function() {
                     if (calendarPage.editorOpen)
@@ -1286,38 +1256,61 @@ Window {
 
             function closeEditor() {
                 editorOpen = false
+                confirmDelete = false
                 formError = ""
                 root.forceActiveFocus()
             }
 
             function saveEditor() {
-                var s = normalizeTime(formStart)
-                var e = normalizeTime(formEnd)
-                if (s.length === 0 || e.length === 0) {
-                    formError = "时间格式应为 HH:mm"
-                    return
-                }
-                if (parseMinutes(e) <= parseMinutes(s)) {
-                    formError = "结束时间必须晚于开始时间"
-                    return
-                }
                 var date = formDate.length > 0 ? formDate : selectedKey
                 var ok = editId.length > 0
-                    ? App.updateSchedule(editId, date, s, e, formTitle, formState)
-                    : App.addSchedule(date, s, e, formTitle, formState)
+                    ? App.updateState(editId, date, formTitle, formState)
+                    : App.addState(date, formTitle, formState)
                 if (!ok) {
-                    formError = "保存失败"
+                    formError = App.stateError.length > 0 ? App.stateError : "保存失败"
                     return
                 }
                 closeEditor()
             }
 
             function deleteEditor() {
-                if (editId.length > 0 && !App.removeSchedule(editId)) {
-                    formError = "删除失败"
+                if (editId.length > 0 && !App.removeState(editId)) {
+                    formError = App.stateError.length > 0 ? App.stateError : "删除失败"
                     return
                 }
                 closeEditor()
+            }
+
+            component EntryActionButton: Item {
+                id: actionBtn
+                property string glyph: ""
+                signal clicked()
+
+                width: 26
+                height: 28
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Expressive.shapeFull
+                    color: actionMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.contentLight, 0.12)
+                        : "transparent"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: actionBtn.glyph
+                    color: Expressive.contentLight
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 11
+                }
+
+                MouseArea {
+                    id: actionMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: actionBtn.clicked()
+                }
             }
 
             component CalNavButton: Item {
@@ -1577,7 +1570,7 @@ Window {
                 PillButton {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    label: "添加日程"
+                    label: "添加状态"
                     primary: true
                     onClicked: calendarPage.openAdd()
                 }
@@ -1585,7 +1578,7 @@ Window {
 
             ListView {
                 id: dayList
-                visible: calendarPage.selectedEvents.length > 0
+                visible: calendarPage.selectedEntries.length > 0
                 x: 20
                 anchors.top: agendaHeader.bottom
                 anchors.topMargin: 10
@@ -1594,7 +1587,7 @@ Window {
                 width: parent.width - 40
                 clip: true
                 spacing: 4
-                model: calendarPage.selectedEvents
+                model: calendarPage.selectedEntries
 
                 delegate: Rectangle {
                     id: eventRow
@@ -1618,30 +1611,20 @@ Window {
                         color: modelData.colorHex || App.accentColor
                     }
 
-                    Text {
+                    Column {
                         x: 24
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 86
-                        text: modelData.start + "–" + modelData.end
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                    }
-
-                    Column {
-                        x: 116
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 116 - 12
+                        width: parent.width - 24 - 92
                         spacing: 1
 
                         Text {
                             width: parent.width
-                            text: modelData.title.length > 0 ? modelData.title : "未命名日程"
+                            text: modelData.title.length > 0 ? modelData.title : "未命名状态"
                             elide: Text.ElideRight
                             color: Expressive.content
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: 500
                         }
 
                         Text {
@@ -1660,11 +1643,32 @@ Window {
                         hoverEnabled: true
                         onClicked: calendarPage.openEdit(modelData)
                     }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+                        visible: eventMouse.containsMouse
+
+                        EntryActionButton {
+                            glyph: "\uE718"
+                            onClicked: calendarPage.pinEntry(modelData.id)
+                        }
+                        EntryActionButton {
+                            glyph: "\uE70E"
+                            onClicked: calendarPage.moveEntry(modelData.id, -1)
+                        }
+                        EntryActionButton {
+                            glyph: "\uE70D"
+                            onClicked: calendarPage.moveEntry(modelData.id, 1)
+                        }
+                    }
                 }
             }
 
             Text {
-                visible: calendarPage.selectedEvents.length === 0
+                visible: calendarPage.selectedEntries.length === 0
                 x: 20
                 anchors.top: agendaHeader.bottom
                 anchors.topMargin: 10
@@ -1673,7 +1677,7 @@ Window {
                 width: parent.width - 40
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
-                text: "这一天还没有日程"
+                text: "这一天还没有状态"
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
@@ -1721,7 +1725,7 @@ Window {
                         spacing: 10
 
                         Text {
-                            text: calendarPage.editId.length > 0 ? "编辑日程" : "添加日程"
+                            text: calendarPage.editId.length > 0 ? "编辑状态" : "添加状态"
                             color: Expressive.contentLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.titleMedium.size
@@ -1770,91 +1774,6 @@ Window {
                             }
                         }
 
-                        Row {
-                            width: parent.width
-                            spacing: 12
-
-                            Column {
-                                width: (parent.width - 12) / 2
-                                spacing: 4
-
-                                Text {
-                                    text: "开始"
-                                    color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
-                                }
-
-                                Rectangle {
-                                    width: parent.width
-                                    height: 36
-                                    radius: Expressive.shapeMd
-                                    color: Expressive.surfaceContainerLowLight
-                                    border.width: 1
-                                    border.color: startInput.activeFocus
-                                        ? App.accentColor : Expressive.outlineVariantLight
-
-                                    TextInput {
-                                        id: startInput
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 10
-                                        anchors.rightMargin: 10
-                                        verticalAlignment: TextInput.AlignVCenter
-                                        text: calendarPage.formStart
-                                        color: Expressive.contentLight
-                                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
-                                        selectedTextColor: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
-                                        selectByMouse: true
-                                        onTextEdited: calendarPage.formStart = text
-                                        Keys.onReturnPressed: calendarPage.saveEditor()
-                                        Keys.onEnterPressed: calendarPage.saveEditor()
-                                    }
-                                }
-                            }
-
-                            Column {
-                                width: (parent.width - 12) / 2
-                                spacing: 4
-
-                                Text {
-                                    text: "结束"
-                                    color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
-                                }
-
-                                Rectangle {
-                                    width: parent.width
-                                    height: 36
-                                    radius: Expressive.shapeMd
-                                    color: Expressive.surfaceContainerLowLight
-                                    border.width: 1
-                                    border.color: endInput.activeFocus
-                                        ? App.accentColor : Expressive.outlineVariantLight
-
-                                    TextInput {
-                                        id: endInput
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 10
-                                        anchors.rightMargin: 10
-                                        verticalAlignment: TextInput.AlignVCenter
-                                        text: calendarPage.formEnd
-                                        color: Expressive.contentLight
-                                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
-                                        selectedTextColor: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
-                                        selectByMouse: true
-                                        onTextEdited: calendarPage.formEnd = text
-                                        Keys.onReturnPressed: calendarPage.saveEditor()
-                                        Keys.onEnterPressed: calendarPage.saveEditor()
-                                    }
-                                }
-                            }
-                        }
-
                         Text {
                             visible: calendarPage.formError.length > 0
                             width: parent.width
@@ -1866,7 +1785,7 @@ Window {
                         }
 
                         Text {
-                            text: "状态"
+                            text: "状态类型"
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.labelMedium.size
@@ -1877,7 +1796,7 @@ Window {
                             spacing: 6
 
                             Repeater {
-                                model: App.scheduleStates
+                                model: App.statePresets
                                 delegate: Rectangle {
                                     id: stateChip
                                     readonly property bool selected: modelData.name === calendarPage.formState
@@ -1927,18 +1846,20 @@ Window {
 
                             Rectangle {
                                 visible: calendarPage.editId.length > 0
-                                width: 72
+                                width: calendarPage.confirmDelete ? 104 : 72
                                 height: 36
                                 anchors.left: parent.left
                                 radius: Expressive.shapeFull
-                                color: deleteMouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.error, 0.12)
-                                    : "transparent"
+                                color: calendarPage.confirmDelete
+                                    ? Expressive.error
+                                    : (deleteMouse.containsMouse
+                                       ? Expressive.withAlpha(Expressive.error, 0.12)
+                                       : "transparent")
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "删除"
-                                    color: Expressive.error
+                                    text: calendarPage.confirmDelete ? "确认删除" : "删除"
+                                    color: calendarPage.confirmDelete ? Expressive.contentError : Expressive.error
                                     font.family: Expressive.fontFamily
                                     font.pixelSize: Expressive.type.labelLarge.size
                                     font.weight: Expressive.type.labelLarge.weight
@@ -1948,7 +1869,12 @@ Window {
                                     id: deleteMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: calendarPage.deleteEditor()
+                                    onClicked: {
+                                        if (calendarPage.confirmDelete)
+                                            calendarPage.deleteEditor()
+                                        else
+                                            calendarPage.confirmDelete = true
+                                    }
                                 }
                             }
 

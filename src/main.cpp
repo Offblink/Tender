@@ -83,7 +83,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|applist|taskmgr|schedule)"),
+                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states)"),
                                QStringLiteral("page"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),

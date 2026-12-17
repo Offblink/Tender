@@ -12,8 +12,8 @@ Window {
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "yyyy-MM-dd")
 
-    readonly property var todayScheduleEvents: {
-        var list = App.scheduleEvents || []
+    readonly property var todayStates: {
+        var list = App.stateEntries || []
         var out = []
         var key = win.dateText
         for (var i = 0; i < list.length; ++i) {
@@ -22,9 +22,9 @@ Window {
                 out.push(e)
         }
         out.sort(function(a, b) {
-            if (a.start !== b.start)
-                return a.start < b.start ? -1 : 1
-            return 0
+            if (a.order !== b.order)
+                return a.order < b.order ? -1 : 1
+            return String(a.id).localeCompare(String(b.id))
         })
         return out
     }
@@ -1074,13 +1074,13 @@ Window {
                     spacing: 6
 
                     Rectangle {
-                        visible: win.todayScheduleEvents.length > 0
+                        visible: win.todayStates.length > 0
                         anchors.verticalCenter: parent.verticalCenter
                         width: 7
                         height: 7
                         radius: Expressive.shapeFull
-                        color: win.todayScheduleEvents.length > 0
-                            ? (win.todayScheduleEvents[0].colorHex || App.accentColor)
+                        color: win.todayStates.length > 0
+                            ? (win.todayStates[0].colorHex || App.accentColor)
                             : "transparent"
                     }
 

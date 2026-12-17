@@ -302,19 +302,6 @@ void Settings::setCloseOnLaunch(bool value)
     emit closeOnLaunchChanged();
 }
 
-bool Settings::showAllApps() const
-{
-    return m_settings.value(QStringLiteral("start.showAllApps"), true).toBool();
-}
-
-void Settings::setShowAllApps(bool value)
-{
-    if (showAllApps() == value)
-        return;
-    m_settings.setValue(QStringLiteral("start.showAllApps"), value);
-    emit showAllAppsChanged();
-}
-
 bool Settings::switcherAltTab() const
 {
     return m_settings.value(QStringLiteral("switcher.altTab"), true).toBool();

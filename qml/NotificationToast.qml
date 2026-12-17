@@ -29,6 +29,8 @@ Window {
                 model: win.items
                 delegate: Rectangle {
                     id: card
+                    readonly property bool isRoutine: modelData.kind === "routine"
+                    property int snoozeMinutes: 10
                     width: column.width
                     height: 148
                     radius: Expressive.shapeLgInc
@@ -49,10 +51,12 @@ Window {
                         duration: App.reducedMotion ? 1 : 180
                     }
 
+                    // System notification cards auto-hide after 5s. Reminder cards
+                    // stay until the user picks 延后 or Get It.
                     Timer {
                         id: autoHideTimer
                         interval: 5000
-                        running: true
+                        running: !card.isRoutine
                         onTriggered: App.hideNotification(modelData.id)
                     }
 
@@ -72,8 +76,11 @@ Window {
                         id: cardMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: App.activateNotification(modelData.id)
+                        cursorShape: card.isRoutine ? Qt.ArrowCursor : Qt.PointingHandCursor
+                        onClicked: {
+                            if (!card.isRoutine)
+                                App.activateNotification(modelData.id)
+                        }
                     }
 
                     Rectangle {
@@ -98,8 +105,8 @@ Window {
                         Text {
                             anchors.centerIn: parent
                             visible: modelData.iconKey.length === 0
-                            text: "\uEA8F"
-                            color: Expressive.contentVariant
+                            text: card.isRoutine ? "\uE7E7" : "\uEA8F"
+                            color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                             font.family: "Segoe MDL2 Assets"
                             font.pixelSize: 30
                         }
@@ -116,10 +123,12 @@ Window {
                             width: parent.width
                             text: modelData.appName
                             elide: Text.ElideRight
-                            color: Expressive.contentVariant
+                            color: card.isRoutine
+                                ? App.accentColor
+                                : Expressive.contentVariant
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
-                            font.weight: Expressive.type.caption.weight
+                            font.weight: card.isRoutine ? 600 : Expressive.type.caption.weight
                         }
                         Text {
                             width: parent.width
@@ -146,6 +155,7 @@ Window {
 
                     Text {
                         id: timeLabel
+                        visible: !card.isRoutine
                         anchors.left: parent.left
                         anchors.leftMargin: 16 + win.appIconSize + 12
                         anchors.bottom: parent.bottom
@@ -156,8 +166,161 @@ Window {
                         font.pixelSize: Expressive.type.caption.size
                     }
 
+                    // Routine reminder controls: snooze minutes stepper + 延后 + 下次别叫我 + Get It.
+                    Row {
+                        visible: card.isRoutine
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 14
+                        spacing: 5
+
+                        Rectangle {
+                            width: 26
+                            height: 30
+                            radius: Expressive.shapeFull
+                            color: minusMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.content, 0.14)
+                                : Expressive.surfaceContainerLowLight
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "−"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 16
+                                font.weight: 600
+                            }
+
+                            MouseArea {
+                                id: minusMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: card.snoozeMinutes = Math.max(1, card.snoozeMinutes - 1)
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 28
+                            horizontalAlignment: Text.AlignHCenter
+                            text: card.snoozeMinutes
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: 600
+                        }
+
+                        Rectangle {
+                            width: 26
+                            height: 30
+                            radius: Expressive.shapeFull
+                            color: plusMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.content, 0.14)
+                                : Expressive.surfaceContainerLowLight
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 15
+                                font.weight: 600
+                            }
+
+                            MouseArea {
+                                id: plusMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: card.snoozeMinutes = Math.min(120, card.snoozeMinutes + 1)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 52
+                            height: 30
+                            radius: Expressive.shapeFull
+                            color: snoozeMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.content, 0.14)
+                                : Expressive.surfaceContainerLowLight
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "延后"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelLarge.size
+                                font.weight: Expressive.type.labelLarge.weight
+                            }
+
+                            MouseArea {
+                                id: snoozeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: App.snoozeReminder(modelData.routineId, card.snoozeMinutes)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 96
+                            height: 30
+                            radius: Expressive.shapeFull
+                            color: skipMouse.containsMouse
+                                ? Expressive.withAlpha(Expressive.content, 0.14)
+                                : Expressive.surfaceContainerLowLight
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "下次别叫我"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                                font.weight: Expressive.type.labelMedium.weight
+                            }
+
+                            MouseArea {
+                                id: skipMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: App.skipNextReminder(modelData.routineId)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 78
+                            height: 30
+                            radius: Expressive.shapeFull
+                            color: routineGetItMouse.containsMouse
+                                ? Qt.darker(App.accentColor, 1.12)
+                                : App.accentColor
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Get It"
+                                color: App.onAccentColor
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelLarge.size
+                                font.weight: Expressive.type.labelLarge.weight
+                            }
+
+                            MouseArea {
+                                id: routineGetItMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: App.completeReminder(modelData.routineId)
+                            }
+                        }
+                    }
+
                     Rectangle {
                         id: getItButton
+                        visible: !card.isRoutine
                         anchors.right: parent.right
                         anchors.rightMargin: 14
                         anchors.bottom: parent.bottom

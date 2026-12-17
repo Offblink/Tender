@@ -25,7 +25,8 @@ class IconStore;
 class NotificationService;
 class RunService;
 class TaskManagerService;
-class ScheduleService;
+class StateService;
+class RoutineService;
 
 class ShellController : public QObject
 {
@@ -44,7 +45,6 @@ class ShellController : public QObject
     Q_PROPERTY(QString switcherMode READ switcherMode NOTIFY switcherChanged)
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
-    Q_PROPERTY(bool showAllApps READ showAllApps NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
@@ -70,8 +70,11 @@ class ShellController : public QObject
     Q_PROPERTY(int taskManagerMemoryUsedMb READ taskManagerMemoryUsedMb NOTIFY taskManagerChanged)
     Q_PROPERTY(int taskManagerMemoryTotalMb READ taskManagerMemoryTotalMb NOTIFY taskManagerChanged)
     Q_PROPERTY(QString taskManagerError READ taskManagerError NOTIFY taskManagerErrorChanged)
-    Q_PROPERTY(QVariantList scheduleEvents READ scheduleEvents NOTIFY scheduleChanged)
-    Q_PROPERTY(QVariantList scheduleStates READ scheduleStates CONSTANT)
+    Q_PROPERTY(QVariantList stateEntries READ stateEntries NOTIFY statesChanged)
+    Q_PROPERTY(QVariantList statePresets READ statePresets CONSTANT)
+    Q_PROPERTY(QString stateError READ stateError NOTIFY statesChanged)
+    Q_PROPERTY(QVariantList routines READ routines NOTIFY routinesChanged)
+    Q_PROPERTY(QString routineError READ routineError NOTIFY routinesChanged)
     Q_PROPERTY(QVariantList runCandidates READ runCandidates NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintMode READ runHintMode NOTIFY runStateChanged)
     Q_PROPERTY(QString runHintText READ runHintText NOTIFY runStateChanged)
@@ -106,7 +109,6 @@ public:
     QString switcherMode() const { return m_switcherMode; }
     QString page() const { return m_page; }
     bool closeOnLaunch() const;
-    bool showAllApps() const;
     bool autostart() const;
     bool hotkeyStartEnabled() const;
     bool hotkeyCharmsEnabled() const;
@@ -134,14 +136,28 @@ public:
     int taskManagerMemoryUsedMb() const;
     int taskManagerMemoryTotalMb() const;
     QString taskManagerError() const;
-    QVariantList scheduleEvents() const;
-    QVariantList scheduleStates() const;
-    Q_INVOKABLE bool addSchedule(const QString &date, const QString &start, const QString &end,
-                                 const QString &title, const QString &state);
-    Q_INVOKABLE bool updateSchedule(const QString &id, const QString &date, const QString &start,
-                                    const QString &end, const QString &title, const QString &state);
-    Q_INVOKABLE bool removeSchedule(const QString &id);
-    Q_INVOKABLE void openSchedulePage() { openPage(QStringLiteral("schedule")); }
+    QVariantList stateEntries() const;
+    QVariantList statePresets() const;
+    QString stateError() const;
+    Q_INVOKABLE bool addState(const QString &date, const QString &title, const QString &state);
+    Q_INVOKABLE bool updateState(const QString &id, const QString &date, const QString &title,
+                                 const QString &state);
+    Q_INVOKABLE bool removeState(const QString &id);
+    Q_INVOKABLE bool moveState(const QString &id, int delta);
+    Q_INVOKABLE bool pinState(const QString &id);
+    Q_INVOKABLE void openStatePage() { openPage(QStringLiteral("states")); }
+    QVariantList routines() const;
+    QString routineError() const;
+    Q_INVOKABLE bool addRoutine(const QString &title, const QString &time, const QString &repeat,
+                                const QString &date, const QVariantList &days, bool skipNext = false);
+    Q_INVOKABLE bool updateRoutine(const QString &id, const QString &title, const QString &time,
+                                   const QString &repeat, const QString &date,
+                                   const QVariantList &days, bool skipNext = false);
+    Q_INVOKABLE bool removeRoutine(const QString &id);
+    Q_INVOKABLE bool setRoutineDone(const QString &id, bool done);
+    Q_INVOKABLE bool completeReminder(const QString &routineId);
+    Q_INVOKABLE bool snoozeReminder(const QString &routineId, int minutes);
+    Q_INVOKABLE bool skipNextReminder(const QString &routineId);
     QVariantList runCandidates() const;
     QString runHintMode() const;
     QString runHintText() const;
@@ -166,7 +182,6 @@ public:
     Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setReducedMotion(bool value);
     Q_INVOKABLE void setCloseOnLaunch(bool value);
-    Q_INVOKABLE void setShowAllApps(bool value);
     Q_INVOKABLE void setAutostart(bool value);
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
@@ -239,7 +254,8 @@ signals:
     void runStateChanged();
     void taskManagerChanged();
     void taskManagerErrorChanged();
-    void scheduleChanged();
+    void statesChanged();
+    void routinesChanged();
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
@@ -290,7 +306,8 @@ private:
     NotificationService *m_notifyService = nullptr;
     RunService *m_runService = nullptr;
     TaskManagerService *m_taskManager = nullptr;
-    ScheduleService *m_schedule = nullptr;
+    StateService *m_states = nullptr;
+    RoutineService *m_routines = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;

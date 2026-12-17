@@ -171,11 +171,6 @@ Rectangle {
                 onToggled: (c) => App.setCloseOnLaunch(c)
             }
             ToggleRow {
-                label: "在开始屏幕显示全部应用入口"
-                checked: App.showAllApps
-                onToggled: (c) => App.setShowAllApps(c)
-            }
-            ToggleRow {
                 label: "开机自启（写入 HKCU Run）"
                 checked: App.autostart
                 onToggled: (c) => App.setAutostart(c)

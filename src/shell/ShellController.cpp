@@ -7,7 +7,8 @@
 #include "core/NotificationService.h"
 #include "core/RunService.h"
 #include "core/TaskManagerService.h"
-#include "core/ScheduleService.h"
+#include "core/StateService.h"
+#include "core/RoutineService.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -239,7 +240,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::applyTaskbarMode);
     connect(m_settings, &Settings::autostartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::closeOnLaunchChanged, this, &ShellController::onSettingsChanged);
-    connect(m_settings, &Settings::showAllAppsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherAltTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
@@ -279,9 +279,19 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_taskManager, &TaskManagerService::errorChanged,
             this, &ShellController::taskManagerErrorChanged);
 
-    m_schedule = new ScheduleService(QString(), this);
-    connect(m_schedule, &ScheduleService::eventsChanged,
-            this, &ShellController::scheduleChanged);
+    m_states = new StateService(QString(), this);
+    connect(m_states, &StateService::entriesChanged, this, &ShellController::statesChanged);
+    m_routines = new RoutineService(QString(), this);
+    connect(m_routines, &RoutineService::routinesChanged,
+            this, &ShellController::routinesChanged);
+    connect(m_routines, &RoutineService::remindersChanged, this, [this]() {
+        emit notificationsChanged();
+        updateNotificationWindow();
+    });
+    connect(m_routines, &RoutineService::reminderTriggered, this, []() {
+        MessageBeep(MB_ICONASTERISK);
+    });
+    m_routines->start();
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -376,11 +386,6 @@ QVariantList ShellController::windows() const
 bool ShellController::closeOnLaunch() const
 {
     return m_settings->closeOnLaunch();
-}
-
-bool ShellController::showAllApps() const
-{
-    return m_settings->showAllApps();
 }
 
 bool ShellController::autostart() const
@@ -785,11 +790,6 @@ void ShellController::setCloseOnLaunch(bool value)
     m_settings->setCloseOnLaunch(value);
 }
 
-void ShellController::setShowAllApps(bool value)
-{
-    m_settings->setShowAllApps(value);
-}
-
 void ShellController::setAutostart(bool value)
 {
     m_settings->setAutostart(value);
@@ -900,24 +900,24 @@ QString ShellController::taskManagerError() const
     return m_taskManager ? m_taskManager->error() : QString();
 }
 
-QVariantList ShellController::scheduleEvents() const
+QVariantList ShellController::stateEntries() const
 {
-    QVariantList list = m_schedule ? m_schedule->events() : QVariantList();
+    QVariantList list = m_states ? m_states->entries() : QVariantList();
     for (QVariant &v : list) {
         QVariantMap map = v.toMap();
         const QString state = map.value(QStringLiteral("state")).toString();
-        map.insert(QStringLiteral("stateLabel"), ScheduleService::labelForState(state));
+        map.insert(QStringLiteral("stateLabel"), StateService::labelForState(state));
         map.insert(QStringLiteral("colorHex"),
-                   metrotokens::colorFor(ScheduleService::accentForState(state)));
+                   metrotokens::colorFor(StateService::accentForState(state)));
         v = map;
     }
     return list;
 }
 
-QVariantList ShellController::scheduleStates() const
+QVariantList ShellController::statePresets() const
 {
     QVariantList list;
-    for (const ScheduleService::StateToken &entry : ScheduleService::states()) {
+    for (const StateService::StateToken &entry : StateService::states()) {
         const QString accent = QString::fromLatin1(entry.accent);
         QVariantMap map;
         map.insert(QStringLiteral("name"), QString::fromLatin1(entry.name));
@@ -930,21 +930,84 @@ QVariantList ShellController::scheduleStates() const
     return list;
 }
 
-bool ShellController::addSchedule(const QString &date, const QString &start, const QString &end,
-                                  const QString &title, const QString &state)
+QString ShellController::stateError() const
 {
-    return m_schedule && m_schedule->addSchedule(date, start, end, title, state);
+    return m_states ? m_states->lastError() : QString();
 }
 
-bool ShellController::updateSchedule(const QString &id, const QString &date, const QString &start,
-                                     const QString &end, const QString &title, const QString &state)
+bool ShellController::addState(const QString &date, const QString &title, const QString &state)
 {
-    return m_schedule && m_schedule->updateSchedule(id, date, start, end, title, state);
+    return m_states && m_states->addState(date, title, state);
 }
 
-bool ShellController::removeSchedule(const QString &id)
+bool ShellController::updateState(const QString &id, const QString &date, const QString &title,
+                                  const QString &state)
 {
-    return m_schedule && m_schedule->removeSchedule(id);
+    return m_states && m_states->updateState(id, date, title, state);
+}
+
+bool ShellController::removeState(const QString &id)
+{
+    return m_states && m_states->removeState(id);
+}
+
+bool ShellController::moveState(const QString &id, int delta)
+{
+    return m_states && m_states->moveState(id, delta);
+}
+
+bool ShellController::pinState(const QString &id)
+{
+    return m_states && m_states->pinState(id);
+}
+
+QVariantList ShellController::routines() const
+{
+    return m_routines ? m_routines->routines() : QVariantList();
+}
+
+QString ShellController::routineError() const
+{
+    return m_routines ? m_routines->lastError() : QString();
+}
+
+bool ShellController::addRoutine(const QString &title, const QString &time, const QString &repeat,
+                                 const QString &date, const QVariantList &days, bool skipNext)
+{
+    return m_routines && m_routines->addRoutine(title, time, repeat, date, days, skipNext);
+}
+
+bool ShellController::updateRoutine(const QString &id, const QString &title, const QString &time,
+                                    const QString &repeat, const QString &date,
+                                    const QVariantList &days, bool skipNext)
+{
+    return m_routines
+        && m_routines->updateRoutine(id, title, time, repeat, date, days, skipNext);
+}
+
+bool ShellController::removeRoutine(const QString &id)
+{
+    return m_routines && m_routines->removeRoutine(id);
+}
+
+bool ShellController::setRoutineDone(const QString &id, bool done)
+{
+    return m_routines && m_routines->setRoutineDone(id, done);
+}
+
+bool ShellController::completeReminder(const QString &routineId)
+{
+    return m_routines && m_routines->completeReminder(routineId);
+}
+
+bool ShellController::snoozeReminder(const QString &routineId, int minutes)
+{
+    return m_routines && m_routines->snoozeReminder(routineId, minutes);
+}
+
+bool ShellController::skipNextReminder(const QString &routineId)
+{
+    return m_routines && m_routines->skipNextReminder(routineId);
 }
 
 bool ShellController::endTask(int pid)
@@ -1073,7 +1136,27 @@ QString ShellController::notifyError() const
 
 QVariantList ShellController::notifications() const
 {
-    return m_notifyService ? m_notifyService->notifications() : QVariantList();
+    QVariantList out;
+    if (m_routines) {
+        const QVariantList reminders = m_routines->activeReminders();
+        for (const QVariant &value : reminders) {
+            const QVariantMap r = value.toMap();
+            QVariantMap map;
+            map.insert(QStringLiteral("kind"), QStringLiteral("routine"));
+            map.insert(QStringLiteral("routineId"), r.value(QStringLiteral("id")));
+            map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+            map.insert(QStringLiteral("appId"), QString());
+            map.insert(QStringLiteral("appName"), QStringLiteral("提醒"));
+            map.insert(QStringLiteral("title"), r.value(QStringLiteral("title")));
+            map.insert(QStringLiteral("body"), r.value(QStringLiteral("body")));
+            map.insert(QStringLiteral("timeText"), r.value(QStringLiteral("time")));
+            map.insert(QStringLiteral("iconKey"), QString());
+            out.push_back(map);
+        }
+    }
+    if (m_notifyService)
+        out.append(m_notifyService->notifications());
+    return out;
 }
 
 void ShellController::setNotifyTakeover(bool enabled)
@@ -1108,9 +1191,9 @@ void ShellController::showTestNotification()
 
 void ShellController::updateNotificationWindow()
 {
-    if (!m_notifyWindow || !m_notifyService)
+    if (!m_notifyWindow)
         return;
-    const int count = qMin(4, m_notifyService->notifications().size());
+    const int count = qMin(4, notifications().size());
     if (count <= 0) {
         if (m_notifyWindow->isVisible())
             m_notifyWindow->hide();
@@ -2026,6 +2109,8 @@ void ShellController::shutdown()
     m_guardTimer.stop();
     if (m_notifyService)
         m_notifyService->shutdown();
+    if (m_routines)
+        m_routines->stop();
     if (m_taskManager)
         m_taskManager->setActive(false);
     if (m_notifyWindow && m_notifyWindow->isVisible())
