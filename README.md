@@ -117,6 +117,12 @@ powershell -NoProfile -File tools/package.ps1
 | [Stratos（上知）](https://github.com/Offblink/Stratos) | 天气数据源：`t.weather.itboy.net` 接口与城市代码 |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 开始屏中文应用与文件名的离线拼音匹配：`tools/gen_pinyin_data.py` 从 `pinyin.txt` 生成 `src/core/PinyinData.inc`（MIT） |
 
+## 友情项目
+
+| 项目 | 简介 |
+|---|---|
+| [Feel](https://github.com/Offblink/Feel) | 本地音视频 / 图片查看器（PySide6 + PySide6-Fluent-Widgets）：自动加载同目录媒体、播放与倍速、缩放旋转与拖动、卡片墙与目录浏览、OCR 与文件名搜索、收藏与书签、可改键快捷键 |
+
 ## 已知限制
 
 - 仅支持主显示器；副屏 AppBar、多屏切换器未做。
