@@ -29,6 +29,7 @@ public:
     Q_INVOKABLE bool launch(const QString &appId);
     bool canOpenLocation(const QString &appId) const;
     Q_INVOKABLE bool openLocation(const QString &appId);
+    Q_INVOKABLE QVariantMap lockTarget(const QString &appId) const;
 
 signals:
     void appsChanged();
@@ -42,6 +43,7 @@ private:
         QString iconKey;
         QString kind;         // "lnk" | "uwp"
         QString launchTarget; // .lnk path or AUMID
+        QString exeTarget;    // resolved .exe target of a .lnk (for app lock)
         QString aumid;
     };
 

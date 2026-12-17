@@ -10,6 +10,9 @@ Rectangle {
     property string modalMode: ""
     property string modalDest: ""
     property string localError: ""
+    property string pendingHint: ""
+    property string handledContext: ""
+    property bool scanPending: false
 
     function activeError() {
         return localError.length > 0 ? localError : Unlock.error
@@ -21,25 +24,56 @@ Rectangle {
             localError = "请先选择或输入文件 / 文件夹路径"
             return
         }
+        scanPending = false
         Unlock.clearResult()
         Unlock.scan(path.trim())
     }
 
-    function chooseFile() {
-        var p = Unlock.pickFile()
-        if (p.length > 0) {
-            path = p
-            localError = ""
-            Unlock.clearResult()
+    function startFromContext() {
+        if (Unlock.contextPath.length === 0)
+            return
+        handledContext = Unlock.contextPath + "|" + Unlock.contextActionHint
+        path = Unlock.contextPath
+        pendingHint = Unlock.contextActionHint
+        localError = ""
+        Unlock.clearResult()
+        scanPending = true
+        Unlock.scan(path.trim())
+    }
+
+    function afterScan() {
+        if (pendingHint.length === 0)
+            return
+        var hint = pendingHint
+        pendingHint = ""
+        if (hint === "delete") {
+            modalMode = "delete"
+        } else if (hint === "rename") {
+            modalDest = ""
+            modalMode = "rename"
+        } else if (hint === "move") {
+            var dir = Unlock.pickFolder()
+            if (dir.length > 0) {
+                modalDest = dir
+                modalMode = "move"
+            }
         }
     }
 
-    function chooseFolder() {
-        var p = Unlock.pickFolder()
-        if (p.length > 0) {
-            path = p
-            localError = ""
-            Unlock.clearResult()
+    Component.onCompleted: Qt.callLater(startFromContext)
+
+    Connections {
+        target: Unlock
+        function onChanged() {
+            var key = Unlock.contextPath + "|" + Unlock.contextActionHint
+            if (Unlock.contextPath.length > 0 && key !== page.handledContext) {
+                page.startFromContext()
+                return
+            }
+            if (page.scanPending && !Unlock.busy) {
+                page.scanPending = false
+                page.afterScan()
+            }
         }
     }
 
@@ -59,7 +93,7 @@ Rectangle {
             PageHeader {
                 width: parent.width
                 title: "文件解锁"
-                subtitle: "强制移动、删除或重命名被占用的文件与文件夹"
+                subtitle: "从资源管理器右键 Unlock 打开：强制移动、删除或重命名被占用的对象"
                 showBack: true
                 onBackClicked: App.openPage("settings")
             }
@@ -92,7 +126,7 @@ Rectangle {
                         spacing: 8
                         InputField {
                             id: pathField
-                            width: parent.width - 260
+                            width: parent.width - 120
                             placeholderText: "文件或文件夹的完整路径"
                             text: page.path
                             onEdited: {
@@ -102,25 +136,15 @@ Rectangle {
                             onAccepted: page.doScan()
                         }
                         Button {
-                            text: "选择文件…"
-                            buttonRole: 2
-                            onClicked: page.chooseFile()
-                        }
-                        Button {
-                            text: "选择文件夹…"
-                            buttonRole: 2
-                            onClicked: page.chooseFolder()
-                        }
-                    }
-
-                    Row {
-                        spacing: 8
-                        Button {
                             text: "扫描占用"
                             buttonRole: 1
                             enabled: !Unlock.busy && page.path.trim().length > 0
                             onClicked: page.doScan()
                         }
+                    }
+
+                    Row {
+                        spacing: 8
                         Button {
                             text: "取消"
                             buttonRole: 2
@@ -140,6 +164,16 @@ Rectangle {
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
                         }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: page.path.length === 0
+                        text: "在资源管理器中右键文件或文件夹，选择 Unlock 菜单即可打开这里并自动扫描占用；也可以在设置页开启或关闭该右键菜单。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Row {

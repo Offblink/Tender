@@ -422,22 +422,21 @@ Rectangle {
                         font.pixelSize: Expressive.type.titleMedium.size
                         font.weight: Expressive.type.titleMedium.weight
                     }
-                    Item { width: parent.width - 340; height: 1 }
-                    Button {
-                        text: "选择 exe…"
-                        buttonRole: 2
-                        onClicked: {
-                            var path = Lock.pickExecutable()
-                            if (path.length > 0)
-                                Lock.addRule("exe", path, "")
-                        }
-                    }
-                    Item { width: 8; height: 1 }
+                    Item { width: parent.width - 220; height: 1 }
                     Button {
                         text: "从运行中选择…"
                         buttonRole: 2
                         onClicked: page.openRunningApps()
                     }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: "在开始屏幕右键应用 →「设置应用锁」，即可跳转到此页为该应用设置锁定。"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
                 }
 
                 Text {

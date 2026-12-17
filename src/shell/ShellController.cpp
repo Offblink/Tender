@@ -303,7 +303,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_lock, &LockService::overlayVisibleChanged, this,
             &ShellController::updateLockWindowState);
     m_wallpaper = new WallpaperService(m_settings, this);
-    m_unlock = new UnlockService(this);
+    m_unlock = new UnlockService(m_settings, this);
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -746,6 +746,39 @@ void ShellController::charmsAction(const QString &action)
 
 // ---------------- Pages ----------------
 
+bool ShellController::lockApp(const QString &appId)
+{
+    if (!m_registry || !m_lock)
+        return false;
+    const QVariantMap target = m_registry->lockTarget(appId);
+    const QString kind = target.value(QStringLiteral("kind")).toString();
+    const QString match = target.value(QStringLiteral("match")).toString();
+    const QString name = target.value(QStringLiteral("name")).toString();
+    if (!kind.isEmpty() && !match.isEmpty())
+        m_lock->addRule(kind, match, name);
+    openPage(QStringLiteral("lock"));
+    return true;
+}
+
+void ShellController::openUnlockForPath(const QString &path, const QString &actionHint)
+{
+    if (m_unlock)
+        m_unlock->setContextPath(path, actionHint);
+    if (m_pageWindow && m_page == QStringLiteral("unlock") && m_pageWindow->isVisible()) {
+        forceForeground(m_pageWindow);
+        return;
+    }
+    openPage(QStringLiteral("unlock"));
+}
+
+void ShellController::setSettingsScrollY(qreal value)
+{
+    if (qFuzzyCompare(m_settingsScrollY + 1.0, value + 1.0))
+        return;
+    m_settingsScrollY = value;
+    emit settingsScrollYChanged();
+}
+
 void ShellController::openPage(const QString &name)
 {
     if (!m_pageWindow || lockActive())
@@ -760,6 +793,9 @@ void ShellController::openPage(const QString &name)
         m_startWindow->hide();
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
+    if (name == QStringLiteral("settings") && m_page != QStringLiteral("dyn")
+        && m_page != QStringLiteral("unlock"))
+        setSettingsScrollY(0);
     m_page = name;
     if (m_taskManager && name != QStringLiteral("taskmgr"))
         m_taskManager->setActive(false);
@@ -785,6 +821,7 @@ void ShellController::closePage()
         m_taskManager->setActive(false);
     m_pageWindow->hide();
     m_page.clear();
+    setSettingsScrollY(0);
     emit pageChanged();
     restorePreviousForeground();
 }
@@ -1887,8 +1924,10 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     m_trayMenuPayload = payload;
     emit trayMenuChanged();
     int items = 3;
-    if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window")
-        || kind == QStringLiteral("start"))
+    if (kind == QStringLiteral("app"))
+        items = 4;
+    else if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window")
+             || kind == QStringLiteral("start"))
         items = 2;
     const int w = 224;
     const int h = 16 + items * 44;
@@ -2264,6 +2303,13 @@ void ShellController::handleSecondInstance(const QString &command)
     if (lockActive()) {
         if (m_lock)
             m_lock->reassertOverlayFocus();
+        return;
+    }
+    if (command.startsWith(QStringLiteral("unlock:"))) {
+        const int nl = command.indexOf(QLatin1Char('\n'));
+        const QString hint = nl >= 0 ? command.mid(7, nl - 7).trimmed() : QString();
+        const QString path = nl >= 0 ? command.mid(nl + 1).trimmed() : QString();
+        openUnlockForPath(path, hint);
         return;
     }
     if (command.contains(QStringLiteral("settings")))

@@ -89,6 +89,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
+    Q_PROPERTY(qreal settingsScrollY READ settingsScrollY WRITE setSettingsScrollY NOTIFY settingsScrollYChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -237,6 +238,7 @@ public:
     Q_INVOKABLE void toggleTrayOverflow();
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
+    Q_INVOKABLE bool lockApp(const QString &appId);
     Q_INVOKABLE void moveTaskbarWindow(const QString &hwndStr, int toIndex);
     Q_INVOKABLE bool powerAction(const QString &action);
     Q_INVOKABLE void setTaskbarDrag(bool active);
@@ -247,8 +249,11 @@ public:
     void showCharms();
     void hideCharms(bool restoreForeground = true);
     Q_INVOKABLE void openPage(const QString &name);
+    void openUnlockForPath(const QString &path, const QString &actionHint = QString());
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
+    qreal settingsScrollY() const { return m_settingsScrollY; }
+    void setSettingsScrollY(qreal value);
 
 signals:
     void settingsChanged();
@@ -273,6 +278,7 @@ signals:
     void pageChanged();
     void focusSearchRequested();
     void quitRequested();
+    void settingsScrollYChanged();
 
 private slots:
     void onHotkeyStart();
@@ -364,4 +370,5 @@ private:
     QList<HTHUMBNAIL> m_thumbnails;
 
     bool m_shutdown = false;
+    qreal m_settingsScrollY = 0;
 };

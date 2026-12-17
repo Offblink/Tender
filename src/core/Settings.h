@@ -95,6 +95,10 @@ public:
     bool dynActive() const;
     void setDynActive(bool value);
 
+    bool unlockContextMenu() const;
+    void setUnlockContextMenu(bool value);
+    bool hasUnlockContextMenuSetting() const;
+
 signals:
     void accentChanged();
     void themeModeChanged();

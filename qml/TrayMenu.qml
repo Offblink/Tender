@@ -116,7 +116,8 @@ Window {
                 { label: isStartPinned ? "取消置顶" : "置顶到启动页",
                   action: "toggleStartPin", arg: payloadId },
                 { label: isTaskbarPinned ? "从任务栏取消固定" : "固定到任务栏",
-                  action: "toggleTaskbarPin", arg: payloadId }
+                  action: "toggleTaskbarPin", arg: payloadId },
+                { label: "设置应用锁", action: "lockApp", arg: payloadId }
             ]
         }
         if (k === "window") {
@@ -172,6 +173,8 @@ Window {
             App.toggleStartPinnedApp(arg)
         else if (action === "toggleTaskbarPin")
             App.togglePinnedApp(arg)
+        else if (action === "lockApp")
+            App.lockApp(arg)
         else if (action === "winToggle")
             App.taskbarWindowClicked(arg)
         else if (action === "winClose")

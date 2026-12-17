@@ -7,6 +7,8 @@
 
 #include <atomic>
 
+class Settings;
+
 /// Unlock integration: scan file/folder holders and force delete / move / rename.
 class UnlockService : public QObject
 {
@@ -21,9 +23,13 @@ class UnlockService : public QObject
     Q_PROPERTY(bool lastOk READ lastOk NOTIFY changed)
     Q_PROPERTY(QString scannedPath READ scannedPath NOTIFY changed)
     Q_PROPERTY(bool scannedIsDir READ scannedIsDir NOTIFY changed)
+    Q_PROPERTY(bool contextMenuEnabled READ contextMenuEnabled NOTIFY contextMenuChanged)
+    Q_PROPERTY(QString contextMenuError READ contextMenuError NOTIFY contextMenuChanged)
+    Q_PROPERTY(QString contextPath READ contextPath NOTIFY changed)
+    Q_PROPERTY(QString contextActionHint READ contextActionHint NOTIFY changed)
 
 public:
-    explicit UnlockService(QObject *parent = nullptr);
+    explicit UnlockService(Settings *settings = nullptr, QObject *parent = nullptr);
 
     bool busy() const { return m_busy; }
     QString status() const { return m_status; }
@@ -35,6 +41,10 @@ public:
     bool lastOk() const { return m_lastOk; }
     QString scannedPath() const { return m_scannedPath; }
     bool scannedIsDir() const { return m_scannedIsDir; }
+    bool contextMenuEnabled() const { return m_contextMenuEnabled; }
+    QString contextMenuError() const { return m_contextMenuError; }
+    QString contextPath() const { return m_contextPath; }
+    QString contextActionHint() const { return m_contextActionHint; }
 
     Q_INVOKABLE QString pickFile();
     Q_INVOKABLE QString pickFolder();
@@ -43,6 +53,8 @@ public:
                              const QString &dest, bool allowSystem = false);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearResult();
+    Q_INVOKABLE bool setContextMenuEnabled(bool enabled);
+    void setContextPath(const QString &path, const QString &actionHint = QString());
 
     static bool validateName(const QString &name, QString *error = nullptr);
     static QVariantMap scanSync(const QString &path, int timeoutMs = 6000);
@@ -53,8 +65,14 @@ public:
 
 signals:
     void changed();
+    void contextMenuChanged();
 
 private:
+    Settings *m_settings = nullptr;
+    bool m_contextMenuEnabled = false;
+    QString m_contextMenuError;
+    QString m_contextPath;
+    QString m_contextActionHint;
     bool m_busy = false;
     QString m_status;
     QString m_error;

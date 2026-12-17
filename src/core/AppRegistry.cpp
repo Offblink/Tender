@@ -150,6 +150,7 @@ AppRegistry::ScanResult AppRegistry::scan()
             Entry entry;
             entry.kind = QStringLiteral("lnk");
             entry.launchTarget = info.absoluteFilePath();
+            entry.exeTarget = target;
             entry.name = name;
             entry.group = group;
             entry.appId = QStringLiteral("lnk:") + info.absoluteFilePath();
@@ -317,6 +318,29 @@ void AppRegistry::reloadAsync()
 QVariantList AppRegistry::search(const QString &query) const
 {
     return SearchService::search(m_apps, query);
+}
+
+QVariantMap AppRegistry::lockTarget(const QString &appId) const
+{
+    QVariantMap out;
+    const auto it = m_byId.constFind(appId);
+    if (it == m_byId.constEnd())
+        return out;
+    if (it->kind == QStringLiteral("uwp")) {
+        out.insert(QStringLiteral("kind"), QStringLiteral("package"));
+        out.insert(QStringLiteral("match"), it->aumid);
+        out.insert(QStringLiteral("name"), it->name);
+        return out;
+    }
+    QString target = it->exeTarget.trimmed();
+    if (target.startsWith(QStringLiteral("\\\\?\\")))
+        target = target.mid(4);
+    if (target.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
+        out.insert(QStringLiteral("kind"), QStringLiteral("exe"));
+        out.insert(QStringLiteral("match"), QDir::toNativeSeparators(target));
+        out.insert(QStringLiteral("name"), it->name);
+    }
+    return out;
 }
 
 bool AppRegistry::launchUwp(const QString &aumid)

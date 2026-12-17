@@ -57,7 +57,7 @@ Rectangle {
     Flickable {
         id: flick
         anchors.fill: parent
-        contentHeight: col.height + 120
+        contentHeight: Math.max(flick.height, col.height + 48)
         clip: true
 
         Column {
@@ -113,7 +113,7 @@ Rectangle {
                     Item {
                         id: previewArea
                         width: parent.width
-                        height: 300
+                        height: Math.max(360, flick.height - 384)
 
                         Rectangle {
                             anchors.fill: parent
@@ -200,6 +200,8 @@ Rectangle {
 
                             MouseArea {
                                 anchors.fill: parent
+                                preventStealing: true
+                                acceptedButtons: Qt.LeftButton
                                 property real startX: 0
                                 property real startY: 0
                                 property bool dragging: false

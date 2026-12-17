@@ -155,6 +155,12 @@ int main(int argc, char **argv)
                                      QStringLiteral("dest"));
     QCommandLineOption unlockAllowSystemOpt(QStringLiteral("unlock-allow-system"),
                                             QStringLiteral("Allow deleting under system directories"));
+    QCommandLineOption unlockContextOpt(QStringLiteral("unlock-context"),
+                                        QStringLiteral("Open the file unlock page for a path"),
+                                        QStringLiteral("path"));
+    QCommandLineOption unlockContextActionOpt(QStringLiteral("unlock-action-hint"),
+                                              QStringLiteral("Action hint for --unlock-context (move|delete|rename)"),
+                                              QStringLiteral("action"));
     QCommandLineOption unlockScheduleOpt(QStringLiteral("unlock-schedule"),
                                          QStringLiteral("Internal elevated helper: queue manifest entries for reboot"),
                                          QStringLiteral("manifest"));
@@ -185,6 +191,7 @@ int main(int argc, char **argv)
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
+                       unlockContextOpt, unlockContextActionOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt});
     parser.process(app);
 
@@ -431,7 +438,13 @@ int main(int argc, char **argv)
         QLocalSocket probe;
         probe.connectToServer(QStringLiteral("Tender.SingleInstance"));
         if (probe.waitForConnected(200)) {
-            probe.write("show\n");
+            if (parser.isSet(unlockContextOpt)) {
+                const QString msg = QStringLiteral("unlock:") + parser.value(unlockContextActionOpt)
+                    + QLatin1Char('\n') + parser.value(unlockContextOpt) + QLatin1Char('\n');
+                probe.write(msg.toUtf8());
+            } else {
+                probe.write("show\n");
+            }
             probe.flush();
             probe.waitForBytesWritten(200);
             return 0;
@@ -528,6 +541,9 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(lockPreviewOpt))
             controller.lockService()->previewOverlay(parser.value(lockPreviewNameOpt));
+        if (parser.isSet(unlockContextOpt))
+            controller.openUnlockForPath(parser.value(unlockContextOpt),
+                                         parser.value(unlockContextActionOpt));
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

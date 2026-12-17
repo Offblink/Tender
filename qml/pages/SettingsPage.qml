@@ -44,11 +44,44 @@ Rectangle {
         }
     }
 
+    property real savedScrollY: App.settingsScrollY
+    property bool scrollRestored: false
+    property bool leavingSettings: false
+
+    function applyRestore() {
+        if (scrollRestored)
+            return
+        var maxY = Math.max(0, flick.contentHeight - flick.height)
+        if (savedScrollY > 0 && maxY < savedScrollY)
+            return
+        flick.contentY = Math.min(savedScrollY, maxY)
+        scrollRestored = true
+    }
+
+    Timer {
+        interval: 250
+        running: true
+        onTriggered: {
+            if (page.scrollRestored)
+                return
+            page.flick.contentY = Math.min(page.savedScrollY,
+                Math.max(0, page.flick.contentHeight - page.flick.height))
+            page.scrollRestored = true
+        }
+    }
+
+    Component.onCompleted: Qt.callLater(applyRestore)
+
     Flickable {
         id: flick
         anchors.fill: parent
         contentHeight: col.height + 120
         clip: true
+        onContentHeightChanged: page.applyRestore()
+        onContentYChanged: {
+            if (page.scrollRestored && !page.leavingSettings)
+                App.settingsScrollY = contentY
+        }
 
         Column {
             id: col
@@ -354,61 +387,37 @@ Rectangle {
                     id: dynRowMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: App.openPage("dyn")
+                    onClicked: {
+                        page.leavingSettings = true
+                        App.settingsScrollY = flick.contentY
+                        App.openPage("dyn")
+                    }
                 }
             }
 
-            Rectangle {
+            ToggleRow {
+                label: "文件解锁（资源管理器右键菜单）"
+                checked: Unlock.contextMenuEnabled
+                onToggled: (c) => Unlock.setContextMenuEnabled(c)
+            }
+
+            Text {
                 width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: unlockRowMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                wrapMode: Text.Wrap
+                text: "开启后，在资源管理器中右键任意文件或文件夹（Win11 位于「显示更多选项」）会出现 Unlock 菜单；点击后跳转到 Tender 的文件解锁页面。关闭后移除该菜单。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
 
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 72
-                    spacing: 2
-                    Text {
-                        text: "文件解锁"
-                        color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
-                        font.weight: 500
-                    }
-                    Text {
-                        text: "找出占用进程，强制移动 / 删除 / 重命名被占用的对象"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                }
-                MouseArea {
-                    id: unlockRowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: App.openPage("unlock")
-                }
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                visible: Unlock.contextMenuError.length > 0
+                text: Unlock.contextMenuError
+                color: Expressive.error
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }

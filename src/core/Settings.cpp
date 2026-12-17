@@ -385,6 +385,24 @@ void Settings::setDynActive(bool value)
     m_settings.sync();
 }
 
+bool Settings::unlockContextMenu() const
+{
+    return m_settings.value(QStringLiteral("unlock.contextMenu"), false).toBool();
+}
+
+void Settings::setUnlockContextMenu(bool value)
+{
+    if (unlockContextMenu() == value && hasUnlockContextMenuSetting())
+        return;
+    m_settings.setValue(QStringLiteral("unlock.contextMenu"), value);
+    m_settings.sync();
+}
+
+bool Settings::hasUnlockContextMenuSetting() const
+{
+    return m_settings.contains(QStringLiteral("unlock.contextMenu"));
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())
