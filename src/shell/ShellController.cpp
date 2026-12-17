@@ -801,7 +801,7 @@ void ShellController::openPage(const QString &name)
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     if (name == QStringLiteral("settings") && m_page != QStringLiteral("dyn")
-        && m_page != QStringLiteral("unlock"))
+        && m_page != QStringLiteral("unlock") && m_page != QStringLiteral("usage"))
         setSettingsScrollY(0);
     m_page = name;
     if (name == QStringLiteral("usage") && m_usage)

@@ -180,45 +180,49 @@ struct WallpaperService::Impl
         if (!bitmap || bitmap->GetLastStatus() != Gdiplus::Ok) {
             delete bitmap;
             bitmap = nullptr;
-            error = QStringLiteral("打不开这个 GIF 文件");
+            error = QStringLiteral("打不开这个图片文件");
             return false;
         }
         const UINT dimCount = bitmap->GetFrameDimensionsCount();
-        if (dimCount == 0) {
-            delete bitmap;
-            bitmap = nullptr;
-            error = QStringLiteral("不是有效的动画 GIF");
-            return false;
+        frameDim = GUID{};
+        UINT count = 1;
+        if (dimCount > 0
+            && bitmap->GetFrameDimensionsList(&frameDim, 1) == Gdiplus::Ok) {
+            const UINT n = bitmap->GetFrameCount(&frameDim);
+            if (n > 1)
+                count = n;
         }
-        if (bitmap->GetFrameDimensionsList(&frameDim, 1) != Gdiplus::Ok) {
-            delete bitmap;
-            bitmap = nullptr;
-            error = QStringLiteral("无法读取 GIF 帧信息");
-            return false;
-        }
-        UINT count = bitmap->GetFrameCount(&frameDim);
-        if (count == 0)
-            count = 1;
+        // Single-frame images (PNG / JPEG / BMP / single-frame GIF) are
+        // shown as a static wallpaper; animated GIFs keep their frame loop.
         frameCount = static_cast<int>(count);
         gifW = static_cast<int>(bitmap->GetWidth());
         gifH = static_cast<int>(bitmap->GetHeight());
+        if (gifW <= 0 || gifH <= 0) {
+            delete bitmap;
+            bitmap = nullptr;
+            error = QStringLiteral("不是有效的图片文件");
+            return false;
+        }
         delays = QVector<int>(frameCount, 100);
-        const UINT propSize = bitmap->GetPropertyItemSize(0x5100);
-        if (propSize > 0) {
-            Gdiplus::PropertyItem *item =
-                static_cast<Gdiplus::PropertyItem *>(malloc(propSize));
-            if (item && bitmap->GetPropertyItem(0x5100, propSize, item) == Gdiplus::Ok) {
-                const int n = static_cast<int>(item->length / 4);
-                const LONG *values = static_cast<const LONG *>(item->value);
-                for (int i = 0; i < frameCount; ++i) {
-                    const int cs = i < n ? values[i] : 10;
-                    delays[i] = std::max(20, cs * 10);
+        if (frameCount > 1) {
+            const UINT propSize = bitmap->GetPropertyItemSize(0x5100);
+            if (propSize > 0) {
+                Gdiplus::PropertyItem *item =
+                    static_cast<Gdiplus::PropertyItem *>(malloc(propSize));
+                if (item && bitmap->GetPropertyItem(0x5100, propSize, item) == Gdiplus::Ok) {
+                    const int n = static_cast<int>(item->length / 4);
+                    const LONG *values = static_cast<const LONG *>(item->value);
+                    for (int i = 0; i < frameCount; ++i) {
+                        const int cs = i < n ? values[i] : 10;
+                        delays[i] = std::max(20, cs * 10);
+                    }
                 }
+                free(item);
             }
-            free(item);
         }
         frameIndex = 0;
-        bitmap->SelectActiveFrame(&frameDim, 0);
+        if (frameCount > 1)
+            bitmap->SelectActiveFrame(&frameDim, 0);
         return true;
     }
 
@@ -359,7 +363,8 @@ struct WallpaperService::Impl
     {
         if (!bitmap || !scratch || !scratchGraphics)
             return false;
-        bitmap->SelectActiveFrame(&frameDim, frameIndex);
+        if (frameCount > 1)
+            bitmap->SelectActiveFrame(&frameDim, frameIndex);
         Gdiplus::Rect dest(0, 0, surfW, surfH);
         const Gdiplus::Status st = scratchGraphics->DrawImage(
             bitmap, dest, srcX, srcY, srcW, srcH, Gdiplus::UnitPixel, nullptr);
@@ -499,7 +504,7 @@ QString WallpaperService::error() const { return d->error; }
 QString WallpaperService::statusText() const
 {
     if (d->active)
-        return QStringLiteral("正在桌面播放");
+        return d->frameCount > 1 ? QStringLiteral("正在桌面播放") : QStringLiteral("正在桌面显示");
     if (!d->error.isEmpty())
         return d->error;
     return QStringLiteral("未启用");
@@ -516,8 +521,10 @@ qreal WallpaperService::screenAspect() const
 
 QString WallpaperService::pickGif()
 {
-    return QFileDialog::getOpenFileName(nullptr, QStringLiteral("选择 GIF 动图"), QString(),
-                                        QStringLiteral("GIF 动图 (*.gif);;所有文件 (*)"));
+    return QFileDialog::getOpenFileName(
+        nullptr, QStringLiteral("选择壁纸图片"), QString(),
+        QStringLiteral("图片（GIF / PNG / JPG / BMP / TIFF）(*.gif *.png *.jpg *.jpeg *.bmp *.tif *.tiff);;"
+                       "GIF 动图 (*.gif);;静态图片 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;所有文件 (*)"));
 }
 
 QVariantMap WallpaperService::inspectGif(const QString &path) const
@@ -536,7 +543,7 @@ QVariantMap WallpaperService::inspectGif(const QString &path) const
     Gdiplus::Bitmap *bmp = Gdiplus::Bitmap::FromFile(wide.c_str(), FALSE);
     if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) {
         delete bmp;
-        out.insert(QStringLiteral("error"), QStringLiteral("打不开这个 GIF 文件"));
+        out.insert(QStringLiteral("error"), QStringLiteral("打不开这个图片文件"));
         return out;
     }
     const UINT dimCount = bmp->GetFrameDimensionsCount();
@@ -561,7 +568,7 @@ bool WallpaperService::apply(const QString &path, const QString &crop)
 {
     const QString file = QDir::fromNativeSeparators(path.trimmed());
     if (file.isEmpty() || !QFileInfo::exists(file)) {
-        d->error = QStringLiteral("请选择一个存在的 GIF 文件");
+        d->error = QStringLiteral("请选择一个存在的图片文件");
         emit changed();
         return false;
     }
@@ -597,8 +604,10 @@ bool WallpaperService::apply(const QString &path, const QString &crop)
     }
     d->active = true;
     d->frameIndex = 0;
-    d->frameTimer.setInterval(d->delays.value(0, 100));
-    d->frameTimer.start();
+    if (d->frameCount > 1) {
+        d->frameTimer.setInterval(d->delays.value(0, 100));
+        d->frameTimer.start();
+    }
     d->guardTimer.start();
     if (m_settings) {
         m_settings->setDynPath(d->path);

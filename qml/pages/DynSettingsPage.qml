@@ -111,7 +111,7 @@ Rectangle {
             PageHeader {
                 width: parent.width
                 title: "动态壁纸"
-                subtitle: "用自己的 GIF 当桌面壁纸，图标照常显示和点击"
+                subtitle: "用自己的 GIF 动图或静态图片当桌面壁纸，图标照常显示和点击"
                 showBack: true
                 onBackClicked: App.openPage("settings")
             }
@@ -144,7 +144,7 @@ Rectangle {
                         Item { width: parent.width - 300; height: 1 }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: Wallpaper.active ? "正在桌面播放" : "未启用"
+                            text: Wallpaper.active ? Wallpaper.statusText : "未启用"
                             color: Wallpaper.active ? App.accentColor : Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -166,7 +166,7 @@ Rectangle {
                             Text {
                                 anchors.centerIn: parent
                                 visible: page.selectedPath.length === 0
-                                text: "选择一张 GIF 动图开始"
+                                text: "选择一张 GIF 动图或静态图片开始"
                                 color: Expressive.contentVariantLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.body.size
@@ -182,8 +182,21 @@ Rectangle {
                         readonly property real dispX: (width - dispW) / 2
                         readonly property real dispY: (height - dispH) / 2
 
+                        Image {
+                            visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                                && !(gifInfo.frames > 1)
+                            x: previewArea.dispX
+                            y: previewArea.dispY
+                            width: previewArea.dispW
+                            height: previewArea.dispH
+                            source: page.selectedPath.length > 0 ? page.fileUrl(page.selectedPath) : ""
+                            fillMode: Image.Stretch
+                            cache: false
+                        }
+
                         AnimatedImage {
                             visible: page.selectedPath.length > 0 && gifInfo.ok === true
+                                && gifInfo.frames > 1
                             x: previewArea.dispX
                             y: previewArea.dispY
                             width: previewArea.dispW
@@ -317,7 +330,8 @@ Rectangle {
                         Text {
                             visible: page.selectedPath.length > 0 && gifInfo.ok === true
                             anchors.verticalCenter: parent.verticalCenter
-                            text: gifInfo.width + " × " + gifInfo.height + " · " + gifInfo.frames + " 帧"
+                            text: gifInfo.width + " × " + gifInfo.height
+                                + (gifInfo.frames > 1 ? " · " + gifInfo.frames + " 帧" : " · 静态图片")
                             color: Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
@@ -338,7 +352,7 @@ Rectangle {
                     Row {
                         spacing: 8
                         Button {
-                            text: "选择动图…"
+                            text: "选择图片…"
                             buttonRole: 2
                             onClicked: {
                                 var p = Wallpaper.pickGif()

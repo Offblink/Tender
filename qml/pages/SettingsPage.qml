@@ -366,7 +366,7 @@ Rectangle {
                         font.weight: 500
                     }
                     Text {
-                        text: Wallpaper.active ? "正在桌面播放 · " + Wallpaper.statusText : "用自己的 GIF 当桌面壁纸，图标照常显示"
+                        text: Wallpaper.active ? "正在桌面显示 · " + Wallpaper.statusText : "用自己的 GIF 动图或静态图片当桌面壁纸，图标照常显示"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
@@ -450,6 +450,7 @@ Rectangle {
                     onClicked: {
                         page.leavingSettings = true
                         App.settingsScrollY = flick.contentY
+                        Expressive.usageFromSettings = true
                         App.openPage("usage")
                     }
                 }
