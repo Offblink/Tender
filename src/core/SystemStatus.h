@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ConnectivityGlyph.h"
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -13,6 +15,9 @@ class SystemStatus : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY wifiChanged)
+    Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY wifiChanged)
+    Q_PROPERTY(bool internetConnected READ internetConnected NOTIFY wifiChanged)
+    Q_PROPERTY(QString connectivityGlyph READ connectivityGlyph NOTIFY wifiChanged)
     Q_PROPERTY(bool wifiBusy READ wifiBusy NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiMessage READ wifiMessage NOTIFY wifiChanged)
@@ -44,6 +49,12 @@ public:
     void start();
 
     bool wifiEnabled() const { return m_wifiEnabled; }
+    bool networkConnected() const { return m_networkConnected; }
+    bool internetConnected() const { return m_internetConnected; }
+    QString connectivityGlyph() const
+    {
+        return connectivityTrayGlyph(m_internetConnected, !m_wifiSsid.isEmpty());
+    }
     bool wifiBusy() const { return m_wifiBusy; }
     QString wifiSsid() const { return m_wifiSsid; }
     QString wifiMessage() const { return m_wifiMessage; }
@@ -105,12 +116,15 @@ signals:
     void hotspotChanged();
 
 private:
+    void refreshConnectivity();
     void applyWifi(bool enabled, bool busy, const QString &ssid, const QString &message,
-                   const QVariantList &networks);
+                   const QVariantList &networks, bool networkConnected, bool internetConnected);
     void applyBluetooth(bool enabled, bool busy, const QString &message, const QVariantList &devices);
 
     bool m_wifiEnabled = false;
     bool m_wifiBusy = false;
+    bool m_networkConnected = false;
+    bool m_internetConnected = false;
     QString m_wifiSsid;
     QString m_wifiMessage;
     QVariantList m_wifiNetworks;
@@ -140,6 +154,7 @@ private:
     QString m_hotspotMessage;
 
     QTimer m_wifiTimer;
+    QTimer m_connectivityTimer;
     QTimer m_bluetoothTimer;
     QTimer m_batteryTimer;
     QTimer m_hotspotTimer;

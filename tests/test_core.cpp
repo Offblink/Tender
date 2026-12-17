@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
@@ -77,6 +78,7 @@ private slots:
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
     void usageStoreQueriesAndLegacyImport();
+    void connectivityGlyph();
 };
 
 namespace {
@@ -1635,6 +1637,14 @@ void TestCore::usageStoreQueriesAndLegacyImport()
     // 再导入一次幂等覆盖
     QCOMPARE(target.importSegmentsFrom(legacyPath), 1);
     QCOMPARE(target.segmentCount(), 1);
+}
+
+void TestCore::connectivityGlyph()
+{
+    QCOMPARE(connectivityTrayGlyph(false, false), QStringLiteral("\uF384"));
+    QCOMPARE(connectivityTrayGlyph(false, true), QStringLiteral("\uF384"));
+    QCOMPARE(connectivityTrayGlyph(true, true), QStringLiteral("\uE701"));
+    QCOMPARE(connectivityTrayGlyph(true, false), QStringLiteral("\uE774"));
 }
 
 QTEST_MAIN(TestCore)

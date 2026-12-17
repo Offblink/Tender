@@ -234,6 +234,38 @@ QString ssidString(const DOT11_SSID &ssid)
     return QString::fromUtf8(reinterpret_cast<const char *>(ssid.ucSSID), int(ssid.uSSIDLength));
 }
 
+struct ConnectivitySnapshot {
+    bool network = false;
+    bool internet = false;
+};
+
+std::optional<ConnectivitySnapshot> queryConnectivity()
+{
+    try {
+        ConnectivitySnapshot snap;
+        for (const ConnectionProfile &profile : NetworkInformation::GetConnectionProfiles()) {
+            const NetworkConnectivityLevel level = profile.GetNetworkConnectivityLevel();
+            if (level != NetworkConnectivityLevel::None)
+                snap.network = true;
+            if (level == NetworkConnectivityLevel::InternetAccess)
+                snap.internet = true;
+        }
+        if (!snap.internet) {
+            const ConnectionProfile profile = NetworkInformation::GetInternetConnectionProfile();
+            if (profile) {
+                const NetworkConnectivityLevel level = profile.GetNetworkConnectivityLevel();
+                if (level != NetworkConnectivityLevel::None)
+                    snap.network = true;
+                if (level == NetworkConnectivityLevel::InternetAccess)
+                    snap.internet = true;
+            }
+        }
+        return snap;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 struct WifiSnapshot {
     bool enabled = false;
     QString ssid;
@@ -649,6 +681,8 @@ SystemStatus::SystemStatus(QObject *parent)
 {
     m_wifiTimer.setInterval(15000);
     connect(&m_wifiTimer, &QTimer::timeout, this, &SystemStatus::refreshWifi);
+    m_connectivityTimer.setInterval(2000);
+    connect(&m_connectivityTimer, &QTimer::timeout, this, &SystemStatus::refreshConnectivity);
     m_bluetoothTimer.setInterval(15000);
     connect(&m_bluetoothTimer, &QTimer::timeout, this, &SystemStatus::refreshBluetooth);
     m_batteryTimer.setInterval(15000);
@@ -666,6 +700,7 @@ void SystemStatus::start()
     refreshBrightness();
     refreshHotspot();
     m_wifiTimer.start();
+    m_connectivityTimer.start();
     m_bluetoothTimer.start();
     m_batteryTimer.start();
     m_hotspotTimer.start();
@@ -682,23 +717,41 @@ void SystemStatus::refreshAll()
 }
 
 void SystemStatus::applyWifi(bool enabled, bool busy, const QString &ssid,
-                             const QString &message, const QVariantList &networks)
+                             const QString &message, const QVariantList &networks,
+                             bool networkConnected, bool internetConnected)
 {
     if (m_wifiEnabled == enabled && m_wifiBusy == busy && m_wifiSsid == ssid
-        && m_wifiMessage == message && m_wifiNetworks == networks)
+        && m_wifiMessage == message && m_wifiNetworks == networks
+        && m_networkConnected == networkConnected
+        && m_internetConnected == internetConnected)
         return;
     m_wifiEnabled = enabled;
     m_wifiBusy = busy;
     m_wifiSsid = ssid;
     m_wifiMessage = message;
     m_wifiNetworks = networks;
+    m_networkConnected = networkConnected;
+    m_internetConnected = internetConnected;
     emit wifiChanged();
 }
 
 void SystemStatus::refreshWifi()
 {
     const WifiSnapshot snap = queryWifi();
-    applyWifi(snap.enabled, false, snap.ssid, snap.message, snap.networks);
+    const auto conn = queryConnectivity();
+    applyWifi(snap.enabled, false, snap.ssid, snap.message, snap.networks,
+              conn ? conn->network : m_networkConnected,
+              conn ? conn->internet : m_internetConnected);
+}
+
+void SystemStatus::refreshConnectivity()
+{
+    const auto conn = queryConnectivity();
+    if (!conn)
+        return;
+    if (conn->network == m_networkConnected && conn->internet == m_internetConnected)
+        return;
+    refreshWifi();
 }
 
 void SystemStatus::scanWifi()
@@ -725,7 +778,9 @@ void SystemStatus::setWifiEnabled(bool enabled)
         QTimer::singleShot(1200, this, &SystemStatus::scanWifi);
     } else {
         QVariantList empty;
-        applyWifi(false, false, QString(), QStringLiteral("Wi-Fi 已关闭"), empty);
+        const auto conn = queryConnectivity();
+        applyWifi(false, false, QString(), QStringLiteral("Wi-Fi 已关闭"), empty,
+                  conn ? conn->network : false, conn ? conn->internet : false);
     }
 }
 
@@ -984,6 +1039,9 @@ QString SystemStatus::dumpJson() const
 {
     QJsonObject root;
     root.insert(QStringLiteral("wifiEnabled"), m_wifiEnabled);
+    root.insert(QStringLiteral("networkConnected"), m_networkConnected);
+    root.insert(QStringLiteral("internetConnected"), m_internetConnected);
+    root.insert(QStringLiteral("connectivityGlyph"), connectivityGlyph());
     root.insert(QStringLiteral("wifiSsid"), m_wifiSsid);
     root.insert(QStringLiteral("wifiMessage"), m_wifiMessage);
     QJsonArray nets;

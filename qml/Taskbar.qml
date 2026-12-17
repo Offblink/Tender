@@ -840,10 +840,10 @@ Window {
 
                 Text {
                     anchors.centerIn: parent
-                    text: Status.wifiEnabled ? "\uE701"
-                        : (Status.bluetoothEnabled ? "\uE702" : "\uE701")
+                    text: Status.connectivityGlyph
                     color: Expressive.content
-                    opacity: (Status.wifiEnabled || Status.bluetoothEnabled || Status.hotspotEnabled)
+                    opacity: (Status.networkConnected || Status.wifiEnabled
+                              || Status.bluetoothEnabled || Status.hotspotEnabled)
                         ? 1.0 : 0.38
                     font.family: "Segoe MDL2 Assets"
                     font.pixelSize: 15
