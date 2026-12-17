@@ -44,6 +44,7 @@
 #include <QQmlEngine>
 #include <QSettings>
 #include <QScreen>
+#include <QSet>
 #include <QSystemTrayIcon>
 #include <QUrl>
 #include <QVariantMap>
@@ -1722,6 +1723,37 @@ void ShellController::toggleStartPinnedApp(const QString &appId)
         ids.removeAll(appId);
     else
         ids.append(appId);
+    m_settings->setStartPinnedAppIds(ids);
+}
+
+void ShellController::moveStartPinnedApp(const QString &appId, int toIndex)
+{
+    if (appId.isEmpty())
+        return;
+    QStringList ids = m_settings->startPinnedAppIds();
+    if (!ids.contains(appId))
+        return;
+    // 只重排当前在应用列表里可见的置顶项；不可见的残留 id 保持原位。
+    QSet<QString> available;
+    const QVariantList apps = m_registry->apps();
+    for (const QVariant &v : apps)
+        available.insert(v.toMap().value(QStringLiteral("appId")).toString());
+    QStringList visible;
+    for (const QString &id : ids) {
+        if (available.contains(id))
+            visible.append(id);
+    }
+    const int from = visible.indexOf(appId);
+    if (from < 0)
+        return;
+    visible.removeAt(from);
+    const int at = qBound(0, toIndex, visible.size());
+    visible.insert(at, appId);
+    int vi = 0;
+    for (int i = 0; i < ids.size(); ++i) {
+        if (available.contains(ids.at(i)))
+            ids[i] = visible.at(vi++);
+    }
     m_settings->setStartPinnedAppIds(ids);
 }
 

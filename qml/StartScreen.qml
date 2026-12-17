@@ -2362,22 +2362,188 @@ Window {
                         }
 
                         Item {
+                            id: pinnedGrid
                             width: flick.width
                             height: Math.max(1, Math.ceil(App.startPinnedApps.length / win.cols))
                                 * (win.tileSize + win.gap) - win.gap
 
+                            property string dragAppId: ""
+                            property string settleAppId: ""
+                            property int dragIndex: -1
+                            property int targetIndex: -1
+                            property real pointerX: 0
+                            property real pointerY: 0
+                            property real pressX: 0
+                            property real pressY: 0
+                            property real dragOffsetX: 0
+                            property real dragOffsetY: 0
+                            property bool didDrag: false
+                            property string dragCardId: ""
+
+                            function currentIds() {
+                                var out = []
+                                var apps = App.startPinnedApps || []
+                                for (var i = 0; i < apps.length; ++i)
+                                    out.push(apps[i].appId)
+                                return out
+                            }
+
+                            function previewOrder() {
+                                var ids = currentIds()
+                                if (dragAppId.length === 0 || dragIndex < 0 || targetIndex < 0)
+                                    return ids
+                                var moved = ids.splice(dragIndex, 1)
+                                if (moved.length === 0)
+                                    return ids
+                                var at = Math.max(0, Math.min(targetIndex, ids.length))
+                                ids.splice(at, 0, moved[0])
+                                return ids
+                            }
+
+                            function slotIndexFor(appId) {
+                                var idx = previewOrder().indexOf(appId)
+                                return idx < 0 ? 0 : idx
+                            }
+
+                            function tileXAt(idx) {
+                                return (idx % win.cols) * (win.tileSize + win.gap)
+                            }
+
+                            function tileYAt(idx) {
+                                return Math.floor(idx / win.cols) * (win.tileSize + win.gap)
+                            }
+
+                            function slotXFor(appId) {
+                                return tileXAt(slotIndexFor(appId))
+                            }
+
+                            function slotYFor(appId) {
+                                return tileYAt(slotIndexFor(appId))
+                            }
+
+                            function dragX(appId) {
+                                var maxX = Math.max(0, width - win.tileSize)
+                                return Math.max(0, Math.min(pointerX - dragOffsetX, maxX))
+                            }
+
+                            function dragY(appId) {
+                                var maxY = Math.max(0, height - win.tileSize)
+                                return Math.max(0, Math.min(pointerY - dragOffsetY, maxY))
+                            }
+
+                            function beginDrag(appId, p) {
+                                var ids = currentIds()
+                                var idx = ids.indexOf(appId)
+                                if (idx < 0)
+                                    return
+                                var sx = tileXAt(idx)
+                                var sy = tileYAt(idx)
+                                dragAppId = appId
+                                dragCardId = appId
+                                dragIndex = idx
+                                targetIndex = idx
+                                pointerX = p.x
+                                pointerY = p.y
+                                pressX = p.x
+                                pressY = p.y
+                                dragOffsetX = p.x - sx
+                                dragOffsetY = p.y - sy
+                                didDrag = false
+                                settleAppId = ""
+                            }
+
+                            function updateDrag(appId, p) {
+                                if (dragAppId !== appId)
+                                    return
+                                pointerX = p.x
+                                pointerY = p.y
+                                if (Math.abs(p.x - pressX) > 5 || Math.abs(p.y - pressY) > 5)
+                                    didDrag = true
+                                if (!didDrag)
+                                    return
+                                var maxX = Math.max(0, width - win.tileSize)
+                                var maxY = Math.max(0, height - win.tileSize)
+                                var cx = Math.max(0, Math.min(pointerX - dragOffsetX, maxX))
+                                    + win.tileSize / 2
+                                var cy = Math.max(0, Math.min(pointerY - dragOffsetY, maxY))
+                                    + win.tileSize / 2
+                                var step = win.tileSize + win.gap
+                                var col = Math.max(0, Math.min(win.cols - 1,
+                                    Math.floor(cx / step)))
+                                var row = Math.max(0, Math.floor(cy / step))
+                                var idx = row * win.cols + col
+                                var count = currentIds().length
+                                targetIndex = Math.max(0, Math.min(count - 1, idx))
+                            }
+
+                            function endDrag(appId) {
+                                if (dragAppId !== appId)
+                                    return
+                                var from = dragIndex
+                                var to = targetIndex
+                                var dragged = didDrag
+                                dragAppId = ""
+                                dragCardId = ""
+                                dragIndex = -1
+                                targetIndex = -1
+                                didDrag = false
+                                if (!dragged || from < 0 || to < 0 || from === to)
+                                    return
+                                settleAppId = appId
+                                pinnedSettleTimer.restart()
+                                App.moveStartPinnedApp(appId, to)
+                            }
+
+                            Timer {
+                                id: pinnedSettleTimer
+                                interval: 260
+                                repeat: false
+                                onTriggered: pinnedGrid.settleAppId = ""
+                            }
+
                             Repeater {
                                 model: App.startPinnedApps
                                 delegate: Tile {
-                                    x: (index % win.cols) * (win.tileSize + win.gap)
-                                    y: Math.floor(index / win.cols) * (win.tileSize + win.gap)
+                                    id: pinnedTile
+                                    property string appId: modelData.appId
+                                    x: pinnedGrid.dragAppId === appId
+                                        ? pinnedGrid.dragX(appId)
+                                        : pinnedGrid.slotXFor(appId)
+                                    y: pinnedGrid.dragAppId === appId
+                                        ? pinnedGrid.dragY(appId)
+                                        : pinnedGrid.slotYFor(appId)
+                                    z: pinnedGrid.dragAppId === appId ? 20 : 0
                                     tileSize: "small"
                                     title: modelData.name
                                     iconSource: modelData.iconKey.length > 0
                                         ? "image://icon/" + modelData.iconKey : ""
                                     selected: win.selectedAppId === modelData.appId
+                                    dragRoot: pinnedGrid
+                                    dragCardId: appId
                                     onClicked: App.launchApp(modelData.appId)
                                     onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId, Math.round(gx), Math.round(gy))
+
+                                    Behavior on x {
+                                        enabled: pinnedGrid.dragAppId !== appId
+                                            && (pinnedGrid.dragAppId.length > 0
+                                                || pinnedGrid.settleAppId === appId)
+                                        NumberAnimation {
+                                            duration: App.reducedMotion ? 1 : 180
+                                            easing.type: Easing.OutBack
+                                            easing.overshoot: 1.04
+                                        }
+                                    }
+
+                                    Behavior on y {
+                                        enabled: pinnedGrid.dragAppId !== appId
+                                            && (pinnedGrid.dragAppId.length > 0
+                                                || pinnedGrid.settleAppId === appId)
+                                        NumberAnimation {
+                                            duration: App.reducedMotion ? 1 : 180
+                                            easing.type: Easing.OutBack
+                                            easing.overshoot: 1.04
+                                        }
+                                    }
                                 }
                             }
                         }

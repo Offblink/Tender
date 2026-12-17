@@ -230,6 +230,7 @@ public:
     Q_INVOKABLE void togglePinnedApp(const QString &appId);
     Q_INVOKABLE bool isStartPinnedApp(const QString &appId) const;
     Q_INVOKABLE void toggleStartPinnedApp(const QString &appId);
+    Q_INVOKABLE void moveStartPinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE bool canOpenAppLocation(const QString &appId) const;
     Q_INVOKABLE void openAppLocation(const QString &appId);
     Q_INVOKABLE void toggleFlyout(const QString &page);
