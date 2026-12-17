@@ -107,7 +107,10 @@ powershell -NoProfile -File tools/package.ps1
 | [Metro.css](https://github.com/Offblink/Metro.css) | 设计 token 与强调色盘来源；`tools/gen_metro_qml.py` 生成 `qml/Metro.qml` 与 `src/core/MetroTokens.h`，`tools/check_tokens.py` 校验同步 |
 | [Gasp-Design](https://github.com/Offblink/Gasp-Design) | 任务栏 / 开始屏拖动重排、磁吸让位等动效参考 |
 | [Get-It](https://github.com/Offblink/Get-It) | 提醒（routine）模块设计参考：单时间提醒、到点弹窗、延后（snooze 不改原时间）、Get It 完成、休眠补提醒与系统提示音 |
-| [feng-lazi](https://github.com/Offblink/feng-lazi) | 凤辣子使用时长统计原生移植参考：段累计语义、精确起止时刻、排除规则与 SQLite schema |
+| [feng-lazi](https://github.com/Offblink/feng-lazi) | 凤辣子使用时长统计原项目与数据来源：1 秒粒度段累计语义、精确起止时刻、排除规则与 SQLite schema；首次启动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入 |
+| [TongQue（铜雀）](https://github.com/Offblink/TongQue) | 应用锁原项目与配置导入来源：6 位 PIN / 密保 / 恢复码、PBKDF2-SHA256、解锁会话、前台切换监听与全屏遮罩、规则管理；首次启动导入旧铜雀 `%LOCALAPPDATA%\TongQue\settings.json` |
+| [Dyn](https://github.com/Offblink/Dyn) | 动态壁纸原项目：GIF 动图播放、预览选区裁切与按屏幕比例自动成形；Tender 原生实现为 D3D11 + DirectComposition，挂在图标层与壁纸层之间 |
+| [Unlock](https://github.com/Offblink/Unlock) | 文件解锁原项目：右键菜单、扫描占用进程（Restart Manager + 句柄表）、强制删除 / 重命名 / 移动与重启队列；Tender 原生实现并接管资源管理器右键级联菜单 |
 | [颜心 ColorHeart](https://github.com/Offblink/ColorHeart) | 状态/心情记录与月历统计参考：每日心情上色、月度分布与统计 |
 | [Flow / TaskFlow](https://github.com/Offblink/Flow) | 任务卡片列表交互参考：完成语义、手动排序/置顶、删除确认与状态展示 |
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
