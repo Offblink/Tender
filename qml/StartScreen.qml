@@ -167,7 +167,7 @@ Window {
             id: listView
             anchors.fill: parent
             clip: true
-            interactive: true
+            interactive: false
             model: wheel.paddedValues
             snapMode: ListView.SnapOneItem
             highlightRangeMode: ListView.StrictlyEnforceRange
@@ -175,8 +175,6 @@ Window {
             highlightMoveDuration: 0
             preferredHighlightBegin: (wheel.height - wheel.rowH) / 2
             preferredHighlightEnd: (wheel.height + wheel.rowH) / 2
-            flickDeceleration: 1400
-            maximumFlickVelocity: 2600
             boundsBehavior: Flickable.StopAtBounds
 
             delegate: Item {
@@ -196,15 +194,6 @@ Window {
                 }
             }
 
-            onMovementEnded: {
-                var idx = Math.round(contentY / wheel.rowH)
-                idx = Math.max(0, Math.min(wheel.values.length - 1, idx))
-                listView.currentIndex = idx + 2
-                contentY = idx * wheel.rowH
-                if (idx !== wheel.selectedIndex)
-                    wheel.selected(idx)
-            }
-
             Component.onCompleted: Qt.callLater(function() {
                 var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex))
                 listView.currentIndex = idx + 2
@@ -214,23 +203,53 @@ Window {
 
         onSelectedIndexChanged: {
             var idx = Math.max(0, Math.min(values.length - 1, selectedIndex))
-            if (!listView.moving && !listView.flicking) {
-                listView.currentIndex = idx + 2
-                listView.contentY = idx * rowH
-            }
+            listView.currentIndex = idx + 2
+            listView.contentY = idx * rowH
         }
 
-        WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            onWheel: (event) => {
-                var step = event.angleDelta.y > 0 ? -1 : 1
-                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex + step))
-                if (idx !== wheel.selectedIndex) {
-                    wheel.selected(idx)
+        MouseArea {
+            id: wheelMouse
+            anchors.fill: parent
+            preventStealing: true
+            property real pressY: 0
+            property real startContentY: 0
+            property bool dragging: false
+
+            onPressed: (mouse) => {
+                pressY = mouse.y
+                startContentY = listView.contentY
+                dragging = false
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return
+                var dy = mouse.y - pressY
+                if (Math.abs(dy) > 3)
+                    dragging = true
+                if (dragging) {
+                    var maxY = Math.max(0, listView.contentHeight - listView.height)
+                    listView.contentY = Math.max(0, Math.min(maxY, startContentY - dy))
+                }
+            }
+            onReleased: (mouse) => {
+                if (dragging) {
+                    var idx = Math.round(listView.contentY / wheel.rowH)
+                    idx = Math.max(0, Math.min(wheel.values.length - 1, idx))
                     listView.currentIndex = idx + 2
                     listView.contentY = idx * wheel.rowH
+                    if (idx !== wheel.selectedIndex)
+                        wheel.selected(idx)
                 }
-                event.accepted = true
+                dragging = false
+            }
+            onWheel: (wheelEvent) => {
+                var step = wheelEvent.angleDelta.y > 0 ? -1 : 1
+                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex + step))
+                if (idx !== wheel.selectedIndex)
+                    wheel.selected(idx)
+                listView.currentIndex = idx + 2
+                listView.contentY = idx * wheel.rowH
+                wheelEvent.accepted = true
             }
         }
     }
@@ -1638,6 +1657,7 @@ Window {
             MouseArea {
                 anchors.fill: parent
                 onClicked: win.closeRoutineEditor()
+                onWheel: (wheel) => wheel.accepted = true
             }
 
             Rectangle {
@@ -1648,7 +1668,10 @@ Window {
                 radius: Expressive.shapeXl
                 color: Expressive.surfaceContainerHighLight
 
-                MouseArea { anchors.fill: parent }
+                MouseArea {
+                    anchors.fill: parent
+                    onWheel: (wheel) => wheel.accepted = true
+                }
 
                 Column {
                     id: routineEditorColumn
@@ -2122,6 +2145,7 @@ Window {
                 visible: win.routineDatePickerOpen
                 z: 5
                 onClicked: win.routineDatePickerOpen = false
+                onWheel: (wheel) => wheel.accepted = true
             }
 
             Rectangle {
@@ -2136,7 +2160,10 @@ Window {
                 border.width: 1
                 border.color: Expressive.outlineVariantLight
 
-                MouseArea { anchors.fill: parent }
+                MouseArea {
+                    anchors.fill: parent
+                    onWheel: (wheel) => wheel.accepted = true
+                }
 
                 Column {
                     id: routineDatePopupColumn

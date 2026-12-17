@@ -1574,6 +1574,7 @@ Window {
                 MouseArea {
                     anchors.fill: parent
                     onClicked: calendarPage.closeEditor()
+                    onWheel: (wheel) => wheel.accepted = true
                 }
 
                 Rectangle {
@@ -1584,7 +1585,10 @@ Window {
                     radius: Expressive.shapeXl
                     color: Expressive.surfaceContainerHighLight
 
-                    MouseArea { anchors.fill: parent }
+                    MouseArea {
+                        anchors.fill: parent
+                        onWheel: (wheel) => wheel.accepted = true
+                    }
 
                     Column {
                         id: editorColumn
