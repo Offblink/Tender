@@ -360,6 +360,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
     connect(m_transfer, &FileTransferService::windowRequested, this,
             [this]() { showTransferWindow(); });
+    connect(m_transfer, &FileTransferService::closeWindowRequested, this, [this]() {
+        if (m_transferWindow && m_transferWindow->isVisible())
+            m_transferWindow->hide();
+    });
     connect(m_transfer, &FileTransferService::transferFinished, this,
             [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
                 if (m_file)
@@ -1194,6 +1198,8 @@ void ShellController::showTransferWindow()
 
 void ShellController::closeTransferWindow()
 {
+    if (m_transfer)
+        m_transfer->clearFinished();
     if (m_transferWindow && m_transferWindow->isVisible())
         m_transferWindow->hide();
 }

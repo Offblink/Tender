@@ -3214,6 +3214,13 @@ void TestCore::filePickerServiceSelectionAndAccept()
         picker.open(QStringLiteral("openFile"), QString(), dir);
         QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
         QCOMPARE(model->count(), 4);
+        QVERIFY(picker.filterPresets().size() >= 2);
+        QCOMPARE(picker.filterHint(), QStringLiteral("所有文件 (*)"));
+        picker.setFilter(QStringLiteral("txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && model->count() == 2, 5000);
+        QCOMPARE(picker.filter(), QStringLiteral("txt"));
+        picker.setFilter(QStringLiteral("*"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && model->count() == 4, 5000);
         picker.cancel();
         QCOMPARE(cancelSpy.count(), 1);
         QVERIFY(!picker.active());
@@ -3667,6 +3674,7 @@ void TestCore::transferServiceQueueConflictAndUnlock()
     {
         FileTransferService svc;
         QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        QSignalSpy closeSpy(&svc, &FileTransferService::closeWindowRequested);
 
         const int id1 = svc.enqueueCopy({aTxt}, destDir);
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
@@ -3722,6 +3730,8 @@ void TestCore::transferServiceQueueConflictAndUnlock()
         QCOMPARE(task3b.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
         QVERIFY(!QFileInfo::exists(locked));
         QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt")))));
+        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() == 1, 3000);
+        QVERIFY(svc.tasks().isEmpty());
         Q_UNUSED(id1);
     }
     if (SUCCEEDED(comHr))

@@ -646,6 +646,65 @@ void FilePickerService::updatePreview()
     emit previewChanged();
 }
 
+QVariantList FilePickerService::filterPresets() const
+{
+    QVariantList out;
+    auto add = [&out](const QString &label, const QString &value) {
+        QVariantMap m;
+        m.insert(QStringLiteral("label"), label);
+        m.insert(QStringLiteral("value"), value);
+        out.append(m);
+    };
+    if (m_mode == QStringLiteral("openExecutable")) {
+        add(QStringLiteral("程序 (*.exe *.lnk)"), QStringLiteral("*.exe;*.lnk"));
+        add(QStringLiteral("所有文件 (*)"), QStringLiteral("*"));
+    } else if (m_mode == QStringLiteral("pickImage")) {
+        add(QStringLiteral("图片 (*.gif *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
+            QStringLiteral("*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff"));
+        add(QStringLiteral("GIF 动图 (*.gif)"), QStringLiteral("*.gif"));
+        add(QStringLiteral("PNG (*.png)"), QStringLiteral("*.png"));
+        add(QStringLiteral("JPG (*.jpg *.jpeg)"), QStringLiteral("*.jpg;*.jpeg"));
+        add(QStringLiteral("所有文件 (*)"), QStringLiteral("*"));
+    } else if (m_mode == QStringLiteral("pickIcon")) {
+        add(QStringLiteral("图标 (*.ico)"), QStringLiteral("*.ico"));
+        add(QStringLiteral("所有文件 (*)"), QStringLiteral("*"));
+    } else {
+        add(QStringLiteral("所有文件 (*)"), QStringLiteral("*"));
+        add(QStringLiteral("文本 (*.txt *.md *.log *.ini *.json)"),
+            QStringLiteral("*.txt;*.md;*.log;*.ini;*.json"));
+        add(QStringLiteral("图片 (*.png *.jpg *.jpeg *.gif *.bmp)"),
+            QStringLiteral("*.png;*.jpg;*.jpeg;*.gif;*.bmp"));
+        add(QStringLiteral("文档 (*.doc *.docx *.pdf *.xls *.xlsx *.ppt *.pptx)"),
+            QStringLiteral("*.doc;*.docx;*.pdf;*.xls;*.xlsx;*.ppt;*.pptx"));
+        add(QStringLiteral("程序 (*.exe *.lnk)"), QStringLiteral("*.exe;*.lnk"));
+    }
+    return out;
+}
+
+QString FilePickerService::filterHint() const
+{
+    if (!m_filter.trimmed().isEmpty())
+        return {};
+    const QStringList exts = extensionsForMode(m_mode);
+    if (exts.isEmpty())
+        return QStringLiteral("所有文件 (*)");
+    QStringList parts;
+    for (const QString &ext : exts)
+        parts.append(QStringLiteral("*.") + ext);
+    return parts.join(QLatin1Char(';'));
+}
+
+void FilePickerService::setFilter(const QString &filter)
+{
+    const QString next = filter.trimmed();
+    if (m_filter == next)
+        return;
+    m_filter = next;
+    emit filterChanged();
+    if (m_active && m_view == QStringLiteral("browse") && !m_path.isEmpty())
+        refresh();
+}
+
 void FilePickerService::setHistoryFirst(bool enabled)
 {
     if (m_historyFirst == enabled)
@@ -741,6 +800,7 @@ void FilePickerService::open(const QString &mode, const QString &filter, const Q
     m_startDirHint = startDir;
     m_requestId.fetch_add(1);
     emit modeChanged();
+    emit filterChanged();
     emit previewChanged();
     emit selectionChanged();
     buildLocations();

@@ -5,7 +5,7 @@ import Tender
 Window {
     id: win
     objectName: "pickerWindow"
-    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     modality: Qt.ApplicationModal
     color: "transparent"
     visibility: Window.Hidden
@@ -26,6 +26,7 @@ Window {
     readonly property bool historyView: Picker.view === "history"
     readonly property bool menuOpen: sortMenu.open || sortMenu.closing
                                  || historyMenu.open || historyMenu.closing
+                                 || filterMenu.open || filterMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen
     readonly property bool previewPanel: Picker.mode === "pickImage" || Picker.mode === "pickIcon"
 
@@ -56,7 +57,19 @@ Window {
             win.pendingAction = ""
             win.historyIndex = -1
             win.historyMenuIndex = -1
+            filterInput.text = Picker.filter
             win.playOpen()
+        }
+    }
+
+    Connections {
+        target: Picker
+        function onModeChanged() {
+            filterInput.text = Picker.filter
+        }
+        function onFilterChanged() {
+            if (!filterInput.activeFocus)
+                filterInput.text = Picker.filter
         }
     }
 
@@ -104,6 +117,35 @@ Window {
             Picker.setSortDescending(true)
         else if (id.length > 0)
             Picker.setSortKey(id)
+    }
+
+    function buildFilterItems() {
+        var presets = Picker.filterPresets
+        var out = []
+        for (var i = 0; i < presets.length; ++i)
+            out.push({ id: String(i), label: presets[i].label })
+        return out
+    }
+
+    function toggleFilterMenu() {
+        if (filterMenu.open) {
+            filterMenu.close()
+            return
+        }
+        var items = buildFilterItems()
+        var h = items.length * 36 + 20
+        var p = filterBox.mapToItem(surface, 0, 0)
+        filterMenu.menuWidth = 340
+        filterMenu.show(p.x, Math.max(8, p.y - h))
+    }
+
+    function applyFilterPreset(index) {
+        var presets = Picker.filterPresets
+        if (index < 0 || index >= presets.length)
+            return
+        var value = presets[index].value
+        filterInput.text = value
+        Picker.setFilter(value)
     }
 
     function rowIndexAt(x, y) {
@@ -864,7 +906,7 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
-                anchors.right: buttonsRow.left
+                anchors.right: filterBox.visible ? filterBox.left : buttonsRow.left
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: win.historyView ? "最近使用的应用" : Picker.statusText
@@ -872,6 +914,105 @@ Window {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item {
+                id: filterBox
+                visible: !win.historyView && Picker.mode !== "pickFolder"
+                anchors.right: buttonsRow.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 280
+                height: 34
+
+                Text {
+                    id: filterLabel
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "扩展名"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+
+                Rectangle {
+                    id: filterField
+                    anchors.left: filterLabel.right
+                    anchors.leftMargin: 6
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 34
+                    radius: Expressive.shapeFull
+                    color: Expressive.surfaceContainerLow
+                    border.width: filterInput.activeFocus ? 1.5 : 0
+                    border.color: App.accentColor
+
+                    Behavior on border.width {
+                        NumberAnimation { duration: App.reducedMotion ? 1 : 120 }
+                    }
+
+                    Text {
+                        visible: filterInput.text.length === 0
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 50
+                        elide: Text.ElideRight
+                        text: Picker.filterHint
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+
+                    TextInput {
+                        id: filterInput
+                        anchors.left: parent.left
+                        anchors.leftMargin: 12
+                        anchors.right: filterDrop.left
+                        anchors.rightMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: parent.height
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Expressive.content
+                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                        selectedTextColor: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                        selectByMouse: true
+                        clip: true
+                        onAccepted: Picker.setFilter(text)
+                        onActiveFocusChanged: {
+                            if (!activeFocus)
+                                Picker.setFilter(text)
+                        }
+                    }
+
+                    Rectangle {
+                        id: filterDrop
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 30
+                        radius: Expressive.shapeFull
+                        color: filterDropMouse.containsMouse
+                            ? Expressive.withAlpha(Expressive.content, 0.08) : "transparent"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "▾"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: 12
+                        }
+
+                        MouseArea {
+                            id: filterDropMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.toggleFilterMenu()
+                        }
+                    }
+                }
             }
 
             Row {
@@ -962,6 +1103,30 @@ Window {
                     if (id === "remove")
                         Picker.removeHistory(win.historyMenuIndex)
                 }
+            }
+        }
+
+        // ---------------- extension filter dropdown ----------------
+        Item {
+            id: filterOverlay
+            anchors.fill: parent
+            z: 895
+            visible: filterMenu.open || filterMenu.closing
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onPressed: (mouse) => {
+                    filterMenu.close()
+                    mouse.accepted = true
+                }
+            }
+
+            FileMenu {
+                id: filterMenu
+                menuWidth: 340
+                items: win.buildFilterItems()
+                onTriggered: (id) => win.applyFilterPreset(parseInt(id))
             }
         }
 
@@ -1081,7 +1246,7 @@ Window {
     }
     Shortcut {
         sequence: "Return"
-        enabled: !win.shortcutsBlocked
+        enabled: !win.shortcutsBlocked && !filterInput.activeFocus
             && (win.historyView ? win.historyIndex >= 0 : Picker.confirmEnabled)
         onActivated: {
             if (win.historyView) {
@@ -1095,7 +1260,14 @@ Window {
     Shortcut {
         sequence: "Esc"
         enabled: !win.menuOpen
-        onActivated: Picker.cancel()
+        onActivated: {
+            if (filterInput.activeFocus) {
+                filterInput.focus = false
+                filterInput.text = Picker.filter
+            } else {
+                Picker.cancel()
+            }
+        }
     }
     Shortcut {
         sequence: "Ctrl+W"

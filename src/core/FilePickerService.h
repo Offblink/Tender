@@ -24,7 +24,9 @@ class FilePickerService : public QObject
     Q_PROPERTY(bool historyFirst READ historyFirst NOTIFY viewChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
-    Q_PROPERTY(QString filter READ filter NOTIFY modeChanged)
+    Q_PROPERTY(QString filter READ filter NOTIFY filterChanged)
+    Q_PROPERTY(QVariantList filterPresets READ filterPresets NOTIFY modeChanged)
+    Q_PROPERTY(QString filterHint READ filterHint NOTIFY modeChanged)
     Q_PROPERTY(QString title READ title NOTIFY modeChanged)
     Q_PROPERTY(QString primaryText READ primaryText NOTIFY modeChanged)
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
@@ -74,6 +76,8 @@ public:
     void setHistoryFirst(bool enabled);
     QString mode() const { return m_mode; }
     QString filter() const { return m_filter; }
+    QVariantList filterPresets() const;
+    QString filterHint() const;
     QString title() const { return m_historyFirst ? QStringLiteral("打开方式") : titleForMode(m_mode); }
     QString primaryText() const { return primaryTextForMode(m_mode); }
     QString path() const { return m_path; }
@@ -98,6 +102,7 @@ public:
 
     Q_INVOKABLE void open(const QString &mode, const QString &filter = QString(),
                           const QString &startDir = QString());
+    Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void showBrowser();
     Q_INVOKABLE void showHistory();
     Q_INVOKABLE void activateHistory(int index);
@@ -128,6 +133,7 @@ signals:
     void activeChanged();
     void viewChanged();
     void modeChanged();
+    void filterChanged();
     void pathChanged();
     void locationsChanged();
     void loadingChanged();

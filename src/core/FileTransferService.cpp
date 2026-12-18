@@ -1236,6 +1236,7 @@ void FileTransferService::pumpQueue()
     exec->probeError = task.value(QStringLiteral("probeError")).toString();
     exec->probeUnlock = task.value(QStringLiteral("probeUnlock")).toString();
     m_runningTaskId = id;
+    ++m_completionGeneration;
     m_promptType.clear();
     m_conflictInfo.clear();
     m_errorInfo.clear();
@@ -1252,7 +1253,8 @@ void FileTransferService::pumpQueue()
     m_pool.start(new FunctionRunnable([this, id, task, exec]() { runTaskWorker(id, task, exec); }));
 
     if (!exec->probeMode) {
-        QTimer::singleShot(300, this, [this, id]() {
+        // 传输窗口仅在操作耗时较长（>1.2s）时出现，避免小文件操作闪窗。
+        QTimer::singleShot(1200, this, [this, id]() {
             if (m_runningTaskId == id)
                 emit windowRequested();
         });
@@ -1387,6 +1389,35 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
     if (existed)
         emit transferFinished(selectNames, clearCut, wasDelete);
     pumpQueue();
+    // 全部成功：短暂停留后自动关闭传输窗口并清空任务（不保存历史）。
+    if (m_runningTaskId == 0 && !busy()) {
+        bool allDone = !m_tasks.isEmpty();
+        for (const QVariant &v : m_tasks) {
+            const QVariantMap tm = v.toMap();
+            if (tm.value(QStringLiteral("probeMode")).toBool()
+                || tm.value(QStringLiteral("state")).toString() != QStringLiteral("done")) {
+                allDone = false;
+                break;
+            }
+        }
+        if (allDone) {
+            const int gen = ++m_completionGeneration;
+            QTimer::singleShot(500, this, [this, gen]() {
+                if (gen != m_completionGeneration || m_runningTaskId != 0 || busy())
+                    return;
+                for (const QVariant &v : m_tasks) {
+                    if (v.toMap().value(QStringLiteral("state")).toString()
+                        != QStringLiteral("done"))
+                        return;
+                }
+                m_tasks.clear();
+                m_conflictInfo.clear();
+                m_errorInfo.clear();
+                notifyTasksChanged();
+                emit closeWindowRequested();
+            });
+        }
+    }
 }
 
 void FileTransferService::appendDecision(int taskId, const QString &type, const QString &path,
@@ -1530,7 +1561,6 @@ void FileTransferService::onWorkerPrompt()
             m_tasks[idx] = t;
         }
         notifyTasksChanged();
-        emit windowRequested();
         emit unlockRequested(path, hint);
     }
 }

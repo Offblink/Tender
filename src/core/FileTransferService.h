@@ -76,6 +76,7 @@ signals:
     void tasksChanged();
     void promptChanged();
     void windowRequested();
+    void closeWindowRequested();
     void unlockRequested(const QString &path, const QString &hint);
     void transferFinished(const QStringList &selectNames, bool clearCut, bool wasDelete);
     void taskFinished(int id, bool ok, const QStringList &producedNames);
@@ -111,6 +112,7 @@ private:
     std::shared_ptr<ExecutionState> m_exec;
     int m_nextTaskId = 1;
     int m_runningTaskId = 0;
+    int m_completionGeneration = 0;
     int m_promptTaskId = 0;
     QString m_promptType;
     std::atomic<bool> m_destroying{false};

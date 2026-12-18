@@ -5,7 +5,7 @@ import Tender
 Window {
     id: win
     objectName: "transferWindow"
-    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
     visibility: Window.Hidden
     width: 620
@@ -452,12 +452,6 @@ Window {
                 spacing: 8
 
                 Button {
-                    text: "清除已完成"
-                    buttonRole: 2
-                    enabled: Transfer.tasks.length > 0
-                    onClicked: Transfer.clearFinished()
-                }
-                Button {
                     text: "关闭"
                     buttonRole: 1
                     onClicked: App.closeTransferWindow()
@@ -468,9 +462,9 @@ Window {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
                 anchors.right: parent.right
-                anchors.rightMargin: 230
+                anchors.rightMargin: 110
                 anchors.verticalCenter: parent.verticalCenter
-                text: "关闭窗口后任务继续在后台执行"
+                text: "完成后自动关闭 · 关闭窗口后任务继续在后台执行"
                 elide: Text.ElideRight
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
