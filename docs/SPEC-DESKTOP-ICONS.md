@@ -10,7 +10,8 @@
 
 - Windows 11 桌面图标是 explorer.exe 的 `Progman/WorkerW → SHELLDLL_DefView → SysListView32` 远程 listview；拖拽命中、让位、吸附、绘制都在 explorer 进程内，**不注入就改不了它的拖拽动画**；注入违反 Tender 原则且每个 Windows build 都要重新适配。
 - 因此采用**整层替代**：隐藏 explorer 的桌面图标 listview（explorer 本体继续后台跑，桌面文件操作/COM/窗口最小化不受影响），Tender 在 `WorkerW` 的 DirectComposition 层里自绘桌面图标层，动效照 `StartScreen.qml` 的 `startCards` 卡片拖拽。
-- 与文件管理器共用：`IContextMenu` helper（M2）、marquee 状态机、`FileGlyph`、`IFileOperation`、Unlock 弹窗、M3 Expressive token。
+- 与文件管理器共用：`IContextMenu` helper（M2）、marquee 状态机、`FileGlyph`、`IFileOperation`、Unlock 弹窗、`PropertyWindow`（文件管理器 M-P 接管属性窗口，桌面右键「属性」同样打开它）、M3 Expressive token。
+- 图标硬规则：**桌面层全部图标（文件/文件夹/快捷方式/驱动器/回收站/系统项）由 Tender 自绘**（`FileGlyph` 家族），禁止 Shell/Win 图标（无 `SHGetFileInfo`/exe 图标/文件类型 Shell 图标）。
 - 非目标（v1）：多显示器（先主屏，沿用 Tender 现状）、桌面小组件、任务栏交互重复实现、Windows 原生右键菜单项新增（仍只用 Tender 自己窗口/桌面层菜单）。
 
 ---
@@ -60,7 +61,7 @@
 
 - 单击：选中该项（Ctrl 切换、Shift 连选、点空白清空）；框选（marquee）沿用文件管理器状态机：空白处按住拖动矩形、相交命中、Esc 取消。
 - **双击**：`< doubleClickInterval` 的第二次点击 → 启动：`.lnk/.exe` 走 `ShellExecuteExW`（`.lnk` 解析后执行，参数/工作目录沿用 Shell）；文件夹打开 Tender FileWindow；其它文件用关联程序打开；UWP `.lnk` 由 Shell 处理。
-- 右键：图标菜单/空白菜单由 `FileContextMenuClient` 枚举系统 `IContextMenu`（子进程隔离），顶项与文件管理器一致：打开、以管理员身份运行（exe/lnk）、置顶到启动页、固定到任务栏、固定到快速访问、打开文件所在的位置、复制文件地址（Ctrl+Shift+C）、压缩为 ZIP、解锁文件…（常驻）、属性（Alt+Enter）、在资源管理器中显示；空白处：刷新、排列图标、显示/隐藏桌面图标、显示设置、桌面背景等。
+- 右键：图标菜单/空白菜单由 `FileContextMenuClient` 枚举系统 `IContextMenu`（子进程隔离），顶项与文件管理器一致（**无压缩项**）：打开、以管理员身份运行（exe/lnk）、置顶到启动页、固定到任务栏、固定到快速访问、打开文件所在的位置、复制文件地址（Ctrl+Shift+C）、解锁文件…（常驻）、属性（Alt+Enter，打开 Tender 自绘 `PropertyWindow`）、在资源管理器中显示；空白处：刷新、排列图标、显示/隐藏桌面图标、显示设置、桌面背景等。菜单带 M3 Expressive 渐显动效。
 - 键盘：方向键移动选中（网格）、Enter 打开、F2 重命名、Delete 回收站（Shift+Delete 永久+确认）、Ctrl+A 全选、Esc 清选/取消菜单、直接打字按名称前缀跳转（P1）。
 - 拖入文件/Drop：从 Tender 文件窗口/Explorer 拖文件到桌面层空白处 → `IFileOperation::MoveItems/CopyItems` 到 `Desktop`（同盘移动/跨盘复制；Ctrl 复制、Shift 移动）；拖到桌面上的**回收站图标** → 回收站删除（确认可关）。
 
