@@ -2,6 +2,7 @@
 
 #include "core/FileIconTheme.h"
 #include "core/Settings.h"
+#include "core/Win32Util.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -1610,17 +1611,26 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
     } else if (action == QStringLiteral("openLocation")) {
         if (path.isEmpty())
             return;
-        const DWORD attrs = pathAttributes(path);
+        QString target = QDir::toNativeSeparators(path);
+        const QFileInfo sourceInfo(target);
+        if (sourceInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0) {
+            // Explorer semantics: a shortcut's "打开文件所在的位置" opens the
+            // folder containing the shortcut's TARGET, not the .lnk itself.
+            const QString resolved = winutil::resolveShortcutTarget(target);
+            if (!resolved.isEmpty())
+                target = QDir::toNativeSeparators(resolved);
+        }
+        const DWORD attrs = pathAttributes(target);
         if (attrs == INVALID_FILE_ATTRIBUTES) {
             setError(QStringLiteral("找不到该项目：") + path);
             return;
         }
         if (attributeIsDir(attrs)) {
-            navigate(path);
+            navigate(target);
             return;
         }
         // Jump to the parent folder and select + reveal the item (exe/lnk).
-        const QFileInfo info(path);
+        const QFileInfo info(target);
         const QString parent = normalizeInputPath(info.absolutePath());
         if (parent.isEmpty()) {
             setError(QStringLiteral("路径无效：") + path);

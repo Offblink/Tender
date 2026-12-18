@@ -158,6 +158,13 @@ Window {
                     ? Unlock.lastMessage
                     : (Unlock.lastOk ? "完成" : "未完成")
                 win.resultOk = Unlock.lastOk
+                if (Unlock.lastOk) {
+                    // Confirm succeeded: close this window right away and
+                    // refresh the file window so the change is visible.
+                    App.closeUnlockWindow()
+                    if (File.path.length > 0)
+                        File.refresh()
+                }
             }
         }
     }

@@ -2,6 +2,7 @@
 
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 
 #include <QDir>
 #include <QFileInfo>
@@ -139,6 +140,30 @@ bool isWindowOurs(HWND hwnd)
     if (selfName.isEmpty())
         return false;
     return QFileInfo(processPath(pid)).fileName().compare(selfName, Qt::CaseInsensitive) == 0;
+}
+
+QString resolveShortcutTarget(const QString &lnkPath)
+{
+    if (lnkPath.trimmed().isEmpty())
+        return {};
+    QString target;
+    IShellLinkW *link = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&link))) && link) {
+        IPersistFile *file = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) && file) {
+            const QString native = QDir::toNativeSeparators(lnkPath);
+            if (SUCCEEDED(file->Load(reinterpret_cast<LPCOLESTR>(native.utf16()), STGM_READ))) {
+                wchar_t buf[MAX_PATH * 2]{};
+                if (SUCCEEDED(link->GetPath(buf, static_cast<int>(std::size(buf)), nullptr,
+                                            SLGP_RAWPATH)))
+                    target = QString::fromWCharArray(buf);
+            }
+            file->Release();
+        }
+        link->Release();
+    }
+    return target;
 }
 
 } // namespace winutil

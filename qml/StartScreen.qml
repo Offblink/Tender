@@ -167,6 +167,7 @@ Window {
     property string dateText: Qt.formatDate(new Date(), "dddd yyyy-MM-dd")
     property date currentDate: new Date()
     property bool routineEditorOpen: false
+    property bool routineEditorClosing: false
     property bool routineConfirmDelete: false
     property string routineEditId: ""
     property string routineFormTitle: ""
@@ -475,7 +476,7 @@ Window {
         var today = new Date()
         win.routineCalYear = today.getFullYear()
         win.routineCalMonth = today.getMonth()
-        win.routineEditorOpen = true
+        win.playRoutineEditorIn()
         Qt.callLater(function() {
             if (win.routineEditorOpen)
                 routineTitleInput.forceActiveFocus()
@@ -502,19 +503,44 @@ Window {
         var calBase = baseDate ? baseDate : new Date()
         win.routineCalYear = calBase.getFullYear()
         win.routineCalMonth = calBase.getMonth()
-        win.routineEditorOpen = true
+        win.playRoutineEditorIn()
         Qt.callLater(function() {
             if (win.routineEditorOpen)
                 routineTitleInput.forceActiveFocus()
         })
     }
 
+    function playRoutineEditorIn() {
+        win.routineEditorClosing = false
+        win.routineEditorOpen = true
+        if (App.reducedMotion) {
+            routineEditor.opacity = 1
+            routineEditorCard.scale = 1
+            routineEditorCardTranslate.y = 0
+            return
+        }
+        routineEditorExitAnim.stop()
+        routineEditor.opacity = 0
+        routineEditorCard.scale = 0.94
+        routineEditorCardTranslate.y = 10
+        routineEditorEnterAnim.restart()
+    }
+
     function closeRoutineEditor() {
-        win.routineEditorOpen = false
+        if (!win.routineEditorOpen || win.routineEditorClosing)
+            return
         win.routineConfirmDelete = false
         win.routineDatePickerOpen = false
         win.routineFormError = ""
         root.forceActiveFocus()
+        if (App.reducedMotion) {
+            win.routineEditorOpen = false
+            routineEditor.opacity = 0
+            return
+        }
+        win.routineEditorClosing = true
+        routineEditorEnterAnim.stop()
+        routineEditorExitAnim.restart()
     }
 
     function saveRoutine() {
@@ -3194,10 +3220,77 @@ Window {
 
         Rectangle {
             id: routineEditor
-            visible: win.routineEditorOpen
+            visible: win.routineEditorOpen || win.routineEditorClosing
+            opacity: 0
             anchors.fill: parent
             z: 120
             color: Expressive.withAlpha(Expressive.content, 0.45)
+
+            ParallelAnimation {
+                id: routineEditorEnterAnim
+                NumberAnimation {
+                    target: routineEditor
+                    property: "opacity"
+                    from: 0
+                    to: 1
+                    duration: 200
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+                NumberAnimation {
+                    target: routineEditorCard
+                    property: "scale"
+                    from: 0.94
+                    to: 1
+                    duration: 220
+                    easing.type: Easing.OutBack
+                    easing.overshoot: 1.02
+                }
+                NumberAnimation {
+                    target: routineEditorCardTranslate
+                    property: "y"
+                    from: 10
+                    to: 0
+                    duration: 220
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+            }
+
+            ParallelAnimation {
+                id: routineEditorExitAnim
+                NumberAnimation {
+                    target: routineEditor
+                    property: "opacity"
+                    to: 0
+                    duration: 150
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+                NumberAnimation {
+                    target: routineEditorCard
+                    property: "scale"
+                    to: 0.94
+                    duration: 150
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+                NumberAnimation {
+                    target: routineEditorCardTranslate
+                    property: "y"
+                    to: 6
+                    duration: 150
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+                onFinished: {
+                    if (win.routineEditorClosing) {
+                        win.routineEditorClosing = false
+                        win.routineEditorOpen = false
+                        routineEditor.opacity = 0
+                    }
+                }
+            }
 
             MouseArea {
                 anchors.fill: parent
@@ -3212,6 +3305,12 @@ Window {
                 anchors.centerIn: parent
                 radius: Expressive.shapeXl
                 color: Expressive.surfaceContainerHighLight
+                scale: 1
+                transformOrigin: Item.Center
+                transform: Translate {
+                    id: routineEditorCardTranslate
+                    y: 0
+                }
 
                 MouseArea {
                     anchors.fill: parent

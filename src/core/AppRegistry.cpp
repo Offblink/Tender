@@ -323,6 +323,27 @@ QVariantList AppRegistry::search(const QString &query) const
 QVariantMap AppRegistry::lockTarget(const QString &appId) const
 {
     QVariantMap out;
+    // File-window / pinned path items synthesize `path:<absolute>` appIds that
+    // are not in m_byId: lock the executable itself (or a shortcut's target).
+    if (appId.startsWith(QStringLiteral("path:"))) {
+        QString path = appId.mid(5).trimmed();
+        if (path.isEmpty())
+            return out;
+        path = QDir::toNativeSeparators(path);
+        if (QFileInfo(path).suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0) {
+            const QString resolved = winutil::resolveShortcutTarget(path);
+            if (!resolved.isEmpty())
+                path = QDir::toNativeSeparators(resolved);
+        }
+        const QFileInfo info(path);
+        if (info.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0) {
+            out.insert(QStringLiteral("kind"), QStringLiteral("exe"));
+            out.insert(QStringLiteral("match"),
+                       QDir::toNativeSeparators(QDir::cleanPath(info.absoluteFilePath())));
+            out.insert(QStringLiteral("name"), info.completeBaseName());
+        }
+        return out;
+    }
     const auto it = m_byId.constFind(appId);
     if (it == m_byId.constEnd())
         return out;

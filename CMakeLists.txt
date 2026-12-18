@@ -175,6 +175,7 @@ if(BUILD_TESTING)
         src/core/UnlockService.h src/core/UnlockService.cpp
         src/core/UsageService.h src/core/UsageService.cpp
         src/core/IconProvider.h src/core/IconProvider.cpp
+        src/core/AppRegistry.h src/core/AppRegistry.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )

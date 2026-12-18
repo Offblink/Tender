@@ -2465,7 +2465,9 @@ bool ShellController::canOpenAppLocation(const QString &appId) const
 
 void ShellController::openAppLocation(const QString &appId)
 {
-    m_registry->openLocation(appId);
+    const bool ok = m_registry->openLocation(appId);
+    if (ok && m_startWindow && m_startWindow->isVisible())
+        hideStart();
 }
 
 bool ShellController::isPinnedApp(const QString &appId) const

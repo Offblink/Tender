@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include "core/AppRegistry.h"
 #include "core/AttentionTracker.h"
 #include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
@@ -17,6 +18,7 @@
 #include "core/UsageService.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
+#include "core/Win32Util.h"
 #include "shell/HotkeyState.h"
 
 #include <QDir>
@@ -28,6 +30,7 @@
 #include <QSignalSpy>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <cstring>
 #include <QTemporaryDir>
 #include <QVariantMap>
@@ -94,6 +97,8 @@ private slots:
     void fileListModelAndFormatting();
     void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
+    void winUtilShortcutTarget();
+    void appRegistryLockTargetPath();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
     void weatherCityMapping();
@@ -1406,6 +1411,67 @@ void TestCore::fileManagerPathUtils()
     QVERIFY(!FileManagerService::isShellPath(QStringLiteral("C:\\Windows")));
 }
 
+void TestCore::winUtilShortcutTarget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString targetExe = QDir::toNativeSeparators(dir.filePath(QStringLiteral("target.exe")));
+    QFile exe(targetExe);
+    QVERIFY(exe.open(QIODevice::WriteOnly));
+    exe.write("MZ");
+    exe.close();
+    const QString lnkPath = QDir::toNativeSeparators(dir.filePath(QStringLiteral("short.lnk")));
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW *link = nullptr;
+    QVERIFY(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&link))));
+    link->SetPath(reinterpret_cast<LPCWSTR>(targetExe.utf16()));
+    IPersistFile *file = nullptr;
+    QVERIFY(SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))));
+    QVERIFY(SUCCEEDED(file->Save(reinterpret_cast<LPCOLESTR>(lnkPath.utf16()), TRUE)));
+    file->Release();
+    link->Release();
+    QCOMPARE(winutil::resolveShortcutTarget(lnkPath).toLower(), targetExe.toLower());
+    QVERIFY(winutil::resolveShortcutTarget(QString()).isEmpty());
+    if (SUCCEEDED(hr))
+        CoUninitialize();
+}
+
+void TestCore::appRegistryLockTargetPath()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString exePath = QDir::toNativeSeparators(dir.filePath(QStringLiteral("tool.exe")));
+    QFile exe(exePath);
+    QVERIFY(exe.open(QIODevice::WriteOnly));
+    exe.write("MZ");
+    exe.close();
+    const QString lnkPath = QDir::toNativeSeparators(dir.filePath(QStringLiteral("tool.lnk")));
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW *link = nullptr;
+    QVERIFY(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                       IID_PPV_ARGS(&link))));
+    link->SetPath(reinterpret_cast<LPCWSTR>(exePath.utf16()));
+    IPersistFile *pf = nullptr;
+    QVERIFY(SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&pf))));
+    QVERIFY(SUCCEEDED(pf->Save(reinterpret_cast<LPCOLESTR>(lnkPath.utf16()), TRUE)));
+    pf->Release();
+    link->Release();
+
+    IconStore icons;
+    AppRegistry registry(&icons);
+    const QVariantMap exeTarget = registry.lockTarget(QStringLiteral("path:") + exePath);
+    QCOMPARE(exeTarget.value(QStringLiteral("kind")).toString(), QStringLiteral("exe"));
+    QCOMPARE(exeTarget.value(QStringLiteral("match")).toString().toLower(), exePath.toLower());
+    QCOMPARE(exeTarget.value(QStringLiteral("name")).toString(), QStringLiteral("tool"));
+    const QVariantMap lnkTarget = registry.lockTarget(QStringLiteral("path:") + lnkPath);
+    QCOMPARE(lnkTarget.value(QStringLiteral("kind")).toString(), QStringLiteral("exe"));
+    QCOMPARE(lnkTarget.value(QStringLiteral("match")).toString().toLower(), exePath.toLower());
+    QVERIFY(registry.lockTarget(QStringLiteral("path:") + dir.filePath(QStringLiteral("x.txt"))).isEmpty());
+    if (SUCCEEDED(hr))
+        CoUninitialize();
+}
+
 void TestCore::fileManagerRecycleProbe()
 {
     QTemporaryDir dir;
@@ -1669,6 +1735,33 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QCOMPARE(model->selectedCount(), 1);
         QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
                  QStringLiteral("short.lnk"));
+
+        // openLocation on a real .lnk jumps to the target's folder and selects it.
+        QVERIFY(d.mkdir(QStringLiteral("targetdir")));
+        const QString targetExe = QDir::toNativeSeparators(d.filePath(QStringLiteral("targetdir/app.exe")));
+        QFile targetFile(targetExe);
+        QVERIFY(targetFile.open(QIODevice::WriteOnly));
+        targetFile.write("MZ");
+        targetFile.close();
+        const QString realLnk = QDir::toNativeSeparators(d.filePath(QStringLiteral("real.lnk")));
+        IShellLinkW *shellLink = nullptr;
+        QVERIFY(SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&shellLink))));
+        shellLink->SetPath(reinterpret_cast<LPCWSTR>(targetExe.utf16()));
+        IPersistFile *persist = nullptr;
+        QVERIFY(SUCCEEDED(shellLink->QueryInterface(IID_PPV_ARGS(&persist))));
+        QVERIFY(SUCCEEDED(persist->Save(reinterpret_cast<LPCOLESTR>(realLnk.utf16()), TRUE)));
+        persist->Release();
+        shellLink->Release();
+        QVERIFY(svc.navigate(subDir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == subDir, 5000);
+        svc.invokeContextMenu(QStringLiteral("openLocation"), realLnk);
+        const QString targetDir = FileManagerService::normalizeInputPath(
+            d.filePath(QStringLiteral("targetdir")));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == targetDir, 5000);
+        QCOMPARE(model->selectedCount(), 1);
+        QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
+                 QStringLiteral("app.exe"));
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();
