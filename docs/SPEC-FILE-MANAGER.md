@@ -365,3 +365,17 @@
 - 文件/文件夹/驱动器/回收站/标题栏全部 Tender 自绘图标，零 Shell/Win 图标，卡片均有图标。
 - 双击打开、慢双击重命名、框选、拖放（移动/复制/回收站）、Unlock 常驻与占用自动弹窗、M2 系统菜单、M4 入口重定向、**M-P 属性窗口接管**全部按各里程碑验收通过。
 - `ctest` 全绿；更新免疫矩阵通过（零 HKLM/管理员/注入/系统文件改动）；README/spec 同步；无临时文件残留。
+
+---
+
+## 11. 第二轮用户反馈（2026-12-18 晚，待做，未开发；覆盖前文冲突项）
+
+| # | 用户原话/问题 | 修订后的口径（本表优先于 §4.5 等旧描述） |
+|---|---|---|
+| 1 | 「那玩意别叫解锁文件，就叫unlock」 | Tender 右键菜单不再写「解锁文件…」/「解锁此文件夹…」，菜单项/Flyout 标题统一叫 **`Unlock`**（英文，无省略号；常量化以免再漂）。Unlock 仍恒常驻，不读 `unlock.contextMenu`。 |
+| 2 | 「我现在点击去怎么就是删除，原来的不是有子菜单的吗」 | `Unlock` 必须是**子菜单**，不复刻当前「点父项 → hint="" 直接打开 UnlockWindow（窗口默认删除动作）」。子项对齐原生 HKCU Unlock 菜单（`UnlockService.cpp` 注册项）：**强制移动到…**（hint=`move`）、**强制删除**（hint=`delete`）、**强制重命名…**（hint=`rename`）；子菜单用 `FileMenu.qml` 渐显/子级展开/键盘可达；点击子项打开 `UnlockWindow` 并带对应 hint；背景空白/文件夹的 `Unlock` 同样走该子菜单（作用于当前目录/选中项）。原生命令 `Unlock(&U)` 的三项是唯一来源，不另加「解锁/扫描」裸项（若后续要裸项需用户点名）。 |
+| 3 | 「给exe/lnk补一个设置应用锁（类似于启动页面的应用卡片菜单）」 | exe / lnk 的 Tender 右键菜单补一项 **「设置应用锁」**（与 `qml/TrayMenu.qml` 启动页应用卡片菜单同名同语义）：`action=lockApp` → `App.lockApp(appIdForPath(path))`（`path:` 合成 appId），打开锁定设置页/加入规则；仅 exe/lnk 显示，放在管理员运行/置顶/固定同组。 |
+| 4 | 「打开文件位置这个我测了怎么不会跳转？」 | Bug：现 `invokeContextMenu("openLocation")` → `navigate(path)`，而 `navigate()` 依赖 `QFileInfo::exists()/isFile()`；本机 Qt 对 **`.lnk` 的 `QFileInfo::exists()` 实测恒 false**（R0 已踩：`.lnk` 右键菜单曾只剩刷新；contextMenu 已改 `GetFileAttributesW`，`navigate()` 还没改）→ `.lnk` 被当「不存在/非文件」不跳转（exe 走 `isFile` 理论可跳，但需同时验证并选中）。修复：`navigate()/openLocation` 判存在/文件/目录一律用 Win32 `GetFileAttributesW`（或 Shell item 属性），不依赖 `QFileInfo`；exe 与 lnk 都跳转到父目录并**选中该项 + 滚动入视野**；若当前在回收站视图或特殊 shell 路径，走既有 `openInExplorer`/对应逻辑；验收：右键 exe 与 lnk →「打开文件所在的位置」→ 进入父目录且目标卡片高亮可见。 |
+| 5 | 「还有窗口的长宽调整那个，你也补一下」 | FileWindow 是无边框窗口，补上**拖拽缩放**：8 个边缘/角落热区（左/右/上/下/四角）调用 `win.startSystemResize(Qt.LeftEdge|RightEdge|TopEdge|BottomEdge|*Corner)`，光标随方向（SizeHorCursor/SizeVerCursor/SizeFDiagCursor/SizeBDiagCursor）；最小尺寸 760×480（已有 minimumWidth/Height）；最大化时禁用边缘缩放、标题栏双击最大/还原保持；热区层级不得遮挡标题栏按钮、排序按钮、滚动条、卡片点击/右键；缩放后圆角/DWM/渐显动画/关闭存几何不变；双屏/高 DPI 下最小尺寸与边缘命中正常。验收：注入或真机拖右/下/右下角改尺寸、最小尺寸钳制、最大化切换、几何写入 `fileManager.windowGeometry`。 |
+
+**顺序**：这 5 项作为 R0.1 修正先于 M-P 属性窗口合入（都属 R0 验收闭环/同批菜单与窗口打磨）；实现时同步补单测/菜单项断言（含 Unlock 子菜单结构、exe/lnk 含 `lockApp`、lnk openLocation、resize 热区）。
