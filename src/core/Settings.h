@@ -78,6 +78,12 @@ public:
     void setFileManagerSortDescending(bool value);
     bool fileManagerConfirmDelete() const;
     void setFileManagerConfirmDelete(bool value);
+    bool fileManagerShowHidden() const;
+    void setFileManagerShowHidden(bool value);
+    QStringList fileManagerCustomIcons() const;
+    void setFileManagerCustomIcons(const QStringList &entries);
+    QStringList fileManagerAdminRun() const;
+    void setFileManagerAdminRun(const QStringList &paths);
     bool mediaKeysEnabled() const;
     void setMediaKeysEnabled(bool value);
 

@@ -60,6 +60,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool pageCoverActive READ pageCoverActive NOTIFY pageCoverChanged)
     Q_PROPERTY(bool pageCoverOut READ pageCoverOut NOTIFY pageCoverChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
+    Q_PROPERTY(bool fileManagerShowHidden READ fileManagerShowHidden NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
@@ -158,6 +159,7 @@ public:
     bool pageCoverActive() const { return m_pageCoverActive; }
     bool pageCoverOut() const { return m_pageCoverOut; }
     bool closeOnLaunch() const;
+    bool fileManagerShowHidden() const;
     bool autostart() const;
     bool hotkeyStartEnabled() const;
     bool hotkeyCharmsEnabled() const;
@@ -252,6 +254,7 @@ public:
     Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setReducedMotion(bool value);
     Q_INVOKABLE void setCloseOnLaunch(bool value);
+    Q_INVOKABLE void setFileManagerShowHidden(bool value);
     Q_INVOKABLE void setAutostart(bool value);
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);

@@ -1078,7 +1078,8 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
     setLoading(true);
 
     const int requestId = ++m_requestId;
-    m_pool.start(new FileScanTask(this, requestId, target, false, selectNames));
+    const bool showHidden = m_settings && m_settings->fileManagerShowHidden();
+    m_pool.start(new FileScanTask(this, requestId, target, showHidden, selectNames));
 }
 
 bool FileManagerService::navigate(const QString &input)
@@ -1182,6 +1183,7 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     }
 
     setError(QString());
+    applyCustomIcons(entries);
     sortEntries(entries);
     m_model.setEntries(std::move(entries));
     m_model.setCutPaths(m_cutPaths);
@@ -1263,15 +1265,7 @@ void FileManagerService::activateRow(int row)
         navigate(path);
         return;
     }
-    const std::wstring wpath = path.toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.nShow = SW_SHOWNORMAL;
-    sei.lpVerb = L"open";
-    sei.lpFile = wpath.c_str();
-    if (!ShellExecuteExW(&sei))
-        setError(QStringLiteral("无法打开：") + entry->name);
+    openItem(path, entry->name);
 }
 
 void FileManagerService::openSelected()
@@ -1287,14 +1281,7 @@ void FileManagerService::openSelected()
             dirTarget = entry.path;
             continue;
         }
-        const std::wstring wpath = entry.path.toStdWString();
-        SHELLEXECUTEINFOW sei{};
-        sei.cbSize = sizeof(sei);
-        sei.fMask = SEE_MASK_INVOKEIDLIST;
-        sei.nShow = SW_SHOWNORMAL;
-        sei.lpVerb = L"open";
-        sei.lpFile = wpath.c_str();
-        ShellExecuteExW(&sei);
+        openItem(entry.path, entry.name);
     }
     if (!dirTarget.isEmpty())
         navigate(dirTarget);
@@ -1445,7 +1432,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     };
     auto add = [&items](const QString &id, const QString &label,
                         const QString &shortcut = QString(), bool enabled = true,
-                        const QVariantList &submenu = QVariantList()) {
+                        const QVariantList &submenu = QVariantList(), bool checked = false) {
         QVariantMap map;
         map.insert(QStringLiteral("id"), id);
         map.insert(QStringLiteral("label"), label);
@@ -1453,6 +1440,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("enabled"), enabled);
         map.insert(QStringLiteral("separator"), false);
         map.insert(QStringLiteral("submenu"), submenu);
+        map.insert(QStringLiteral("checked"), checked);
         items.append(map);
     };
     auto addSeparator = [&items]() {
@@ -1463,6 +1451,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("enabled"), false);
         map.insert(QStringLiteral("separator"), true);
         map.insert(QStringLiteral("submenu"), QVariantList());
+        map.insert(QStringLiteral("checked"), false);
         items.append(map);
     };
 
@@ -1504,7 +1493,10 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
 
     add(QStringLiteral("open"), QStringLiteral("打开"));
     if (isExe || isLnk) {
-        add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员身份运行"));
+        add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员方式运行"), QString(), true,
+            QVariantList(), isAdminRun(path));
+        add(QStringLiteral("runAsAdminOnce"), QStringLiteral("以管理员身份运行一次"),
+            QStringLiteral("Ctrl+Shift+Enter"));
         add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
         add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
         add(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
@@ -1516,6 +1508,9 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
                                       : QStringLiteral("固定到快速访问"));
         add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
     }
+    add(QStringLiteral("changeIcon"), QStringLiteral("更改图标"));
+    add(QStringLiteral("hideFile"), QStringLiteral("隐藏文件"), QString(), true, QVariantList(),
+        (fileAttrs & FILE_ATTRIBUTE_HIDDEN) != 0);
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
     addSeparator();
     add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
@@ -1538,6 +1533,173 @@ void FileManagerService::runAsAdmin(const QString &path)
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei))
         setError(QStringLiteral("无法以管理员身份运行：") + QFileInfo(path).fileName());
+}
+
+void FileManagerService::openItem(const QString &path, const QString &name)
+{
+    if (path.isEmpty())
+        return;
+    const bool admin = isAdminRun(path);
+    const std::wstring wpath = path.toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_INVOKEIDLIST;
+    sei.nShow = SW_SHOWNORMAL;
+    sei.lpVerb = admin ? L"runas" : L"open";
+    sei.lpFile = wpath.c_str();
+    if (!ShellExecuteExW(&sei)) {
+        setError((admin ? QStringLiteral("无法以管理员身份运行：")
+                        : QStringLiteral("无法打开："))
+                 + (name.isEmpty() ? QFileInfo(path).fileName() : name));
+    }
+}
+
+QString FileManagerService::customIconFor(const QString &path) const
+{
+    if (!m_settings || path.isEmpty())
+        return {};
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty())
+        return {};
+    for (const QString &raw : m_settings->fileManagerCustomIcons()) {
+        const int tab = raw.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        if (normalizeInputPath(raw.left(tab)).compare(normalized, Qt::CaseInsensitive) == 0)
+            return raw.mid(tab + 1);
+    }
+    return {};
+}
+
+void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
+{
+    if (!m_settings || path.isEmpty())
+        return;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty())
+        return;
+    static const QStringList allowed = {
+        QStringLiteral("folder"), QStringLiteral("file"), QStringLiteral("doc"),
+        QStringLiteral("text"), QStringLiteral("image"), QStringLiteral("video"),
+        QStringLiteral("audio"), QStringLiteral("archive"), QStringLiteral("code"),
+        QStringLiteral("pdf"), QStringLiteral("exe"), QStringLiteral("lnk"),
+    };
+    const QString chosen = allowed.contains(kind) ? kind : QString();
+
+    QStringList out;
+    for (const QString &raw : m_settings->fileManagerCustomIcons()) {
+        const int tab = raw.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        if (normalizeInputPath(raw.left(tab)).compare(normalized, Qt::CaseInsensitive) == 0)
+            continue;
+        out.append(raw);
+    }
+    if (!chosen.isEmpty())
+        out.append(normalized + QLatin1Char('\t') + chosen);
+    m_settings->setFileManagerCustomIcons(out);
+
+    // Apply immediately without waiting for the async rescan.
+    QVector<FileEntry> entries = m_model.entries();
+    bool changed = false;
+    for (FileEntry &e : entries) {
+        if (e.path.compare(normalized, Qt::CaseInsensitive) != 0)
+            continue;
+        const QString next =
+            chosen.isEmpty()
+                ? FileIconTheme::kindFor(e.name, e.isDir, e.extension,
+                                         e.extension == QStringLiteral("lnk"))
+                : chosen;
+        if (e.iconKind != next) {
+            e.iconKind = next;
+            changed = true;
+        }
+    }
+    if (changed) {
+        sortEntries(entries);
+        m_model.setEntries(std::move(entries));
+    }
+}
+
+void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
+{
+    if (!m_settings)
+        return;
+    const QStringList raw = m_settings->fileManagerCustomIcons();
+    if (raw.isEmpty())
+        return;
+    QHash<QString, QString> overrides;
+    for (const QString &line : raw) {
+        const int tab = line.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        const QString p = normalizeInputPath(line.left(tab));
+        if (p.isEmpty())
+            continue;
+        overrides.insert(p.toLower(), line.mid(tab + 1));
+    }
+    if (overrides.isEmpty())
+        return;
+    for (FileEntry &e : entries) {
+        const auto it = overrides.constFind(e.path.toLower());
+        if (it != overrides.constEnd() && !it.value().isEmpty())
+            e.iconKind = it.value();
+    }
+}
+
+bool FileManagerService::isAdminRun(const QString &path) const
+{
+    if (!m_settings || path.isEmpty())
+        return false;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty())
+        return false;
+    for (const QString &p : m_settings->fileManagerAdminRun()) {
+        if (normalizeInputPath(p).compare(normalized, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
+}
+
+void FileManagerService::toggleAdminRun(const QString &path)
+{
+    if (!m_settings || path.isEmpty())
+        return;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty())
+        return;
+    QStringList out;
+    bool removed = false;
+    for (const QString &p : m_settings->fileManagerAdminRun()) {
+        if (normalizeInputPath(p).compare(normalized, Qt::CaseInsensitive) == 0) {
+            removed = true;
+            continue;
+        }
+        out.append(p);
+    }
+    if (!removed)
+        out.append(normalized);
+    m_settings->setFileManagerAdminRun(out);
+}
+
+void FileManagerService::toggleHidden(const QString &path)
+{
+    if (path.isEmpty() || recycleView() || isRecyclePath(path) || isShellPath(path))
+        return;
+    const DWORD attrs = pathAttributes(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        setError(QStringLiteral("找不到该项目：") + path);
+        return;
+    }
+    const DWORD next = (attrs & FILE_ATTRIBUTE_HIDDEN) != 0
+        ? (attrs & ~DWORD(FILE_ATTRIBUTE_HIDDEN))
+        : (attrs | FILE_ATTRIBUTE_HIDDEN);
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    if (!SetFileAttributesW(wpath.c_str(), next)) {
+        setError(QStringLiteral("无法修改隐藏属性：") + QFileInfo(path).fileName());
+        return;
+    }
+    refresh();
 }
 
 void FileManagerService::showProperties(const QString &path)
@@ -1589,16 +1751,16 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             navigate(path);
             return;
         }
-        const std::wstring wpath = path.toStdWString();
-        SHELLEXECUTEINFOW sei{};
-        sei.cbSize = sizeof(sei);
-        sei.fMask = SEE_MASK_INVOKEIDLIST;
-        sei.lpVerb = L"open";
-        sei.lpFile = wpath.c_str();
-        sei.nShow = SW_SHOWNORMAL;
-        ShellExecuteExW(&sei);
+        openItem(path, QFileInfo(path).fileName());
     } else if (action == QStringLiteral("runAsAdmin")) {
+        toggleAdminRun(path);
+    } else if (action == QStringLiteral("runAsAdminOnce")) {
         runAsAdmin(path);
+    } else if (action == QStringLiteral("hideFile")) {
+        toggleHidden(path);
+    } else if (action == QStringLiteral("changeIcon")) {
+        if (!path.isEmpty())
+            emit changeIconRequested(path);
     } else if (action == QStringLiteral("pinStart")) {
         emit pinRequested(path, QStringLiteral("start"));
     } else if (action == QStringLiteral("pinTaskbar")) {

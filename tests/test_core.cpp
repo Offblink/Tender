@@ -101,6 +101,7 @@ private slots:
     void appRegistryLockTargetPath();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
+    void fileManagerHiddenIconAndAdminRun();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -258,6 +259,9 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.fileManagerFrequent(), QStringList());
         QCOMPARE(s.fileManagerSortKey(), QStringLiteral("name"));
         QCOMPARE(s.fileManagerSortDescending(), false);
+        QCOMPARE(s.fileManagerShowHidden(), false);
+        QCOMPARE(s.fileManagerCustomIcons(), QStringList());
+        QCOMPARE(s.fileManagerAdminRun(), QStringList());
         QCOMPARE(s.mediaKeysEnabled(), true);
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
@@ -294,6 +298,9 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setFileManagerFrequent({QStringLiteral("3\tC:\\Users")});
         s.setFileManagerSortKey(QStringLiteral("created"));
         s.setFileManagerSortDescending(true);
+        s.setFileManagerShowHidden(true);
+        s.setFileManagerCustomIcons({QStringLiteral("C:\\note.txt\timage")});
+        s.setFileManagerAdminRun({QStringLiteral("C:\\tool.exe")});
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
@@ -336,6 +343,9 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.fileManagerFrequent(), (QStringList{QStringLiteral("3\tC:\\Users")}));
         QCOMPARE(s2.fileManagerSortKey(), QStringLiteral("created"));
         QCOMPARE(s2.fileManagerSortDescending(), true);
+        QCOMPARE(s2.fileManagerShowHidden(), true);
+        QCOMPARE(s2.fileManagerCustomIcons(), (QStringList{QStringLiteral("C:\\note.txt\timage")}));
+        QCOMPARE(s2.fileManagerAdminRun(), (QStringList{QStringLiteral("C:\\tool.exe")}));
         QCOMPARE(s2.switcherThumbnails(), false);
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
         QCOMPARE(s2.startPinnedAppIds(),
@@ -1762,6 +1772,131 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QCOMPARE(model->selectedCount(), 1);
         QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
                  QStringLiteral("app.exe"));
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::fileManagerHiddenIconAndAdminRun()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    const QString txtPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("note.txt")));
+    QFile f(txtPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("hello");
+    f.close();
+    const QString exePath = QDir::toNativeSeparators(d.filePath(QStringLiteral("tool.exe")));
+    QFile exe(exePath);
+    QVERIFY(exe.open(QIODevice::WriteOnly));
+    exe.write("MZ");
+    exe.close();
+
+    {
+        Settings s;
+        IconStore icons;
+        FileManagerService svc(&icons, &s);
+        const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+        QVERIFY(svc.navigate(dir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+        auto *model = qobject_cast<FileListModel *>(svc.model());
+        QVERIFY(model);
+        QCOMPARE(model->count(), 2);
+
+        auto menuItem = [&svc](const QString &path, const QString &id) {
+            for (const QVariant &v : svc.contextMenuItems(path, false)) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("id")).toString() == id)
+                    return m;
+            }
+            return QVariantMap();
+        };
+
+        const QVariantMap hideItem = menuItem(txtPath, QStringLiteral("hideFile"));
+        QCOMPARE(hideItem.value(QStringLiteral("label")).toString(), QStringLiteral("隐藏文件"));
+        QCOMPARE(hideItem.value(QStringLiteral("checked")).toBool(), false);
+        const QVariantMap iconItem = menuItem(txtPath, QStringLiteral("changeIcon"));
+        QCOMPARE(iconItem.value(QStringLiteral("label")).toString(), QStringLiteral("更改图标"));
+        // Folders also expose changeIcon + hideFile.
+        QVERIFY(!menuItem(dir, QStringLiteral("hideFile")).isEmpty());
+        QVERIFY(!menuItem(dir, QStringLiteral("changeIcon")).isEmpty());
+
+        QSignalSpy iconSpy(&svc, &FileManagerService::changeIconRequested);
+        svc.invokeContextMenu(QStringLiteral("changeIcon"), txtPath);
+        QCOMPARE(iconSpy.count(), 1);
+        QCOMPARE(iconSpy.at(0).at(0).toString(), txtPath);
+
+        auto iconOf = [model](const QString &name) {
+            for (int r = 0; r < model->count(); ++r) {
+                if (model->index(r, 0).data(FileListModel::NameRole).toString() == name)
+                    return model->index(r, 0).data(FileListModel::IconKindRole).toString();
+            }
+            return QString();
+        };
+        svc.setCustomIcon(txtPath, QStringLiteral("image"));
+        QCOMPARE(svc.customIconFor(txtPath), QStringLiteral("image"));
+        QCOMPARE(s.fileManagerCustomIcons().size(), 1);
+        QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("image"));
+        svc.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
+        QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("image"));
+        svc.setCustomIcon(txtPath, QString());
+        QCOMPARE(svc.customIconFor(txtPath), QString());
+        QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("text"));
+
+        // "以管理员方式运行" is now a persistent checkable attribute of the file.
+        QCOMPARE(menuItem(exePath, QStringLiteral("runAsAdmin"))
+                     .value(QStringLiteral("checked")).toBool(), false);
+        const QVariantMap onceItem = menuItem(exePath, QStringLiteral("runAsAdminOnce"));
+        QCOMPARE(onceItem.value(QStringLiteral("label")).toString(),
+                 QStringLiteral("以管理员身份运行一次"));
+        QCOMPARE(onceItem.value(QStringLiteral("shortcut")).toString(),
+                 QStringLiteral("Ctrl+Shift+Enter"));
+        svc.invokeContextMenu(QStringLiteral("runAsAdmin"), exePath);
+        QCOMPARE(svc.isAdminRun(exePath), true);
+        QCOMPARE(s.fileManagerAdminRun().size(), 1);
+        QCOMPARE(menuItem(exePath, QStringLiteral("runAsAdmin"))
+                     .value(QStringLiteral("checked")).toBool(), true);
+        svc.invokeContextMenu(QStringLiteral("runAsAdmin"), exePath);
+        QCOMPARE(svc.isAdminRun(exePath), false);
+        QCOMPARE(s.fileManagerAdminRun().size(), 0);
+
+        // "隐藏文件" toggles FILE_ATTRIBUTE_HIDDEN; hidden entries are filtered by default.
+        svc.invokeContextMenu(QStringLiteral("hideFile"), txtPath);
+        DWORD attrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(txtPath.utf16()));
+        QVERIFY(attrs != INVALID_FILE_ATTRIBUTES);
+        QVERIFY((attrs & FILE_ATTRIBUTE_HIDDEN) != 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
+        QCOMPARE(model->count(), 1);
+        QCOMPARE(menuItem(txtPath, QStringLiteral("hideFile"))
+                     .value(QStringLiteral("checked")).toBool(), true);
+
+        // Turning on 显示隐藏文件 lists it again, marked hidden (dimmed card).
+        s.setFileManagerShowHidden(true);
+        QVERIFY(s.fileManagerShowHidden());
+        svc.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
+        QCOMPARE(model->count(), 2);
+        bool sawHidden = false;
+        for (int r = 0; r < model->count(); ++r) {
+            if (model->index(r, 0).data(FileListModel::NameRole).toString() == QStringLiteral("note.txt"))
+                sawHidden = model->index(r, 0).data(FileListModel::HiddenRole).toBool();
+        }
+        QVERIFY(sawHidden);
+
+        // Toggle back to visible.
+        svc.invokeContextMenu(QStringLiteral("hideFile"), txtPath);
+        attrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(txtPath.utf16()));
+        QVERIFY(attrs != INVALID_FILE_ATTRIBUTES);
+        QVERIFY((attrs & FILE_ATTRIBUTE_HIDDEN) == 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();

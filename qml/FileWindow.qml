@@ -22,6 +22,7 @@ Window {
     property bool pendingDeletePermanent: false
     property bool menuBackdrop: false
     property string menuPath: ""
+    property string iconPickerPath: ""
     property var menuItems: []
     property int cardMinWidth: 124
     property int cardHeight: 142
@@ -30,6 +31,7 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
                                  || sortMenu.open || sortMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
+                                             || iconPicker.open
 
     function toggleMaximize() {
         if (win.visibility === Window.Maximized)
@@ -214,6 +216,15 @@ Window {
 
     function closeContextMenu() {
         contextMenu.close()
+    }
+
+    function openIconPicker(path) {
+        if (!path || path.length === 0)
+            return
+        iconPickerPath = path
+        var parts = path.split(/[\\/]/)
+        var name = parts.length > 0 ? parts[parts.length - 1] : path
+        iconPicker.show(name, File.customIconFor(path))
     }
 
     function sortLabel(key) {
@@ -1128,6 +1139,20 @@ Window {
             onCancelled: win.pendingAction = ""
         }
 
+        IconPickerDialog {
+            id: iconPicker
+            anchors.fill: parent
+            z: 1010
+            onPicked: (kind) => {
+                if (win.iconPickerPath.length > 0)
+                    File.setCustomIcon(win.iconPickerPath, kind)
+            }
+            onDefaultRequested: {
+                if (win.iconPickerPath.length > 0)
+                    File.setCustomIcon(win.iconPickerPath, "")
+            }
+        }
+
         // ---------------- frameless resize hot zones ----------------
         ResizeHandle {
             z: 850
@@ -1218,6 +1243,9 @@ Window {
             confirmDialog.hasCancel = false
             confirmDialog.show("属性", "属性窗口（Tender 自绘）正在开发中。\n" + path, "知道了", "")
         }
+        function onChangeIconRequested(path) {
+            win.openIconPicker(path)
+        }
         function onRevealRequested(row) {
             if (row >= 0 && row < grid.count) {
                 grid.currentIndex = row
@@ -1271,7 +1299,9 @@ Window {
         sequence: "Esc"
         enabled: !confirmDialog.open
         onActivated: {
-            if (contextMenu.open || contextMenu.closing)
+            if (iconPicker.open)
+                iconPicker.close()
+            else if (contextMenu.open || contextMenu.closing)
                 contextMenu.close()
             else if (sortMenu.open || sortMenu.closing)
                 sortMenu.close()
@@ -1294,6 +1324,11 @@ Window {
         sequence: "Alt+Return"
         enabled: !win.shortcutsBlocked
         onActivated: File.invokeContextMenu("properties", File.firstSelectedPath())
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Return"
+        enabled: !win.shortcutsBlocked && File.selectedCount > 0 && !win.recycleView
+        onActivated: File.invokeContextMenu("runAsAdminOnce", File.firstSelectedPath())
     }
     Shortcut {
         sequence: "Ctrl+Shift+N"

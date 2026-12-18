@@ -456,6 +456,11 @@ bool ShellController::closeOnLaunch() const
     return m_settings->closeOnLaunch();
 }
 
+bool ShellController::fileManagerShowHidden() const
+{
+    return m_settings->fileManagerShowHidden();
+}
+
 bool ShellController::autostart() const
 {
     return m_settings->autostart();
@@ -1416,6 +1421,16 @@ void ShellController::setReducedMotion(bool value)
 void ShellController::setCloseOnLaunch(bool value)
 {
     m_settings->setCloseOnLaunch(value);
+}
+
+void ShellController::setFileManagerShowHidden(bool value)
+{
+    if (m_settings->fileManagerShowHidden() == value)
+        return;
+    m_settings->setFileManagerShowHidden(value);
+    if (m_file)
+        m_file->refresh();
+    emit settingsChanged();
 }
 
 void ShellController::setAutostart(bool value)

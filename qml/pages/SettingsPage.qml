@@ -409,6 +409,31 @@ Rectangle {
             Item { width: 1; height: 12 }
 
             Text {
+                text: "文件管理器"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "显示隐藏文件"
+                checked: App.fileManagerShowHidden
+                onToggled: (c) => App.setFileManagerShowHidden(c)
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "开启后文件窗口会列出隐藏文件（以半透明卡片显示），默认关闭。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
                 text: "扩展工具"
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily

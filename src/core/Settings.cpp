@@ -421,6 +421,45 @@ void Settings::setFileManagerConfirmDelete(bool value)
     m_settings.sync();
 }
 
+bool Settings::fileManagerShowHidden() const
+{
+    return m_settings.value(QStringLiteral("fileManager.showHidden"), false).toBool();
+}
+
+void Settings::setFileManagerShowHidden(bool value)
+{
+    if (fileManagerShowHidden() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.showHidden"), value);
+    m_settings.sync();
+}
+
+QStringList Settings::fileManagerCustomIcons() const
+{
+    return m_settings.value(QStringLiteral("fileManager.customIcons")).toStringList();
+}
+
+void Settings::setFileManagerCustomIcons(const QStringList &entries)
+{
+    if (fileManagerCustomIcons() == entries)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.customIcons"), entries);
+    m_settings.sync();
+}
+
+QStringList Settings::fileManagerAdminRun() const
+{
+    return m_settings.value(QStringLiteral("fileManager.adminRun")).toStringList();
+}
+
+void Settings::setFileManagerAdminRun(const QStringList &paths)
+{
+    if (fileManagerAdminRun() == paths)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.adminRun"), paths);
+    m_settings.sync();
+}
+
 bool Settings::mediaKeysEnabled() const
 {
     return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();
