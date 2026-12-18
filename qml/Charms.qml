@@ -132,14 +132,26 @@ Window {
                         delegate: Item {
                             width: 86
                             height: 66
+                            scale: mouse.containsMouse ? (mouse.pressed ? 0.95 : 1.08) : 1.0
+
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation {
+                                    duration: mouse.pressed ? 90 : 180
+                                    easing.type: Easing.OutBack
+                                    easing.overshoot: 1.12
+                                }
+                            }
 
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: 4
                                 radius: Expressive.shapeLg
                                 color: mouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.content, 0.10)
+                                    ? Expressive.withAlpha(Expressive.content, 0.12)
                                     : "transparent"
+                                border.width: mouse.containsMouse ? 1 : 0
+                                border.color: Expressive.withAlpha(Expressive.content, 0.28)
                                 Behavior on color {
                                     ColorAnimation {
                                         duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects

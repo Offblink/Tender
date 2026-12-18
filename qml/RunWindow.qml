@@ -70,9 +70,32 @@ Window {
             width: parent.width - 24
             height: 48
             radius: Expressive.shapeFull
-            color: Expressive.withAlpha(Expressive.content, 0.07)
+            color: Expressive.withAlpha(Expressive.content, runInputHover.hovered ? 0.11 : 0.07)
             border.width: 1
-            border.color: input.activeFocus ? App.accentColor : Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+            border.color: input.activeFocus
+                ? App.accentColor
+                : (runInputHover.hovered
+                   ? Expressive.withAlpha(App.accentColor, 0.6)
+                   : Expressive.withAlpha(Expressive.outlineVariant, 0.6))
+
+            HoverHandler {
+                id: runInputHover
+                cursorShape: Qt.IBeamCursor
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.IBeamCursor
+                onClicked: input.forceActiveFocus()
+            }
+
+            Behavior on color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
+            Behavior on border.color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
 
             Text {
                 anchors.left: parent.left

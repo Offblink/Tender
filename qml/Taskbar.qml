@@ -69,6 +69,49 @@ Window {
     property real tipCenterX: 0
     property real tipTopY: 0
     property bool tipVisible: false
+    property string tipMode: "title"      // "title" | "status"
+    property string statusTipKind: ""
+
+    readonly property string statusTipText: {
+        var k = win.statusTipKind
+        if (k === "start")
+            return "开始 · Win"
+        if (k === "volume")
+            return !Status.volumeAvailable ? "音频不可用"
+                : (Status.volumeMuted ? "已静音" : "音量 " + Status.volume + "%")
+        if (k === "brightness")
+            return Status.brightnessSupported ? "亮度 " + Status.brightness + "%" : "亮度不可用"
+        if (k === "connectivity")
+            return win.connectivityTipText()
+        if (k === "battery")
+            return win.batteryTipText()
+        return ""
+    }
+    readonly property string displayTipText: win.tipMode === "status"
+        ? win.statusTipText : win.tipText
+
+    function connectivityTipText() {
+        if (Status.wifiBusy)
+            return "正在连接…"
+        if (Status.hotspotEnabled)
+            return "移动热点 · " + Status.hotspotClients + " 台设备"
+        if (Status.wifiSsid.length > 0)
+            return "Wi-Fi · " + Status.wifiSsid + (Status.internetConnected ? "" : "（无 Internet）")
+        if (Status.internetConnected)
+            return "网络已连接"
+        if (Status.wifiEnabled)
+            return "Wi-Fi 已开启 · 未连接"
+        if (Status.bluetoothEnabled)
+            return "蓝牙已开启"
+        return "网络已断开"
+    }
+    function batteryTipText() {
+        if (Status.batteryPercent < 0 || !Status.batteryPresent)
+            return "未检测到电池"
+        var st = Status.batteryCharging ? "充电中"
+            : (Status.batteryStatus.indexOf("接通") >= 0 ? "已接通电源" : "使用电池")
+        return "电池 " + Status.batteryPercent + "% · " + st
+    }
 
     ListModel { id: windowModel }
 
@@ -78,7 +121,16 @@ Window {
         id: tipTimer
         interval: 320
         onTriggered: {
-            if (win.tipText.length > 0)
+            if (win.displayTipText.length > 0)
+                win.tipVisible = true
+        }
+    }
+
+    Timer {
+        id: statusTipTimer
+        interval: 120
+        onTriggered: {
+            if (win.displayTipText.length > 0)
                 win.tipVisible = true
         }
     }
@@ -89,6 +141,9 @@ Window {
             return
         }
         var p = item.mapToGlobal(item.width / 2, 0)
+        statusTipTimer.stop()
+        win.tipMode = "title"
+        win.statusTipKind = ""
         win.tipText = text
         win.tipCenterX = p.x
         win.tipTopY = p.y
@@ -96,10 +151,32 @@ Window {
             return
         tipTimer.restart()
     }
+    function showStatusTip(kind, item) {
+        if (!kind || windowButtons.dragIndex >= 0 || pinnedRow.dragIndex >= 0
+                || statusRow.dragIndex >= 0) {
+            return
+        }
+        var p = item.mapToGlobal(item.width / 2, 0)
+        tipTimer.stop()
+        win.tipMode = "status"
+        win.statusTipKind = kind
+        win.tipText = ""
+        win.tipCenterX = p.x
+        win.tipTopY = p.y
+        if (win.tipVisible) {
+            if (win.displayTipText.length <= 0)
+                win.tipVisible = false
+            return
+        }
+        statusTipTimer.restart()
+    }
     function hideTip() {
         tipTimer.stop()
+        statusTipTimer.stop()
         win.tipVisible = false
         win.tipText = ""
+        win.tipMode = "title"
+        win.statusTipKind = ""
     }
     function scrollBy(dx) {
         hideTip()
@@ -262,14 +339,15 @@ Window {
                 }
             }
 
-            Grid {
+            TenderGlyph {
+                kind: "win"
+                width: 24
+                height: 24
                 anchors.centerIn: parent
-                columns: 2
-                spacing: 2
-                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
-                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
-                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
-                Rectangle { width: 7; height: 7; radius: 2; color: Expressive.content }
+                color: Expressive.content
+                hovered: startMouse.containsMouse
+                pressed: startMouse.pressed
+                active: App.startVisible
             }
 
             MouseArea {
@@ -277,6 +355,12 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onEntered: win.showStatusTip("start", startButton)
+                onExited: {
+                    if (win.statusTipKind === "start")
+                        win.hideTip()
+                }
+                onPressed: win.hideTip()
                 onClicked: (event) => {
                     if (event.button === Qt.RightButton) {
                         var gp = mapToGlobal(event.x, event.y)
@@ -1010,102 +1094,80 @@ Window {
                                 }
                             }
 
-                            Text {
+                            TenderGlyph {
                                 visible: chipSlot.kind === "connectivity"
                                 anchors.centerIn: parent
-                                text: Status.connectivityGlyph
+                                width: 24
+                                height: 24
+                                kind: "wifi"
+                                hovered: chipMouse.containsMouse && !chipSlot.isDragging
+                                dragging: chipSlot.isDragging
                                 color: Expressive.content
-                                opacity: (Status.networkConnected || Status.wifiEnabled
-                                          || Status.bluetoothEnabled || Status.hotspotEnabled)
-                                    ? 1.0 : 0.38
-                                font.family: "Segoe MDL2 Assets"
-                                font.pixelSize: 15
+                                accentColor: App.accentColor
+                                wifiConnected: Status.wifiSsid.length > 0
+                                wifiEnabled: Status.wifiEnabled
+                                internetConnected: Status.internetConnected
+                                networkConnected: Status.networkConnected
+                                hotspot: Status.hotspotEnabled
+                                bluetooth: Status.bluetoothEnabled
+                                busy: Status.wifiBusy
                             }
 
-                            Rectangle {
-                                visible: chipSlot.kind === "connectivity" && Status.hotspotEnabled
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.rightMargin: 7
-                                anchors.bottomMargin: 8
-                                width: 6
-                                height: 6
-                                radius: Expressive.shapeFull
-                                color: App.accentColor
-                            }
-
-                            Text {
+                            TenderGlyph {
                                 visible: chipSlot.kind === "volume"
                                 anchors.centerIn: parent
-                                text: Status.volumeMuted ? "\uE74F" : "\uE767"
+                                width: 24
+                                height: 24
+                                kind: "volume"
+                                hovered: chipMouse.containsMouse && !chipSlot.isDragging
+                                dragging: chipSlot.isDragging
                                 color: Expressive.content
-                                opacity: Status.volumeAvailable ? 1.0 : 0.38
-                                font.family: "Segoe MDL2 Assets"
-                                font.pixelSize: 15
+                                available: Status.volumeAvailable
+                                level: Status.volume
+                                muted: Status.volumeMuted
                             }
 
-                            Text {
+                            TenderGlyph {
                                 visible: chipSlot.kind === "brightness"
                                 anchors.centerIn: parent
-                                text: "\uE706"
+                                width: 24
+                                height: 24
+                                kind: "brightness"
+                                hovered: chipMouse.containsMouse && !chipSlot.isDragging
+                                dragging: chipSlot.isDragging
                                 color: Expressive.content
-                                opacity: Status.brightnessSupported ? 1.0 : 0.38
-                                font.family: "Segoe MDL2 Assets"
-                                font.pixelSize: 15
+                                available: Status.brightnessSupported
+                                level: Status.brightnessSupported ? Status.brightness : 0
                             }
 
                             Row {
                                 id: batteryRow
                                 visible: chipSlot.kind === "battery"
                                 anchors.centerIn: parent
-                                spacing: 5
+                                spacing: 4
 
-                                // Battery outline + fill.
-                                Item {
-                                    width: 22
-                                    height: 12
+                                TenderGlyph {
+                                    width: 24
+                                    height: 24
                                     anchors.verticalCenter: parent.verticalCenter
-
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 20
-                                        height: 11
-                                        radius: 3
-                                        color: "transparent"
-                                        border.width: 1.5
-                                        border.color: Expressive.content
-                                    }
-
-                                    Rectangle {
-                                        x: 3
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: Status.batteryPercent >= 0
-                                            ? Math.max(1, 14 * Math.min(1, Status.batteryPercent / 100))
-                                            : 0
-                                        height: 6
-                                        radius: 1.5
-                                        color: Status.batteryCharging ? App.accentColor : Expressive.content
-                                    }
-
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 20
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 2
-                                        height: 5
-                                        radius: 1
-                                        color: Expressive.content
-                                    }
+                                    kind: "battery"
+                                    hovered: chipMouse.containsMouse && !chipSlot.isDragging
+                                    dragging: chipSlot.isDragging
+                                    color: Expressive.content
+                                    available: Status.batteryPercent >= 0 && Status.batteryPresent
+                                    level: Status.batteryPercent
+                                    charging: Status.batteryCharging
                                 }
 
-                                Text {
+                                TenderGlyph {
                                     visible: Status.batteryCharging
+                                    width: 16
+                                    height: 22
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "\uE945"
+                                    kind: "charging"
+                                    hovered: chipMouse.containsMouse && !chipSlot.isDragging
                                     color: Expressive.content
-                                    font.family: "Segoe MDL2 Assets"
-                                    font.pixelSize: 13
+                                    accentColor: App.accentColor
                                 }
 
                                 Text {
@@ -1126,7 +1188,14 @@ Window {
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             property bool didDrag: false
 
+                            onEntered: win.showStatusTip(chipSlot.kind, chipSlot)
+                            onExited: {
+                                if (win.statusTipKind === chipSlot.kind)
+                                    win.hideTip()
+                            }
+
                             onPressed: (ev) => {
+                                win.hideTip()
                                 if (ev.button !== Qt.LeftButton)
                                     return
                                 var p = mapToItem(statusRow, ev.x, ev.y)
@@ -1267,7 +1336,7 @@ Window {
         flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
         color: "transparent"
-        visible: win.tipVisible && win.tipText.length > 0
+        visible: win.tipVisible && win.displayTipText.length > 0
         width: tipBox.width
         height: tipBox.height
         x: Math.round(Math.max(win.x + 8,
@@ -1279,14 +1348,14 @@ Window {
             font.family: Expressive.fontFamily
             font.pixelSize: Expressive.type.bodyMedium.size
             font.weight: Expressive.type.bodyMedium.weight
-            text: win.tipText
+            text: win.displayTipText
         }
 
         Rectangle {
             id: tipBox
             width: Math.max(48, Math.min(Math.ceil(tipMetrics.width) + 32, win.width - 16))
             height: 32
-            radius: Expressive.shapeSm
+            radius: win.tipMode === "status" ? Expressive.shapeFull : Expressive.shapeSm
             color: Expressive.surfaceContainerHigh
             border.width: 1
             border.color: Expressive.withAlpha(Expressive.content, 0.14)
@@ -1296,7 +1365,7 @@ Window {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 verticalAlignment: Text.AlignVCenter
-                text: win.tipText
+                text: win.displayTipText
                 elide: Text.ElideRight
                 color: Expressive.content
                 font.family: Expressive.fontFamily

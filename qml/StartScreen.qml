@@ -154,6 +154,8 @@ Window {
     }
 
     property string query: ""
+    property int webQueryTick: 0
+    onQueryChanged: webQueryTick++
     property string selectedAppId: ""
     property bool powerMenuOpen: false
     property string powerActionName: ""
@@ -562,6 +564,23 @@ Window {
         App.setRoutineDone(r.id, !win.routineDone(r))
     }
 
+    component CardHoverTint: Rectangle {
+        property bool hovered: false
+        anchors.fill: parent
+        radius: parent.radius
+        color: Expressive.withAlpha(Expressive.content, 0.10)
+        border.width: 1.5
+        border.color: Expressive.withAlpha(Expressive.content, 0.38)
+        opacity: hovered ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+
     Timer {
         interval: 1000
         repeat: true
@@ -953,14 +972,27 @@ Window {
             x: searchBox.x - width - 8
             y: searchBox.y
             opacity: win.chromeReveal
+            scale: powerMouse.pressed ? 0.94
+                : ((powerMouse.containsMouse || win.powerMenuOpen) ? 1.07 : 1.0)
             transform: Translate { y: (1 - win.chromeReveal) * 14 }
+
+            Behavior on scale {
+                enabled: !App.reducedMotion
+                NumberAnimation {
+                    duration: powerMouse.pressed ? 90 : 180
+                    easing.type: Easing.OutBack
+                    easing.overshoot: 1.12
+                }
+            }
 
             Rectangle {
                 anchors.fill: parent
                 radius: Expressive.shapeFull
                 color: powerMouse.containsMouse || win.powerMenuOpen
-                    ? Expressive.withAlpha(Expressive.content, 0.12)
+                    ? Expressive.withAlpha(Expressive.content, 0.14)
                     : "transparent"
+                border.width: powerMouse.containsMouse || win.powerMenuOpen ? 1 : 0
+                border.color: Expressive.withAlpha(win.foregroundColor, 0.32)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
@@ -979,6 +1011,7 @@ Window {
                 id: powerMouse
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 onClicked: win.powerMenuOpen = !win.powerMenuOpen
             }
         }
@@ -1020,8 +1053,19 @@ Window {
                         height: 42
                         radius: Expressive.shapeFull
                         color: pm.containsMouse
-                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                            ? Expressive.withAlpha(Expressive.content, pm.pressed ? 0.18 : 0.12)
                             : "transparent"
+                        transform: Translate {
+                            x: pm.containsMouse ? 2 : 0
+                            Behavior on x {
+                                enabled: !App.reducedMotion
+                                NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                            }
+                        }
+
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
 
                         Text {
                             anchors.left: parent.left
@@ -1038,6 +1082,7 @@ Window {
                             id: pm
                             anchors.fill: parent
                             hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 win.powerMenuOpen = false
                                 win.powerActionName = modelData.action
@@ -1070,10 +1115,11 @@ Window {
 
                 Item {
                     id: startCards
-                    width: flick.width
+                    x: 8
+                    width: flick.width - 16
                     height: canvasHeight
                     opacity: win.cardsReveal
-                    transform: Translate { y: (1 - win.cardsReveal) * 16 }
+                    transform: Translate { y: (1 - win.cardsReveal) * 16 + 5 }
 
                     property string dragId: ""
                     property string settleId: ""
@@ -1105,7 +1151,7 @@ Window {
 
                     readonly property var committedRows: {
                         var dep = App.startCardLayout
-                        var widthDep = flick.width
+                        var widthDep = width
                         return computeCommittedRows()
                     }
                     readonly property var rows: computePreviewRows()
@@ -1136,7 +1182,7 @@ Window {
                     }
 
                     function fittedWidth(id) {
-                        return Math.min(cardWidth(id), Math.max(1, flick.width))
+                        return Math.min(cardWidth(id), Math.max(1, width))
                     }
 
                     function parseLayout(list) {
@@ -1162,7 +1208,7 @@ Window {
                     }
 
                     function normalizeRows(list) {
-                        var widthLimit = Math.max(1, flick.width)
+                        var widthLimit = Math.max(1, width)
                         var out = []
                         for (var r = 0; r < list.length; ++r) {
                             var src = list[r]
@@ -1189,7 +1235,7 @@ Window {
                         var rows = []
                         var cur = []
                         var x = 0
-                        var widthLimit = Math.max(1, flick.width)
+                        var widthLimit = Math.max(1, width)
                         for (var i = 0; i < order.length; ++i) {
                             var cid = order[i]
                             var w = fittedWidth(cid)
@@ -1370,7 +1416,7 @@ Window {
 
                     function dragX(id) {
                         var w = fittedWidth(id)
-                        var maxX = Math.max(0, flick.width - w)
+                        var maxX = Math.max(0, width - w)
                         return Math.max(0, Math.min(pointerX - dragOffsetX, maxX))
                     }
 
@@ -1474,6 +1520,7 @@ Window {
                             anchors.fill: parent
                             tileSize: "large"
                             flipable: true
+                            flipOnHover: true
                             tileColor: App.accentColor
                             foreground: App.onAccentColor
                             title: "时钟"
@@ -1488,6 +1535,8 @@ Window {
                     // Reminder ("提醒") module: single time per routine, sorted by time.
                     Rectangle {
                         id: routineCard
+                        readonly property bool hovered: routineCardMouse.containsMouse
+                            && startCards.dragId === ""
                         x: startCards.dragId === "reminder"
                             ? startCards.dragX("reminder")
                             : startCards.visualSlotX("reminder")
@@ -1496,10 +1545,26 @@ Window {
                             : startCards.visualSlotY("reminder")
                         width: startCards.fittedWidth("reminder")
                         height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "reminder" ? 20 : 0
+                        z: startCards.dragId === "reminder" ? 20 : (hovered ? 5 : 0)
                         radius: Expressive.shapeXl
                         color: Expressive.secondaryContainer
                         clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: routineCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "reminder" && (startCards.shiftAnim || startCards.settleId === "reminder")
@@ -1520,6 +1585,7 @@ Window {
                         }
 
  MouseArea {
+    id: routineCardMouse
     anchors.fill: parent
     acceptedButtons: Qt.LeftButton
     preventStealing: true
@@ -1536,6 +1602,8 @@ Window {
                             onReleased: startCards.endDrag("reminder")
                             onCanceled: startCards.endDrag("reminder")
                         }
+
+                        CardHoverTint { hovered: routineCard.hovered }
 
                         Item {
                             anchors.fill: parent
@@ -1567,8 +1635,11 @@ Window {
                                         anchors.fill: parent
                                         radius: Expressive.shapeFull
                                         color: routineAddMouse.containsMouse
-                                            ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.16)
+                                            ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.18)
                                             : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.08)
+                                        Behavior on color {
+                                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                        }
                                     }
 
                                     Text {
@@ -1577,12 +1648,23 @@ Window {
                                         color: Expressive.contentSecondaryContainer
                                         font.family: "Segoe MDL2 Assets"
                                         font.pixelSize: 11
+                                        rotation: routineAddMouse.containsMouse ? 180 : 0
+                                        scale: routineAddMouse.containsMouse ? 1.18 : 1.0
+                                        Behavior on rotation {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                                        }
+                                        Behavior on scale {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
+                                        }
                                     }
 
                                     MouseArea {
                                         id: routineAddMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: win.openRoutineAdd()
                                     }
                                 }
@@ -1629,6 +1711,10 @@ Window {
                                         ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.10)
                                         : "transparent"
 
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+
  MouseArea {
     id: routineRowMouse
     anchors.fill: parent
@@ -1674,7 +1760,20 @@ Window {
                                         border.width: 1.5
                                         border.color: routineRow.done
                                             ? App.accentColor
-                                            : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.5)
+                                            : (doneCircleMouse.containsMouse
+                                               ? App.accentColor
+                                               : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.5))
+                                        scale: doneCircleMouse.containsMouse
+                                            ? (doneCircleMouse.pressed ? 0.92 : 1.14) : 1.0
+
+                                        Behavior on scale {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation {
+                                                duration: doneCircleMouse.pressed ? 90 : 180
+                                                easing.type: Easing.OutBack
+                                                easing.overshoot: 1.12
+                                            }
+                                        }
 
                                         Text {
                                             anchors.centerIn: parent
@@ -1686,8 +1785,10 @@ Window {
                                         }
 
                                         MouseArea {
+                                            id: doneCircleMouse
                                             anchors.fill: parent
                                             hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
                                             onClicked: win.toggleRoutineDone(modelData)
                                         }
                                     }
@@ -1771,6 +1872,8 @@ Window {
                         id: weatherCard
                         readonly property real naturalWidth: Math.max(280,
                             Math.max(weatherTempRow.implicitWidth, weatherDetailsRow.implicitWidth) + 40)
+                        readonly property bool hovered: weatherCardMouse.containsMouse
+                            && startCards.dragId === ""
                         x: startCards.dragId === "weather"
                             ? startCards.dragX("weather")
                             : startCards.visualSlotX("weather")
@@ -1779,10 +1882,26 @@ Window {
                             : startCards.visualSlotY("weather")
                         width: startCards.fittedWidth("weather")
                         height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "weather" ? 20 : 0
+                        z: startCards.dragId === "weather" ? 20 : (hovered ? 5 : 0)
                         radius: Expressive.shapeXl
                         color: Expressive.tertiaryContainer
                         clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: weatherCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "weather" && (startCards.shiftAnim || startCards.settleId === "weather")
@@ -1847,12 +1966,7 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            color: Expressive.withAlpha(Expressive.content, 0.06)
-                            visible: weatherCardMouse.containsMouse
-                        }
+                        CardHoverTint { hovered: weatherCard.hovered }
 
                         Item {
                             anchors.fill: parent
@@ -1908,8 +2022,11 @@ Window {
                                         anchors.fill: parent
                                         radius: Expressive.shapeFull
                                         color: weatherRefreshMouse.containsMouse
-                                            ? Expressive.withAlpha(Expressive.content, 0.12)
+                                            ? Expressive.withAlpha(Expressive.content, 0.14)
                                             : "transparent"
+                                        Behavior on color {
+                                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                        }
                                     }
 
                                     Text {
@@ -1919,12 +2036,23 @@ Window {
                                         opacity: Weather.loading ? 0.4 : 1.0
                                         font.family: "Segoe MDL2 Assets"
                                         font.pixelSize: 14
+                                        rotation: weatherRefreshMouse.containsMouse ? 360 : 0
+                                        scale: weatherRefreshMouse.containsMouse ? 1.14 : 1.0
+                                        Behavior on rotation {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation { duration: 420; easing.type: Easing.OutCubic }
+                                        }
+                                        Behavior on scale {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
+                                        }
                                     }
 
                                     MouseArea {
                                         id: weatherRefreshMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         enabled: !Weather.loading
                                         onClicked: Weather.refresh()
                                     }
@@ -2048,6 +2176,8 @@ Window {
                     Rectangle {
                         id: stateStatsCard
                         readonly property var stats: win.monthStateStats
+                        readonly property bool hovered: stateCardMouse.containsMouse
+                            && startCards.dragId === ""
                         readonly property real naturalWidth: Math.max(240,
                             Math.max(stateCardTitle.implicitWidth,
                                      stateCardSubtitle.implicitWidth,
@@ -2064,10 +2194,26 @@ Window {
                         width: startCards.fittedWidth("state")
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "state" ? 20 : 0
+                        z: startCards.dragId === "state" ? 20 : (hovered ? 5 : 0)
                         radius: Expressive.shapeXl
                         color: Expressive.primaryContainer
                         clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: stateStatsCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "state" && (startCards.shiftAnim || startCards.settleId === "state")
@@ -2126,12 +2272,7 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            color: Expressive.withAlpha(Expressive.content, 0.06)
-                            visible: stateCardMouse.containsMouse
-                        }
+                        CardHoverTint { hovered: stateStatsCard.hovered }
 
                         Item {
                             anchors.fill: parent
@@ -2147,13 +2288,39 @@ Window {
                             }
 
                             Text {
+                                id: stateCardIcon
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 text: "\uE76C"
                                 color: Expressive.contentPrimaryContainer
-                                opacity: 0.7
+                                opacity: stateStatsCard.hovered ? 1.0 : 0.7
                                 font.family: "Segoe MDL2 Assets"
                                 font.pixelSize: 13
+                                Behavior on opacity {
+                                    NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                id: stateIconBounce
+                                NumberAnimation {
+                                    target: stateCardIcon; property: "scale"
+                                    from: 1; to: 1.35; duration: 140; easing.type: Easing.OutCubic
+                                }
+                                NumberAnimation {
+                                    target: stateCardIcon; property: "scale"
+                                    from: 1.35; to: 1; duration: 280
+                                    easing.type: Easing.OutBack; easing.overshoot: 1.6
+                                }
+                            }
+
+                            Connections {
+                                target: stateCardMouse
+                                function onContainsMouseChanged() {
+                                    if (stateCardMouse.containsMouse && !App.reducedMotion
+                                            && startCards.dragId === "")
+                                        stateIconBounce.restart()
+                                }
                             }
 
                             Text {
@@ -2272,6 +2439,8 @@ Window {
                     // App lock (Tongque) card: opens the lock management page.
                     Rectangle {
                         id: lockCard
+                        readonly property bool hovered: lockCardMouse.containsMouse
+                            && startCards.dragId === ""
                         readonly property real naturalWidth: Math.max(240,
                             Math.max(lockTitle.implicitWidth, lockSubtitle.implicitWidth,
                                      lockCount.implicitWidth + 16 + lockBadge.implicitWidth,
@@ -2286,10 +2455,26 @@ Window {
                         width: startCards.fittedWidth("lock")
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "lock" ? 20 : 0
+                        z: startCards.dragId === "lock" ? 20 : (hovered ? 5 : 0)
                         radius: Expressive.shapeXl
                         color: Expressive.tertiaryContainer
                         clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: lockCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "lock" && (startCards.shiftAnim || startCards.settleId === "lock")
@@ -2348,12 +2533,7 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            color: Expressive.withAlpha(Expressive.content, 0.06)
-                            visible: lockCardMouse.containsMouse
-                        }
+                        CardHoverTint { hovered: lockCard.hovered }
 
                         Item {
                             anchors.fill: parent
@@ -2369,13 +2549,39 @@ Window {
                             }
 
                             Text {
+                                id: lockCardIcon
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 text: "\uE72E"
                                 color: Expressive.contentTertiaryContainer
-                                opacity: 0.7
+                                opacity: lockCard.hovered ? 1.0 : 0.7
+                                scale: lockCard.hovered ? 1.12 : 1.0
                                 font.family: "Segoe MDL2 Assets"
                                 font.pixelSize: 13
+                                Behavior on opacity {
+                                    NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                id: lockIconShake
+                                NumberAnimation { target: lockCardIcon; property: "rotation"; from: 0; to: -12; duration: 70 }
+                                NumberAnimation { target: lockCardIcon; property: "rotation"; from: -12; to: 12; duration: 110 }
+                                NumberAnimation { target: lockCardIcon; property: "rotation"; from: 12; to: -6; duration: 90 }
+                                NumberAnimation { target: lockCardIcon; property: "rotation"; from: -6; to: 0; duration: 90 }
+                            }
+
+                            Connections {
+                                target: lockCardMouse
+                                function onContainsMouseChanged() {
+                                    if (lockCardMouse.containsMouse && !App.reducedMotion
+                                            && startCards.dragId === "")
+                                        lockIconShake.restart()
+                                }
                             }
 
                             Text {
@@ -2437,6 +2643,8 @@ Window {
                     // Usage statistics (FengLazi) card: opens the usage page.
                     Rectangle {
                         id: usageCard
+                        readonly property bool hovered: usageCardMouse.containsMouse
+                            && startCards.dragId === ""
                         readonly property real naturalWidth: Math.max(252, Math.min(320,
                             Math.max(usageTitle.implicitWidth, usageSubtitle.implicitWidth,
                                      usageTotal.implicitWidth + 16 + usageBadge.implicitWidth,
@@ -2451,10 +2659,26 @@ Window {
                         width: startCards.fittedWidth("usage")
                         visible: width >= 200
                         height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "usage" ? 20 : 0
+                        z: startCards.dragId === "usage" ? 20 : (hovered ? 5 : 0)
                         radius: Expressive.shapeXl
                         color: Expressive.surfaceContainerHigh
                         clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: usageCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
 
                         Behavior on x {
                             enabled: startCards.dragId !== "usage" && (startCards.shiftAnim || startCards.settleId === "usage")
@@ -2513,12 +2737,7 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            color: Expressive.withAlpha(Expressive.content, 0.06)
-                            visible: usageCardMouse.containsMouse
-                        }
+                        CardHoverTint { hovered: usageCard.hovered }
 
                         Item {
                             anchors.fill: parent
@@ -2534,12 +2753,38 @@ Window {
                             }
 
                             Text {
+                                id: usageCardIcon
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 text: "\uE916"
-                                color: Expressive.withAlpha(Expressive.content, 0.7)
+                                color: Expressive.withAlpha(Expressive.content, usageCard.hovered ? 1.0 : 0.7)
                                 font.family: "Segoe MDL2 Assets"
                                 font.pixelSize: 13
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                id: usageIconPulse
+                                NumberAnimation {
+                                    target: usageCardIcon; property: "scale"
+                                    from: 1; to: 1.32; duration: 130; easing.type: Easing.OutCubic
+                                }
+                                NumberAnimation {
+                                    target: usageCardIcon; property: "scale"
+                                    from: 1.32; to: 1; duration: 240
+                                    easing.type: Easing.OutBack; easing.overshoot: 1.6
+                                }
+                            }
+
+                            Connections {
+                                target: usageCardMouse
+                                function onContainsMouseChanged() {
+                                    if (usageCardMouse.containsMouse && !App.reducedMotion
+                                            && startCards.dragId === "")
+                                        usageIconPulse.restart()
+                                }
                             }
 
                             Text {
@@ -2938,7 +3183,8 @@ Window {
             y: results.y + results.height + 8
             width: win.width - 2 * win.marginPx
             onAccent: true
-            glyph: "\uE774"
+            glyphKind: "websearch"
+            queryTick: win.webQueryTick
             title: "在互联网搜索「" + win.query + "」"
             subtitle: App.fileSearchStatus.length > 0
                 ? "Ctrl+Enter · " + App.fileSearchStatus
@@ -2998,11 +3244,34 @@ Window {
                         width: parent.width
                         height: 40
                         radius: Expressive.shapeMd
-                        color: Expressive.surfaceContainerLowLight
-                        border.width: 1
+                        color: routineTitleHover.hovered
+                            ? Expressive.surfaceContainerHighLight
+                            : Expressive.surfaceContainerLowLight
+                        border.width: routineTitleInput.activeFocus || routineTitleHover.hovered ? 1.5 : 1
                         border.color: routineTitleInput.activeFocus
                             ? App.accentColor
-                            : Expressive.outlineVariantLight
+                            : (routineTitleHover.hovered
+                               ? Expressive.withAlpha(App.accentColor, 0.55)
+                               : Expressive.outlineVariantLight)
+
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
+
+                        HoverHandler {
+                            id: routineTitleHover
+                            cursorShape: Qt.IBeamCursor
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton
+                            cursorShape: Qt.IBeamCursor
+                            onClicked: routineTitleInput.forceActiveFocus()
+                        }
 
                         TextInput {
                             id: routineTitleInput
@@ -3146,16 +3415,37 @@ Window {
                             delegate: Rectangle {
                                 id: repeatChip
                                 readonly property bool selected: win.routineFormRepeat === modelData.name
+                                readonly property bool hovered: repeatChipMouse.containsMouse
                                 width: repeatChipLabel.implicitWidth + 24
                                 height: 32
                                 radius: Expressive.shapeFull
                                 color: repeatChip.selected
-                                    ? Expressive.withAlpha(App.accentColor, 0.18)
-                                    : Expressive.surfaceContainerLowLight
-                                border.width: repeatChip.selected ? 1.5 : 1
+                                    ? Expressive.withAlpha(App.accentColor, repeatChip.hovered ? 0.26 : 0.18)
+                                    : (repeatChip.hovered
+                                       ? Expressive.surfaceContainerHighLight
+                                       : Expressive.surfaceContainerLowLight)
+                                border.width: repeatChip.selected || repeatChip.hovered ? 1.5 : 1
                                 border.color: repeatChip.selected
                                     ? App.accentColor
-                                    : Expressive.outlineVariantLight
+                                    : (repeatChip.hovered
+                                       ? Expressive.withAlpha(App.accentColor, 0.6)
+                                       : Expressive.outlineVariantLight)
+                                scale: repeatChipMouse.pressed ? 0.96 : (repeatChip.hovered ? 1.05 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on border.color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation {
+                                        duration: repeatChipMouse.pressed ? 90 : 170
+                                        easing.type: Easing.OutBack
+                                        easing.overshoot: 1.1
+                                    }
+                                }
 
                                 Text {
                                     id: repeatChipLabel
@@ -3168,7 +3458,10 @@ Window {
                                 }
 
                                 MouseArea {
+                                    id: repeatChipMouse
                                     anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.routineFormRepeat = modelData.name
                                 }
                             }
@@ -3197,11 +3490,22 @@ Window {
                                 anchors.rightMargin: clearDateBtn.visible ? 78 : 0
                                 height: 40
                                 radius: Expressive.shapeMd
-                                color: Expressive.surfaceContainerLowLight
+                                color: routineDateFieldMouse.containsMouse
+                                    ? Expressive.surfaceContainerHighLight
+                                    : Expressive.surfaceContainerLowLight
                                 border.width: 1
                                 border.color: win.routineDatePickerOpen
                                     ? App.accentColor
-                                    : Expressive.outlineVariantLight
+                                    : (routineDateFieldMouse.containsMouse
+                                       ? Expressive.withAlpha(App.accentColor, 0.6)
+                                       : Expressive.outlineVariantLight)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on border.color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
 
                                 Text {
                                     anchors.left: parent.left
@@ -3232,7 +3536,10 @@ Window {
                                 }
 
                                 MouseArea {
+                                    id: routineDateFieldMouse
                                     anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.openRoutineDatePicker()
                                 }
                             }
@@ -3245,8 +3552,17 @@ Window {
                                 height: 40
                                 radius: Expressive.shapeFull
                                 color: clearDateMouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                    ? Expressive.withAlpha(Expressive.contentLight, clearDateMouse.pressed ? 0.14 : 0.09)
                                     : "transparent"
+                                scale: clearDateMouse.pressed ? 0.95 : (clearDateMouse.containsMouse ? 1.05 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -3261,6 +3577,7 @@ Window {
                                     id: clearDateMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.clearRoutineDate()
                                 }
                             }
@@ -3302,16 +3619,37 @@ Window {
                                     id: dayChip
                                     readonly property bool selected:
                                         (win.routineFormDays || []).indexOf(modelData.day) >= 0
+                                    readonly property bool hovered: dayChipMouse.containsMouse
                                     width: 36
                                     height: 32
                                     radius: Expressive.shapeFull
                                     color: dayChip.selected
-                                        ? Expressive.withAlpha(App.accentColor, 0.18)
-                                        : Expressive.surfaceContainerLowLight
-                                    border.width: dayChip.selected ? 1.5 : 1
+                                        ? Expressive.withAlpha(App.accentColor, dayChip.hovered ? 0.26 : 0.18)
+                                        : (dayChip.hovered
+                                           ? Expressive.surfaceContainerHighLight
+                                           : Expressive.surfaceContainerLowLight)
+                                    border.width: dayChip.selected || dayChip.hovered ? 1.5 : 1
                                     border.color: dayChip.selected
                                         ? App.accentColor
-                                        : Expressive.outlineVariantLight
+                                        : (dayChip.hovered
+                                           ? Expressive.withAlpha(App.accentColor, 0.6)
+                                           : Expressive.outlineVariantLight)
+                                    scale: dayChipMouse.pressed ? 0.94 : (dayChip.hovered ? 1.08 : 1.0)
+
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Behavior on scale {
+                                        enabled: !App.reducedMotion
+                                        NumberAnimation {
+                                            duration: dayChipMouse.pressed ? 90 : 170
+                                            easing.type: Easing.OutBack
+                                            easing.overshoot: 1.1
+                                        }
+                                    }
 
                                     Text {
                                         anchors.centerIn: parent
@@ -3323,7 +3661,10 @@ Window {
                                     }
 
                                     MouseArea {
+                                        id: dayChipMouse
                                         anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: win.toggleRoutineDay(modelData.day)
                                     }
                                 }
@@ -3336,14 +3677,28 @@ Window {
                         width: parent.width
                         height: 50
                         radius: Expressive.shapeMd
-                        color: Expressive.surfaceContainerLowLight
+                        color: skipNextMouse.containsMouse
+                            ? Expressive.surfaceContainerHighLight
+                            : Expressive.surfaceContainerLowLight
                         border.width: 1
                         border.color: win.routineFormSkipNext
                             ? App.accentColor
-                            : Expressive.outlineVariantLight
+                            : (skipNextMouse.containsMouse
+                               ? Expressive.withAlpha(App.accentColor, 0.6)
+                               : Expressive.outlineVariantLight)
+
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
 
                         MouseArea {
+                            id: skipNextMouse
                             anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: win.routineFormSkipNext = !win.routineFormSkipNext
                         }
 
@@ -3414,10 +3769,22 @@ Window {
                             anchors.left: parent.left
                             radius: Expressive.shapeFull
                             color: win.routineConfirmDelete
-                                ? Expressive.error
+                                ? (routineDeleteMouse.pressed
+                                   ? Qt.darker(Expressive.error, 1.12)
+                                   : Qt.lighter(Expressive.error, 1.06))
                                 : (routineDeleteMouse.containsMouse
-                                   ? Expressive.withAlpha(Expressive.error, 0.12)
+                                   ? Expressive.withAlpha(Expressive.error, routineDeleteMouse.pressed ? 0.2 : 0.12)
                                    : "transparent")
+                            scale: routineDeleteMouse.pressed ? 0.96
+                                : (routineDeleteMouse.containsMouse ? 1.04 : 1.0)
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation { duration: routineDeleteMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
+                            }
 
                             Text {
                                 anchors.centerIn: parent
@@ -3434,6 +3801,7 @@ Window {
                                 id: routineDeleteMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (win.routineConfirmDelete)
                                         win.deleteRoutine()
@@ -3452,8 +3820,18 @@ Window {
                                 height: 36
                                 radius: Expressive.shapeFull
                                 color: routineCancelMouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                    ? Expressive.withAlpha(Expressive.contentLight, routineCancelMouse.pressed ? 0.14 : 0.09)
                                     : "transparent"
+                                scale: routineCancelMouse.pressed ? 0.96
+                                    : (routineCancelMouse.containsMouse ? 1.04 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: routineCancelMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -3468,6 +3846,7 @@ Window {
                                     id: routineCancelMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.closeRoutineEditor()
                                 }
                             }
@@ -3478,7 +3857,19 @@ Window {
                                 radius: Expressive.shapeFull
                                 color: routineSaveMouse.pressed
                                     ? Qt.darker(App.accentColor, 1.12)
-                                    : App.accentColor
+                                    : (routineSaveMouse.containsMouse
+                                       ? Qt.lighter(App.accentColor, 1.08)
+                                       : App.accentColor)
+                                scale: routineSaveMouse.pressed ? 0.96
+                                    : (routineSaveMouse.containsMouse ? 1.04 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: routineSaveMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -3493,6 +3884,7 @@ Window {
                                     id: routineSaveMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.saveRoutine()
                                 }
                             }
@@ -3557,8 +3949,17 @@ Window {
                                 height: 28
                                 radius: Expressive.shapeFull
                                 color: calPrevMouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                                    ? Expressive.withAlpha(Expressive.contentLight, calPrevMouse.pressed ? 0.16 : 0.10)
                                     : "transparent"
+                                scale: calPrevMouse.pressed ? 0.92 : (calPrevMouse.containsMouse ? 1.1 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.1 }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -3572,6 +3973,7 @@ Window {
                                     id: calPrevMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.shiftRoutineCalMonth(-1)
                                 }
                             }
@@ -3581,8 +3983,17 @@ Window {
                                 height: 28
                                 radius: Expressive.shapeFull
                                 color: calNextMouse.containsMouse
-                                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                                    ? Expressive.withAlpha(Expressive.contentLight, calNextMouse.pressed ? 0.16 : 0.10)
                                     : "transparent"
+                                scale: calNextMouse.pressed ? 0.92 : (calNextMouse.containsMouse ? 1.1 : 1.0)
+
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                                Behavior on scale {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.1 }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -3596,6 +4007,7 @@ Window {
                                     id: calNextMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
                                     onClicked: win.shiftRoutineCalMonth(1)
                                 }
                             }
@@ -3629,8 +4041,17 @@ Window {
                             height: 32
                             radius: Expressive.shapeFull
                             color: calClearMouse.containsMouse
-                                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                ? Expressive.withAlpha(Expressive.contentLight, calClearMouse.pressed ? 0.14 : 0.09)
                                 : "transparent"
+                            scale: calClearMouse.pressed ? 0.96 : (calClearMouse.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
+                            }
 
                             Text {
                                 anchors.centerIn: parent
@@ -3645,6 +4066,7 @@ Window {
                                 id: calClearMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: win.clearRoutineDate()
                             }
                         }
@@ -3655,8 +4077,17 @@ Window {
                             height: 32
                             radius: Expressive.shapeFull
                             color: calCloseMouse.containsMouse
-                                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                ? Expressive.withAlpha(Expressive.contentLight, calCloseMouse.pressed ? 0.14 : 0.09)
                                 : "transparent"
+                            scale: calCloseMouse.pressed ? 0.96 : (calCloseMouse.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
+                            }
 
                             Text {
                                 anchors.centerIn: parent
@@ -3671,6 +4102,7 @@ Window {
                                 id: calCloseMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
                                 onClicked: win.routineDatePickerOpen = false
                             }
                         }

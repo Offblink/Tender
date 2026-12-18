@@ -98,6 +98,7 @@ set(QML_FILES
     qml/components/ReorderTileGrid.qml
     qml/components/CalendarMonth.qml
     qml/components/InputField.qml
+    qml/components/TenderGlyph.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
     qml/pages/LockPage.qml

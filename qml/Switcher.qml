@@ -105,7 +105,7 @@ Window {
                         width: 360
                         height: 108
 
-                        scale: slot.selected ? 1.0 : 0.97
+                        scale: slot.selected ? 1.0 : (slotMouse.containsMouse ? 1.02 : 0.97)
                         Behavior on scale {
                             NumberAnimation {
                                 duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
@@ -120,12 +120,18 @@ Window {
                             color: slot.selected
                                 ? Expressive.withAlpha(App.accentColor, 0.30)
                                 : (slotMouse.containsMouse
-                                   ? Expressive.withAlpha(Expressive.content, 0.08)
+                                   ? Expressive.withAlpha(Expressive.content, 0.10)
                                    : "transparent")
-                            border.width: slot.selected ? 1.5 : 0
+                            border.width: slot.selected ? 1.5 : (slotMouse.containsMouse ? 1 : 0)
                             border.color: slot.selected
                                 ? Expressive.withAlpha(App.accentColor, 0.85)
-                                : "transparent"
+                                : Expressive.withAlpha(App.accentColor, 0.45)
+
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+                                }
+                            }
 
                             Behavior on color {
                                 ColorAnimation {
@@ -212,7 +218,7 @@ Window {
                     width: 220
                     height: 188
 
-                    scale: tile.selected ? 1.03 : 1.0
+                    scale: tile.selected ? 1.03 : (tileMouse.containsMouse ? 1.02 : 1.0)
                     Behavior on scale {
                         NumberAnimation {
                             duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
@@ -227,10 +233,20 @@ Window {
                         color: tile.selected
                             ? App.accentColor
                             : (tileMouse.containsMouse
-                               ? Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.86)
+                               ? Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.92)
                                : Expressive.withAlpha(Expressive.surfaceContainer, 0.72))
-                        border.width: tile.selected ? 0 : 1
-                        border.color: Expressive.glassBorder
+                        border.width: tile.selected ? 0 : (tileMouse.containsMouse ? 1.5 : 1)
+                        border.color: tile.selected
+                            ? "transparent"
+                            : (tileMouse.containsMouse
+                               ? Expressive.withAlpha(App.accentColor, 0.65)
+                               : Expressive.glassBorder)
+
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+                            }
+                        }
 
                         Behavior on color {
                             ColorAnimation {

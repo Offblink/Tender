@@ -495,12 +495,22 @@ Rectangle {
                     Text {
                         anchors.centerIn: parent
                         text: modelData.collapsed ? "\u25B8" : "\u25BE"
-                        color: Expressive.contentVariantLight
+                        color: chevronMouse.containsMouse ? App.accentColor : Expressive.contentVariantLight
+                        scale: chevronMouse.containsMouse ? 1.18 : 1.0
                         font.family: Expressive.fontFamily
                         font.pixelSize: 14
+
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
+                        }
                     }
 
                     MouseArea {
+                        id: chevronMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         onClicked: page.toggleCollapse(modelData.pid)

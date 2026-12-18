@@ -158,4 +158,5 @@ private:
     QTimer m_bluetoothTimer;
     QTimer m_batteryTimer;
     QTimer m_hotspotTimer;
+    QTimer m_levelTimer;
 };

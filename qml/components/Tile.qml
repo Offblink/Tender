@@ -14,11 +14,14 @@ Item {
     property string iconSource: ""
     property bool flipable: false
     property bool flipped: false
+    property bool flipOnHover: false
+    property bool hoverFlipActive: false
     property string backTitle: ""
     property string backText: ""
     property int badge: 0
     property bool selected: false
     property string badgeText: badge > 0 ? badge.toString() : ""
+    readonly property bool hovered: hoverHandler.hovered && !mouse.dragActive
 
     signal clicked()
     signal rightClicked(real globalX, real globalY)
@@ -29,8 +32,31 @@ Item {
     width: tileSize === "small" ? Expressive.grid.tile : Expressive.grid.tileWide
     height: tileSize === "large" ? Expressive.grid.tileLarge : Expressive.grid.tile
 
-    property real flipAngle: flipped ? 180 : 0
+    property real flipAngle: (flipped || hoverFlipActive) ? 180 : 0
     readonly property color contrastForeground: Expressive.contrastColor(root.tileColor)
+
+    HoverHandler {
+        id: hoverHandler
+        onHoveredChanged: {
+            if (!root.flipOnHover)
+                return
+            if (hovered) {
+                if (App.reducedMotion)
+                    return
+                root.hoverFlipActive = true
+                hoverFlipHold.restart()
+            } else {
+                hoverFlipHold.stop()
+                root.hoverFlipActive = false
+            }
+        }
+    }
+
+    Timer {
+        id: hoverFlipHold
+        interval: 1200
+        onTriggered: root.hoverFlipActive = false
+    }
 
     Behavior on flipAngle {
         NumberAnimation {
@@ -55,10 +81,18 @@ Item {
     }
 
     Rectangle {
-        visible: mouse.containsMouse && !mouse.pressed
         anchors.fill: parent
         radius: root.tileSize === "small" ? Expressive.shapeLgInc : Expressive.shapeXl
-        color: Expressive.withAlpha(Expressive.content, 0.08)
+        color: Expressive.withAlpha(root.contrastForeground, 0.10)
+        border.width: 1.5
+        border.color: Expressive.withAlpha(root.contrastForeground, 0.42)
+        opacity: root.hovered && !mouse.pressed ? 1 : 0
+        Behavior on opacity {
+            NumberAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                easing.type: Easing.OutCubic
+            }
+        }
     }
 
     Item {
@@ -165,8 +199,11 @@ Item {
 
     // Flip affordance shown on hover for flipable tiles.
     Rectangle {
+        id: flipBadge
         z: 10
-        visible: root.flipable && mouse.containsMouse
+        visible: root.flipable && opacity > 0.01
+        opacity: root.hovered && !mouse.pressed ? 1 : 0
+        scale: root.hovered ? 1.0 : 0.7
         width: 28
         height: 28
         anchors.right: parent.right
@@ -176,6 +213,21 @@ Item {
         color: Expressive.withAlpha(root.contrastForeground, 0.16)
         border.width: 1
         border.color: Expressive.withAlpha(root.contrastForeground, 0.38)
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                easing.type: Easing.OutCubic
+            }
+        }
+        Behavior on scale {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 180
+                easing.type: Easing.OutBack
+                easing.overshoot: 1.12
+            }
+        }
 
         Text {
             anchors.centerIn: parent
@@ -245,12 +297,22 @@ Item {
         }
     }
 
-    scale: mouse.pressed && !mouse.dragActive ? 0.96 : 1.0
+    scale: mouse.dragActive ? 1.0 : (mouse.pressed ? 0.96 : (hovered ? 1.025 : 1.0))
     Behavior on scale {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+            duration: App.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
             easing.type: Easing.OutBack
-            easing.overshoot: Expressive.springOvershoot
+            easing.overshoot: mouse.pressed ? 1.04 : 1.08
+        }
+    }
+
+    transform: Translate {
+        y: hovered && !mouse.pressed ? -2 : 0
+        Behavior on y {
+            NumberAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                easing.type: Easing.OutCubic
+            }
         }
     }
 }

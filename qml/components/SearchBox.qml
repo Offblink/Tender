@@ -21,8 +21,14 @@ Item {
     readonly property color placeholderColor: onAccent
         ? Expressive.withAlpha(foregroundColor, 0.65)
         : Expressive.contentVariantLight
+    readonly property bool hovered: hoverHandler.hovered
 
     implicitHeight: 48
+
+    HoverHandler {
+        id: hoverHandler
+        cursorShape: Qt.IBeamCursor
+    }
 
     function forceFocus() {
         input.forceActiveFocus()
@@ -41,14 +47,29 @@ Item {
         anchors.fill: parent
         radius: Expressive.shapeFull
         color: root.onAccent
-            ? Expressive.withAlpha(root.foregroundColor, 0.12)
-            : Expressive.surfaceContainerHighLight
-        border.width: input.activeFocus ? 1.5 : 0
-        border.color: root.onAccent ? Expressive.withAlpha(root.foregroundColor, 0.55) : App.accentColor
+            ? Expressive.withAlpha(root.foregroundColor, root.hovered ? 0.18 : 0.12)
+            : (root.hovered ? Expressive.surfaceContainerHighest : Expressive.surfaceContainerHighLight)
+        border.width: input.activeFocus ? 1.5 : (root.hovered ? 1 : 0)
+        border.color: input.activeFocus
+            ? (root.onAccent ? Expressive.withAlpha(root.foregroundColor, 0.55) : App.accentColor)
+            : Expressive.withAlpha(root.foregroundColor, 0.45)
 
         Behavior on color {
             ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
+        Behavior on border.color {
+            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        }
+        Behavior on border.width {
+            NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        cursorShape: Qt.IBeamCursor
+        onClicked: input.forceActiveFocus()
     }
 
     // Magnifier: pure geometry, no image assets.
@@ -59,7 +80,19 @@ Item {
         anchors.left: parent.left
         anchors.leftMargin: 16
         anchors.verticalCenter: parent.verticalCenter
-        opacity: input.activeFocus ? 1.0 : 0.7
+        opacity: input.activeFocus || root.hovered ? 1.0 : 0.7
+        scale: root.hovered ? 1.08 : 1.0
+
+        Behavior on opacity {
+            NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        }
+        Behavior on scale {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 160
+                easing.type: Easing.OutCubic
+            }
+        }
 
         Rectangle {
             width: 11

@@ -100,11 +100,16 @@ Item {
                 height: 40
                 radius: Expressive.shapeFull
                 color: cancelMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                    ? Expressive.withAlpha(Expressive.contentLight, cancelMouse.pressed ? 0.14 : 0.09)
                     : "transparent"
+                scale: cancelMouse.pressed ? 0.96 : (cancelMouse.containsMouse ? 1.03 : 1.0)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: cancelMouse.pressed ? 90 : 180; easing.type: Easing.OutCubic }
                 }
 
                 Text {
@@ -132,12 +137,19 @@ Item {
                 width: acceptLabel.implicitWidth + 32
                 height: 40
                 radius: Expressive.shapeFull
-                color: acceptMouse.containsMouse
-                    ? Qt.darker(Expressive.primaryLight, 1.12)
-                    : Expressive.primaryLight
+                color: acceptMouse.pressed
+                    ? Qt.darker(Expressive.primaryLight, 1.15)
+                    : (acceptMouse.containsMouse
+                       ? Qt.lighter(Expressive.primaryLight, 1.08)
+                       : Expressive.primaryLight)
+                scale: acceptMouse.pressed ? 0.96 : (acceptMouse.containsMouse ? 1.03 : 1.0)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: acceptMouse.pressed ? 90 : 180; easing.type: Easing.OutCubic }
                 }
 
                 Text {

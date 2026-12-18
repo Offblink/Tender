@@ -689,6 +689,11 @@ SystemStatus::SystemStatus(QObject *parent)
     connect(&m_batteryTimer, &QTimer::timeout, this, &SystemStatus::refreshBattery);
     m_hotspotTimer.setInterval(20000);
     connect(&m_hotspotTimer, &QTimer::timeout, this, &SystemStatus::refreshHotspot);
+    m_levelTimer.setInterval(2500);
+    connect(&m_levelTimer, &QTimer::timeout, this, [this]() {
+        refreshBrightness();
+        refreshVolume();
+    });
 }
 
 void SystemStatus::start()
@@ -704,6 +709,7 @@ void SystemStatus::start()
     m_bluetoothTimer.start();
     m_batteryTimer.start();
     m_hotspotTimer.start();
+    m_levelTimer.start();
 }
 
 void SystemStatus::refreshAll()

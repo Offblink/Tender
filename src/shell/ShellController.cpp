@@ -41,6 +41,7 @@
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QWindow>
 #include <QQmlEngine>
 #include <QSettings>
 #include <QScreen>
@@ -390,6 +391,11 @@ QString ShellController::onAccentColor() const
     return metrotokens::onAccentFor(m_settings->accent());
 }
 
+bool ShellController::startVisible() const
+{
+    return m_startWindow && m_startWindow->isVisible();
+}
+
 bool ShellController::reducedMotion() const
 {
     return m_settings->reducedMotion();
@@ -521,6 +527,10 @@ QQuickWindow *ShellController::findWindow(const QString &objectName) const
 void ShellController::initWindows(bool galleryOnly)
 {
     m_startWindow = findWindow(QStringLiteral("startWindow"));
+    if (m_startWindow) {
+        connect(m_startWindow, &QWindow::visibleChanged, this,
+                [this]() { emit startVisibleChanged(); });
+    }
     m_charmsWindow = findWindow(QStringLiteral("charmsWindow"));
     m_switcherWindow = findWindow(QStringLiteral("switcherWindow"));
     m_pageWindow = findWindow(QStringLiteral("pageWindow"));
@@ -720,6 +730,8 @@ void ShellController::openWebSearch(const QString &query)
     const QUrl url(QStringLiteral("https://www.bing.com/search?q=")
                    + QString::fromLatin1(QUrl::toPercentEncoding(q)));
     QDesktopServices::openUrl(url);
+    ++m_webSearchTick;
+    emit webSearchTickChanged();
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
             m_startWindow->hide();

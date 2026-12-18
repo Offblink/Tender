@@ -1,0 +1,676 @@
+import QtQuick
+import QtQuick.Window
+import Tender
+
+// Animated vector glyphs for the taskbar, flyout and search rows.
+// Drawn with Canvas in a 24x24 design box (centered), scaled to the item.
+Item {
+    id: root
+
+    property string kind: ""
+    property bool hovered: false
+    property bool selected: false
+    property bool dragging: false
+    property bool pressed: false
+    property bool active: false
+
+    // Data inputs (only the ones relevant to `kind` are read).
+    property real level: 0
+    property bool muted: false
+    property bool available: true
+    property bool wifiConnected: false
+    property bool wifiEnabled: false
+    property bool internetConnected: false
+    property bool networkConnected: false
+    property bool hotspot: false
+    property bool bluetooth: false
+    property bool busy: false
+    property bool charging: false
+    property int launchTick: 0
+    property int queryTick: 0
+
+    property color color: Expressive.content
+    property color accentColor: App.accentColor
+    property color errorColor: Expressive.error
+
+    readonly property bool reduced: App.reducedMotion
+    readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
+
+    property real hoverAmt: hovered ? 1 : 0
+    Behavior on hoverAmt {
+        enabled: !root.reduced
+        NumberAnimation {
+            duration: root.hovered ? 160 : 120
+            easing.type: Easing.OutCubic
+        }
+    }
+
+    property real ripple: 0
+    property real pulse: 0
+    property real launch: 1
+    property real phase: 0
+
+    readonly property int rippleDuration: {
+        if (kind === "websearch")
+            return 720
+        if (kind === "battery")
+            return 400
+        if (kind === "wifi")
+            return 280
+        if (kind === "brightness")
+            return 220
+        if (kind === "volume")
+            return 240
+        return 200
+    }
+
+    readonly property bool phaseNeeded: {
+        if (reduced || !visible || dragging)
+            return false
+        if (kind === "charging")
+            return true
+        if (kind === "battery")
+            return charging
+        if (kind === "wifi")
+            return busy
+        return false
+    }
+
+    readonly property real targetFill: (available && level >= 0)
+        ? Math.max(0, Math.min(1, level / 100))
+        : 0
+    property real batteryFill: 0
+    Behavior on batteryFill {
+        enabled: !root.reduced
+        NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
+    }
+    onTargetFillChanged: batteryFill = targetFill
+
+    scale: pressed ? 0.92 : 1
+    Behavior on scale {
+        enabled: !root.reduced
+        NumberAnimation {
+            duration: root.pressed ? 90 : 240
+            easing.type: root.pressed ? Easing.OutCubic : Easing.OutBack
+            easing.overshoot: 1.04
+        }
+    }
+
+    NumberAnimation {
+        id: rippleAnim
+        target: root
+        property: "ripple"
+        from: 0
+        to: 1
+        duration: root.reduced ? 1 : root.rippleDuration
+        easing.type: Easing.OutCubic
+    }
+    NumberAnimation {
+        id: pulseAnim
+        target: root
+        property: "pulse"
+        from: 0
+        to: 1
+        duration: root.reduced ? 1 : 240
+        easing.type: Easing.OutCubic
+    }
+    NumberAnimation {
+        id: launchAnim
+        target: root
+        property: "launch"
+        from: 0
+        to: 1
+        duration: root.reduced ? 1 : 260
+        easing.type: Easing.OutCubic
+    }
+    NumberAnimation {
+        id: phaseAnim
+        target: root
+        property: "phase"
+        from: 0
+        to: 1
+        duration: root.kind === "wifi" ? 1200 : 1600
+        loops: Animation.Infinite
+        easing.type: Easing.Linear
+        running: root.phaseNeeded
+    }
+
+    function triggerPulse() {
+        if (root.reduced) {
+            root.pulse = 1
+            canvas.requestPaint()
+            return
+        }
+        pulseAnim.restart()
+    }
+
+    function triggerLaunch() {
+        if (root.reduced) {
+            root.launch = 1
+            canvas.requestPaint()
+            return
+        }
+        launchAnim.restart()
+    }
+
+    Component.onCompleted: {
+        batteryFill = targetFill
+        canvas.requestPaint()
+    }
+
+    onHoveredChanged: {
+        if (hovered) {
+            if (reduced) {
+                ripple = 1
+                canvas.requestPaint()
+            } else {
+                rippleAnim.restart()
+            }
+        } else {
+            rippleAnim.stop()
+            ripple = 0
+            canvas.requestPaint()
+        }
+    }
+    onDraggingChanged: {
+        if (dragging) {
+            rippleAnim.stop()
+            ripple = 0
+            pulseAnim.stop()
+            pulse = 1
+            canvas.requestPaint()
+        }
+    }
+    onLevelChanged: {
+        if (kind === "volume" || kind === "brightness" || kind === "battery")
+            triggerPulse()
+    }
+    onMutedChanged: { if (kind === "volume") triggerPulse() }
+    onAvailableChanged: canvas.requestPaint()
+    onChargingChanged: {
+        if (kind === "battery" || kind === "charging")
+            triggerPulse()
+        canvas.requestPaint()
+    }
+    onWifiConnectedChanged: { if (kind === "wifi") triggerPulse() }
+    onWifiEnabledChanged: { if (kind === "wifi") triggerPulse() }
+    onInternetConnectedChanged: { if (kind === "wifi") triggerPulse() }
+    onNetworkConnectedChanged: { if (kind === "wifi") triggerPulse() }
+    onHotspotChanged: { if (kind === "wifi") triggerPulse() }
+    onBluetoothChanged: { if (kind === "wifi") triggerPulse() }
+    onBusyChanged: canvas.requestPaint()
+    onLaunchTickChanged: { if (launchTick > 0) triggerLaunch() }
+    onQueryTickChanged: { if (queryTick > 0) triggerPulse() }
+    onActiveChanged: canvas.requestPaint()
+    onHoverAmtChanged: canvas.requestPaint()
+    onRippleChanged: canvas.requestPaint()
+    onPulseChanged: canvas.requestPaint()
+    onLaunchChanged: canvas.requestPaint()
+    onPhaseChanged: canvas.requestPaint()
+    onBatteryFillChanged: canvas.requestPaint()
+    onColorChanged: canvas.requestPaint()
+    onAccentColorChanged: canvas.requestPaint()
+    onErrorColorChanged: canvas.requestPaint()
+    onWidthChanged: canvas.requestPaint()
+    onHeightChanged: canvas.requestPaint()
+    onKindChanged: canvas.requestPaint()
+
+    Canvas {
+        id: canvas
+        anchors.fill: parent
+        antialiasing: true
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.save()
+            ctx.setTransform(1, 0, 0, 1, 0, 0)
+            ctx.clearRect(0, 0, width * 2, height * 2)
+            ctx.restore()
+            ctx.save()
+            root.paint(ctx)
+            ctx.restore()
+        }
+    }
+
+    // ---------- paint helpers ----------
+    function clamp(v, lo, hi) {
+        return v < lo ? lo : (v > hi ? hi : v)
+    }
+    function easeOut(t) {
+        var c = 1 - clamp(t, 0, 1)
+        return 1 - c * c * c
+    }
+    function pulseWave() {
+        return Math.sin(clamp(root.pulse, 0, 1) * Math.PI)
+    }
+    function paintColor(c, a) {
+        var alpha = (a === undefined) ? c.a : (c.a * a)
+        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + ","
+                + Math.round(c.b * 255) + "," + alpha + ")"
+    }
+    function roundRect(ctx, x, y, w, h, r) {
+        r = Math.max(0, Math.min(r, w / 2, h / 2))
+        ctx.beginPath()
+        ctx.moveTo(x + r, y)
+        ctx.arcTo(x + w, y, x + w, y + h, r)
+        ctx.arcTo(x + w, y + h, x, y + h, r)
+        ctx.arcTo(x, y + h, x, y, r)
+        ctx.arcTo(x, y, x + w, y, r)
+        ctx.closePath()
+    }
+    function boltPath(ctx) {
+        ctx.beginPath()
+        ctx.moveTo(1.5, -9.5)
+        ctx.lineTo(-5.2, -0.5)
+        ctx.lineTo(-0.6, -0.5)
+        ctx.lineTo(-2.2, 9.5)
+        ctx.lineTo(5.5, -1.2)
+        ctx.lineTo(0.7, -1.2)
+        ctx.closePath()
+    }
+
+    function paint(ctx) {
+        ctx.save()
+        ctx.translate(width / 2, height / 2)
+        var s = Math.min(width, height) / 24
+        ctx.scale(s, s)
+        var k = kind
+        if (k === "win")
+            drawWin(ctx)
+        else if (k === "volume")
+            drawVolume(ctx)
+        else if (k === "brightness")
+            drawBrightness(ctx)
+        else if (k === "wifi")
+            drawWifi(ctx)
+        else if (k === "battery")
+            drawBattery(ctx)
+        else if (k === "charging")
+            drawCharging(ctx)
+        else if (k === "websearch")
+            drawWebsearch(ctx)
+        ctx.restore()
+    }
+
+    function drawWin(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        var activeGrow = root.active ? 0.28 : 0
+        var centers = [[-4.5, -4.5], [4.5, -4.5], [-4.5, 4.5], [4.5, 4.5]]
+        ctx.fillStyle = paintColor(root.color, 1)
+        for (var i = 0; i < 4; ++i) {
+            var p = clamp((h - i * 0.10) / 0.70, 0, 1)
+            var grow = Math.max(0.56 * easeOut(p), activeGrow)
+            var sz = 7 + grow
+            roundRect(ctx, centers[i][0] - sz / 2, centers[i][1] - sz / 2, sz, sz, 2)
+            ctx.fill()
+        }
+    }
+
+    function drawVolume(ctx) {
+        var a = root.available ? 1 : 0.38
+        var h = clamp(root.hoverAmt, 0, 1)
+        var pw = pulseWave()
+        ctx.save()
+        var sc = 1 + 0.06 * h + 0.06 * pw
+        ctx.scale(sc, sc)
+        ctx.globalAlpha = a
+        ctx.fillStyle = paintColor(root.color, 1)
+        ctx.beginPath()
+        ctx.moveTo(-11, -3.5)
+        ctx.lineTo(-7.5, -3.5)
+        ctx.lineTo(-2.5, -8)
+        ctx.lineTo(-2.5, 8)
+        ctx.lineTo(-7.5, 3.5)
+        ctx.lineTo(-11, 3.5)
+        ctx.closePath()
+        ctx.fill()
+
+        ctx.strokeStyle = paintColor(root.color, 1)
+        ctx.lineWidth = 1.7
+        ctx.lineCap = "round"
+        if (!root.muted) {
+            var arcs = root.level <= 0 ? 0 : (root.level <= 33 ? 1 : (root.level <= 66 ? 2 : 3))
+            var spec = [[1.5, 4, 5.5], [4, 6.5, 9], [6.5, 9, 12.5]]
+            for (var i = 0; i < arcs; ++i) {
+                var x = spec[i][0]
+                var y = spec[i][1]
+                var r = spec[i][2]
+                var dx = x - Math.sqrt(Math.max(0.01, r * r - y * y))
+                var startA = Math.atan2(-y, x - dx)
+                var endA = Math.atan2(y, x - dx)
+                var wave = 0
+                if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+                    var t = clamp((root.ripple - i * 0.12) / 0.76, 0, 1)
+                    wave = Math.sin(Math.PI * t)
+                }
+                ctx.globalAlpha = a * (1 - 0.65 * wave)
+                ctx.beginPath()
+                ctx.arc(dx, 0, r, startA, endA, false)
+                ctx.stroke()
+            }
+            ctx.globalAlpha = a
+        } else {
+            var p = (root.pulse > 0 && root.pulse < 1) ? (0.35 + 0.65 * easeOut(root.pulse)) : 1
+            ctx.globalAlpha = a
+            ctx.beginPath()
+            ctx.moveTo(0.5, -7)
+            ctx.lineTo(0.5 + 9.5 * p, -7 + 14 * p)
+            ctx.stroke()
+        }
+        ctx.restore()
+    }
+
+    function drawBrightness(ctx) {
+        var a = root.available ? 1 : 0.38
+        var b = root.available ? clamp(root.level / 100, 0, 1) : 0
+        var h = clamp(root.hoverAmt, 0, 1)
+        var pw = pulseWave()
+        ctx.save()
+        ctx.scale(1 + 0.05 * h, 1 + 0.05 * h)
+        ctx.fillStyle = paintColor(root.color, 1)
+        ctx.globalAlpha = a * clamp((root.available ? (0.55 + 0.45 * b) : 0.38) + 0.25 * h, 0, 1)
+        ctx.beginPath()
+        ctx.arc(0, 0, 3.5 * (1 + 0.08 * h), 0, Math.PI * 2)
+        ctx.fill()
+
+        ctx.strokeStyle = paintColor(root.color, 1)
+        ctx.lineWidth = 1.7
+        ctx.lineCap = "round"
+        var r1 = 6.5
+        var len = 2.6 * (0.65 + 0.5 * b) * (1 + 0.12 * pw) * (1 + 0.08 * h)
+        var rot = h * (Math.PI / 8)
+        for (var i = 0; i < 8; ++i) {
+            var ang = i * Math.PI / 4 + rot
+            var wave = 0
+            if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+                var t = clamp((root.ripple - i * 0.06) / 0.58, 0, 1)
+                wave = Math.sin(Math.PI * t)
+            }
+            ctx.globalAlpha = a * (0.55 + 0.45 * b) * (1 - 0.45 * wave)
+            var ca = Math.cos(ang)
+            var sa = Math.sin(ang)
+            ctx.beginPath()
+            ctx.moveTo(ca * r1, sa * r1)
+            ctx.lineTo(ca * (r1 + len), sa * (r1 + len))
+            ctx.stroke()
+        }
+        ctx.restore()
+    }
+
+    function drawWifi(ctx) {
+        var anyOn = root.networkConnected || root.wifiEnabled || root.bluetooth || root.hotspot
+        var baseA = anyOn ? 1 : 0.38
+        var h = clamp(root.hoverAmt, 0, 1)
+        var online = root.internetConnected
+        var hasWifi = root.wifiConnected
+        var wired = online && !hasWifi && !root.hotspot
+        ctx.save()
+        ctx.scale(1 + 0.05 * h, 1 + 0.05 * h)
+        ctx.lineCap = "round"
+        ctx.lineWidth = 1.7
+        ctx.strokeStyle = paintColor(root.color, 1)
+        ctx.fillStyle = paintColor(root.color, 1)
+
+        if (wired) {
+            var cx = 0
+            var cy = -0.5
+            var r = 8.2
+            ctx.globalAlpha = baseA
+            ctx.beginPath()
+            ctx.arc(cx, cy, r, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.globalAlpha = baseA * 0.55
+            ctx.beginPath()
+            ctx.moveTo(cx, cy - r)
+            ctx.lineTo(cx, cy + r)
+            ctx.stroke()
+            var dx = 3.4
+            var hh = Math.sqrt(r * r - dx * dx)
+            ctx.beginPath()
+            ctx.moveTo(cx - dx, cy - hh)
+            ctx.lineTo(cx - dx, cy + hh)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(cx + dx, cy - hh)
+            ctx.lineTo(cx + dx, cy + hh)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(cx - r, cy)
+            ctx.lineTo(cx + r, cy)
+            ctx.stroke()
+            ctx.globalAlpha = 1
+            ctx.restore()
+            return
+        }
+
+        var cx2 = 0
+        var cy2 = 7.2
+        var radii = [4.6, 9, 13.4]
+        var arcA = baseA
+        if (online && (hasWifi || root.hotspot))
+            arcA = 1
+        else if (!online && hasWifi)
+            arcA = 0.6
+        if (root.busy)
+            arcA = 1
+
+        ctx.globalAlpha = baseA
+        ctx.beginPath()
+        ctx.arc(0, cy2, 1.8, 0, Math.PI * 2)
+        ctx.fill()
+
+        for (var i = 0; i < 3; ++i) {
+            var alpha = arcA
+            var wave = 0
+            if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+                var t = clamp((root.ripple - i * 0.13) / 0.74, 0, 1)
+                wave = Math.sin(Math.PI * t)
+            }
+            alpha *= (1 - 0.65 * wave)
+            if (root.busy) {
+                var tt = (root.phase + i * 0.33) % 1
+                alpha = 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(tt * Math.PI * 2))
+            }
+            ctx.globalAlpha = alpha
+            ctx.beginPath()
+            ctx.arc(cx2, cy2, radii[i], -Math.PI * 0.75, -Math.PI * 0.25, false)
+            ctx.stroke()
+        }
+        ctx.globalAlpha = 1
+
+        if (!online && !root.hotspot) {
+            ctx.globalAlpha = baseA
+            ctx.beginPath()
+            ctx.moveTo(-7.5, -7.5)
+            ctx.lineTo(7.5, 8.5)
+            ctx.stroke()
+        }
+
+        if (root.hotspot) {
+            ctx.fillStyle = paintColor(root.accentColor, 1)
+            ctx.globalAlpha = 1
+            var br = 2.2 * (1 + 0.25 * h)
+            ctx.beginPath()
+            ctx.arc(7.8, 8.6, br, 0, Math.PI * 2)
+            ctx.fill()
+        } else if (hasWifi && !online) {
+            ctx.fillStyle = paintColor(root.errorColor, 1)
+            ctx.globalAlpha = 1
+            ctx.beginPath()
+            ctx.arc(7.8, 8.6, 2.0, 0, Math.PI * 2)
+            ctx.fill()
+        }
+        ctx.globalAlpha = 1
+        ctx.restore()
+    }
+
+    function drawBattery(ctx) {
+        var avail = root.available && root.level >= 0
+        var a = avail ? 1 : 0.38
+        var pw = pulseWave()
+        var low = avail && !root.charging && root.level <= 20
+        var fillCol = root.charging ? root.accentColor : (low ? root.errorColor : root.color)
+        ctx.save()
+        var sc = 1 + 0.05 * pw
+        ctx.scale(sc, sc)
+
+        ctx.strokeStyle = paintColor(root.color, 1)
+        ctx.fillStyle = paintColor(root.color, 1)
+        ctx.globalAlpha = a
+        ctx.lineWidth = 1.5
+        roundRect(ctx, -10.5, -5.5, 20, 11, 3)
+        ctx.stroke()
+        roundRect(ctx, 10.2, -2.4, 1.6, 4.8, 0.8)
+        ctx.fill()
+
+        var lvl = avail ? clamp(root.batteryFill, 0, 1) : 0
+        var maxW = 16
+        var fw = Math.max(0, maxW * lvl)
+        if (fw > 0.6) {
+            ctx.fillStyle = paintColor(fillCol, 1)
+            ctx.globalAlpha = a
+            roundRect(ctx, -8.5, -3, fw, 6, Math.min(1.6, fw / 2))
+            ctx.fill()
+            if (root.charging && !root.reduced) {
+                var bandW = Math.min(3, fw)
+                if (fw > bandW + 1) {
+                    var bandX = -8.5 + (fw - bandW) * root.phase
+                    ctx.fillStyle = paintColor(root.color, 0.45)
+                    roundRect(ctx, bandX, -2.4, bandW, 4.8, 1.2)
+                    ctx.fill()
+                }
+            } else if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+                var bandW2 = 3
+                if (fw > bandW2 + 1) {
+                    var sw = Math.sin(Math.PI * root.ripple)
+                    var bandX2 = -8.5 + (fw - bandW2) * root.ripple
+                    ctx.fillStyle = paintColor(root.color, 0.5 * sw)
+                    roundRect(ctx, bandX2, -2.4, bandW2, 4.8, 1.2)
+                    ctx.fill()
+                }
+            }
+        }
+        ctx.globalAlpha = 1
+        ctx.restore()
+    }
+
+    function drawCharging(ctx) {
+        var breathe = root.reduced ? 1 : (1 + 0.08 * (0.5 - 0.5 * Math.cos(root.phase * Math.PI * 2)))
+        var hoverBoost = 1 + 0.10 * clamp(root.hoverAmt, 0, 1)
+        ctx.save()
+        ctx.scale(breathe * hoverBoost, breathe * hoverBoost)
+        boltPath(ctx)
+        ctx.fillStyle = paintColor(root.accentColor, 1)
+        ctx.fill()
+        if (!root.reduced) {
+            ctx.save()
+            boltPath(ctx)
+            ctx.clip()
+            var bandY = -12 + 24 * root.phase
+            ctx.fillStyle = paintColor(root.color, 0.55)
+            ctx.fillRect(-8, bandY, 16, 3.2)
+            ctx.restore()
+        }
+        ctx.restore()
+    }
+
+    function drawWebsearch(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        var gx = -2.5
+        var gy = -2.5
+        var gr = 8.2
+        ctx.save()
+        ctx.scale(1 + 0.06 * h, 1 + 0.06 * h)
+
+        // Hover orbit: faint ellipse + travelling accent dot (single pass).
+        if (root.hovered && root.ripple > 0) {
+            var tilt = -18 * Math.PI / 180
+            ctx.save()
+            ctx.translate(gx, gy)
+            ctx.rotate(tilt)
+            ctx.scale(1, 0.42)
+            ctx.strokeStyle = paintColor(root.accentColor, 1)
+            ctx.globalAlpha = 0.35
+            ctx.lineWidth = 1.2
+            ctx.beginPath()
+            ctx.arc(0, 0, 9.6, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.restore()
+            if (root.ripple < 1) {
+                var ang = root.ripple * Math.PI * 2 - Math.PI * 0.75
+                var ax = 9.6 * Math.cos(ang)
+                var ay = 9.6 * 0.42 * Math.sin(ang)
+                var ox = gx + ax * Math.cos(tilt) - ay * Math.sin(tilt)
+                var oy = gy + ax * Math.sin(tilt) + ay * Math.cos(tilt)
+                ctx.fillStyle = paintColor(root.accentColor, 1)
+                ctx.globalAlpha = 1
+                ctx.beginPath()
+                ctx.arc(ox, oy, 1.9, 0, Math.PI * 2)
+                ctx.fill()
+            }
+        }
+
+        // Globe
+        ctx.strokeStyle = paintColor(root.color, 1)
+        ctx.globalAlpha = 1
+        ctx.lineWidth = 1.6
+        ctx.lineCap = "round"
+        ctx.beginPath()
+        ctx.arc(gx, gy, gr, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.globalAlpha = 0.55
+        ctx.beginPath()
+        ctx.moveTo(gx, gy - gr)
+        ctx.lineTo(gx, gy + gr)
+        ctx.stroke()
+        var dx = 3.3
+        var hh = Math.sqrt(gr * gr - dx * dx)
+        ctx.beginPath()
+        ctx.moveTo(gx - dx, gy - hh)
+        ctx.lineTo(gx - dx, gy + hh)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(gx + dx, gy - hh)
+        ctx.lineTo(gx + dx, gy + hh)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(gx - gr, gy)
+        ctx.lineTo(gx + gr, gy)
+        ctx.stroke()
+
+        // Query-change glint along the equator.
+        var pw = pulseWave()
+        if (pw > 0.01) {
+            ctx.globalAlpha = 0.55 + 0.45 * pw
+            ctx.lineWidth = 1.6 + 0.8 * pw
+            ctx.beginPath()
+            ctx.moveTo(gx - gr, gy)
+            ctx.lineTo(gx + gr, gy)
+            ctx.stroke()
+            ctx.lineWidth = 1.6
+        }
+
+        // Magnifier
+        ctx.globalAlpha = 1
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.arc(6.2, 6.2, 3.1, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(8.4, 8.4)
+        ctx.lineTo(10.7, 10.7)
+        ctx.stroke()
+
+        // Launch pulse ring
+        if (root.launch > 0 && root.launch < 1) {
+            var lr = 10 + 6 * root.launch
+            ctx.strokeStyle = paintColor(root.accentColor, 1)
+            ctx.globalAlpha = 0.35 * (1 - root.launch)
+            ctx.lineWidth = 1.4
+            ctx.beginPath()
+            ctx.arc(-1, -1, lr, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.globalAlpha = 1
+        }
+        ctx.restore()
+    }
+}

@@ -65,6 +65,8 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool startClosing READ startClosing NOTIFY startClosingChanged)
+    Q_PROPERTY(bool startVisible READ startVisible NOTIFY startVisibleChanged)
+    Q_PROPERTY(int webSearchTick READ webSearchTick NOTIFY webSearchTickChanged)
     Q_PROPERTY(bool charmsClosing READ charmsClosing NOTIFY charmsClosingChanged)
     Q_PROPERTY(bool notificationCenterClosing READ notificationCenterClosing NOTIFY notificationCenterClosingChanged)
     Q_PROPERTY(bool switcherAltTabEnabled READ switcherAltTabEnabled NOTIFY settingsChanged)
@@ -320,6 +322,8 @@ public:
     qreal settingsScrollY() const { return m_settingsScrollY; }
     void setSettingsScrollY(qreal value);
     QString lockTrayAction() const { return m_lockTrayAction; }
+    bool startVisible() const;
+    int webSearchTick() const { return m_webSearchTick; }
 
 signals:
     void settingsChanged();
@@ -349,6 +353,8 @@ signals:
     void flyoutClosingChanged();
     void trayMenuClosingChanged();
     void startClosingChanged();
+    void startVisibleChanged();
+    void webSearchTickChanged();
     void charmsClosingChanged();
     void notificationCenterClosingChanged();
     void focusSearchRequested();
@@ -438,6 +444,7 @@ private:
     bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
     bool m_startClosing = false;
+    int m_webSearchTick = 0;
     bool m_charmsClosing = false;
     bool m_charmsRestoreForeground = false;
     bool m_notificationCenterClosing = false;

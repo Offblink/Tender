@@ -15,7 +15,19 @@ Window {
     property real reveal: 0
     property real contentOpacity: 0
     property real contentLift: 14
+    property real batteryPhase: 0
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
+
+    NumberAnimation {
+        target: win
+        property: "batteryPhase"
+        from: 0
+        to: 1
+        duration: 1600
+        loops: Animation.Infinite
+        easing.type: Easing.Linear
+        running: Status.batteryCharging && win.visible && !App.reducedMotion
+    }
 
     function playOpen(reset) {
         if (App.reducedMotion) {
@@ -257,13 +269,19 @@ Window {
             height: 36
             radius: Expressive.shapeFull
             color: primary
-                ? (btnMouse.containsMouse ? Qt.darker(App.accentColor, 1.12) : App.accentColor)
+                ? (btnMouse.pressed ? Qt.darker(App.accentColor, 1.15)
+                   : (btnMouse.containsMouse ? Qt.lighter(App.accentColor, 1.08) : App.accentColor))
                 : (btnMouse.containsMouse
-                   ? Expressive.withAlpha(Expressive.content, 0.14)
+                   ? Expressive.withAlpha(Expressive.content, btnMouse.pressed ? 0.2 : 0.14)
                    : Expressive.withAlpha(Expressive.content, 0.08))
+            scale: btnMouse.pressed ? 0.95 : (btnMouse.containsMouse ? 1.04 : 1.0)
 
             Behavior on color {
                 ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
+            Behavior on scale {
+                enabled: !App.reducedMotion
+                NumberAnimation { duration: btnMouse.pressed ? 90 : 170; easing.type: Easing.OutCubic }
             }
 
             Text {
@@ -321,9 +339,21 @@ Window {
                     : Expressive.withAlpha(Expressive.content, 0.35)
                 border.width: 2
                 border.color: Expressive.surface
+                scale: levelSliderMouse.pressed ? 1.1
+                    : (levelSliderMouse.containsMouse ? 1.28 : 1.0)
+
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation {
+                        duration: levelSliderMouse.pressed ? 90 : 170
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.12
+                    }
+                }
             }
 
             MouseArea {
+                id: levelSliderMouse
                 anchors.fill: parent
                 hoverEnabled: true
                 enabled: levelSlider.available
@@ -807,13 +837,14 @@ Window {
                 Row {
                     spacing: 10
 
-                    Text {
+                    TenderGlyph {
                         visible: Status.batteryCharging
+                        width: 38
+                        height: 44
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "\uE945"
-                        color: App.accentColor
-                        font.family: "Segoe MDL2 Assets"
-                        font.pixelSize: 36
+                        kind: "charging"
+                        color: Expressive.content
+                        accentColor: App.accentColor
                     }
 
                     Text {
@@ -832,12 +863,24 @@ Window {
                     color: Expressive.withAlpha(Expressive.content, 0.16)
 
                     Rectangle {
+                        id: flyoutBatFill
                         width: Status.batteryPercent >= 0
                             ? parent.width * Math.min(1, Status.batteryPercent / 100)
                             : 0
                         height: parent.height
                         radius: Expressive.shapeFull
                         color: Status.batteryCharging ? App.accentColor : Expressive.content
+
+                        Rectangle {
+                            visible: Status.batteryCharging && !App.reducedMotion
+                                && flyoutBatFill.width > width + 2
+                            width: 26
+                            height: parent.height - 4
+                            y: 2
+                            radius: Expressive.shapeFull
+                            color: Expressive.withAlpha(Expressive.content, 0.4)
+                            x: Math.max(0, flyoutBatFill.width - width) * win.batteryPhase
+                        }
                     }
                 }
 
@@ -1987,10 +2030,34 @@ Window {
                             width: parent.width
                             height: 40
                             radius: Expressive.shapeMd
-                            color: Expressive.surfaceContainerLowLight
-                            border.width: 1
+                            color: calTitleHover.hovered
+                                ? Expressive.surfaceContainerHighLight
+                                : Expressive.surfaceContainerLowLight
+                            border.width: titleInput.activeFocus || calTitleHover.hovered ? 1.5 : 1
                             border.color: titleInput.activeFocus
-                                ? App.accentColor : Expressive.outlineVariantLight
+                                ? App.accentColor
+                                : (calTitleHover.hovered
+                                   ? Expressive.withAlpha(App.accentColor, 0.55)
+                                   : Expressive.outlineVariantLight)
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+
+                            HoverHandler {
+                                id: calTitleHover
+                                cursorShape: Qt.IBeamCursor
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton
+                                cursorShape: Qt.IBeamCursor
+                                onClicked: titleInput.forceActiveFocus()
+                            }
 
                             TextInput {
                                 id: titleInput

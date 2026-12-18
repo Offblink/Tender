@@ -9,17 +9,33 @@ Rectangle {
         id: row
         property string label
         property bool checked
+        readonly property bool hovered: rowHover.hovered
         signal toggled(bool checked)
 
         width: parent ? parent.width : 0
         height: 60
 
+        HoverHandler {
+            id: rowHover
+        }
+
         Rectangle {
             anchors.fill: parent
             radius: Expressive.shapeLg
-            color: Expressive.surfaceContainerLowLight
+            color: row.hovered
+                ? Expressive.surfaceContainerHighLight
+                : Expressive.surfaceContainerLowLight
             border.width: 1
-            border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+            border.color: row.hovered
+                ? Expressive.withAlpha(App.accentColor, 0.5)
+                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+            Behavior on color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
+            Behavior on border.color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
         }
 
         Text {
@@ -150,8 +166,31 @@ Rectangle {
                 Repeater {
                     model: App.accentList
                     delegate: Item {
+                        id: swatch
+                        readonly property bool hovered: swatchMouse.containsMouse
                         width: 72
                         height: 78
+
+                        Rectangle {
+                            x: 12
+                            y: 0
+                            width: 48
+                            height: 48
+                            radius: Expressive.shapeFull
+                            color: "transparent"
+                            border.width: 2
+                            border.color: modelData.color
+                            scale: swatch.hovered ? 1.22 : 1.0
+                            opacity: swatch.hovered ? 0.45 : 0
+
+                            Behavior on opacity {
+                                NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                            }
+                        }
 
                         Rectangle {
                             x: 12
@@ -162,6 +201,18 @@ Rectangle {
                             color: modelData.color
                             border.width: modelData.name === App.accentName ? 3 : 0
                             border.color: Expressive.contentLight
+                            scale: swatch.hovered
+                                ? (swatchMouse.pressed ? 1.04 : 1.10)
+                                : (modelData.name === App.accentName ? 1.03 : 1.0)
+
+                            Behavior on scale {
+                                enabled: !App.reducedMotion
+                                NumberAnimation {
+                                    duration: swatchMouse.pressed ? 90 : 180
+                                    easing.type: Easing.OutBack
+                                    easing.overshoot: 1.08
+                                }
+                            }
                         }
 
                         Text {
@@ -170,13 +221,21 @@ Rectangle {
                             width: 72
                             horizontalAlignment: Text.AlignHCenter
                             text: modelData.name
-                            color: Expressive.contentVariantLight
+                            color: swatch.hovered ? Expressive.contentLight : Expressive.contentVariantLight
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
+                            font.weight: swatch.hovered ? 600 : 400
+
+                            Behavior on color {
+                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            }
                         }
 
                         MouseArea {
+                            id: swatchMouse
                             anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: App.setAccent(modelData.name)
                         }
                     }
@@ -358,13 +417,23 @@ Rectangle {
                 height: 64
                 radius: Expressive.shapeLg
                 color: dynRowMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    ? Expressive.surfaceContainerHighLight
                     : Expressive.surfaceContainerLowLight
                 border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                border.color: dynRowMouse.containsMouse
+                    ? Expressive.withAlpha(App.accentColor, 0.5)
+                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                scale: dynRowMouse.pressed ? 0.997 : (dynRowMouse.containsMouse ? 1.004 : 1.0)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on border.color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
                 Column {
@@ -394,14 +463,25 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "\u203A"
-                    color: Expressive.contentVariantLight
+                    color: dynRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: 20
+                    transform: Translate {
+                        x: dynRowMouse.containsMouse ? 4 : 0
+                        Behavior on x {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
                 }
                 MouseArea {
                     id: dynRowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         page.leavingSettings = true
                         App.settingsScrollY = flick.contentY
@@ -416,13 +496,23 @@ Rectangle {
                 height: 64
                 radius: Expressive.shapeLg
                 color: usageRowMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    ? Expressive.surfaceContainerHighLight
                     : Expressive.surfaceContainerLowLight
                 border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                border.color: usageRowMouse.containsMouse
+                    ? Expressive.withAlpha(App.accentColor, 0.5)
+                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                scale: usageRowMouse.pressed ? 0.997 : (usageRowMouse.containsMouse ? 1.004 : 1.0)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on border.color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
                 Column {
@@ -454,14 +544,25 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "\u203A"
-                    color: Expressive.contentVariantLight
+                    color: usageRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: 20
+                    transform: Translate {
+                        x: usageRowMouse.containsMouse ? 4 : 0
+                        Behavior on x {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
                 }
                 MouseArea {
                     id: usageRowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         page.leavingSettings = true
                         App.settingsScrollY = flick.contentY
@@ -476,13 +577,23 @@ Rectangle {
                 height: 64
                 radius: Expressive.shapeLg
                 color: lockRowMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                    ? Expressive.surfaceContainerHighLight
                     : Expressive.surfaceContainerLowLight
                 border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                border.color: lockRowMouse.containsMouse
+                    ? Expressive.withAlpha(App.accentColor, 0.5)
+                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                scale: lockRowMouse.pressed ? 0.997 : (lockRowMouse.containsMouse ? 1.004 : 1.0)
 
                 Behavior on color {
                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on border.color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
                 Column {
@@ -514,14 +625,25 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "\u203A"
-                    color: Expressive.contentVariantLight
+                    color: lockRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: 20
+                    transform: Translate {
+                        x: lockRowMouse.containsMouse ? 4 : 0
+                        Behavior on x {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
                 }
                 MouseArea {
                     id: lockRowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         page.leavingSettings = true
                         App.settingsScrollY = flick.contentY

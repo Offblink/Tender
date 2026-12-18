@@ -822,8 +822,24 @@ Rectangle {
                                     height: 52
                                     radius: Expressive.shapeMd
                                     color: rowMouse.containsMouse
-                                        ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                                        ? Expressive.surfaceContainerHighLight
                                         : Expressive.surfaceContainerLowLight
+                                    border.width: 1
+                                    border.color: rowMouse.containsMouse
+                                        ? Expressive.withAlpha(App.accentColor, 0.5)
+                                        : Expressive.withAlpha(Expressive.outlineVariantLight, 0.4)
+                                    scale: rowMouse.pressed ? 0.995 : (rowMouse.containsMouse ? 1.006 : 1.0)
+
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Behavior on scale {
+                                        enabled: !App.reducedMotion
+                                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
                                     Column {
                                         x: 12
                                         y: 8

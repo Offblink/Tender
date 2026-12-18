@@ -21,9 +21,32 @@ Rectangle {
 
     implicitHeight: 48
     radius: Expressive.shapeLg
-    color: Expressive.surfaceContainerHighLight
-    border.width: input.activeFocus ? 1.5 : 0
-    border.color: App.accentColor
+    color: fieldHover.hovered
+        ? Expressive.surfaceContainerHighest
+        : Expressive.surfaceContainerHighLight
+    border.width: input.activeFocus ? 1.5 : (fieldHover.hovered ? 1 : 0)
+    border.color: input.activeFocus
+        ? App.accentColor
+        : Expressive.withAlpha(App.accentColor, 0.55)
+
+    Behavior on color {
+        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+    }
+    Behavior on border.color {
+        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+    }
+
+    HoverHandler {
+        id: fieldHover
+        cursorShape: Qt.IBeamCursor
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        cursorShape: Qt.IBeamCursor
+        onClicked: input.forceActiveFocus()
+    }
 
     TextInput {
         id: input

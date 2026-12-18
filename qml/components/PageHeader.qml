@@ -26,8 +26,14 @@ Item {
             anchors.fill: parent
             radius: Expressive.shapeFull
             color: backMouse.containsMouse
-                ? Expressive.withAlpha(Expressive.contentLight, 0.08)
+                ? Expressive.withAlpha(Expressive.contentLight, 0.10)
                 : "transparent"
+            border.width: backMouse.containsMouse ? 1 : 0
+            border.color: Expressive.withAlpha(root.arrowColor, 0.28)
+
+            Behavior on color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
         }
 
         Item {
@@ -35,6 +41,18 @@ Item {
             height: 18
             anchors.centerIn: parent
             rotation: -45
+            scale: backMouse.containsMouse ? 1.12 : 1.0
+            transform: Translate {
+                x: backMouse.containsMouse ? -2 : 0
+                Behavior on x {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+            }
+            Behavior on scale {
+                enabled: !App.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
+            }
 
             Rectangle {
                 width: 14

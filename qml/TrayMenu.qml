@@ -401,8 +401,15 @@ Window {
                             radius: Expressive.shapeFull
                             opacity: modelData.disabled ? 0.45 : 1
                             color: rowMouse.containsMouse && !modelData.disabled
-                                ? Expressive.withAlpha(Expressive.content, 0.12)
+                                ? Expressive.withAlpha(Expressive.content, rowMouse.pressed ? 0.18 : 0.12)
                                 : "transparent"
+                            transform: Translate {
+                                x: rowMouse.containsMouse && !modelData.disabled ? 2 : 0
+                                Behavior on x {
+                                    enabled: !App.reducedMotion
+                                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                }
+                            }
 
                             Behavior on color {
                                 ColorAnimation {
