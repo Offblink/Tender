@@ -114,6 +114,51 @@ private:
     std::function<void()> m_fn;
 };
 
+// Create a .lnk shortcut in destDir pointing at sourcePath (Alt+drag / link
+// drop). Returns the created path, or an empty string on failure.
+QString createShellShortcut(const QString &sourcePath, const QString &destDir)
+{
+    const QFileInfo src(sourcePath);
+    const std::wstring wsrc = QDir::toNativeSeparators(src.absoluteFilePath()).toStdWString();
+    const DWORD srcAttrs = GetFileAttributesW(wsrc.c_str());
+    if (destDir.isEmpty() || srcAttrs == INVALID_FILE_ATTRIBUTES)
+        return {};
+    const bool srcIsDir = (srcAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(comHr);
+    IShellLinkW *link = nullptr;
+    QString created;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&link)))
+        && link) {
+        const QString nativeSrc = QDir::toNativeSeparators(src.absoluteFilePath());
+        link->SetPath(nativeSrc.toStdWString().c_str());
+        const QString workDir = srcIsDir ? src.absoluteFilePath() : src.absolutePath();
+        link->SetWorkingDirectory(QDir::toNativeSeparators(workDir).toStdWString().c_str());
+        link->SetDescription(src.fileName().toStdWString().c_str());
+        QString base = src.fileName();
+        if (base.isEmpty())
+            base = QStringLiteral("快捷方式");
+        QString lnkName = base + QStringLiteral(".lnk");
+        const QString firstTarget = QDir::toNativeSeparators(QDir(destDir).filePath(lnkName));
+        if (GetFileAttributesW(firstTarget.toStdWString().c_str()) != INVALID_FILE_ATTRIBUTES) {
+            lnkName = FileTransferService::duplicateName(destDir, lnkName, false);
+        }
+        const QString target = QDir::toNativeSeparators(QDir(destDir).filePath(lnkName));
+        IPersistFile *file = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) && file) {
+            const std::wstring wt = target.toStdWString();
+            if (SUCCEEDED(file->Save(wt.c_str(), TRUE)))
+                created = target;
+            file->Release();
+        }
+        link->Release();
+    }
+    if (needUninit)
+        CoUninitialize();
+    return created;
+}
+
 // Qt's QFileInfo::exists()/isFile() report false for regular .lnk files on
 // Windows, so every existence/type decision goes through Win32 attributes.
 DWORD pathAttributes(const QString &path)
@@ -1469,7 +1514,7 @@ void FileManagerService::restoreSelection()
 void FileManagerService::dropPaths(const QVariantList &paths, const QString &targetPath,
                                    const QString &action)
 {
-    if (recycleView() || isShellPath(m_path))
+    if (isShellPath(m_path) && !recycleView())
         return;
     QStringList sources;
     sources.reserve(paths.size());
@@ -1481,8 +1526,31 @@ void FileManagerService::dropPaths(const QVariantList &paths, const QString &tar
     if (sources.isEmpty())
         return;
 
-    if (isRecyclePath(targetPath)
-        || targetPath.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0) {
+    const bool targetIsRecycle = isRecyclePath(targetPath)
+        || targetPath.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0;
+
+    if (recycleView()) {
+        // Dragging a recycle-bin item onto a folder restores it to that folder
+        // (when it differs from the original location the worker moves it
+        // after the shell restore).
+        if (targetIsRecycle || isShellPath(targetPath))
+            return;
+        QString dest = normalizeInputPath(targetPath);
+        if (dest.isEmpty())
+            return;
+        const DWORD attrs = pathAttributes(dest);
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            return;
+        if (!attributeIsDir(attrs))
+            dest = normalizeInputPath(QFileInfo(dest).absolutePath());
+        if (dest.isEmpty())
+            return;
+        emit transferRequested(QStringLiteral("restore"), sources, dest, false,
+                               QStringList(), false);
+        return;
+    }
+
+    if (targetIsRecycle) {
         emit transferRequested(QStringLiteral("delete"), sources, QString(), false,
                                QStringList(), false);
         return;
@@ -1498,6 +1566,14 @@ void FileManagerService::dropPaths(const QVariantList &paths, const QString &tar
         dest = normalizeInputPath(QFileInfo(dest).absolutePath());
     if (dest.isEmpty())
         return;
+
+    if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0) {
+        for (const QString &src : sources)
+            createShellShortcut(src, dest);
+        if (dest.compare(m_path, Qt::CaseInsensitive) == 0)
+            refresh();
+        return;
+    }
 
     const bool copy = action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0;
     QStringList filtered;
@@ -2248,6 +2324,25 @@ void FileManagerService::cutSelection()
     const QStringList paths = selectedPaths();
     if (paths.isEmpty() || recycleView())
         return;
+    // Pressing Ctrl+X again on already-cut items cancels their cut state
+    // (non-idempotent toggle) and updates/clears the clipboard accordingly.
+    bool allAlreadyCut = !m_cutPaths.isEmpty();
+    for (const QString &p : paths) {
+        if (!m_cutPaths.contains(p)) {
+            allAlreadyCut = false;
+            break;
+        }
+    }
+    if (allAlreadyCut) {
+        for (const QString &p : paths)
+            m_cutPaths.remove(p);
+        m_model.setCutPaths(m_cutPaths);
+        if (m_cutPaths.isEmpty())
+            clearClipboardPaths();
+        else
+            writeClipboardPaths(m_cutPaths.values(), true);
+        return;
+    }
     if (writeClipboardPaths(paths, true)) {
         m_cutPaths = QSet<QString>(paths.begin(), paths.end());
         m_model.setCutPaths(m_cutPaths);

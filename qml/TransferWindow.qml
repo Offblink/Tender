@@ -443,34 +443,6 @@ Window {
                             }
                         }
 
-                        Rectangle {
-                            visible: taskCard.task && (taskCard.task.state === "failed"
-                                || taskCard.task.state === "cancelled")
-                            width: 44
-                            height: 28
-                            radius: Expressive.shapeFull
-                            color: tRetryMouse.containsMouse
-                                ? Expressive.withAlpha(App.accentColor, 0.24)
-                                : Expressive.withAlpha(App.accentColor, 0.14)
-                            Text {
-                                anchors.centerIn: parent
-                                text: "重试"
-                                color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                                font.weight: 600
-                            }
-                            MouseArea {
-                                id: tRetryMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (taskCard.task)
-                                        Transfer.retryTask(taskCard.task.id)
-                                }
-                            }
-                        }
                     }
                 }
             }

@@ -17,6 +17,9 @@ Window {
     property bool closingRequested: false
     property bool minimizeRequested: false
     property bool wasMinimized: false
+    property bool maximized: false
+    property bool maxAnimating: false
+    property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
     property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
@@ -46,9 +49,9 @@ Window {
         var idx = Math.max(fname.lastIndexOf("\\"), fname.lastIndexOf("/"))
         if (idx >= 0)
             fname = fname.substring(idx + 1)
-        win.renamePath = path
         win.renameOriginal = fname
         win.renameNewName = fname
+        win.renamePath = path
         win.lastClickPath = ""
         File.setWatching(false)
     }
@@ -100,7 +103,7 @@ Window {
         File.invokeContextMenu("newFolder", "")
     }
 
-    function handleDroppedPaths(paths, targetPath, recycleTarget, copy) {
+    function handleDroppedPaths(paths, targetPath, recycleTarget, action) {
         if (!paths || paths.length === 0)
             return
         var isRecycle = recycleTarget
@@ -114,7 +117,8 @@ Window {
                 "移入回收站", "取消")
             return
         }
-        File.dropPaths(paths, targetPath, copy ? "copy" : "move")
+        File.dropPaths(paths, targetPath,
+                       action === "copy" || action === "link" ? action : "move")
     }
 
     function acceptDrop(drop, targetPath, recycleTarget) {
@@ -130,16 +134,93 @@ Window {
         }
         if (paths.length === 0)
             return
+        var action = "move"
+        if (drop.proposedAction === Qt.CopyAction)
+            action = "copy"
+        else if (drop.proposedAction === Qt.LinkAction)
+            action = "link"
         drop.acceptProposedAction()
-        win.handleDroppedPaths(paths, targetPath, recycleTarget,
-                              drop.proposedAction === Qt.CopyAction)
+        win.handleDroppedPaths(paths, targetPath, recycleTarget, action)
     }
 
     function toggleMaximize() {
-        if (win.visibility === Window.Maximized)
-            win.showNormal()
-        else
-            win.showMaximized()
+        if (win.maxAnimating)
+            return
+        if (App.reducedMotion) {
+            win.maximized = !win.maximized
+            if (win.maximized) {
+                win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
+                var a = App.screenAvailableGeometry(win.x + win.width / 2,
+                                                    win.y + win.height / 2)
+                win.x = a.x
+                win.y = a.y
+                win.width = a.width
+                win.height = a.height
+            } else {
+                var g = win.normalGeometry
+                win.x = g.x
+                win.y = g.y
+                win.width = g.width
+                win.height = g.height
+            }
+            return
+        }
+        var target
+        if (!win.maximized) {
+            win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
+            target = App.screenAvailableGeometry(win.x + win.width / 2,
+                                                 win.y + win.height / 2)
+        } else {
+            target = win.normalGeometry
+        }
+        win.maximized = !win.maximized
+        win.maxAnimating = true
+        maxAnimX.from = win.x
+        maxAnimX.to = target.x
+        maxAnimY.from = win.y
+        maxAnimY.to = target.y
+        maxAnimW.from = win.width
+        maxAnimW.to = target.width
+        maxAnimH.from = win.height
+        maxAnimH.to = target.height
+        maxAnim.restart()
+    }
+
+    ParallelAnimation {
+        id: maxAnim
+        NumberAnimation {
+            id: maxAnimX
+            target: win
+            property: "x"
+            duration: 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            id: maxAnimY
+            target: win
+            property: "y"
+            duration: 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            id: maxAnimW
+            target: win
+            property: "width"
+            duration: 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            id: maxAnimH
+            target: win
+            property: "height"
+            duration: 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        onStopped: win.maxAnimating = false
     }
 
     // Frameless window resize handles (8 edges/corners). Thin strips so they
@@ -150,7 +231,7 @@ Window {
         property int resizeCursor: Qt.SizeHorCursor
         acceptedButtons: Qt.LeftButton
         hoverEnabled: true
-        enabled: win.visibility !== Window.Maximized
+        enabled: !win.maximized && !win.maxAnimating
         cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
         onPressed: (mouse) => {
             if (mouse.button === Qt.LeftButton)
@@ -544,7 +625,9 @@ Window {
         DropArea {
             id: srDrop
             anchors.fill: parent
-            enabled: !!(sr.rowData && sr.rowData.path) && !sr.current && !win.recycleView
+            enabled: !!(sr.rowData && sr.rowData.path) && !sr.current
+                && !(win.recycleView
+                    && String(sr.rowData.path).toLowerCase() === "shell:recyclebinfolder")
             onDropped: (drop) => {
                 if (sr.rowData && sr.rowData.path)
                     win.acceptDrop(drop, sr.rowData.path,
@@ -557,12 +640,16 @@ Window {
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: win.visibility === Window.Maximized ? 0 : Expressive.shapeXl
+        radius: win.maximized ? 0 : Expressive.shapeXl
         color: Expressive.surface
         clip: true
         opacity: 0
         scale: 1
         transformOrigin: Item.Center
+        Behavior on radius {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
 
         // ---------------- title bar ----------------
         Rectangle {
@@ -577,7 +664,7 @@ Window {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton
                 onPressed: (mouse) => {
-                    if (mouse.button === Qt.LeftButton && win.visibility !== Window.Maximized)
+                    if (mouse.button === Qt.LeftButton && !win.maximized && !win.maxAnimating)
                         win.startSystemMove()
                 }
                 onDoubleClicked: win.toggleMaximize()
@@ -618,7 +705,7 @@ Window {
                 Repeater {
                     model: [
                         { glyph: "—", action: "min" },
-                        { glyph: win.visibility === Window.Maximized ? "❐" : "□", action: "max" },
+                        { glyph: win.maximized ? "❐" : "□", action: "max" },
                         { glyph: "✕", action: "close" }
                     ]
                     delegate: Rectangle {
@@ -799,10 +886,11 @@ Window {
                 height: 38
                 segments: File.breadcrumb
                 path: File.recycleView ? "shell:RecycleBinFolder" : File.path
+                dropEnabled: !win.recycleView
                 onNavigateRequested: (target) => File.navigate(target)
-                onPathsDropped: (paths, target, copy) => {
+                onPathsDropped: (paths, target, action) => {
                     if (!win.recycleView)
-                        win.handleDroppedPaths(paths, target, false, copy)
+                        win.handleDroppedPaths(paths, target, false, action)
                 }
             }
         }
@@ -924,6 +1012,8 @@ Window {
                                                 : (qMouse.containsMouse
                                                     ? Expressive.withAlpha(Expressive.content, 0.06)
                                                     : "transparent")
+                                            border.width: quickDrop.containsDrag ? 2 : 0
+                                            border.color: App.accentColor
                                             Behavior on color {
                                                 ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                             }
@@ -1002,6 +1092,16 @@ Window {
                                             onCanceled: {
                                                 quickArea.cancelDrag()
                                                 didDrag = false
+                                            }
+                                        }
+                                        DropArea {
+                                            id: quickDrop
+                                            anchors.fill: parent
+                                            enabled: !!(quickSlot.item && quickSlot.item.path)
+                                                && !quickSlot.current
+                                            onDropped: (drop) => {
+                                                if (quickSlot.item && quickSlot.item.path)
+                                                    win.acceptDrop(drop, quickSlot.item.path, false)
                                             }
                                         }
                                     }
@@ -1152,7 +1252,8 @@ Window {
                                 cut: cardSlot.cut
                                 showDeleted: win.recycleView
                                 deletedText: cardSlot.deletedText
-                                dragEnabled: !win.recycleView && win.renamePath.length === 0
+                                renaming: win.renamePath === cardSlot.path
+                                dragEnabled: win.renamePath.length === 0
                                 dragPaths: cardSlot.selected ? File.selectedPaths() : [cardSlot.path]
                                 onClicked: (ctrl, shift) => {
                                     File.selectRow(cardSlot.index, ctrl, shift)
@@ -1200,7 +1301,7 @@ Window {
                                 visible: win.renamePath === cardSlot.path
                                 z: 20
                                 x: 10
-                                y: 6 + win.cardHeight - 58
+                                y: 6 + win.cardHeight - 50
                                 width: cardSlot.width - 20
                                 height: 36
                                 radius: Expressive.shapeSm
@@ -1209,9 +1310,9 @@ Window {
                                 border.color: App.accentColor
                                 onVisibleChanged: {
                                     if (visible) {
-                                        renameInput.text = win.renameNewName
                                         Qt.callLater(function() {
                                             if (win.renamePath === cardSlot.path) {
+                                                renameInput.text = win.renameNewName
                                                 renameInput.forceActiveFocus()
                                                 var dot = win.renameNewName.lastIndexOf(".")
                                                 renameInput.select(0, dot > 0 ? dot

@@ -103,6 +103,7 @@ private:
     int indexOfTask(int id) const;
     void decorateTask(QVariantMap &task) const;
     void notifyTasksChanged();
+    void maybeCloseWhenIdle();
     void appendDecision(int taskId, const QString &type, const QString &path,
                         const QString &target, int errorCode, const QString &hint,
                         const QString &answer);

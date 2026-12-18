@@ -6,8 +6,9 @@ Item {
     property var segments: []
     property string path: ""
     property bool editing: false
+    property bool dropEnabled: true
     signal navigateRequested(string target)
-    signal pathsDropped(var paths, string target, bool copy)
+    signal pathsDropped(var paths, string target, string action)
     implicitHeight: 40
 
     readonly property real sepWidth: 16
@@ -90,9 +91,16 @@ Item {
                         height: parent.height - 10
                         anchors.verticalCenter: parent.verticalCenter
                         radius: Expressive.shapeFull
-                        color: crumbMouse.containsMouse
-                            ? Expressive.withAlpha(App.accentColor, 0.18)
-                            : "transparent"
+                        color: crumbDrop.containsDrag
+                            ? Expressive.withAlpha(App.accentColor, 0.28)
+                            : (crumbMouse.containsMouse
+                                ? Expressive.withAlpha(App.accentColor, 0.18)
+                                : "transparent")
+                        border.width: crumbDrop.containsDrag ? 2 : 0
+                        border.color: App.accentColor
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
                     }
                     Text {
                         id: crumbLabel
@@ -128,7 +136,8 @@ Item {
                     DropArea {
                         id: crumbDrop
                         anchors.fill: parent
-                        enabled: !root.editing && !!(crumb.seg && crumb.seg.path)
+                        enabled: root.dropEnabled && !root.editing
+                            && !!(crumb.seg && crumb.seg.path)
                         onDropped: (drop) => {
                             var paths = []
                             if (drop.source && drop.source.dragPaths
@@ -143,9 +152,13 @@ Item {
                             }
                             if (paths.length === 0 || !crumb.seg)
                                 return
+                            var act = "move"
+                            if (drop.proposedAction === Qt.CopyAction)
+                                act = "copy"
+                            else if (drop.proposedAction === Qt.LinkAction)
+                                act = "link"
                             drop.acceptProposedAction()
-                            root.pathsDropped(paths, crumb.seg.path,
-                                              drop.proposedAction === Qt.CopyAction)
+                            root.pathsDropped(paths, crumb.seg.path, act)
                         }
                     }
                 }

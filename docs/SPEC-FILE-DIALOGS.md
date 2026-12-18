@@ -194,3 +194,16 @@
   - 任务入队/完成/清空/重试时实时更新高度；`ShellController` 不应以固定高度覆盖（只设置宽度/居中位置，或读取 QML 期望高度后居中）；
   - 保留现有 1.2s 才显示、全部完成自动关闭清历史、失败留窗行为。
 - 验收：1 个任务窗口紧凑；2+ 任务逐个变高；超出上限可滚动；窗口居中不漂移。
+
+## 9. 2026-12-19 凌晨第二轮用户反馈（除 1 外已修复）
+
+> 用户原话：左上角不明物暂缓（「暂时放下这个1，待会我来测」）；其余 2–11 本轮修复。ctest core 65 passed + tokens 绿；已构建并部署 `dist\Tender.exe`。
+
+- **Alt 键透传（问题 2/3 同根）**：`HotkeyState` 不再 swallow/注入 Alt（硬件 Alt 直达系统，应用与 OLE 拖放能看到真实修饰键）；仅 `Alt+Tab` 的 Tab 仍被吞（切换器期间按键抬起也 swallowed），`Alt+Tab` 释放仍发 `altTabCommit`。`FileCard` `Drag.supportedActions` 增加 `Qt.LinkAction`；Qt Windows 拖放 `defaultAction` 因此映射为 Ctrl→Copy（+ 光标）、Shift/无修饰→Move、Alt→Link（快捷方式光标）。落盘：`FileBreadcrumb`/`FileWindow.acceptDrop` 解析 `CopyAction`→`copy`、`LinkAction`→`link`、否则 `move`；`FileManagerService::dropPaths(..., "link")` 用 `IShellLinkW`+`IPersistFile` 在目标目录创建 `.lnk`（重名走 `duplicateName`），不进传输队列。
+- **重命名框（问题 7）**：`startRename` 先写 `renameNewName`/`renameOriginal` 再写 `renamePath`；delegate `onVisibleChanged` 用 `Qt.callLater` 填 `renameInput.text = win.renameNewName` 并只选主名；`FileCard.renaming` 为真时隐藏底部名称（不再出现灰框盖名）；框贴近名称区（`y = 6 + cardHeight - 50`）。
+- **回收站还原 / 永久删除 / 拖出（问题 4/9）**：根因是合成解析名 `::{645FF040-...}\$R...` 无法被 Shell 解析。改为 `findRecycleShellItem` 枚举 `FOLDERID_RecycleBinFolder` 按 `$R` 路径匹配真实 `IShellItem`：还原 `SHGetIDListFromObject → SHBindToParent → IContextMenu("undelete")`；永久删除 `IFileOperation::DeleteItem` 该 item；回收站卡片允许拖动，拖到文件夹落点发 `restore` 任务并带 `destDir`（`recycleOriginalPathFor` 读 `System.Recycle.DeletedFrom` + 名称，还原后若目标不是原文件夹则复用 `processMoveOrCopy` 移动过去）。
+- **快速访问落点 + 面包屑悬停（问题 5/6）**：快速访问每行加 `DropArea`（落点=该目录，`quickDrop.containsDrag` 时 accent 描边）；面包屑每段落点 `crumbDrop.containsDrag` 时高亮底+2px accent 描边；侧栏 `SideRow` 在回收站视图也接受落点（回收站路径自身除外）。
+- **Ctrl+X 二次取消剪切（问题 11）**：`cutSelection` 检测所选均已在 `m_cutPaths` 时移除其剪切态；全部取消则清空剪贴板，否则以剩余项重写 `Preferred DropEffect=MOVE`。
+- **传输窗口失败/取消不保留（问题 8）**：`onWorkerFinished` 对非 probe 的 `failed`/`cancelled` 直接移除任务；`cancelTask` 排队项立即移除、运行项标取消等 worker 结束移除；`cancelAll` 同步移除排队项；新增 `maybeCloseWhenIdle`：队列空闲（仅剩 done 或空）500ms 后清任务并 `closeWindowRequested`；非 probe 无效入队不落任务；`TransferWindow.qml` 删除「重试」按钮。probe 模式保留 failed/cancelled 状态供脚本断言。
+- **FileWindow 最大化/还原动画（问题 10）**：改为 QML 自管 `maximized`/`normalGeometry` + `ParallelAnimation` 对 `x/y/width/height` 240ms `Expressive.curveMain` 过渡到 `ShellController::screenAvailableGeometry`（新增 Q_INVOKABLE）；按钮 glyph/圆角/标题栏拖动/8 向 ResizeHandle 跟随 `maximized`；`finishCloseFileWindow` 在最大化时保存 `normalGeometry` 并在隐藏后复位 `maximized`。
+- **待用户验证**：问题 1（左上角不明物）用户已要求暂缓；真机交互（拖放光标/快捷键/回收站拖出/最大化手感）由用户复测。

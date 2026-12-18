@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QList>
 #include <QObject>
+#include <QRect>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
@@ -150,6 +151,7 @@ public:
     Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
     Q_INVOKABLE void closeFileWindow();
     Q_INVOKABLE void finishCloseFileWindow();
+    Q_INVOKABLE QRect screenAvailableGeometry(int x, int y) const;
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
 
     QString accentName() const;

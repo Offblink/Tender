@@ -60,6 +60,56 @@ QVariantList namesOf(const QVariantList &apps)
     return out;
 }
 
+bool writeTestFile(const QString &path, const QByteArray &data)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    return f.write(data) == data.size();
+}
+
+bool sendToRecycleBin(const QString &path)
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    IFileOperation *op = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL,
+                                   IID_PPV_ARGS(&op)))
+        && op) {
+        op->SetOperationFlags(FOF_ALLOWUNDO | 0x00080000 /* FOFX_RECYCLEONDELETE */
+                              | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT);
+        IShellItem *item = nullptr;
+        const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+        if (SUCCEEDED(SHCreateItemFromParsingName(w.c_str(), nullptr, IID_PPV_ARGS(&item)))
+            && item) {
+            if (SUCCEEDED(op->DeleteItem(item, nullptr))
+                && SUCCEEDED(op->PerformOperations())) {
+                BOOL aborted = FALSE;
+                op->GetAnyOperationsAborted(&aborted);
+                ok = !aborted;
+            }
+            item->Release();
+        }
+        op->Release();
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    return ok;
+}
+
+QString findRecyclePathByName(const QString &name)
+{
+    QString err;
+    const QVector<FileEntry> entries =
+        FileManagerService::scanDirectoryEntries(QStringLiteral("shell:RecycleBinFolder"), true,
+                                                 &err);
+    for (const FileEntry &e : entries) {
+        if (e.name == name)
+            return e.path;
+    }
+    return {};
+}
+
 } // namespace
 
 class TestCore : public QObject
@@ -117,6 +167,7 @@ private slots:
     void fileManagerF5Actions();
     void fileManagerAutoRefresh();
     void transferCopySameDirAndRestoreTask();
+    void recycleBinRestorePermanentDeleteAndDrop();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -917,10 +968,13 @@ void TestCore::hotkeyAltTab()
     HotkeyState st;
     st.setEnabled(true, true, true, true);
 
-    // Alt down is swallowed; bare Alt tap injects nothing.
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    // Alt itself passes through so apps/OLE see the real modifier; only
+    // Alt+Tab is swallowed.
+    auto r = st.onKey(HotkeyState::KeyLMenu, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
 
-    auto r = st.onKey(HotkeyState::KeyTab, true, false);
+    r = st.onKey(HotkeyState::KeyTab, true, false);
     QVERIFY(r.swallow);
     QCOMPARE(r.action, QStringLiteral("altTabShowFwd"));
     QVERIFY(r.inject.isEmpty());
@@ -949,13 +1003,13 @@ void TestCore::hotkeyAltTab()
     QVERIFY(r.swallow);
 
     r = st.onKey(HotkeyState::KeyLMenu, false, false);
-    QVERIFY(r.swallow);
+    QVERIFY(!r.swallow);
     QVERIFY(r.action.isEmpty());
     QVERIFY(r.inject.isEmpty());
 
     // Backward start with Shift held.
     QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
     r = st.onKey(HotkeyState::KeyTab, true, false);
     QCOMPARE(r.action, QStringLiteral("altTabShowBack"));
     QVERIFY(st.onKey(HotkeyState::KeyTab, false, false).swallow);
@@ -969,24 +1023,18 @@ void TestCore::hotkeyAltComboForwards()
     HotkeyState st;
     st.setEnabled(true, true, true, true);
 
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
-    auto r = st.onKey(0x73, true, false); // F4
-    QVERIFY(r.swallow);
-    QCOMPARE(r.inject.size(), 2);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
-    QVERIFY(r.inject[0].down);
-    QCOMPARE(r.inject[1].vk, 0x73);
-    QVERIFY(r.inject[1].down);
-
+    auto r = st.onKey(HotkeyState::KeyLMenu, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
+    r = st.onKey(0x73, true, false); // F4
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
     r = st.onKey(0x73, false, false);
-    QCOMPARE(r.inject.size(), 1);
-    QVERIFY(!r.inject[0].down);
-
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
     r = st.onKey(HotkeyState::KeyLMenu, false, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.inject.size(), 1);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
-    QVERIFY(!r.inject[0].down);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
     QVERIFY(r.action.isEmpty());
 }
 
@@ -1028,25 +1076,23 @@ void TestCore::hotkeyAltAutoRepeatKeepsInjection()
     HotkeyState st;
     st.setEnabled(true, true, true, true);
 
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
-    auto r = st.onKey(0x73, true, false); // F4
-    QCOMPARE(r.inject.size(), 2);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
-    QCOMPARE(r.inject[1].vk, 0x73);
+    auto r = st.onKey(HotkeyState::KeyLMenu, true, false);
+    QVERIFY(!r.swallow);
+    r = st.onKey(0x73, true, false); // F4
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
 
     r = st.onKey(HotkeyState::KeyLMenu, true, false);
-    QVERIFY(r.swallow);
+    QVERIFY(!r.swallow);
     QVERIFY(r.inject.isEmpty());
 
     r = st.onKey(0x73, false, false);
-    QCOMPARE(r.inject.size(), 1);
-    QVERIFY(!r.inject[0].down);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
 
     r = st.onKey(HotkeyState::KeyLMenu, false, false);
-    QVERIFY(r.swallow);
-    QCOMPARE(r.inject.size(), 1);
-    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLMenu);
-    QVERIFY(!r.inject[0].down);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
 }
 
 void TestCore::hotkeyResetReleasesSynthesizedKeys()
@@ -1235,13 +1281,13 @@ void TestCore::hotkeyCtrlAlwaysPassThrough()
     QVERIFY(!st.ctrlDown());
     QVERIFY(st.onKey(HotkeyState::KeyLWin, false, false).swallow);
 
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
     r = st.onKey(HotkeyState::KeyLControl, true, false);
     QVERIFY(!r.swallow);
     QVERIFY(r.inject.isEmpty());
     r = st.onKey(HotkeyState::KeyLControl, false, false);
     QVERIFY(!r.swallow);
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, false, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLMenu, false, false).swallow);
 }
 
 void TestCore::hotkeyResetClearsAllLatches()
@@ -1264,7 +1310,7 @@ void TestCore::hotkeyResetClearsAllLatches()
     // Shift latched, then reset: Alt+Tab must start forward, not backward.
     QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
     st.reset();
-    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
     r = st.onKey(HotkeyState::KeyTab, true, false);
     QCOMPARE(r.action, QStringLiteral("altTabShowFwd"));
     st.onKey(HotkeyState::KeyTab, false, false);
@@ -3713,29 +3759,26 @@ void TestCore::transferServiceQueueConflictAndUnlock()
         QVERIFY(svc.conflictInfo().isEmpty());
         svc.handleUnlockResult(locked, false);
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 5000);
-        QVariantMap task3;
+        // Failed/cancelled tasks are discarded (not kept in the window).
+        bool hasFailedTask = false;
         for (const QVariant &v : svc.tasks()) {
             if (v.toMap().value(QStringLiteral("id")).toInt() == id3)
-                task3 = v.toMap();
+                hasFailedTask = true;
         }
-        QCOMPARE(task3.value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
-        QVERIFY(task3.value(QStringLiteral("error")).toString().contains(QStringLiteral("Unlock")));
+        QVERIFY(!hasFailedTask);
         QVERIFY(QFileInfo::exists(locked));
+        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
         CloseHandle(h);
 
-        svc.retryTask(id3);
+        const int id3b = svc.enqueueMove({locked}, destDir);
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 4, 5000);
-        QVariantMap task3b;
-        for (const QVariant &v : svc.tasks()) {
-            if (v.toMap().value(QStringLiteral("id")).toInt() == id3)
-                task3b = v.toMap();
-        }
-        QCOMPARE(task3b.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
         QVERIFY(!QFileInfo::exists(locked));
         QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt")))));
-        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() == 1, 3000);
-        QVERIFY(svc.tasks().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 2, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
         Q_UNUSED(id1);
+        Q_UNUSED(id3b);
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();
@@ -3791,6 +3834,11 @@ void TestCore::fileManagerF5Actions()
     svc.selectRow(aRow, false, false);
     QCOMPARE(svc.selectedFullName(), filePath);
     QVERIFY(svc.statusText().contains(QStringLiteral("1 B")));
+    // Ctrl+X toggles: first press cuts (dimmed), second press cancels cut.
+    svc.cutSelection();
+    QVERIFY(model->index(aRow, 0).data(FileListModel::CutRole).toBool());
+    svc.cutSelection();
+    QVERIFY(!model->index(aRow, 0).data(FileListModel::CutRole).toBool());
     svc.selectRow(subRow, false, false);
     QTRY_VERIFY_WITH_TIMEOUT(svc.statusText().contains(QStringLiteral("0 B")), 3000);
     svc.clearSelection();
@@ -3841,6 +3889,13 @@ void TestCore::fileManagerF5Actions()
     svc.dropPaths({subPath}, childPath, QStringLiteral("copy"));
     svc.dropPaths({subPath}, childPath, QStringLiteral("move"));
     QCOMPARE(transferSpy.count(), 3);
+
+    // Alt-drop link action creates a .lnk shortcut in the target folder.
+    svc.dropPaths({filePath}, subPath, QStringLiteral("link"));
+    const QString lnkPath = QDir::toNativeSeparators(QDir(subPath).filePath(QStringLiteral("a.txt.lnk")));
+    QVERIFY(GetFileAttributesW(lnkPath.toStdWString().c_str()) != INVALID_FILE_ATTRIBUTES);
+    QCOMPARE(winutil::resolveShortcutTarget(lnkPath), filePath);
+    QCOMPARE(transferSpy.count(), 3); // link drops don't enter the transfer queue
 
     QCOMPARE(svc.localPathFromUrl(svc.fileUrlForPath(filePath)), filePath);
     QVERIFY(svc.fileUrlForPath(filePath).startsWith(QStringLiteral("file:")));
@@ -3981,18 +4036,92 @@ void TestCore::transferCopySameDirAndRestoreTask()
     QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(r.filePath(QStringLiteral("b.txt")))));
     QVERIFY(!QFileInfo::exists(aTxt));
 
-    // Restore rejects non-recycle paths.
+    // Restore rejects non-recycle paths; the failed task is discarded.
     svc.enqueueRestore({aTxt});
     QVERIFY(waitFinished(7));
-    bool sawRestoreFail = false;
     for (const QVariant &v : svc.tasks()) {
         const QVariantMap t = v.toMap();
-        if (t.value(QStringLiteral("kind")).toString() == QStringLiteral("restore")
-            && t.value(QStringLiteral("state")).toString() == QStringLiteral("failed"))
-            sawRestoreFail = true;
+        QVERIFY(t.value(QStringLiteral("kind")).toString() != QStringLiteral("restore"));
     }
-    QVERIFY(sawRestoreFail);
     Q_UNUSED(id1);
+}
+
+void TestCore::recycleBinRestorePermanentDeleteAndDrop()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("target")));
+    const QString targetDir = QDir::toNativeSeparators(d.filePath(QStringLiteral("target")));
+    const QString name = QStringLiteral("tender-rb-test-%1.txt").arg(QCoreApplication::applicationPid());
+    const QString orig = QDir::toNativeSeparators(d.filePath(name));
+
+    // 1. Recycle the file, then restore it via FileManagerService drop signal
+    //    and FileTransferService::enqueueRestore (menu "还原").
+    QVERIFY(writeTestFile(orig, "rb-1"));
+    QVERIFY(sendToRecycleBin(orig));
+    QVERIFY(!QFileInfo::exists(orig));
+    const QString rpath1 = findRecyclePathByName(name);
+    QVERIFY(!rpath1.isEmpty());
+
+    {
+        Settings settings;
+        FileManagerService mgr(nullptr, &settings);
+        QVERIFY(mgr.navigate(QStringLiteral("shell:RecycleBinFolder")));
+        QTRY_VERIFY_WITH_TIMEOUT(!mgr.loading() && mgr.recycleView(), 5000);
+        QSignalSpy spy(&mgr, &FileManagerService::transferRequested);
+        mgr.dropPaths({rpath1}, targetDir, QStringLiteral("move"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("restore"));
+        QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{rpath1});
+        QCOMPARE(spy.at(0).at(2).toString(), targetDir);
+    }
+
+    FileTransferService svc;
+    QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+    auto waitFinished = [&](int expected) {
+        return QTest::qWaitFor([&]() { return finished.count() >= expected; }, 8000);
+    };
+
+    svc.enqueueRestore({rpath1});
+    QVERIFY(waitFinished(1));
+    QVERIFY(QFileInfo::exists(orig));
+    QFile restored(orig);
+    QVERIFY(restored.open(QIODevice::ReadOnly));
+    QCOMPARE(restored.readAll(), QByteArray("rb-1"));
+    restored.close();
+    QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);
+
+    // 2. Recycle again and restore to a different target folder (drag-out).
+    QVERIFY(sendToRecycleBin(orig));
+    const QString rpath2 = findRecyclePathByName(name);
+    QVERIFY(!rpath2.isEmpty());
+    svc.enqueueFromFileManager(QStringLiteral("restore"), {rpath2}, targetDir, false, {},
+                               false);
+    QVERIFY(waitFinished(2));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(targetDir).filePath(name))));
+    QVERIFY(!QFileInfo::exists(orig));
+    QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);
+
+    // 3. Recycle again and permanently delete from the recycle bin.
+    QVERIFY(writeTestFile(orig, "rb-3"));
+    QVERIFY(sendToRecycleBin(orig));
+    const QString rpath3 = findRecyclePathByName(name);
+    QVERIFY(!rpath3.isEmpty());
+    svc.enqueueDelete({rpath3}, true);
+    QVERIFY(waitFinished(3));
+    QVERIFY(!QFileInfo::exists(orig));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(targetDir).filePath(name))));
+    QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);
+    QVERIFY(GetFileAttributesW(rpath3.toStdWString().c_str()) == INVALID_FILE_ATTRIBUTES);
+
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
 }
 
 QTEST_MAIN(TestCore)

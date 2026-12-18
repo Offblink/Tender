@@ -185,10 +185,12 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     if (isAltKey(vk)) {
         if (!m_altTabEnabled)
             return r; // pass through untouched
-        r.swallow = true;
+        // Pass Alt through to the system: apps and OLE drag-drop (Ctrl copy /
+        // Alt shortcut) need the real modifier state. Only Alt+Tab is
+        // intercepted below.
         if (down) {
             if (m_altDown)
-                return r; // auto-repeat: keep combo / injection state
+                return r; // auto-repeat: keep combo state
             m_altDown = true;
             m_altCombo = false;
             m_altInjected = false;
@@ -199,8 +201,6 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                 r.action = QStringLiteral("altTabCommit");
                 m_altCombo = true;
             }
-            if (m_altInjected)
-                r.inject.push_back({KeyLMenu, false});
             m_altDown = false;
             m_altCombo = false;
             m_altInjected = false;
@@ -244,6 +244,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     // While the Alt+Tab switcher is up.
     if (m_altTabActive) {
         r.swallow = true;
+        if (down)
+            m_swallowUps.insert(vk);
         if (vk == KeyTab && down)
             r.action = m_shiftDown ? QStringLiteral("altTabPrev") : QStringLiteral("altTabNext");
         else if (vk == KeyEscape && down) {
@@ -395,7 +397,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Generic combo forwarding (Win+X, Alt+X, Win+Alt+X, Ctrl+Alt+Tab ...).
+    // Generic combo forwarding (Win+X, Win+Alt+X, Ctrl+Alt+Tab ...).
     if (down) {
         if (m_winDown) {
             m_winCombo = true;
@@ -403,23 +405,25 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                 r.inject.push_back({KeyLWin, true});
                 m_winInjected = true;
             }
+            if (!m_forwardedKeys.contains(vk)) {
+                m_forwardedKeys.insert(vk);
+                r.inject.push_back({vk, true});
+            }
+            r.swallow = true;
+            return r;
         }
+        // Alt itself is passed through natively, so Alt+key needs no
+        // synthesized modifier or key injection.
         if (m_altDown) {
             m_altCombo = true;
-            if (!m_altInjected) {
-                r.inject.push_back({KeyLMenu, true});
-                m_altInjected = true;
-            }
-        }
-        if (!m_forwardedKeys.contains(vk)) {
-            m_forwardedKeys.insert(vk);
-            r.inject.push_back({vk, true});
+            return r;
         }
         r.swallow = true;
         return r;
     }
 
-    // Modifier is held but this key-up was not forwarded: swallow to avoid leaks.
-    r.swallow = true;
+    // Modifier is held but this key-up was not forwarded: swallow only when
+    // the combo was synthesized (Win held); Alt-only combos pass through.
+    r.swallow = m_winDown;
     return r;
 }

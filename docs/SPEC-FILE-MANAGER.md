@@ -485,3 +485,9 @@
 - **新窗口圆角未生效（2026-12-19 深夜，用户桌面截图，未修）**：打开方式 / 选择文件（`pickerWindow`）与传输（`transferWindow`）三个窗口在桌面上仍是方角。`a320343` 把 flags 从 `Qt.Tool` 改成 `Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint` 并设 `DWMWA_WINDOW_CORNER_PREFERENCE=ROUND` 后无效；`QQuickWindow::grabWindow()` 截图带 alpha 会误导为“已圆角”。用户原话：「圆角？我问你这叫圆角吗？三个都不圆」。详见 `docs/SPEC-FILE-DIALOGS.md` §8.1。
 - **传输窗口高度固定（2026-12-19 深夜，用户反馈，未改）**：`TransferWindow.qml` / `ShellController::showTransferWindow()` 固定 620×460；用户要求高度随任务数量动态（有一个任务就高一个任务的高度）。详见 `docs/SPEC-FILE-DIALOGS.md` §8.2。
 - **开发暂停**：用户 2026-12-19 深夜明确「记进Handoff和spec，暂时不开发了」。
+
+## 16. 2026-12-19 凌晨第二轮修复（详见 `SPEC-FILE-DIALOGS.md` §9）
+
+- Alt 透传（仅 Alt+Tab 拦截）；拖放 Ctrl=Copy / Alt=Link（`FileCard` supportedActions 含 LinkAction，`dropPaths("link")` 建 `.lnk`）。
+- 行内重命名修正：隐藏卡片名称、预填原名称；回收站还原/永久删除改为枚举真实 recycle `IShellItem`；回收站卡片可拖出还原到目标文件夹；快速访问 DropArea；面包屑落点悬停高亮；Ctrl+X 再加一次取消剪切；失败/取消任务不留传输窗口；FileWindow 最大化/还原几何动画。
+- 问题 1（左上角不明物）用户暂缓待测。

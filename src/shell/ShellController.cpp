@@ -1368,6 +1368,8 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
                            avail.y() + (avail.height() - h) / 2, w, h);
         }
         m_fileWindow->setGeometry(target);
+        m_fileWindow->setProperty("maximized", false);
+        m_fileWindow->setProperty("maxAnimating", false);
         m_fileWindow->show();
         const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
         // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
@@ -1395,19 +1397,37 @@ void ShellController::closeFileWindow()
     m_fileWindow->setProperty("closingRequested", true);
 }
 
+QRect ShellController::screenAvailableGeometry(int x, int y) const
+{
+    if (QScreen *screen = QGuiApplication::screenAt(QPoint(x, y)))
+        return screen->availableGeometry();
+    if (QScreen *primary = QGuiApplication::primaryScreen())
+        return primary->availableGeometry();
+    return QRect(0, 0, 1920, 1080);
+}
+
 void ShellController::finishCloseFileWindow()
 {
     if (!m_fileWindow)
         return;
     if (m_fileWindow->property("closingRequested").toBool())
         m_fileWindow->setProperty("closingRequested", false);
-    if (m_fileWindow->isVisible() && m_fileWindow->visibility() != QWindow::Maximized) {
-        const QRect g = m_fileWindow->geometry();
+    if (m_fileWindow->isVisible()) {
+        QRect g = m_fileWindow->geometry();
+        if (m_fileWindow->property("maximized").toBool()) {
+            const QRect normal = m_fileWindow->property("normalGeometry").toRect();
+            if (normal.isValid() && normal.width() >= 760 && normal.height() >= 480)
+                g = normal;
+        }
         m_settings->setFileManagerWindowGeometry(
             QStringLiteral("%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
     }
     if (m_fileWindow->isVisible())
         m_fileWindow->hide();
+    if (m_fileWindow->property("maximized").toBool()) {
+        m_fileWindow->setProperty("maximized", false);
+        m_fileWindow->setProperty("maxAnimating", false);
+    }
     const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
     m_tracker->unregisterOwnWindow(hwnd);
 }

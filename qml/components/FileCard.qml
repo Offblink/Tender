@@ -11,6 +11,7 @@ Item {
     property bool selected: false
     property bool hidden: false
     property bool cut: false
+    property bool renaming: false
     property bool showDeleted: false
     property string deletedText: ""
     property bool dragEnabled: false
@@ -39,7 +40,7 @@ Item {
     Drag.dragType: Drag.Automatic
     Drag.source: root
     Drag.hotSpot: Qt.point(root.width / 2, 36)
-    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
     Drag.proposedAction: Qt.MoveAction
     Drag.mimeData: ({ "text/uri-list": root.uriList() })
 
@@ -108,6 +109,7 @@ Item {
 
         Text {
             id: nameText
+            visible: !root.renaming
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: 10
