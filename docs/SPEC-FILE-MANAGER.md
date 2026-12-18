@@ -387,6 +387,15 @@
 - FileWindow 8 向 `ResizeHandle` 热区（`startSystemResize`、对应光标、最大化禁用、条带 6px/角 8px 不压标题栏按钮/排序/滚动条）；最小 760×480；保存几何下限同步。
 - 补齐追加需求：Win+E / 唤起已存在文件窗口时恢复最小化并置前（`forceForeground` 对 `IsIconic` 走 `SW_RESTORE`）；任务栏文件窗口按钮图标改为自绘 `FileGlyph kind:"tender"`（`WindowTracker` iconKey `glyph:tender`，Taskbar/Switcher 识别 `glyph:` 前缀渲染 FileGlyph，删除 `file:tender` 的 exe 图标提取）；文件窗口最小化/恢复渐隐渐显（`playMinimize` 160ms 淡出缩放 → `showMinimized`；`onVisibilityChanged` 从 Minimized 恢复时 `playOpen(true)` 200ms 淡入；标题栏最小化按钮与 Tender 任务栏按钮均走 `playMinimize`，原生最小化也补 0 不透明度起点）。
 
+**R0.1 上线后反馈修复（2026-12-18 晚第二批，已落地）**：
+- **打开文件所在的位置真跳转**：`.lnk` 按 Explorer 语义解析快捷方式目标（新增 `winutil::resolveShortcutTarget`，IShellLinkW），跳到**目标文件所在目录**并选中目标；exe 跳自身父目录并选中；`FileManagerService::openLocation` 解析目标为目录时直接 `navigate(target)`；选中用 `FileListModel::selectPaths`（显示名/basename/全路径）。
+- **设置应用锁真加规则**：`AppRegistry::lockTarget` 支持 `path:<absolute>` 合成 appId（文件窗口/置顶 path 项）：exe 直接取自身；.lnk 解析目标 exe；返回 `{kind:"exe", match:<native exe>, name:<base>}`，`ShellController::lockApp` 随后 `LockService::addRule` 并打开锁定页。
+- **Unlock 确定成功即收起并刷新**：`UnlockWindow.qml` 在 `executing && !Unlock.busy && Unlock.lastOk` 时 `App.closeUnlockWindow()` 并 `File.refresh()`（当前目录重扫显示变化）；失败仍停留在窗口显示错误。
+- **FileMenu 子菜单命中重构**：`FileMenu` 根项铺满遮罩父项（`width/height: parent`），可见卡片与 `FileSubMenu` 作为根项内子节点按根坐标定位（`cardX/cardY`、`openSubmenuAt(index)`），修复子菜单超出父项边界收不到鼠标/悬停事件的问题；子菜单右侧/底部溢出仍自动翻转；`subMenu` 改为单实例根层节点，`hoverOwner`/`subCloseTimer`/`submenuPointerInside` 协同 hover 与键盘。
+- **启动页应用卡片「打开文件位置」自动收起启动页**：`ShellController::openAppLocation` 在 `AppRegistry::openLocation` 成功后对可见 `m_startWindow` 调 `hideStart()`（走收起动画）。
+- **启动页提醒 `+` 点进/返回动效**：`StartScreen.qml` 提醒编辑层 `routineEditor` 加 `routineEditorEnterAnim`/`routineEditorExitAnim`：背景遮罩 opacity 0→1（200ms curveMain）+ 卡片 scale 0.94→1（220ms OutBack 1.02）+ 上移 10→0；关闭/取消/Esc/保存后 150ms 淡出缩放退场再隐藏（`routineEditorClosing` 守卫防重复）；`reducedMotion` 直显直隐。
+- 单测新增：`winUtilShortcutTarget`（真实 .lnk 写入/解析）、`appRegistryLockTargetPath`（path exe / path lnk → exe target）、服务测试真实 .lnk openLocation 跳目标目录并选中 `app.exe`；`ctest` 2/2 绿。
+
 ---
 
 ## 12. 追加反馈：经常「锁 Win / 锁 Ctrl」（2026-12-18，已按 C 节实现）
