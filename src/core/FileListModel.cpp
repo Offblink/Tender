@@ -1,6 +1,7 @@
 #include "core/FileListModel.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 
 FileListModel::FileListModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -250,8 +251,13 @@ void FileListModel::selectPaths(const QStringList &names)
     const QSet<QString> before = m_selected;
     m_selected.clear();
     for (const FileEntry &e : m_entries) {
+        const QString fileName = QFileInfo(e.path).fileName();
         for (const QString &name : names) {
-            if (e.name.compare(name, Qt::CaseInsensitive) == 0) {
+            // Shell display names hide .lnk extensions, so match the real
+            // path basename and full path as well as the display name.
+            if (e.name.compare(name, Qt::CaseInsensitive) == 0
+                || fileName.compare(name, Qt::CaseInsensitive) == 0
+                || e.path.compare(name, Qt::CaseInsensitive) == 0) {
                 m_selected.insert(e.path);
                 break;
             }

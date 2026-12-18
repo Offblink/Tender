@@ -56,13 +56,19 @@ public:
     Result reset();
 
     bool winDown() const { return m_winDown; }
+    bool winInjected() const { return m_winInjected; }
     bool altDown() const { return m_altDown; }
     bool altTabActive() const { return m_altTabActive; }
+    bool ctrlDown() const { return m_ctrlDown; }
+    bool shiftDown() const { return m_shiftDown; }
+    bool hasLatchedKeys() const;
 
     static bool isWinKey(int vk);
     static bool isAltKey(int vk);
     static bool isShiftKey(int vk);
     static bool isCtrlKey(int vk);
+    /// Extended keys need KEYEVENTF_EXTENDEDKEY (E0 scan prefix) when injected.
+    static bool isExtendedKey(int vk);
 
 private:
     bool m_startEnabled = true;

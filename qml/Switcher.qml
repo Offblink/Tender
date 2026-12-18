@@ -152,7 +152,20 @@ Window {
                             color: Expressive.surfaceContainerHighest
                         }
 
+                        FileGlyph {
+                            visible: slot.item && slot.item.iconKey.indexOf("glyph:") === 0
+                            anchors.left: thumbPlaceholder.right
+                            anchors.leftMargin: 12
+                            anchors.top: parent.top
+                            anchors.topMargin: 12
+                            width: 20
+                            height: 20
+                            kind: visible ? slot.item.iconKey.substring(6) : "tender"
+                        }
+
                         Image {
+                            visible: slot.item && slot.item.iconKey.length > 0
+                                && slot.item.iconKey.indexOf("glyph:") !== 0
                             anchors.left: thumbPlaceholder.right
                             anchors.leftMargin: 12
                             anchors.top: parent.top
@@ -160,7 +173,7 @@ Window {
                             width: 20
                             height: 20
                             fillMode: Image.PreserveAspectFit
-                            source: slot.item && slot.item.iconKey.length > 0 ? "image://icon/" + slot.item.iconKey : ""
+                            source: visible ? "image://icon/" + slot.item.iconKey : ""
                         }
 
                         Text {
@@ -267,24 +280,45 @@ Window {
                         color: Expressive.surfaceContainerHighest
                         clip: true
 
+                        FileGlyph {
+                            visible: !App.switcherThumbnailsEnabled
+                                && modelData.iconKey.indexOf("glyph:") === 0
+                            anchors.centerIn: parent
+                            width: 48
+                            height: 48
+                            kind: visible ? modelData.iconKey.substring(6) : "tender"
+                        }
+
                         Image {
                             visible: !App.switcherThumbnailsEnabled
+                                && modelData.iconKey.length > 0
+                                && modelData.iconKey.indexOf("glyph:") !== 0
                             anchors.centerIn: parent
                             width: 48
                             height: 48
                             fillMode: Image.PreserveAspectFit
-                            source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                            source: visible ? "image://icon/" + modelData.iconKey : ""
                         }
+                    }
+
+                    FileGlyph {
+                        visible: modelData.iconKey.indexOf("glyph:") === 0
+                        x: 12
+                        y: 132
+                        width: 20
+                        height: 20
+                        kind: visible ? modelData.iconKey.substring(6) : "tender"
                     }
 
                     Image {
                         visible: modelData.iconKey.length > 0
+                            && modelData.iconKey.indexOf("glyph:") !== 0
                         x: 12
                         y: 132
                         width: 20
                         height: 20
                         fillMode: Image.PreserveAspectFit
-                        source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
+                        source: visible ? "image://icon/" + modelData.iconKey : ""
                     }
 
                     Text {

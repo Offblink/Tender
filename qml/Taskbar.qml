@@ -720,14 +720,26 @@ Window {
                             color: App.accentColor
                         }
 
+                        FileGlyph {
+                            id: iconGlyph
+                            visible: model.iconKey.indexOf("glyph:") === 0
+                            x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            kind: model.iconKey.indexOf("glyph:") === 0
+                                ? model.iconKey.substring(6) : "tender"
+                        }
+
                         Image {
                             id: iconImage
+                            visible: model.iconKey.length > 0 && model.iconKey.indexOf("glyph:") !== 0
                             x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
                             anchors.verticalCenter: parent.verticalCenter
                             width: 16
                             height: 16
                             fillMode: Image.PreserveAspectFit
-                            source: model.iconKey.length > 0 ? "image://icon/" + model.iconKey : ""
+                            source: visible ? "image://icon/" + model.iconKey : ""
                         }
 
                         Text {

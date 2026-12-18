@@ -15,6 +15,8 @@ Window {
     title: App.fileWindowTitle
 
     property bool closingRequested: false
+    property bool minimizeRequested: false
+    property bool wasMinimized: false
     property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
@@ -36,10 +38,27 @@ Window {
             win.showMaximized()
     }
 
-    // ---------------- window open/close fade (Tender style) ----------------
+    // Frameless window resize handles (8 edges/corners). Thin strips so they
+    // never cover title-bar buttons, the sort trigger or card clicks.
+    component ResizeHandle: MouseArea {
+        id: rh
+        property var edges: Qt.LeftEdge
+        property int resizeCursor: Qt.SizeHorCursor
+        acceptedButtons: Qt.LeftButton
+        hoverEnabled: true
+        enabled: win.visibility !== Window.Maximized
+        cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
+        onPressed: (mouse) => {
+            if (mouse.button === Qt.LeftButton)
+                win.startSystemResize(rh.edges)
+        }
+    }
+
+    // ---------------- window open/close/minimize fade (Tender style) ----------------
     function playOpen(resume) {
         openAnim.stop()
         closeAnim.stop()
+        minimizeAnim.stop()
         if (App.reducedMotion) {
             surface.opacity = 1
             surface.scale = 1
@@ -55,6 +74,7 @@ Window {
 
     function playClose() {
         openAnim.stop()
+        minimizeAnim.stop()
         if (App.reducedMotion) {
             App.finishCloseFileWindow()
             return
@@ -62,10 +82,42 @@ Window {
         closeAnim.start()
     }
 
+    function playMinimize() {
+        if (win.visibility === Window.Minimized || win.minimizeRequested)
+            return
+        openAnim.stop()
+        closeAnim.stop()
+        if (App.reducedMotion) {
+            win.showMinimized()
+            return
+        }
+        win.minimizeRequested = true
+        minimizeAnim.start()
+    }
+
     onVisibleChanged: {
         if (visible) {
             win.closingRequested = false
-            win.playOpen(false)
+            if (!win.wasMinimized)
+                win.playOpen(false)
+        }
+    }
+    onVisibilityChanged: (visibility) => {
+        if (visibility === Window.Minimized) {
+            win.wasMinimized = true
+            win.minimizeRequested = false
+            if (surface.opacity > 0) {
+                openAnim.stop()
+                closeAnim.stop()
+                minimizeAnim.stop()
+                surface.opacity = 0
+                surface.scale = 0.97
+            }
+        } else if (visibility === Window.Windowed || visibility === Window.Maximized) {
+            if (win.wasMinimized) {
+                win.wasMinimized = false
+                win.playOpen(true)
+            }
         }
     }
     onClosingRequestedChanged: {
@@ -73,6 +125,32 @@ Window {
             win.playClose()
         } else if (visible) {
             win.playOpen(true)
+        }
+    }
+
+    ParallelAnimation {
+        id: minimizeAnim
+        NumberAnimation {
+            target: surface
+            property: "opacity"
+            to: 0
+            duration: 160
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            target: surface
+            property: "scale"
+            to: 0.97
+            duration: 160
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        onFinished: {
+            if (win.minimizeRequested) {
+                win.minimizeRequested = false
+                win.showMinimized()
+            }
         }
     }
 
@@ -425,7 +503,7 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (winBtn.modelData.action === "min")
-                                    win.showMinimized()
+                                    win.playMinimize()
                                 else if (winBtn.modelData.action === "max")
                                     win.toggleMaximize()
                                 else
@@ -1049,6 +1127,88 @@ Window {
             onAccepted: win.confirmAccepted()
             onCancelled: win.pendingAction = ""
         }
+
+        // ---------------- frameless resize hot zones ----------------
+        ResizeHandle {
+            z: 850
+            x: 0
+            anchors.top: parent.top
+            anchors.topMargin: 8
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8
+            width: 6
+            edges: Qt.LeftEdge
+            resizeCursor: Qt.SizeHorCursor
+        }
+        ResizeHandle {
+            z: 850
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: 8
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8
+            width: 6
+            edges: Qt.RightEdge
+            resizeCursor: Qt.SizeHorCursor
+        }
+        ResizeHandle {
+            z: 850
+            y: 0
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            height: 5
+            edges: Qt.TopEdge
+            resizeCursor: Qt.SizeVerCursor
+        }
+        ResizeHandle {
+            z: 850
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            height: 6
+            edges: Qt.BottomEdge
+            resizeCursor: Qt.SizeVerCursor
+        }
+        ResizeHandle {
+            z: 850
+            x: 0
+            y: 0
+            width: 8
+            height: 8
+            edges: Qt.LeftEdge | Qt.TopEdge
+            resizeCursor: Qt.SizeFDiagCursor
+        }
+        ResizeHandle {
+            z: 850
+            anchors.right: parent.right
+            y: 0
+            width: 8
+            height: 8
+            edges: Qt.RightEdge | Qt.TopEdge
+            resizeCursor: Qt.SizeBDiagCursor
+        }
+        ResizeHandle {
+            z: 850
+            x: 0
+            anchors.bottom: parent.bottom
+            width: 8
+            height: 8
+            edges: Qt.LeftEdge | Qt.BottomEdge
+            resizeCursor: Qt.SizeBDiagCursor
+        }
+        ResizeHandle {
+            z: 850
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: 8
+            height: 8
+            edges: Qt.RightEdge | Qt.BottomEdge
+            resizeCursor: Qt.SizeFDiagCursor
+        }
     }
 
     Connections {
@@ -1057,6 +1217,12 @@ Window {
             win.pendingAction = ""
             confirmDialog.hasCancel = false
             confirmDialog.show("属性", "属性窗口（Tender 自绘）正在开发中。\n" + path, "知道了", "")
+        }
+        function onRevealRequested(row) {
+            if (row >= 0 && row < grid.count) {
+                grid.currentIndex = row
+                grid.positionViewAtIndex(row, GridView.PositionAtCenter)
+            }
         }
     }
 

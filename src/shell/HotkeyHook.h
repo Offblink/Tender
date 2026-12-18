@@ -7,11 +7,16 @@
 #include <QString>
 #include <QVector>
 
-class QTimer;
+#include <atomic>
 
 class Settings;
 
 /// Installs a WH_KEYBOARD_LL hook and turns key events into shell actions.
+///
+/// The hook callback itself only updates the pure state machine and posts the
+/// result to the hook thread's message loop: no SendInput, no file IO and no
+/// signal emission run inside keyboardProc, so Windows' LowLevelHooksTimeout
+/// cannot drop the hook while a synthesized modifier is held down.
 class HotkeyHook : public QObject
 {
     Q_OBJECT
@@ -43,20 +48,44 @@ signals:
     void altTabCancel();
 
 private:
+    struct PostedEvent {
+        int vk = 0;
+        bool down = false;
+        bool injected = false;
+        HotkeyState::Result result;
+    };
+
+    struct PendingInject {
+        int vk = 0;
+        bool down = false;
+        quint64 generation = 0;
+        qint64 queuedAtMs = 0;
+    };
+
     static LRESULT CALLBACK keyboardProc(int nCode, WPARAM wParam, LPARAM lParam);
-    static HotkeyHook *s_instance;
+    static std::atomic<HotkeyHook *> s_instance;
+    static std::atomic<void *> s_hook;
+    static qint64 nowMs();
 
     void updateEnabled();
+    void drainPosted();
+    void processPosted(const PostedEvent &event);
     bool sendKey(int vk, bool down);
     void applyInjections(const QVector<HotkeyState::Inject> &injects);
     void flushPendingReleases();
+    void checkWatchdog();
     void dispatchAction(const QString &action);
-    void logProbe(int vk, bool down, bool injected, const HotkeyState::Result &result);
+    void logProbe(int vk, bool down, bool injected, const HotkeyState::Result &result,
+                  const QString &extra = QString());
 
-    HotkeyState m_state;
+    HotkeyState m_state; // guarded by g_stateMutex
     Settings *m_settings = nullptr;
     void *m_hook = nullptr;
-    QString m_probeFile;
-    QTimer *m_retryTimer = nullptr;
-    QVector<HotkeyState::Inject> m_pendingReleases;
+    QString m_probeFile; // guarded by g_stateMutex
+    QVector<PostedEvent> m_posted; // hook thread only
+    QVector<PendingInject> m_pendingReleases; // guarded by g_injectMutex
+    quint64 m_vkGeneration[256]{}; // guarded by g_injectMutex
+    quint64 m_nextGeneration = 1; // guarded by g_injectMutex
+    std::atomic<qint64> m_lastEventMs{0};
+    std::atomic<bool> m_shuttingDown{false};
 };

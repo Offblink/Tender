@@ -25,6 +25,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <objbase.h>
 #include <shellapi.h>
 #include <cstring>
@@ -87,6 +88,9 @@ private slots:
     void hotkeyDisabledPassThrough();
     void hotkeyMediaKeys();
     void hotkeyWinE();
+    void hotkeyCtrlAlwaysPassThrough();
+    void hotkeyResetClearsAllLatches();
+    void hotkeyExtendedKeyClassification();
     void fileListModelAndFormatting();
     void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
@@ -1180,6 +1184,89 @@ void TestCore::hotkeyWinE()
     only.onKey(HotkeyState::KeyLWin, false, false);
 }
 
+void TestCore::hotkeyCtrlAlwaysPassThrough()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, false, true, true);
+
+    // Ctrl is never swallowed or injected, regardless of Win/Alt state.
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
+    r = st.onKey(HotkeyState::KeyRControl, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
+    QVERIFY(st.ctrlDown());
+    r = st.onKey(HotkeyState::KeyRControl, false, false);
+    QVERIFY(!r.swallow);
+    r = st.onKey(HotkeyState::KeyLControl, false, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(!st.ctrlDown());
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, false, false).swallow);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.inject.isEmpty());
+    r = st.onKey(HotkeyState::KeyLControl, false, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, false, false).swallow);
+}
+
+void TestCore::hotkeyResetClearsAllLatches()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, false, true, true);
+
+    // Ctrl/Shift latched, then reset must clear them so Win+E is not blocked.
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    st.reset();
+    QVERIFY(!st.ctrlDown());
+    QVERIFY(!st.shiftDown());
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyE, true, false);
+    QCOMPARE(r.action, QStringLiteral("explorer"));
+    st.onKey(HotkeyState::KeyE, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Shift latched, then reset: Alt+Tab must start forward, not backward.
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    st.reset();
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyTab, true, false);
+    QCOMPARE(r.action, QStringLiteral("altTabShowFwd"));
+    st.onKey(HotkeyState::KeyTab, false, false);
+    st.onKey(HotkeyState::KeyLMenu, false, false);
+
+    // reset also clears Win/Alt latches and injected flags.
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyE, true, false).inject.isEmpty());
+    st.reset();
+    QVERIFY(!st.winDown());
+    QVERIFY(!st.winInjected());
+    QVERIFY(!st.altDown());
+    QVERIFY(!st.hasLatchedKeys());
+}
+
+void TestCore::hotkeyExtendedKeyClassification()
+{
+    QVERIFY(HotkeyState::isExtendedKey(HotkeyState::KeyLWin));
+    QVERIFY(HotkeyState::isExtendedKey(HotkeyState::KeyRWin));
+    QVERIFY(HotkeyState::isExtendedKey(HotkeyState::KeyRControl));
+    QVERIFY(HotkeyState::isExtendedKey(HotkeyState::KeyRMenu));
+    for (int vk : {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C, 0x2D, 0x2E,
+                   0x5D, 0x6F, 0x90}) {
+        QVERIFY2(HotkeyState::isExtendedKey(vk), qPrintable(QString::number(vk, 16)));
+    }
+    QVERIFY(!HotkeyState::isExtendedKey(HotkeyState::KeyE));
+    QVERIFY(!HotkeyState::isExtendedKey(HotkeyState::KeyTab));
+    QVERIFY(!HotkeyState::isExtendedKey(HotkeyState::KeyLControl));
+    QVERIFY(!HotkeyState::isExtendedKey(HotkeyState::KeyLMenu));
+    QVERIFY(!HotkeyState::isExtendedKey(HotkeyState::KeyLShift));
+}
+
 void TestCore::fileListModelAndFormatting()
 {
     FileListModel model;
@@ -1498,7 +1585,90 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(exeIds.contains(QStringLiteral("runAsAdmin")));
         QVERIFY(exeIds.contains(QStringLiteral("pinStart")));
         QVERIFY(exeIds.contains(QStringLiteral("pinTaskbar")));
+        QVERIFY(exeIds.contains(QStringLiteral("lockApp")));
         QVERIFY(exeIds.contains(QStringLiteral("openLocation")));
+        QVERIFY(lnkIds.contains(QStringLiteral("lockApp")));
+
+        // R0.1: Unlock is a submenu labelled exactly "Unlock" (no bare action).
+        auto findItem = [](const QVariantList &list, const QString &id) {
+            for (const QVariant &v : list) {
+                if (v.toMap().value(QStringLiteral("id")).toString() == id)
+                    return v.toMap();
+            }
+            return QVariantMap();
+        };
+        const QVariantList itemMenu = svc.contextMenuItems(txtPath, false);
+        const QVariantMap unlockItem = findItem(itemMenu, QStringLiteral("unlock"));
+        QCOMPARE(unlockItem.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
+        const QVariantList unlockSub = unlockItem.value(QStringLiteral("submenu")).toList();
+        QCOMPARE(unlockSub.size(), 3);
+        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockMove")).value(QStringLiteral("label")).toString(),
+                 QStringLiteral("强制移动到…"));
+        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockDelete")).value(QStringLiteral("label")).toString(),
+                 QStringLiteral("强制删除"));
+        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockRename")).value(QStringLiteral("label")).toString(),
+                 QStringLiteral("强制重命名…"));
+        const QVariantMap backdropUnlock = findItem(svc.contextMenuItems(QString(), true),
+                                                    QStringLiteral("unlock"));
+        QCOMPARE(backdropUnlock.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
+        QCOMPARE(backdropUnlock.value(QStringLiteral("submenu")).toList().size(), 3);
+        QVERIFY(!txtIds.contains(QStringLiteral("lockApp")));
+        QVERIFY(!txtIds.contains(QStringLiteral("unlockMove")));
+        QCOMPARE(findItem(svc.contextMenuItems(exePath, false), QStringLiteral("lockApp"))
+                     .value(QStringLiteral("label")).toString(),
+                 QStringLiteral("设置应用锁"));
+        QCOMPARE(findItem(svc.contextMenuItems(lnkPath, false), QStringLiteral("lockApp"))
+                     .value(QStringLiteral("label")).toString(),
+                 QStringLiteral("设置应用锁"));
+
+        // R0.1: unlock submenu hints + lockApp signal.
+        QSignalSpy unlockSpy(&svc, &FileManagerService::unlockRequested);
+        svc.invokeContextMenu(QStringLiteral("unlock"), txtPath);
+        QCOMPARE(unlockSpy.count(), 0);
+        svc.invokeContextMenu(QStringLiteral("unlockMove"), txtPath);
+        QCOMPARE(unlockSpy.count(), 1);
+        QCOMPARE(unlockSpy.at(0).at(0).toString(), txtPath);
+        QCOMPARE(unlockSpy.at(0).at(1).toString(), QStringLiteral("move"));
+        svc.invokeContextMenu(QStringLiteral("unlockDelete"), txtPath);
+        svc.invokeContextMenu(QStringLiteral("unlockRename"), txtPath);
+        QCOMPARE(unlockSpy.count(), 3);
+        QCOMPARE(unlockSpy.at(1).at(1).toString(), QStringLiteral("delete"));
+        QCOMPARE(unlockSpy.at(2).at(1).toString(), QStringLiteral("rename"));
+        svc.invokeContextMenu(QStringLiteral("unlockDelete"), QString());
+        QCOMPARE(unlockSpy.count(), 4);
+        QCOMPARE(unlockSpy.at(3).at(0).toString(), svc.path());
+
+        QSignalSpy lockSpy(&svc, &FileManagerService::lockAppRequested);
+        svc.invokeContextMenu(QStringLiteral("lockApp"), exePath);
+        QCOMPARE(lockSpy.count(), 1);
+        QCOMPARE(lockSpy.at(0).at(0).toString(), exePath);
+
+        // R0.1: openLocation / navigate use Win32 attributes so .lnk jumps too.
+        const QString subDir = FileManagerService::normalizeInputPath(
+            d.filePath(QStringLiteral("zdir")));
+        QVERIFY(svc.navigate(subDir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == subDir, 5000);
+        svc.invokeContextMenu(QStringLiteral("openLocation"), lnkPath);
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+        QCOMPARE(model->selectedCount(), 1);
+        QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
+                 QStringLiteral("short.lnk"));
+
+        QVERIFY(svc.navigate(subDir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == subDir, 5000);
+        svc.invokeContextMenu(QStringLiteral("openLocation"), exePath);
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+        QCOMPARE(model->selectedCount(), 1);
+        QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
+                 QStringLiteral("tool.exe"));
+
+        QVERIFY(svc.navigate(subDir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == subDir, 5000);
+        QVERIFY(svc.navigate(lnkPath));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+        QCOMPARE(model->selectedCount(), 1);
+        QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
+                 QStringLiteral("short.lnk"));
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();

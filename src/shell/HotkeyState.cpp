@@ -20,6 +20,39 @@ bool HotkeyState::isCtrlKey(int vk)
     return vk == KeyLControl || vk == KeyRControl || vk == KeyControl;
 }
 
+bool HotkeyState::isExtendedKey(int vk)
+{
+    switch (vk) {
+    case KeyLWin:
+    case KeyRWin:
+    case KeyRControl:
+    case KeyRMenu:
+    case 0x21: // PageUp
+    case 0x22: // PageDown
+    case 0x23: // End
+    case 0x24: // Home
+    case 0x25: // Left
+    case 0x26: // Up
+    case 0x27: // Right
+    case 0x28: // Down
+    case 0x2C: // PrintScreen
+    case 0x2D: // Insert
+    case 0x2E: // Delete
+    case 0x5D: // Apps
+    case 0x6F: // Numpad divide
+    case 0x90: // NumLock
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool HotkeyState::hasLatchedKeys() const
+{
+    return m_winDown || m_winInjected || m_altDown || m_altInjected || m_altTabActive
+        || !m_forwardedKeys.isEmpty();
+}
+
 HotkeyState::Result HotkeyState::reset()
 {
     Result r;
@@ -42,6 +75,8 @@ HotkeyState::Result HotkeyState::reset()
     m_altCombo = false;
     m_altInjected = false;
     m_altTabActive = false;
+    m_shiftDown = false;
+    m_ctrlDown = false;
     m_forwardedKeys.clear();
     m_swallowUps.clear();
     return r;

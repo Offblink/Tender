@@ -61,7 +61,10 @@ void forceForeground(QWindow *window)
     if (!window)
         return;
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    ShowWindow(hwnd, SW_SHOW);
+    if (IsIconic(hwnd))
+        ShowWindow(hwnd, SW_RESTORE);
+    else
+        ShowWindow(hwnd, SW_SHOW);
     const HWND fg = GetForegroundWindow();
     const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
     const DWORD curThread = GetCurrentThreadId();
@@ -323,11 +326,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_unlock = new UnlockService(m_settings, this);
     m_usage = new UsageService(m_settings, icons, this);
 
-    if (m_icons && !m_icons->contains(QStringLiteral("file:tender"))) {
-        const QImage tenderIcon = winutil::exeIcon(QCoreApplication::applicationFilePath(), 32);
-        if (!tenderIcon.isNull())
-            m_icons->setImage(QStringLiteral("file:tender"), tenderIcon);
-    }
     m_file = new FileManagerService(icons, m_settings, this);
     connect(m_file, &FileManagerService::pathChanged, this, [this]() {
         emit fileWindowTitleChanged();
@@ -339,6 +337,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
     connect(m_file, &FileManagerService::pinRequested, this,
             [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
+    connect(m_file, &FileManagerService::lockAppRequested, this, [this](const QString &path) {
+        if (!m_registry || path.isEmpty())
+            return;
+        const QString appId = m_registry->appIdForPath(path);
+        if (!appId.isEmpty())
+            lockApp(appId);
+    });
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -1087,7 +1092,7 @@ void ShellController::updateFileWindowTitle()
     if (!m_fileWindow || !m_fileWindow->isVisible())
         return;
     const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
-    m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("file:tender"));
+    m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("glyph:tender"));
 }
 
 void ShellController::openFileWindow(const QString &path, const QString &select)
@@ -1118,7 +1123,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
                 const int w = parts.at(2).toInt(&okW);
                 const int h = parts.at(3).toInt(&okH);
                 if (okX && okY && okW && okH) {
-                    const QRect candidate(x, y, qMax(720, w), qMax(480, h));
+                    const QRect candidate(x, y, qMax(760, w), qMax(480, h));
                     if (candidate.intersects(avail) && candidate.width() > 200
                         && candidate.height() > 200)
                         target = candidate;
@@ -1126,7 +1131,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
             }
         }
         if (!target.isValid()) {
-            const int w = qMin(1120, qMax(720, avail.width() - 80));
+            const int w = qMin(1120, qMax(760, avail.width() - 80));
             const int h = qMin(720, qMax(480, avail.height() - 80));
             target = QRect(avail.x() + (avail.width() - w) / 2,
                            avail.y() + (avail.height() - h) / 2, w, h);
@@ -1137,7 +1142,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
         const DWORD cornerPref = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
                               sizeof(cornerPref));
-        m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("file:tender"));
+        m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("glyph:tender"));
     }
     forceForeground(m_fileWindow);
 }
@@ -2237,10 +2242,17 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
     const HWND fg = GetForegroundWindow();
     const bool fgIsTarget = fg == hwnd
         || (fg && winutil::isWindowOurs(fg) && trackedActive);
-    if (!IsIconic(hwnd) && fgIsTarget)
-        WindowTracker::minimizeWindow(hwnd);
-    else
+    if (!IsIconic(hwnd) && fgIsTarget) {
+        // Tender's own file window fades/scales down before minimizing; the
+        // native minimizer would snap abruptly.
+        if (m_fileWindow && m_fileWindow->isVisible()
+            && hwnd == reinterpret_cast<HWND>(m_fileWindow->winId()))
+            QMetaObject::invokeMethod(m_fileWindow, "playMinimize");
+        else
+            WindowTracker::minimizeWindow(hwnd);
+    } else {
         WindowTracker::activateWindow(hwnd);
+    }
     m_tracker->refreshNow();
 }
 

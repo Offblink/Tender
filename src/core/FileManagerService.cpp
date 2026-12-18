@@ -38,6 +38,21 @@
 
 namespace {
 
+// Qt's QFileInfo::exists()/isFile() report false for regular .lnk files on
+// Windows, so every existence/type decision goes through Win32 attributes.
+DWORD pathAttributes(const QString &path)
+{
+    if (path.isEmpty())
+        return INVALID_FILE_ATTRIBUTES;
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    return GetFileAttributesW(wpath.c_str());
+}
+
+bool attributeIsDir(DWORD attrs)
+{
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
 qint64 fileTimeToMs(const FILETIME &ft)
 {
     const quint64 raw = (quint64(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
@@ -1085,12 +1100,14 @@ bool FileManagerService::navigate(const QString &input)
         openInExplorer(normalized);
         return true;
     }
-    const QFileInfo info(normalized);
-    if (!info.exists()) {
+    const DWORD attrs = pathAttributes(normalized);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
         setError(QStringLiteral("找不到该文件夹：") + normalized);
         return false;
     }
-    if (info.isFile()) {
+    if (!attributeIsDir(attrs)) {
+        // A file (including .lnk/exe) navigates to its parent and selects it.
+        const QFileInfo info(normalized);
         const QString parent = normalizeInputPath(info.absolutePath());
         if (parent.isEmpty()) {
             setError(QStringLiteral("路径无效：") + input);
@@ -1098,10 +1115,6 @@ bool FileManagerService::navigate(const QString &input)
         }
         loadDirectory(parent, HistoryMode::NewEntry, {info.fileName()});
         return true;
-    }
-    if (!info.isDir()) {
-        setError(QStringLiteral("不是文件夹：") + normalized);
-        return false;
     }
     if (normalized == m_path) {
         refresh();
@@ -1171,13 +1184,25 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     sortEntries(entries);
     m_model.setEntries(std::move(entries));
     m_model.setCutPaths(m_cutPaths);
-    if (!selectNames.isEmpty())
+    int revealRow = -1;
+    if (!selectNames.isEmpty()) {
         m_model.selectPaths(selectNames);
+        const QSet<QString> selected = m_model.selectedPaths();
+        const QVector<FileEntry> &rows = m_model.entries();
+        for (int r = 0; r < rows.size(); ++r) {
+            if (selected.contains(rows.at(r).path)) {
+                revealRow = r;
+                break;
+            }
+        }
+    }
     setLoading(false);
     if (m_countVisit) {
         m_countVisit = false;
         recordVisit(path);
     }
+    if (revealRow >= 0)
+        emit revealRequested(revealRow);
 }
 
 void FileManagerService::selectRow(int row, bool ctrl, bool shift)
@@ -1217,8 +1242,7 @@ void FileManagerService::openInExplorer(const QString &target)
     const QString normalized = normalizeInputPath(target);
     if (normalized.isEmpty())
         return;
-    const QFileInfo info(normalized);
-    if (info.isDir()) {
+    if (attributeIsDir(pathAttributes(normalized))) {
         const std::wstring params = QStringLiteral("\"%1\"").arg(normalized).toStdWString();
         ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
     } else {
@@ -1399,14 +1423,35 @@ void FileManagerService::moveQuickAccess(int from, int to)
 QVariantList FileManagerService::contextMenuItems(const QString &path, bool backdrop)
 {
     QVariantList items;
+    const QString unlockLabel = QStringLiteral("Unlock");
+
+    auto makeSubItem = [](const QString &id, const QString &label) {
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), id);
+        map.insert(QStringLiteral("label"), label);
+        map.insert(QStringLiteral("shortcut"), QString());
+        map.insert(QStringLiteral("enabled"), true);
+        map.insert(QStringLiteral("separator"), false);
+        map.insert(QStringLiteral("submenu"), QVariantList());
+        return map;
+    };
+    auto unlockSubmenu = [&makeSubItem]() {
+        QVariantList sub;
+        sub.append(makeSubItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…")));
+        sub.append(makeSubItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除")));
+        sub.append(makeSubItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…")));
+        return sub;
+    };
     auto add = [&items](const QString &id, const QString &label,
-                        const QString &shortcut = QString(), bool enabled = true) {
+                        const QString &shortcut = QString(), bool enabled = true,
+                        const QVariantList &submenu = QVariantList()) {
         QVariantMap map;
         map.insert(QStringLiteral("id"), id);
         map.insert(QStringLiteral("label"), label);
         map.insert(QStringLiteral("shortcut"), shortcut);
         map.insert(QStringLiteral("enabled"), enabled);
         map.insert(QStringLiteral("separator"), false);
+        map.insert(QStringLiteral("submenu"), submenu);
         items.append(map);
     };
     auto addSeparator = [&items]() {
@@ -1416,6 +1461,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("shortcut"), QString());
         map.insert(QStringLiteral("enabled"), false);
         map.insert(QStringLiteral("separator"), true);
+        map.insert(QStringLiteral("submenu"), QVariantList());
         items.append(map);
     };
 
@@ -1430,7 +1476,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
         addSeparator();
-        add(QStringLiteral("unlock"), QStringLiteral("解锁此文件夹…"));
+        add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
         add(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
         return items;
     }
@@ -1444,16 +1490,13 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     }
 
     const QFileInfo info(path);
-    // QFileInfo::exists() reports false for regular .lnk files on Windows;
-    // query the Win32 attributes directly so shortcut items get their menu.
-    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
-    const DWORD fileAttrs = GetFileAttributesW(wpath.c_str());
+    const DWORD fileAttrs = pathAttributes(path);
     const bool exists = fileAttrs != INVALID_FILE_ATTRIBUTES;
     if (!exists) {
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
         return items;
     }
-    const bool isDir = (fileAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const bool isDir = attributeIsDir(fileAttrs);
     const QString ext = info.suffix().toLower();
     const bool isExe = !isDir && ext == QStringLiteral("exe");
     const bool isLnk = !isDir && ext == QStringLiteral("lnk");
@@ -1463,6 +1506,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员身份运行"));
         add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
         add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+        add(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
         add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
     }
     if (isDir) {
@@ -1473,7 +1517,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     }
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
     addSeparator();
-    add(QStringLiteral("unlock"), QStringLiteral("解锁文件…"));
+    add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
     addSeparator();
     add(QStringLiteral("properties"), QStringLiteral("属性"), QStringLiteral("Alt+Enter"));
     add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
@@ -1540,8 +1584,7 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
     if (action == QStringLiteral("open")) {
         if (path.isEmpty())
             return;
-        const QFileInfo info(path);
-        if (info.isDir() && !recycleView()) {
+        if (attributeIsDir(pathAttributes(path)) && !recycleView()) {
             navigate(path);
             return;
         }
@@ -1559,17 +1602,41 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
         emit pinRequested(path, QStringLiteral("start"));
     } else if (action == QStringLiteral("pinTaskbar")) {
         emit pinRequested(path, QStringLiteral("taskbar"));
+    } else if (action == QStringLiteral("lockApp")) {
+        if (!path.isEmpty())
+            emit lockAppRequested(path);
     } else if (action == QStringLiteral("pinQuick")) {
         toggleQuickAccessPin(path);
     } else if (action == QStringLiteral("openLocation")) {
-        if (!path.isEmpty())
+        if (path.isEmpty())
+            return;
+        const DWORD attrs = pathAttributes(path);
+        if (attrs == INVALID_FILE_ATTRIBUTES) {
+            setError(QStringLiteral("找不到该项目：") + path);
+            return;
+        }
+        if (attributeIsDir(attrs)) {
             navigate(path);
+            return;
+        }
+        // Jump to the parent folder and select + reveal the item (exe/lnk).
+        const QFileInfo info(path);
+        const QString parent = normalizeInputPath(info.absolutePath());
+        if (parent.isEmpty()) {
+            setError(QStringLiteral("路径无效：") + path);
+            return;
+        }
+        loadDirectory(parent, HistoryMode::NewEntry, {info.fileName()});
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
     } else if (action == QStringLiteral("properties")) {
         showProperties(path);
-    } else if (action == QStringLiteral("unlock")) {
-        emit unlockRequested(path.isEmpty() ? m_path : path, QString());
+    } else if (action == QStringLiteral("unlockMove")) {
+        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("move"));
+    } else if (action == QStringLiteral("unlockDelete")) {
+        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("delete"));
+    } else if (action == QStringLiteral("unlockRename")) {
+        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("rename"));
     } else if (action == QStringLiteral("newFolder")) {
         createNewFolder();
     } else if (action == QStringLiteral("refresh")) {
