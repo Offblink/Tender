@@ -431,16 +431,17 @@ Item {
             ctx.restore()
         }
         if (mute > 0.001) {
+            var sx0 = -1.2
+            var sy0 = -8.8
+            var sx1 = 9.6
+            var sy1 = 8.2
+            var prog = easeOut(clamp(mute * 1.05, 0, 1))
             ctx.save()
-            ctx.translate(4.1, 0)
-            ctx.rotate((1 - mute) * -Math.PI / 4)
-            ctx.globalAlpha = a * easeOut(mute)
-            var arm = 3.9 * (0.55 + 0.45 * easeOut(mute)) * (1 + 0.12 * Math.sin(Math.PI * mute))
+            ctx.globalAlpha = a * clamp(mute * 1.5, 0, 1)
+            ctx.lineWidth = 1.8
             ctx.beginPath()
-            ctx.moveTo(-arm, -arm)
-            ctx.lineTo(arm, arm)
-            ctx.moveTo(arm, -arm)
-            ctx.lineTo(-arm, arm)
+            ctx.moveTo(sx0, sy0)
+            ctx.lineTo(sx0 + (sx1 - sx0) * prog, sy0 + (sy1 - sy0) * prog)
             ctx.stroke()
             ctx.restore()
         }
