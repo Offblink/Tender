@@ -449,7 +449,13 @@
 - **属性移除**：`properties` 菜单项（文件/文件夹/回收站）与 `Alt+Enter` 快捷键删除；`propertyRequested` 信号 / `showProperties` / 占位 Dialog 一并删除（用户已取消 M-P）。
 - 验收：`ctest` 新增 `fileManagerHiddenIconAndAdminRun`（菜单项/ico 覆盖与恢复/`adminRun` 勾选持久化/隐藏位切换与按开关过滤+hidden 角色/默认设置/菜单无 properties 与 runAsAdminOnce）；`settingsDefaultsAndPersistence` 新增三个 key 的默认值与持久化断言。
 
-## 14. 公共文件对话框 / 文件传输窗口接管清单（待重写，2026-12-19 汇总）
+## 14. 公共文件对话框 / 文件传输窗口接管清单（2026-12-19 汇总；详细规格见 `docs/SPEC-FILE-DIALOGS.md`）
+
+> **用户 2026-12-19 补充口径**：
+> - 重点补 **选择器、传输、冲突**；
+> - 冲突若属于**移动 / 删除 / 重命名**，直接打开 **Unlock 对应窗口**（hint=`move`/`delete`/`rename`），不弹通用冲突框；
+> - 「打开方式」简化成**文件菜单的一个选项**，点开后是 **exe 选择器**；
+> - 完整设计/里程碑（F1 选择器、F2 传输队列、F3 冲突、F4 打开方式）见 `docs/SPEC-FILE-DIALOGS.md`。
 
 | 类 | 当前实现 / 入口 | 现状 | 接管方向 |
 |---|---|---|---|
@@ -458,14 +464,14 @@
 | 选择文件夹（Unlock 强制移动目标） | `UnlockService::pickFolder()` ← `UnlockWindow.qml:102`（`QFileDialog::getExistingDirectory`） | 系统原生 | Tender 文件夹选择器（复用 FileWindow 卡片网格/侧栏/面包屑） |
 | 打开图片（Dyn 壁纸） | `WallpaperService::pickGif()` ← `DynSettingsPage.qml:358`（QFileDialog；gif/png/jpg/bmp/tiff） | 系统原生 | Tender 图片选择器（预览缩略图 + 过滤） |
 | 打开 .ico（更改图标） | `FileManagerService::chooseCustomIcon()` ← 文件/文件夹右键菜单（本轮新增） | 系统原生（filter `*.ico`） | 同一文件选择器组件（ico 过滤） |
-| 复制 / 移动（剪贴板粘贴、Ctrl+C/X/V） | `FileManagerService::performFileOp`（`IFileOperation::PerformOperations`，未加 `FOF_SILENT`/`FOF_NO_UI`） | 系统 Shell 传输进度窗/冲突/覆盖/跳过/权限弹窗 | Tender 自绘传输队列/进度窗 + 冲突 Dialog（保留两者/替换/跳过/全部应用）+ 取消/速度/剩余时间；`IFileOperation` 加 `FOF_SILENT`/`FOF_NO_UI` 或自管 worker，失败/占用走 `UnlockWindow` |
-| 删除（回收站/永久） | `FileManagerService::deleteSelection` → `IFileOperation::DeleteItems` | Tender 自绘确认 Dialog，但 Shell 权限/回收站冲突仍会弹系统框 | 同上；删除并入传输队列 |
+| 复制 / 移动（剪贴板粘贴、Ctrl+C/X/V） | `FileManagerService::performFileOp`（`IFileOperation::PerformOperations`，未加 `FOF_SILENT`/`FOF_NO_UI`） | 系统 Shell 传输进度窗/冲突/覆盖/跳过/权限弹窗 | Tender 传输队列/进度窗 + 冲突 Dialog（保留两者/替换/跳过/全部应用）+ 取消/速度/剩余时间；`IFileOperation` 加 `FOF_SILENT`/`FOF_NO_UI` 或自管 worker，**移动/删除/重命名冲突直接开 `UnlockWindow` 对应 hint** |
+| 删除（回收站/永久） | `FileManagerService::deleteSelection` → `IFileOperation::DeleteItems` | Tender 自绘确认 Dialog，但 Shell 权限/回收站冲突仍会弹系统框 | 同上；删除并入传输队列；占用/权限冲突 → `UnlockWindow(hint=delete)` |
 | 拖放（OLE 拖出/拖入，M1） | 计划中（`IDataObject`/`IDropTarget` + `IFileOperation`） | 未来会触发 Shell 进度/冲突窗 | 复用同一传输队列与冲突 Dialog；拖入回收站=回收站删除确认 |
-| 回收站还原/清空、重命名/新建（M1） | 计划中 | Shell 动词/操作 UI | 归入传输队列或轻量 Tender 进度 |
+| 回收站还原/清空、重命名/新建（M1） | 计划中 | Shell 动词/操作 UI | 归入传输队列或轻量 Tender 进度；重命名占用冲突 → `UnlockWindow(hint=rename)` |
 | Shell 上下文菜单（系统/第三方动词） | M2 `ContextMenuHost` helper + 自绘 `FileMenu` 子菜单 | 系统菜单（当前未接） | 已定方案：子进程枚举 `IContextMenu(2/3)` → 自绘菜单，失败回退系统菜单 |
-| 「打开方式」/关联程序选择 | 双击/`openItem` 的 `ShellExecuteExW("open")` | 未关联类型时弹 Windows 打开方式选择器 | 后续评估：Tender 应用选择面板（需应用注册表枚举） |
+| 「打开方式」/关联程序选择 | 双击/`openItem` 的 `ShellExecuteExW("open")` | 未关联类型时弹 Windows 打开方式选择器 | **文件菜单加「打开方式…」→ Tender exe 选择器 → 用选中 exe 打开该文件（不改注册表/不弹系统打开方式窗）**（§5） |
 | 属性表 | 原 `Alt+Enter`/菜单属性 → Shell 属性（已禁） | 用户取消 M-P；菜单与快捷键已删 | 不接管（保持零 Shell 属性调用） |
 | UAC 提权 / SmartScreen | `ShellExecuteExW("runas")` / 未知 exe 首次运行 | 系统安全桌面 / SmartScreen | **不可接管**（系统安全边界），仅做菜单勾选/管理员运行分支 |
 | 用资源管理器打开 / 在资源管理器中显示 | `FileManagerService::openInExplorer`（`explorer.exe /select`） | Explorer 窗口（逃生舱） | 保留逃生舱；主流程 `openLocation` 走 Tender 文件窗口 |
 
-> 建议：把「Tender 自绘选择器（打开文件/保存文件/选文件夹/图片/ico，多选/过滤/路径输入）」与「Tender 传输队列（复制/移动/删除/拖放，进度+冲突+取消+Unlock 联动）」作为独立两块新工作项排期（M1 拖放/重命名依赖后者；M4 watcher 仍保留 Explorer 逃生舱）。
+> 排期：先 F1 选择器（+F4 打开方式），再 F2 传输队列 → F3 冲突（Unlock 直连）→ F5 接 M1/D3；M4 watcher 仍保留 Explorer 逃生舱。
