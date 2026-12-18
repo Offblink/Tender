@@ -1555,7 +1555,8 @@ Window {
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: modelData.repeat === "memo" ? "随手" : modelData.time
+                                                visible: modelData.repeat !== "memo"
+                                                text: modelData.time
                                                 color: routineRow.done
                                                     ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
                                                     : Expressive.contentSecondaryContainer
@@ -1566,7 +1567,8 @@ Window {
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                width: parent.width - 46
+                                                width: parent.width
+                                                    - (modelData.repeat === "memo" ? 0 : 46)
                                                 text: modelData.title.length > 0 ? modelData.title : "提醒"
                                                 elide: Text.ElideRight
                                                 color: routineRow.done
