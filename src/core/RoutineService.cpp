@@ -82,11 +82,13 @@ bool RoutineService::isValidRepeat(const QString &repeat)
 {
     return repeat == QStringLiteral("once") || repeat == QStringLiteral("daily")
         || repeat == QStringLiteral("weekdays") || repeat == QStringLiteral("weekends")
-        || repeat == QStringLiteral("custom");
+        || repeat == QStringLiteral("custom") || repeat == QStringLiteral("memo");
 }
 
 QString RoutineService::repeatLabel(const QString &repeat, const QVector<int> &days)
 {
+    if (repeat == QStringLiteral("memo"))
+        return QStringLiteral("随手");
     if (repeat == QStringLiteral("once"))
         return QStringLiteral("单次");
     if (repeat == QStringLiteral("daily"))
@@ -130,10 +132,15 @@ QString RoutineService::validate(const QString &title, const QString &time, cons
 {
     if (title.trimmed().isEmpty())
         return QStringLiteral("请填写标题");
+    if (!isValidRepeat(repeat))
+        return QStringLiteral("类型无效");
+    if (repeat == QStringLiteral("memo")) {
+        date.clear();
+        days.clear();
+        return {};
+    }
     if (!isValidTime(time))
         return QStringLiteral("时间格式应为 HH:mm");
-    if (!isValidRepeat(repeat))
-        return QStringLiteral("重复类型无效");
     if (repeat == QStringLiteral("once")) {
         days.clear();
         if (date.isEmpty()) {
@@ -165,7 +172,13 @@ QString RoutineService::validate(const QString &title, const QString &time, cons
 
 void RoutineService::sortRoutines(QVector<Routine> &list)
 {
-    std::sort(list.begin(), list.end(), [](const Routine &a, const Routine &b) {
+    std::stable_sort(list.begin(), list.end(), [](const Routine &a, const Routine &b) {
+        const bool am = a.repeat == QStringLiteral("memo");
+        const bool bm = b.repeat == QStringLiteral("memo");
+        if (am != bm)
+            return !am; // timed reminders first, casual memos after
+        if (am && bm)
+            return false; // keep insertion order among memos
         if (a.time != b.time)
             return a.time < b.time;
         if (a.repeat == QStringLiteral("once") && b.repeat == QStringLiteral("once")
@@ -204,8 +217,9 @@ QVariantList RoutineService::routines() const
         map.insert(QStringLiteral("snoozedUntil"), r.snoozedUntil);
         map.insert(QStringLiteral("skipNext"), r.skipNext);
         map.insert(QStringLiteral("doneToday"),
-                   r.repeat == QStringLiteral("once") ? r.completed
-                                                      : (r.lastDoneDate == today));
+                   (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo"))
+                       ? r.completed
+                       : (r.lastDoneDate == today));
         out.push_back(map);
     }
     return out;
@@ -216,7 +230,7 @@ QVariantList RoutineService::activeReminders() const
     QVariantList out;
     const QString today = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
     for (const Routine &r : m_routines) {
-        if (!m_activeIds.contains(r.id))
+        if (r.repeat == QStringLiteral("memo") || !m_activeIds.contains(r.id))
             continue;
         const QString label = repeatLabel(r.repeat, r.days);
         QString body = label + QStringLiteral(" · ") + r.time;
@@ -276,10 +290,18 @@ bool RoutineService::load()
         r.lastTriggeredAt = obj.value(QStringLiteral("lastTriggeredAt")).toString();
         r.snoozedUntil = obj.value(QStringLiteral("snoozedUntil")).toString();
         r.skipNext = obj.value(QStringLiteral("skipNext")).toBool();
-        if (r.repeat == QStringLiteral("once"))
+        if (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo"))
             r.skipNext = false;
-        if (r.id.isEmpty() || !isValidTime(r.time) || !isValidRepeat(r.repeat))
+        if (r.id.isEmpty() || !isValidRepeat(r.repeat))
             continue;
+        if (r.repeat != QStringLiteral("memo") && !isValidTime(r.time))
+            continue;
+        if (r.repeat == QStringLiteral("memo")) {
+            r.time.clear();
+            r.date.clear();
+            r.days.clear();
+            r.snoozedUntil.clear();
+        }
         loaded.push_back(r);
     }
     sortRoutines(loaded);
@@ -363,7 +385,8 @@ bool RoutineService::addRoutine(const QString &title, const QString &time, const
     r.repeat = repeat;
     r.date = resolvedDate;
     r.days = parsedDays;
-    r.skipNext = repeat == QStringLiteral("once") ? false : skipNext;
+    r.skipNext = (repeat == QStringLiteral("once") || repeat == QStringLiteral("memo"))
+        ? false : skipNext;
     QVector<Routine> next = m_routines;
     next.push_back(r);
     return commit(next);
@@ -397,12 +420,19 @@ bool RoutineService::updateRoutine(const QString &id, const QString &title, cons
     }
     const bool scheduleChanged = r.time != time || r.repeat != repeat || r.date != resolvedDate
         || r.days != parsedDays;
+    const bool wasMemo = r.repeat == QStringLiteral("memo");
+    const bool isMemo = repeat == QStringLiteral("memo");
     r.title = title.trimmed();
     r.time = time;
     r.repeat = repeat;
     r.date = resolvedDate;
     r.days = parsedDays;
-    r.skipNext = repeat == QStringLiteral("once") ? false : skipNext;
+    r.skipNext = (repeat == QStringLiteral("once") || isMemo) ? false : skipNext;
+    if (wasMemo != isMemo) {
+        r.completed = false;
+        r.completedAt.clear();
+        r.lastDoneDate.clear();
+    }
     if (scheduleChanged) {
         r.snoozedUntil.clear();
         r.lastTriggeredAt.clear();
@@ -455,7 +485,7 @@ bool RoutineService::setRoutineDone(const QString &id, bool done)
     Routine &r = next[index];
     const QString today = (m_lastTick.isValid() ? m_lastTick.date() : QDate::currentDate())
                               .toString(QStringLiteral("yyyy-MM-dd"));
-    if (r.repeat == QStringLiteral("once")) {
+    if (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo")) {
         r.completed = done;
         r.completedAt = done ? QDateTime::currentDateTime().toString(Qt::ISODate) : QString();
     } else {
@@ -518,8 +548,8 @@ bool RoutineService::skipNextReminder(const QString &id)
         return false;
     }
     Routine &r = next[index];
-    if (r.repeat == QStringLiteral("once")) {
-        setError(QStringLiteral("单次提醒不支持下次别叫我"));
+    if (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo")) {
+        setError(QStringLiteral("该提醒不支持下次别叫我"));
         return false;
     }
     r.skipNext = true;
@@ -547,7 +577,7 @@ bool RoutineService::matchesDay(const Routine &r, const QDate &date)
 
 QDateTime RoutineService::occurrenceOn(const Routine &r, const QDate &date)
 {
-    if (!isValidTime(r.time))
+    if (r.repeat == QStringLiteral("memo") || !isValidTime(r.time))
         return {};
     if (r.repeat == QStringLiteral("once")) {
         if (r.date.isEmpty() || date.toString(QStringLiteral("yyyy-MM-dd")) != r.date)
@@ -598,6 +628,8 @@ void RoutineService::tick(const QDateTime &now)
     const QString today = now.date().toString(QStringLiteral("yyyy-MM-dd"));
 
     for (Routine &r : next) {
+        if (r.repeat == QStringLiteral("memo"))
+            continue;
         // Completion semantics: once routines stop after completion; recurring
         // routines skip the occurrence already done today.
         if (r.repeat == QStringLiteral("once") && r.completed)

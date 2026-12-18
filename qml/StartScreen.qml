@@ -33,6 +33,7 @@ Window {
     property int routineFormHour: 9
     property int routineFormMinute: 0
     property string routineFormRepeat: "once"
+    property string routineFormType: "timed"
     property string routineFormDate: ""
     property var routineFormDays: [1, 2, 3, 4, 5]
     property bool routineFormSkipNext: false
@@ -113,7 +114,7 @@ Window {
     function routineDone(r) {
         if (!r)
             return false
-        if (r.repeat === "once")
+        if (r.repeat === "once" || r.repeat === "memo")
             return !!r.completed
         return r.lastDoneDate === stateDateKey(win.currentDate)
     }
@@ -121,10 +122,22 @@ Window {
     function routineBadge(r) {
         if (!r)
             return ""
+        if (r.repeat === "memo")
+            return "随手备忘"
         var base = r.repeat === "once" && r.date && r.date.length >= 10
             ? "单次 · " + r.date.substring(5)
             : (r.repeatLabel || "")
         return r.skipNext ? base + " · 下次跳过" : base
+    }
+
+    function routineMemoCount() {
+        var list = App.routines || []
+        var n = 0
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].repeat === "memo")
+                n++
+        }
+        return n
     }
 
     readonly property var hourValues: {
@@ -312,6 +325,7 @@ Window {
         win.routineFormHour = h
         win.routineFormMinute = 0
         win.routineFormRepeat = "once"
+        win.routineFormType = "timed"
         win.routineFormDate = ""
         win.routineFormDays = [1, 2, 3, 4, 5]
         win.routineFormSkipNext = false
@@ -336,7 +350,8 @@ Window {
         var m = parseInt(parts[1], 10)
         win.routineFormHour = (isNaN(h) || h < 0 || h > 23) ? 9 : h
         win.routineFormMinute = (isNaN(m) || m < 0 || m > 59) ? 0 : m
-        win.routineFormRepeat = r.repeat || "once"
+        win.routineFormType = r.repeat === "memo" ? "memo" : "timed"
+        win.routineFormRepeat = r.repeat === "memo" ? "once" : (r.repeat || "once")
         win.routineFormDate = r.date || ""
         win.routineFormDays = r.days ? r.days.slice() : [1, 2, 3, 4, 5]
         win.routineFormSkipNext = !!r.skipNext
@@ -367,11 +382,14 @@ Window {
             win.routineFormError = "请填写标题"
             return
         }
-        var t = statePad2(win.routineFormHour) + ":" + statePad2(win.routineFormMinute)
-        var repeat = win.routineFormRepeat
-        var date = repeat === "once" ? win.routineFormDate.trim() : ""
-        var days = repeat === "custom" ? win.routineFormDays : []
-        var skip = repeat === "once" ? false : win.routineFormSkipNext
+        var isMemo = win.routineFormType === "memo"
+        var t = isMemo
+            ? ""
+            : statePad2(win.routineFormHour) + ":" + statePad2(win.routineFormMinute)
+        var repeat = isMemo ? "memo" : win.routineFormRepeat
+        var date = (!isMemo && repeat === "once") ? win.routineFormDate.trim() : ""
+        var days = (!isMemo && repeat === "custom") ? win.routineFormDays : []
+        var skip = (!isMemo && repeat !== "once") ? win.routineFormSkipNext : false
         var ok = win.routineEditId.length > 0
             ? App.updateRoutine(win.routineEditId, win.routineFormTitle, t, repeat, date, days,
                                 skip)
@@ -1428,7 +1446,9 @@ Window {
                                 width: parent.width
                                 text: App.routines.length > 0
                                     ? "按时间排序 · " + App.routines.length + " 条"
-                                    : "定时弹出通知提醒"
+                                        + (win.routineMemoCount() > 0
+                                            ? " · " + win.routineMemoCount() + " 条随手" : "")
+                                    : "定时提醒或随手备忘"
                                 elide: Text.ElideRight
                                 color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.72)
                                 font.family: Expressive.fontFamily
@@ -1535,7 +1555,7 @@ Window {
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: modelData.time
+                                                text: modelData.repeat === "memo" ? "随手" : modelData.time
                                                 color: routineRow.done
                                                     ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
                                                     : Expressive.contentSecondaryContainer
@@ -1546,7 +1566,7 @@ Window {
 
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                width: parent.width - 42
+                                                width: parent.width - 46
                                                 text: modelData.title.length > 0 ? modelData.title : "提醒"
                                                 elide: Text.ElideRight
                                                 color: routineRow.done
@@ -2849,6 +2869,64 @@ Window {
                     }
 
                     Text {
+                        text: "类型"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                    }
+
+                    Row {
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { name: "timed", label: "定时提醒" },
+                                { name: "memo", label: "随手备忘" }
+                            ]
+                            delegate: Rectangle {
+                                id: typeChip
+                                readonly property bool selected: win.routineFormType === modelData.name
+                                width: typeChipLabel.implicitWidth + 24
+                                height: 32
+                                radius: Expressive.shapeFull
+                                color: typeChip.selected
+                                    ? Expressive.withAlpha(App.accentColor, 0.18)
+                                    : Expressive.surfaceContainerLowLight
+                                border.width: typeChip.selected ? 1.5 : 1
+                                border.color: typeChip.selected
+                                    ? App.accentColor
+                                    : Expressive.outlineVariantLight
+
+                                Text {
+                                    id: typeChipLabel
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                    font.weight: typeChip.selected ? 600 : 400
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: win.routineFormType = modelData.name
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: win.routineFormType === "memo"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "没有具体时间要求，不会弹出通知，只在开始屏幕的提醒卡片里作为备忘显示。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Text {
+                        visible: win.routineFormType === "timed"
                         text: "时间"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
@@ -2856,6 +2934,7 @@ Window {
                     }
 
                     Item {
+                        visible: win.routineFormType === "timed"
                         width: parent.width
                         height: 160
 
@@ -2889,6 +2968,7 @@ Window {
                     }
 
                     Text {
+                        visible: win.routineFormType === "timed"
                         text: "重复"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
@@ -2896,6 +2976,7 @@ Window {
                     }
 
                     Flow {
+                        visible: win.routineFormType === "timed"
                         width: parent.width
                         spacing: 6
 
@@ -2940,7 +3021,7 @@ Window {
                     }
 
                     Column {
-                        visible: win.routineFormRepeat === "once"
+                        visible: win.routineFormType === "timed" && win.routineFormRepeat === "once"
                         width: parent.width
                         spacing: 4
 
@@ -3041,7 +3122,7 @@ Window {
                     }
 
                     Column {
-                        visible: win.routineFormRepeat === "custom"
+                        visible: win.routineFormType === "timed" && win.routineFormRepeat === "custom"
                         width: parent.width
                         spacing: 4
 
@@ -3096,7 +3177,7 @@ Window {
                     }
 
                     Rectangle {
-                        visible: win.routineFormRepeat !== "once"
+                        visible: win.routineFormType === "timed" && win.routineFormRepeat !== "once"
                         width: parent.width
                         height: 50
                         radius: Expressive.shapeMd

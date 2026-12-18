@@ -8,10 +8,12 @@
 #include <QVariantList>
 #include <QVector>
 
-/// Reminder ("提醒") store + scheduler. Each routine has a single HH:mm time,
-/// a recurrence preset (once / daily / weekdays / weekends / custom weekdays),
-/// completion semantics for the current occurrence, and Get It style snooze.
-/// Persists to %APPDATA%/Tender/routines.json (or the TENDER_CONFIG_DIR override).
+/// Reminder ("提醒") store + scheduler. Each routine is either a timed one
+/// with a single HH:mm time and a recurrence preset (once / daily / weekdays /
+/// weekends / custom weekdays), or a casual memo ("memo"/随手) with no time
+/// that never fires notifications. Includes completion semantics and Get It
+/// style snooze. Persists to %APPDATA%/Tender/routines.json (or the
+/// TENDER_CONFIG_DIR override).
 class RoutineService : public QObject
 {
     Q_OBJECT

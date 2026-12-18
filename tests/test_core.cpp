@@ -1442,6 +1442,71 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         service.tick(snoozed.addSecs(1));
         QCOMPARE(service.activeReminders().size(), 1);
     }
+
+    // Casual memo ("随手"): no time, never fires, completion persists, sorted after timed.
+    {
+        QCOMPARE(RoutineService::repeatLabel(QStringLiteral("memo"), {}),
+                 QStringLiteral("随手"));
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-memo.json"));
+        RoutineService service(path);
+        QVERIFY(!service.addRoutine(QStringLiteral(" "), QString(), QStringLiteral("memo"),
+                                    QString(), {}));
+        QVERIFY(service.addRoutine(QStringLiteral("晚上买牛奶"), QString(),
+                                   QStringLiteral("memo"), QStringLiteral("2020-01-01"),
+                                   {1, 2}, true));
+        QVERIFY(service.addRoutine(QStringLiteral("八点开会"), QStringLiteral("08:00"),
+                                   QStringLiteral("daily"), QString(), {}));
+        const QVariantList rows = service.routines();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("title")).toString(),
+                 QStringLiteral("八点开会"));
+        const QVariantMap memo = rows.at(1).toMap();
+        QCOMPARE(memo.value(QStringLiteral("repeat")).toString(), QStringLiteral("memo"));
+        QCOMPARE(memo.value(QStringLiteral("repeatLabel")).toString(), QStringLiteral("随手"));
+        QCOMPARE(memo.value(QStringLiteral("time")).toString(), QString());
+        QCOMPARE(memo.value(QStringLiteral("date")).toString(), QString());
+        QVERIFY(memo.value(QStringLiteral("days")).toList().isEmpty());
+        QVERIFY(!memo.value(QStringLiteral("skipNext")).toBool());
+        const QString memoId = memo.value(QStringLiteral("id")).toString();
+
+        bool triggered = false;
+        QObject::connect(&service, &RoutineService::reminderTriggered,
+                         [&triggered]() { triggered = true; });
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(7, 0)));
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(8, 0, 10)));
+        QCOMPARE(service.activeReminders().size(), 1);
+        QCOMPARE(service.activeReminders().at(0).toMap().value(QStringLiteral("title")).toString(),
+                 QStringLiteral("八点开会"));
+        QVERIFY(triggered);
+        triggered = false;
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(9, 30)));
+        for (const QVariant &v : service.activeReminders()) {
+            QCOMPARE(v.toMap().value(QStringLiteral("id")).toString() == memoId, false);
+        }
+        QVERIFY(!triggered);
+
+        QVERIFY(!service.skipNextReminder(memoId));
+        QVERIFY(service.setRoutineDone(memoId, true));
+        QCOMPARE(service.routines().at(1).toMap().value(QStringLiteral("completed")).toBool(),
+                 true);
+        QCOMPARE(service.routines().at(1).toMap().value(QStringLiteral("doneToday")).toBool(),
+                 true);
+        RoutineService reloaded(path);
+        QCOMPARE(reloaded.routines().size(), 2);
+        QVERIFY(reloaded.routines().at(1).toMap().value(QStringLiteral("completed")).toBool());
+        QVERIFY(reloaded.setRoutineDone(memoId, false));
+        QVERIFY(!reloaded.routines().at(1).toMap().value(QStringLiteral("completed")).toBool());
+
+        // Switching memo -> timed clears memo completion and requires a valid time.
+        QVERIFY(!reloaded.updateRoutine(memoId, QStringLiteral("晚上买牛奶"), QString(),
+                                        QStringLiteral("daily"), QString(), {}));
+        QVERIFY(reloaded.updateRoutine(memoId, QStringLiteral("晚上买牛奶"), QStringLiteral("21:00"),
+                                       QStringLiteral("daily"), QString(), {}));
+        const QVariantMap converted = reloaded.routines().at(1).toMap();
+        QCOMPARE(converted.value(QStringLiteral("time")).toString(), QStringLiteral("21:00"));
+        QCOMPARE(converted.value(QStringLiteral("repeat")).toString(), QStringLiteral("daily"));
+        QVERIFY(!converted.value(QStringLiteral("completed")).toBool());
+    }
 }
 
 
