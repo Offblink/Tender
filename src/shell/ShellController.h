@@ -309,6 +309,7 @@ public:
     void presentPage();
     void resetPageCover();
     void openUnlockForPath(const QString &path, const QString &actionHint = QString());
+    Q_INVOKABLE void closeUnlockWindow();
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
     qreal settingsScrollY() const { return m_settingsScrollY; }
@@ -417,6 +418,7 @@ private:
     QQuickWindow *m_notifyWindow = nullptr;
     QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
+    QQuickWindow *m_unlockWindow = nullptr;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;

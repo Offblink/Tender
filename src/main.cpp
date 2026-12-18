@@ -89,7 +89,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states|lock|dyn|unlock|usage)"),
+                               QStringLiteral("Show page on launch (settings|applist|taskmgr|states|lock|dyn|usage)"),
                                QStringLiteral("page"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
     QCommandLineOption unlockAllowSystemOpt(QStringLiteral("unlock-allow-system"),
                                             QStringLiteral("Allow deleting under system directories"));
     QCommandLineOption unlockContextOpt(QStringLiteral("unlock-context"),
-                                        QStringLiteral("Open the file unlock page for a path"),
+                                        QStringLiteral("Open the file unlock window for a path"),
                                         QStringLiteral("path"));
     QCommandLineOption unlockContextActionOpt(QStringLiteral("unlock-action-hint"),
                                               QStringLiteral("Action hint for --unlock-context (move|delete|rename)"),
@@ -502,7 +502,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");

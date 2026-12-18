@@ -534,7 +534,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后，在资源管理器中右键任意文件或文件夹（Win11 位于「显示更多选项」）会出现 Unlock 菜单；点击后跳转到 Tender 的文件解锁页面。关闭后移除该菜单。"
+                text: "开启后，在资源管理器中右键任意文件或文件夹（Win11 位于「显示更多选项」）会出现 Unlock 菜单；点击后打开文件解锁窗口。关闭后移除该菜单。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

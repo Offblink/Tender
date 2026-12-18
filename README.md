@@ -46,7 +46,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|unlock\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 文件解锁 / 使用时长页 |
+| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |

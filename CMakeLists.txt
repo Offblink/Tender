@@ -80,6 +80,7 @@ set(QML_FILES
     qml/NotificationToast.qml
     qml/NotificationCenter.qml
     qml/RunWindow.qml
+    qml/UnlockWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -101,7 +102,6 @@ set(QML_FILES
     qml/pages/SettingsPage.qml
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
-    qml/pages/UnlockSettingsPage.qml
     qml/pages/UsagePage.qml
     qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml

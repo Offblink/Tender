@@ -31,8 +31,6 @@ Window {
             return "pages/LockPage.qml"
         if (name === "dyn")
             return "pages/DynSettingsPage.qml"
-        if (name === "unlock")
-            return "pages/UnlockSettingsPage.qml"
         if (name === "usage")
             return "pages/UsagePage.qml"
         return ""

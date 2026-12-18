@@ -520,6 +520,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
+    m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
     if (m_lock)
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
     applyTheme();
@@ -954,13 +955,37 @@ bool ShellController::lockApp(const QString &appId)
 
 void ShellController::openUnlockForPath(const QString &path, const QString &actionHint)
 {
-    if (m_unlock)
-        m_unlock->setContextPath(path, actionHint);
-    if (m_pageWindow && m_page == QStringLiteral("unlock") && m_pageWindow->isVisible()) {
-        forceForeground(m_pageWindow);
+    if (!m_unlock || !m_unlockWindow || lockActive())
         return;
-    }
-    openPage(QStringLiteral("unlock"));
+    if (m_unlockWindow->isVisible())
+        m_unlockWindow->hide();
+    closeFlyout();
+    hideContextMenu();
+    if (m_runWindow && m_runWindow->isVisible())
+        hideRunWindow(false);
+    if (m_startWindow && m_startWindow->isVisible())
+        hideStart();
+    if (m_pageWindow && m_pageWindow->isVisible())
+        closePage();
+    m_unlock->setContextPath(path, actionHint);
+    rememberForeground();
+    const int w = 520;
+    const int h = 472;
+    QRect avail = primaryGeometry();
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        avail = screen->availableGeometry();
+    m_unlockWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
+                                avail.y() + (avail.height() - h) / 2, w, h);
+    m_unlockWindow->show();
+    forceForeground(m_unlockWindow);
+}
+
+void ShellController::closeUnlockWindow()
+{
+    if (!m_unlockWindow || !m_unlockWindow->isVisible())
+        return;
+    m_unlockWindow->hide();
+    restorePreviousForeground();
 }
 
 void ShellController::setSettingsScrollY(qreal value)
@@ -1013,7 +1038,7 @@ void ShellController::openPage(const QString &name)
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("usage")
         && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     if (m_taskManager)
@@ -1044,7 +1069,7 @@ void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, q
     if (m_charmsWindow && m_charmsWindow->isVisible())
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("usage")
         && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     if (m_taskManager)
@@ -1163,7 +1188,7 @@ void ShellController::pageBack()
     if (m_taskManager)
         m_taskManager->setActive(false);
     if (target == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
-        && previousPage != QStringLiteral("unlock") && previousPage != QStringLiteral("usage")
+        && previousPage != QStringLiteral("usage")
         && previousPage != QStringLiteral("lock"))
         setSettingsScrollY(0);
     m_page = target;
@@ -2808,6 +2833,8 @@ void ShellController::updateLockWindowState()
             hideContextMenu();
         if (m_runWindow && m_runWindow->isVisible())
             hideRunWindow(false);
+        if (m_unlockWindow && m_unlockWindow->isVisible())
+            m_unlockWindow->hide();
         if (m_notifyWindow && m_notifyWindow->isVisible())
             m_notifyWindow->hide();
         if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()) {
@@ -2848,6 +2875,8 @@ void ShellController::shutdown()
         m_notifyWindow->hide();
     if (m_runWindow && m_runWindow->isVisible())
         m_runWindow->hide();
+    if (m_unlockWindow && m_unlockWindow->isVisible())
+        m_unlockWindow->hide();
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();
@@ -2859,7 +2888,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow}) {
         if (w && w->isVisible())
             w->hide();
     }
