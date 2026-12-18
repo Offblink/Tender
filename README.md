@@ -23,6 +23,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
+- **音量 / 静音键接管**：拦截键盘音量 + / 音量 − / 静音键，不再弹出 Windows 原生 OSD；音量键调整系统音量 2% 并弹出 Tender 音量卡片，静音键直接切换（任务栏音量图标立即变化，不弹卡片）。设置页「热键与切换器」可关闭（`hotkey.mediaKeys`）。亮度键在部分笔记本上走 ACPI / HID 系统通道（不经过键盘钩子），无法在用户态拦截，仍由 Windows 原生处理。
 
 ## 构建
 
@@ -74,6 +75,7 @@ powershell -NoProfile -File tools/package.ps1
 | `taskbar.mode` | `native` | `native` / `metro`（启用替代任务栏） |
 | `accent` / `theme.mode` | `cobalt` / `system` | 20 色强调色；主题 `system` / `light` / `dark` |
 | `hotkey.start` / `hotkey.charms` / `hotkey.settings` / `hotkey.notifications` / `hotkey.run` / `hotkey.taskmgr` | `win` / `win+c` / `win+s` / `win+n` / `win+r` / `win+t` | 设为 `off` 放行原生行为 |
+| `hotkey.mediaKeys` | `true` | 接管音量 +/− 与静音键（Tender 卡片，不弹原生 OSD） |
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
@@ -138,6 +140,7 @@ powershell -NoProfile -File tools/package.ps1
 - 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Tender 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
 - 使用时长统计仅在 Tender 运行时累计；旧式 UWP 宿主（ApplicationFrameHost）与桌面/任务栏/锁屏/系统外壳不计时（与凤辣子一致）；暂停状态不跨重启保存；与独立凤辣子同时运行会各写各的数据库。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
+- 亮度键不经过键盘钩子 / 可读 HID 报告（实测 HP Pavilion Plus 14-eh1xxx），Tender 无法接管或隐藏系统原生亮度提示框；仅能接管音量 / 静音键。
 
 ## 许可
 

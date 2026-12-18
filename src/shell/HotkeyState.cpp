@@ -47,7 +47,8 @@ HotkeyState::Result HotkeyState::reset()
 }
 
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
-                             bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled)
+                             bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
+                             bool mediaKeysEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -57,6 +58,7 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_taskMgrEnabled = taskMgrEnabled;
     m_settingsEnabled = settingsEnabled;
     m_notificationsEnabled = notificationsEnabled;
+    m_mediaKeysEnabled = mediaKeysEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -64,6 +66,24 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     Result r;
     if (injected)
         return r;
+
+    // Hardware volume / mute keys: swallow so the shell never shows its own
+    // OSD or changes the endpoint behind our back; the controller applies the
+    // step itself.
+    if (vk == KeyVolumeMute || vk == KeyVolumeDown || vk == KeyVolumeUp) {
+        if (!m_mediaKeysEnabled)
+            return r;
+        r.swallow = true;
+        if (down) {
+            if (vk == KeyVolumeUp)
+                r.action = QStringLiteral("volumeUp");
+            else if (vk == KeyVolumeDown)
+                r.action = QStringLiteral("volumeDown");
+            else
+                r.action = QStringLiteral("mute");
+        }
+        return r;
+    }
 
     const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled
         || m_notificationsEnabled;

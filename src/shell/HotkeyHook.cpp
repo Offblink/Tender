@@ -43,6 +43,7 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherAltTabChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherWinTabChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::mediaKeysEnabledChanged, this, &HotkeyHook::updateEnabled);
 
     m_retryTimer = new QTimer(this);
     m_retryTimer->setInterval(500);
@@ -78,7 +79,8 @@ void HotkeyHook::updateEnabled()
                            m_settings->hotkeyRun() == QStringLiteral("win+r"),
                            m_settings->hotkeyTaskMgr() == QStringLiteral("win+t"),
                            m_settings->hotkeySettings() == QStringLiteral("win+s"),
-                           m_settings->hotkeyNotifications() == QStringLiteral("win+n"));
+                           m_settings->hotkeyNotifications() == QStringLiteral("win+n"),
+                           m_settings->mediaKeysEnabled());
     }
     applyInjections(releases);
 }
@@ -260,6 +262,12 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit taskMgrTapped();
     else if (action == QStringLiteral("notifications"))
         emit notificationsTapped();
+    else if (action == QStringLiteral("volumeUp"))
+        emit volumeUpTapped();
+    else if (action == QStringLiteral("volumeDown"))
+        emit volumeDownTapped();
+    else if (action == QStringLiteral("mute"))
+        emit muteTapped();
     else if (action == QStringLiteral("winTabShow"))
         emit winTabShow();
     else if (action == QStringLiteral("altTabShowFwd"))

@@ -476,6 +476,22 @@ int main(int argc, char **argv)
     SystemStatus systemStatus;
     WeatherService weatherService(&settings);
 
+    // Hardware volume keys: the low-level hook swallows the native key before
+    // Windows handles it (no native OSD, no endpoint change), then Tender
+    // applies the step and shows its own quick card. Mute only toggles the
+    // endpoint so the taskbar glyph updates without a card.
+    QObject::connect(&hook, &HotkeyHook::volumeUpTapped, &controller, [&controller, &systemStatus]() {
+        systemStatus.stepVolume(2);
+        if (!controller.lockService()->overlayVisible())
+            controller.showQuickFlyout(QStringLiteral("volume"));
+    });
+    QObject::connect(&hook, &HotkeyHook::volumeDownTapped, &controller, [&controller, &systemStatus]() {
+        systemStatus.stepVolume(-2);
+        if (!controller.lockService()->overlayVisible())
+            controller.showQuickFlyout(QStringLiteral("volume"));
+    });
+    QObject::connect(&hook, &HotkeyHook::muteTapped, &systemStatus, &SystemStatus::toggleMute);
+
     // Declared after the controller so QML windows are destroyed first.
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);

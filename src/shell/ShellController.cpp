@@ -244,6 +244,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::hotkeyNotificationsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::mediaKeysEnabledChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::applyTaskbarMode);
     connect(m_settings, &Settings::autostartChanged, this, &ShellController::onSettingsChanged);
@@ -440,6 +441,16 @@ bool ShellController::hotkeyCharmsEnabled() const
 bool ShellController::hotkeyNotificationsEnabled() const
 {
     return m_settings->hotkeyNotifications() == QStringLiteral("win+n");
+}
+
+bool ShellController::mediaKeysEnabled() const
+{
+    return m_settings->mediaKeysEnabled();
+}
+
+void ShellController::setMediaKeysEnabled(bool value)
+{
+    m_settings->setMediaKeysEnabled(value);
 }
 
 bool ShellController::switcherAltTabEnabled() const

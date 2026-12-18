@@ -290,6 +290,11 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
             ToggleRow {
+                label: "接管音量 / 静音键（Tender 卡片，不弹系统原生框）"
+                checked: App.mediaKeysEnabled
+                onToggled: (c) => App.setMediaKeysEnabled(c)
+            }
+            ToggleRow {
                 label: "接管 Alt+Tab 切换器"
                 checked: App.switcherAltTabEnabled
                 onToggled: (c) => App.setSwitcherAltTab(c)

@@ -63,6 +63,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeySettingsEnabled READ hotkeySettingsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool charmsClosing READ charmsClosing NOTIFY charmsClosingChanged)
     Q_PROPERTY(bool notificationCenterClosing READ notificationCenterClosing NOTIFY notificationCenterClosingChanged)
     Q_PROPERTY(bool switcherAltTabEnabled READ switcherAltTabEnabled NOTIFY settingsChanged)
@@ -148,6 +149,7 @@ public:
     bool hotkeyCharmsEnabled() const;
     bool hotkeySettingsEnabled() const;
     bool hotkeyNotificationsEnabled() const;
+    bool mediaKeysEnabled() const;
     bool charmsClosing() const { return m_charmsClosing; }
     bool notificationCenterClosing() const { return m_notificationCenterClosing; }
     bool switcherAltTabEnabled() const;
@@ -239,6 +241,7 @@ public:
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
     Q_INVOKABLE void setHotkeySettingsEnabled(bool value);
     Q_INVOKABLE void setHotkeyNotificationsEnabled(bool value);
+    Q_INVOKABLE void setMediaKeysEnabled(bool value);
     Q_INVOKABLE void setSwitcherAltTab(bool value);
     Q_INVOKABLE void setSwitcherWinTab(bool value);
     Q_INVOKABLE void setSwitcherThumbnails(bool value);

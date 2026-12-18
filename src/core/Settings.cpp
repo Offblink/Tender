@@ -295,6 +295,19 @@ void Settings::setHotkeyTaskMgr(const QString &value)
     emit hotkeyTaskMgrChanged();
 }
 
+bool Settings::mediaKeysEnabled() const
+{
+    return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();
+}
+
+void Settings::setMediaKeysEnabled(bool value)
+{
+    if (mediaKeysEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.mediaKeys"), value);
+    emit mediaKeysEnabledChanged();
+}
+
 QString Settings::taskbarMode() const
 {
     const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarNative).toString();

@@ -77,6 +77,7 @@ private slots:
     void hotkeyResetReleasesSynthesizedKeys();
     void hotkeyWinUpBeforeKeyUpKeepsSwallow();
     void hotkeyDisabledPassThrough();
+    void hotkeyMediaKeys();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -226,6 +227,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.hotkeySettings(), QStringLiteral("win+s"));
         QCOMPARE(s.hotkeyNotifications(), QStringLiteral("win+n"));
         QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
+        QCOMPARE(s.mediaKeysEnabled(), true);
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.switcherAltTab(), true);
@@ -1040,6 +1042,49 @@ void TestCore::hotkeyDisabledPassThrough()
     QVERIFY(!r.swallow);
     r = st2.onKey(HotkeyState::KeyLWin, false, false);
     QVERIFY(!r.swallow);
+}
+
+void TestCore::hotkeyMediaKeys()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    auto r = st.onKey(HotkeyState::KeyVolumeUp, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("volumeUp"));
+    QVERIFY(r.inject.isEmpty());
+    r = st.onKey(HotkeyState::KeyVolumeUp, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyVolumeDown, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("volumeDown"));
+    r = st.onKey(HotkeyState::KeyVolumeDown, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyVolumeMute, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("mute"));
+    r = st.onKey(HotkeyState::KeyVolumeMute, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Our own injected input never loops back into actions.
+    r = st.onKey(HotkeyState::KeyVolumeUp, true, true);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Disabled: media keys pass through to Windows (native OSD / endpoint).
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false, false);
+    r = off.onKey(HotkeyState::KeyVolumeUp, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = off.onKey(HotkeyState::KeyVolumeMute, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
 }
 
 void TestCore::weatherCityMapping()
