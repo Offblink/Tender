@@ -210,9 +210,9 @@
 - **动画**：打开：`opacity 0→1` + `scale 0.96→1`（`transformOrigin: TopLeft` 近点击点）+ 4–8px 位移，150–200ms `Emphasized` 曲线；关闭：opacity 1→0 100–120ms 后隐藏；嵌套子菜单同规则；`reducedMotion` → 1ms。
 - **文件卡片菜单**（Tender 自绘顶项；M2 之后在分隔线后追加系统/第三方 `IContextMenu` 动词树）：
   - 打开
-  - exe/lnk：**以管理员方式运行**（勾选，作为该文件的持久属性 `fileManager.adminRun`；勾选后双击/打开也走 runas）、**以管理员身份运行一次**（`Ctrl+Shift+Enter`）、**置顶到启动页**（`start.pinned`，支持 `path:` 合成 appId）、**固定到任务栏**（`taskbar.pinned`）、**设置应用锁**、**打开文件所在的位置**（进入父目录并选中该项）
+  - exe/lnk：**以管理员方式运行**（勾选，作为该文件的持久属性 `fileManager.adminRun`；勾选后双击/打开也走 runas）、**置顶到启动页**（`start.pinned`，支持 `path:` 合成 appId）、**固定到任务栏**（`taskbar.pinned`）、**设置应用锁**、**打开文件所在的位置**（进入父目录并选中该项）；单次管理员运行**不再放菜单项**，改为 **`Ctrl+Shift`+双击**卡片（`File.runAsAdminOnce`，仅 exe/lnk，不改持久属性；`Ctrl+Shift+Enter` 为键盘等价）
   - 文件夹：**固定到快速访问 / 取消固定**、在终端中打开
-  - 通用：**更改图标**（Tender 自绘 `FileGlyph` 选择器 `IconPickerDialog`，覆盖存 `fileManager.customIcons`）、**隐藏文件**（勾选，切换 `FILE_ATTRIBUTE_HIDDEN`；隐藏项在设置页「显示隐藏文件」关闭时不列出、开启时半透明显示）、复制文件地址（`Ctrl+Shift+C`）、解锁文件…（常驻，不读 `unlock.contextMenu`）、属性（`Alt+Enter`，打开 Tender `PropertyWindow`）、在资源管理器中显示（逃生舱）
+  - 通用：**更改图标**（弹系统选择文件窗口，过滤 `*.ico`；覆盖存 `fileManager.customIcons` 的 ico 路径，卡片用 `Image` 显示，失败回落 `FileGlyph`；有覆盖时出现「恢复默认图标」）、**隐藏文件**（勾选，切换 `FILE_ATTRIBUTE_HIDDEN`；隐藏项在设置页「显示隐藏文件」关闭时不列出、开启时半透明显示）、复制文件地址（`Ctrl+Shift+C`）、解锁文件…（常驻，不读 `unlock.contextMenu`）、在资源管理器中显示（逃生舱）；**「属性」菜单项与 `Alt+Enter` 已移除（用户取消 M-P）**
   - **不含压缩项**
   - 回收站卡片：还原、删除（永久）、解锁文件…（按需）、属性
 - **空白背景菜单**：
@@ -439,11 +439,33 @@
 
 ---
 
-## 13. 菜单追加：更改图标 / 隐藏文件 / 管理员方式运行勾选 / 单次管理员运行（2026-12-19）
+## 13. 菜单追加：更改图标 / 隐藏文件 / 管理员方式运行勾选 / 单次管理员运行（2026-12-19，当晚修订）
 
-- **更改图标**：文件/文件夹右键菜单 `changeIcon`「更改图标」→ `FileManagerService::changeIconRequested(path)` → `qml/components/IconPickerDialog.qml`（Tender 风格，仅内置自绘 `FileGlyph`：默认/folder/file/doc/text/image/video/audio/archive/code/pdf/exe/lnk，不引入 Windows/Shell 图标）；选择后 `File.setCustomIcon(path, kind)` 写入 `fileManager.customIcons`（`"<path>\t<kind>"`），扫描结果在 `applyCustomIcons` 时覆盖 `iconKind`；「恢复默认」删除覆盖。
+- **更改图标**：文件/文件夹右键菜单 `changeIcon`「更改图标」→ `FileManagerService::chooseCustomIcon(path)` 弹 **系统选择文件窗口**（`QFileDialog::getOpenFileName`，过滤 `图标文件 (*.ico)`）；选中后 `setCustomIcon(path, icoPath)` 写入 `fileManager.customIcons`（`"<path>\t<icoPath>"`；兼容旧 glyph kind 值）。`FileEntry.iconFile` + `FileListModel::IconFileRole`（`fileUrl`）→ `FileCard` 用 `Image` 显示（52×52 PreserveAspectFit，加载失败回落 `FileGlyph`）；有覆盖时菜单出现 `resetIcon`「恢复默认图标」→ 清覆盖。原内置 `IconPickerDialog.qml` 已删除。
 - **隐藏文件**：文件/文件夹右键菜单 `hideFile`「隐藏文件」为勾选项（`checked = FILE_ATTRIBUTE_HIDDEN`）；点击 `SetFileAttributesW` 切换隐藏位并刷新。
 - **显示隐藏文件（设置页）**：设置页新增「文件管理器」区与「显示隐藏文件」开关（`App.fileManagerShowHidden` / `App.setFileManagerShowHidden`），写 `fileManager.showHidden`，默认 `false`；`FileManagerService::loadDirectory` 按该开关传 `showHidden` 给扫描任务，开启时隐藏项以半透明卡片显示（`FileCard.hidden`），切换后立即刷新文件窗口。
 - **以管理员方式运行改为勾选属性**：`runAsAdmin` 菜单项变为勾选（`checked = isAdminRun(path)`，持久化在 `fileManager.adminRun`）；点击切换（`toggleAdminRun`），勾选后 `openItem`（双击/打开/菜单打开）使用 `runas` 动词。
-- **单次管理员运行**：新增菜单项 `runAsAdminOnce`「以管理员身份运行一次」，快捷键 `Ctrl+Shift+Enter`（文件窗口有选中且非回收站时）；只执行一次 `ShellExecuteExW(runas)`，不改持久属性。
-- 验收：`ctest` 新增 `fileManagerHiddenIconAndAdminRun`（菜单项/信号/自定义图标覆盖与恢复/`adminRun` 勾选持久化/隐藏位切换与按开关过滤+hidden 角色/默认设置）；`settingsDefaultsAndPersistence` 新增三个 key 的默认值与持久化断言。
+- **单次管理员运行（重新设计）**：菜单不再有「以管理员身份运行一次」项；改为 **`Ctrl+Shift` 按住 + 双击卡片** → `File.runAsAdminOnce(path)`（仅 exe/lnk，非目录；执行一次 `ShellExecuteExW(runas)`，不改持久属性）；`Ctrl+Shift+Enter` 保留为键盘等价。
+- **属性移除**：`properties` 菜单项（文件/文件夹/回收站）与 `Alt+Enter` 快捷键删除；`propertyRequested` 信号 / `showProperties` / 占位 Dialog 一并删除（用户已取消 M-P）。
+- 验收：`ctest` 新增 `fileManagerHiddenIconAndAdminRun`（菜单项/ico 覆盖与恢复/`adminRun` 勾选持久化/隐藏位切换与按开关过滤+hidden 角色/默认设置/菜单无 properties 与 runAsAdminOnce）；`settingsDefaultsAndPersistence` 新增三个 key 的默认值与持久化断言。
+
+## 14. 公共文件对话框 / 文件传输窗口接管清单（待重写，2026-12-19 汇总）
+
+| 类 | 当前实现 / 入口 | 现状 | 接管方向 |
+|---|---|---|---|
+| 打开文件（选 exe） | `LockService::pickExecutable()`（`QFileDialog::getOpenFileName`，filter exe/all；QML 当前未挂接，LockPage 用「从运行中选择」） | 系统原生 Win 文件对话框 | Tender 自绘选择器，仅 exe/lnk 可执行筛选 |
+| 打开文件（Unlock） | `UnlockService::pickFile()`（QFileDialog；QML 未挂接） | 系统原生 | 同一选择器组件 |
+| 选择文件夹（Unlock 强制移动目标） | `UnlockService::pickFolder()` ← `UnlockWindow.qml:102`（`QFileDialog::getExistingDirectory`） | 系统原生 | Tender 文件夹选择器（复用 FileWindow 卡片网格/侧栏/面包屑） |
+| 打开图片（Dyn 壁纸） | `WallpaperService::pickGif()` ← `DynSettingsPage.qml:358`（QFileDialog；gif/png/jpg/bmp/tiff） | 系统原生 | Tender 图片选择器（预览缩略图 + 过滤） |
+| 打开 .ico（更改图标） | `FileManagerService::chooseCustomIcon()` ← 文件/文件夹右键菜单（本轮新增） | 系统原生（filter `*.ico`） | 同一文件选择器组件（ico 过滤） |
+| 复制 / 移动（剪贴板粘贴、Ctrl+C/X/V） | `FileManagerService::performFileOp`（`IFileOperation::PerformOperations`，未加 `FOF_SILENT`/`FOF_NO_UI`） | 系统 Shell 传输进度窗/冲突/覆盖/跳过/权限弹窗 | Tender 自绘传输队列/进度窗 + 冲突 Dialog（保留两者/替换/跳过/全部应用）+ 取消/速度/剩余时间；`IFileOperation` 加 `FOF_SILENT`/`FOF_NO_UI` 或自管 worker，失败/占用走 `UnlockWindow` |
+| 删除（回收站/永久） | `FileManagerService::deleteSelection` → `IFileOperation::DeleteItems` | Tender 自绘确认 Dialog，但 Shell 权限/回收站冲突仍会弹系统框 | 同上；删除并入传输队列 |
+| 拖放（OLE 拖出/拖入，M1） | 计划中（`IDataObject`/`IDropTarget` + `IFileOperation`） | 未来会触发 Shell 进度/冲突窗 | 复用同一传输队列与冲突 Dialog；拖入回收站=回收站删除确认 |
+| 回收站还原/清空、重命名/新建（M1） | 计划中 | Shell 动词/操作 UI | 归入传输队列或轻量 Tender 进度 |
+| Shell 上下文菜单（系统/第三方动词） | M2 `ContextMenuHost` helper + 自绘 `FileMenu` 子菜单 | 系统菜单（当前未接） | 已定方案：子进程枚举 `IContextMenu(2/3)` → 自绘菜单，失败回退系统菜单 |
+| 「打开方式」/关联程序选择 | 双击/`openItem` 的 `ShellExecuteExW("open")` | 未关联类型时弹 Windows 打开方式选择器 | 后续评估：Tender 应用选择面板（需应用注册表枚举） |
+| 属性表 | 原 `Alt+Enter`/菜单属性 → Shell 属性（已禁） | 用户取消 M-P；菜单与快捷键已删 | 不接管（保持零 Shell 属性调用） |
+| UAC 提权 / SmartScreen | `ShellExecuteExW("runas")` / 未知 exe 首次运行 | 系统安全桌面 / SmartScreen | **不可接管**（系统安全边界），仅做菜单勾选/管理员运行分支 |
+| 用资源管理器打开 / 在资源管理器中显示 | `FileManagerService::openInExplorer`（`explorer.exe /select`） | Explorer 窗口（逃生舱） | 保留逃生舱；主流程 `openLocation` 走 Tender 文件窗口 |
+
+> 建议：把「Tender 自绘选择器（打开文件/保存文件/选文件夹/图片/ico，多选/过滤/路径输入）」与「Tender 传输队列（复制/移动/删除/拖放，进度+冲突+取消+Unlock 联动）」作为独立两块新工作项排期（M1 拖放/重命名依赖后者；M4 watcher 仍保留 Explorer 逃生舱）。
