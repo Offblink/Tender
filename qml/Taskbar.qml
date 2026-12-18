@@ -109,7 +109,7 @@ Window {
         if (Status.batteryPercent < 0 || !Status.batteryPresent)
             return "未检测到电池"
         var st = Status.batteryCharging ? "充电中"
-            : (Status.batteryStatus.indexOf("接通") >= 0 ? "已接通电源" : "使用电池")
+            : (Status.batteryAcConnected ? "已接通电源" : "使用电池")
         return "电池 " + Status.batteryPercent + "% · " + st
     }
 
@@ -1156,11 +1156,11 @@ Window {
                                     color: Expressive.content
                                     available: Status.batteryPercent >= 0 && Status.batteryPresent
                                     level: Status.batteryPercent
-                                    charging: Status.batteryCharging
+                                    charging: Status.batteryCharging || Status.batteryAcConnected
                                 }
 
                                 TenderGlyph {
-                                    visible: Status.batteryCharging
+                                    visible: Status.batteryCharging || Status.batteryAcConnected
                                     width: 16
                                     height: 22
                                     anchors.verticalCenter: parent.verticalCenter

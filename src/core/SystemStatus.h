@@ -28,6 +28,7 @@ class SystemStatus : public QObject
     Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    Q_PROPERTY(bool batteryAcConnected READ batteryAcConnected NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(QString batteryStatus READ batteryStatus NOTIFY batteryChanged)
     Q_PROPERTY(int volume READ volume NOTIFY volumeChanged)
@@ -65,6 +66,7 @@ public:
     QVariantList bluetoothDevices() const { return m_bluetoothDevices; }
     int batteryPercent() const { return m_batteryPercent; }
     bool batteryCharging() const { return m_batteryCharging; }
+    bool batteryAcConnected() const { return m_batteryAcConnected; }
     bool batteryPresent() const { return m_batteryPresent; }
     QString batteryStatus() const { return m_batteryStatus; }
     int volume() const { return m_volume; }
@@ -136,6 +138,7 @@ private:
 
     int m_batteryPercent = -1;
     bool m_batteryCharging = false;
+    bool m_batteryAcConnected = false;
     bool m_batteryPresent = false;
     QString m_batteryStatus;
 

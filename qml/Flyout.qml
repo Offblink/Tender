@@ -26,7 +26,8 @@ Window {
         duration: 1600
         loops: Animation.Infinite
         easing.type: Easing.Linear
-        running: Status.batteryCharging && win.visible && !App.reducedMotion
+        running: (Status.batteryCharging || Status.batteryAcConnected)
+            && win.visible && !App.reducedMotion
     }
 
     function playOpen(reset) {
@@ -838,7 +839,7 @@ Window {
                     spacing: 10
 
                     TenderGlyph {
-                        visible: Status.batteryCharging
+                        visible: Status.batteryCharging || Status.batteryAcConnected
                         width: 38
                         height: 44
                         anchors.verticalCenter: parent.verticalCenter
@@ -869,10 +870,12 @@ Window {
                             : 0
                         height: parent.height
                         radius: Expressive.shapeFull
-                        color: Status.batteryCharging ? App.accentColor : Expressive.content
+                        color: (Status.batteryCharging || Status.batteryAcConnected)
+                            ? App.accentColor : Expressive.content
 
                         Rectangle {
-                            visible: Status.batteryCharging && !App.reducedMotion
+                            visible: (Status.batteryCharging || Status.batteryAcConnected)
+                                && !App.reducedMotion
                                 && flyoutBatFill.width > width + 2
                             width: 26
                             height: parent.height - 4

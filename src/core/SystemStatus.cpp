@@ -863,10 +863,11 @@ void SystemStatus::refreshBattery()
     SYSTEM_POWER_STATUS sps{};
     int percent = -1;
     bool charging = false;
+    bool ac = false;
     bool present = false;
     QString status;
     if (GetSystemPowerStatus(&sps)) {
-        const bool ac = sps.ACLineStatus == 1;
+        ac = sps.ACLineStatus == 1;
         percent = sps.BatteryLifePercent == 255 ? -1 : int(sps.BatteryLifePercent);
         present = sps.BatteryFlag != 128 && percent >= 0;
         charging = (sps.BatteryFlag & 8) != 0 || (ac && present && percent < 100);
@@ -882,10 +883,12 @@ void SystemStatus::refreshBattery()
         status = QStringLiteral("无法读取电池状态");
     }
     if (percent == m_batteryPercent && charging == m_batteryCharging
-        && present == m_batteryPresent && status == m_batteryStatus)
+        && ac == m_batteryAcConnected && present == m_batteryPresent
+        && status == m_batteryStatus)
         return;
     m_batteryPercent = percent;
     m_batteryCharging = charging;
+    m_batteryAcConnected = ac;
     m_batteryPresent = present;
     m_batteryStatus = status;
     emit batteryChanged();
@@ -1077,6 +1080,7 @@ QString SystemStatus::dumpJson() const
     root.insert(QStringLiteral("bluetoothDevices"), devs);
     root.insert(QStringLiteral("batteryPercent"), m_batteryPercent);
     root.insert(QStringLiteral("batteryCharging"), m_batteryCharging);
+    root.insert(QStringLiteral("batteryAcConnected"), m_batteryAcConnected);
     root.insert(QStringLiteral("batteryPresent"), m_batteryPresent);
     root.insert(QStringLiteral("batteryStatus"), m_batteryStatus);
     root.insert(QStringLiteral("volume"), m_volume);
