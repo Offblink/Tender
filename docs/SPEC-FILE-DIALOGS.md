@@ -2,7 +2,12 @@
 
 > 范围：接管目前仍由 Windows/Shell 提供的「选择文件/文件夹」「复制/移动/删除进度与冲突」「打开方式」等对话框与窗口。
 > 关联：`docs/SPEC-FILE-MANAGER.md` §14 清单、§4.4 文件操作、§7 M1/M2/M3；`docs/SPEC-DESKTOP-ICONS.md` D3。
-> 状态：**规格草案，尚未开发**。用户 2026-12-19 明确：重点补「选择器、传输、冲突」；冲突若属于移动/删除/重命名，直接打开 Unlock 对应窗口；「打开方式」简化成文件菜单一个选项，点开后是 exe 选择器。
+> 状态：**F1/F2/F3/F4 已实现（2026-12-19 夜）**；F5（接入 M1/D3）未做。
+> - F1：`FilePickerService` + `qml/FilePickerWindow.qml`（`pickerWindow`），5 处 `QFileDialog` 已迁移并删除 include（Lock `pickExecutable`、Unlock `pickFile`/`pickFolder`、Wallpaper `pickGif`、FileManager `chooseCustomIcon`）。CLI：`--picker-probe <mode> <filter> <json>`、`--show-picker <mode>`（可配 `--picker-filter`、`--picker-path`、`--picker-requester`）。
+> - F4：文件菜单「打开方式…」→ exe 选择器。**打开方式窗口先显示历史列表**（上次选择过的应用：应用名称 + 小字路径；点击行直接以该程序打开；右键菜单「删除」从历史移除；底部「选择文件」按钮进入程序选择器）。历史存 `fileManager.openWithHistory`（最多 12 条，新的在前）；选中的 exe/lnk 记入历史。
+> - F2：`FileTransferService` + `qml/TransferWindow.qml`（`transferWindow`）+ `TransferConflictDialog`/`TransferErrorDialog`；复制用 `CopyFile2` 回调做字节级进度/取消/速度/ETA，移动同卷 `MoveFileExW`、跨卷复制后删源，永久删除自管递归，回收站删除走无 UI `IFileOperation`；`FileManagerService` 的 copy/move/delete/emptyRecycle 已改走队列。CLI：`--transfer-probe <json>`、`--show-transfer`。
+> - F3：`classifyConflict` 纯函数 + 占用/权限冲突 move/delete/rename 直连 `UnlockWindow` 对应 hint（成功关窗自动重试，取消标 failed 可重试，单次解锁重试上限 2）；copy 同名走冲突 Dialog（替换/保留两者/跳过/全部应用），copy 错误与其它失败走错误 Dialog（重试/跳过/全部跳过/取消）；不出现系统弹窗。CLI：`--conflict-probe <json>` + `--conflict-probe-out`。
+> - 用户 2026-12-19 明确：重点补「选择器、传输、冲突」；冲突若属于移动/删除/重命名，直接打开 Unlock 对应窗口；「打开方式」简化成文件菜单一个选项，点开后是 exe 选择器（历史列表见上）。
 
 ## 1. 总目标与硬约束
 
