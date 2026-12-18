@@ -51,6 +51,16 @@ Item {
     property real phase: 0
     property real winSpinAmt: (kind === "win" && hovered && !active) ? 1 : 0
     property real winMergeAmt: (kind === "win" && active) ? 1 : 0
+    property real muteAmt: (kind === "volume" && muted) ? 1 : 0
+
+    Behavior on muteAmt {
+        enabled: !root.reduced
+        NumberAnimation {
+            duration: root.muteAmt > 0.5 ? 220 : 240
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.65, 0.0, 0.35, 1.0]
+        }
+    }
 
     Behavior on winSpinAmt {
         enabled: !root.reduced
@@ -223,6 +233,7 @@ Item {
     onActiveChanged: canvas.requestPaint()
     onWinSpinAmtChanged: canvas.requestPaint()
     onWinMergeAmtChanged: canvas.requestPaint()
+    onMuteAmtChanged: canvas.requestPaint()
     onHoverAmtChanged: canvas.requestPaint()
     onRippleChanged: canvas.requestPaint()
     onPulseChanged: canvas.requestPaint()
@@ -389,34 +400,49 @@ Item {
         ctx.strokeStyle = paintColor(root.color, 1)
         ctx.lineWidth = 1.7
         ctx.lineCap = "round"
-        if (!root.muted) {
-            var arcs = root.level <= 0 ? 0 : (root.level <= 33 ? 1 : (root.level <= 66 ? 2 : 3))
-            var spec = [[1.5, 4, 5.5], [4, 6.5, 9], [6.5, 9, 12.5]]
-            for (var i = 0; i < arcs; ++i) {
-                var x = spec[i][0]
-                var y = spec[i][1]
-                var r = spec[i][2]
-                var dx = x - Math.sqrt(Math.max(0.01, r * r - y * y))
-                var startA = Math.atan2(-y, x - dx)
-                var endA = Math.atan2(y, x - dx)
-                var wave = 0
-                if (root.hovered && root.ripple > 0 && root.ripple < 1) {
-                    var t = clamp((root.ripple - i * 0.12) / 0.76, 0, 1)
-                    wave = Math.sin(Math.PI * t)
-                }
-                ctx.globalAlpha = a * (1 - 0.65 * wave)
-                ctx.beginPath()
-                ctx.arc(dx, 0, r, startA, endA, false)
-                ctx.stroke()
+        var mute = clamp(root.muteAmt, 0, 1)
+        var inv = 1 - mute
+        var arcs = root.level <= 0 ? 0 : (root.level <= 33 ? 1 : (root.level <= 66 ? 2 : 3))
+        var spec = [[1.5, 4, 5.5], [4, 6.5, 9], [6.5, 9, 12.5]]
+        for (var i = 0; i < arcs; ++i) {
+            if (inv <= 0.001)
+                break
+            var ti = clamp((inv - i * 0.08) / 0.76, 0, 1)
+            if (ti <= 0.001)
+                continue
+            var x = spec[i][0]
+            var y = spec[i][1]
+            var r = spec[i][2]
+            var dx = x - Math.sqrt(Math.max(0.01, r * r - y * y))
+            var startA = Math.atan2(-y, x - dx)
+            var endA = Math.atan2(y, x - dx)
+            var wave = 0
+            if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+                var t = clamp((root.ripple - i * 0.12) / 0.76, 0, 1)
+                wave = Math.sin(Math.PI * t)
             }
-            ctx.globalAlpha = a
-        } else {
-            var p = (root.pulse > 0 && root.pulse < 1) ? (0.35 + 0.65 * easeOut(root.pulse)) : 1
-            ctx.globalAlpha = a
+            ctx.save()
+            var arcScale = 0.35 + 0.65 * easeOut(ti)
+            ctx.scale(arcScale, arcScale)
+            ctx.globalAlpha = a * easeOut(ti) * (1 - 0.65 * wave)
             ctx.beginPath()
-            ctx.moveTo(0.5, -7)
-            ctx.lineTo(0.5 + 9.5 * p, -7 + 14 * p)
+            ctx.arc(dx, 0, r, startA, endA, false)
             ctx.stroke()
+            ctx.restore()
+        }
+        if (mute > 0.001) {
+            ctx.save()
+            ctx.translate(4.1, 0)
+            ctx.rotate((1 - mute) * -Math.PI / 4)
+            ctx.globalAlpha = a * easeOut(mute)
+            var arm = 3.9 * (0.55 + 0.45 * easeOut(mute)) * (1 + 0.12 * Math.sin(Math.PI * mute))
+            ctx.beginPath()
+            ctx.moveTo(-arm, -arm)
+            ctx.lineTo(arm, arm)
+            ctx.moveTo(arm, -arm)
+            ctx.lineTo(-arm, arm)
+            ctx.stroke()
+            ctx.restore()
         }
         ctx.restore()
     }
