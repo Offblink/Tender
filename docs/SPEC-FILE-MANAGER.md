@@ -368,7 +368,7 @@
 
 ---
 
-## 11. 第二轮用户反馈（2026-12-18 晚，待做，未开发；覆盖前文冲突项）
+## 11. 第二轮用户反馈（2026-12-18 晚，R0.1 已实现；覆盖前文冲突项）
 
 | # | 用户原话/问题 | 修订后的口径（本表优先于 §4.5 等旧描述） |
 |---|---|---|
@@ -380,9 +380,16 @@
 
 **顺序**：这 5 项作为 R0.1 修正先于 M-P 属性窗口合入（都属 R0 验收闭环/同批菜单与窗口打磨）；实现时同步补单测/菜单项断言（含 Unlock 子菜单结构、exe/lnk 含 `lockApp`、lnk openLocation、resize 热区）。
 
+**R0.1 实现状态（2026-12-18 晚，已落地）**：
+- `Unlock` 顶层项恒常驻、label 固定 `Unlock`，子菜单（`FileSubMenu.qml`）三项 `unlockMove`/`unlockDelete`/`unlockRename` → `unlockRequested(path, move|delete|rename)`；父项无直接动作；键盘 ↑↓/→/←/Enter/Esc 可用；子菜单超出窗口时自动向左/向上翻转（`FileMenu.qml::openSubmenuAt`）；子菜单单独文件实现（QML 禁止组件递归实例化自身）。
+- exe/lnk 菜单新增 `lockApp`「设置应用锁」→ `FileManagerService::lockAppRequested(path)` → `ShellController::lockApp(AppRegistry::appIdForPath(path))`。
+- `navigate()` / `openLocation` / `openInExplorer` 全部改 Win32 `GetFileAttributesW`；`openLocation` 跳父目录并选中（`FileListModel::selectPaths` 追加按路径 basename 匹配，兼容 Shell 显示名隐藏 `.lnk` 扩展名）+ 滚动入视野（`revealRequested(row)` → `GridView.positionViewAtCenter`）。
+- FileWindow 8 向 `ResizeHandle` 热区（`startSystemResize`、对应光标、最大化禁用、条带 6px/角 8px 不压标题栏按钮/排序/滚动条）；最小 760×480；保存几何下限同步。
+- 补齐追加需求：Win+E / 唤起已存在文件窗口时恢复最小化并置前（`forceForeground` 对 `IsIconic` 走 `SW_RESTORE`）；任务栏文件窗口按钮图标改为自绘 `FileGlyph kind:"tender"`（`WindowTracker` iconKey `glyph:tender`，Taskbar/Switcher 识别 `glyph:` 前缀渲染 FileGlyph，删除 `file:tender` 的 exe 图标提取）；文件窗口最小化/恢复渐隐渐显（`playMinimize` 160ms 淡出缩放 → `showMinimized`；`onVisibilityChanged` 从 Minimized 恢复时 `playOpen(true)` 200ms 淡入；标题栏最小化按钮与 Tender 任务栏按钮均走 `playMinimize`，原生最小化也补 0 不透明度起点）。
+
 ---
 
-## 12. 追加反馈：经常「锁 Win / 锁 Ctrl」（2026-12-18，inspect 结论，待修，未改代码）
+## 12. 追加反馈：经常「锁 Win / 锁 Ctrl」（2026-12-18，已按 C 节实现）
 
 用户原话：「经常会锁win，锁ctrl，请你也inspect一下」。只读代码 inspect（未注入真实键盘以免干扰当前会话）：
 
@@ -410,3 +417,11 @@
 - 增加 **watchdog 自愈**：定时/前台变化/钩子重建时，若 `m_winInjected && !m_winDown` 或 pending 非空超时，强制补发 up 并 reset；`reset()` 同时清 `m_shiftDown/m_ctrlDown`；检测钩子失效可重装；`keyboardProc` 快照 `m_hook`。
 - 在 `--hook-probe` 中增加 Ctrl/Win/Alt 状态与 pending 记录（必要时 `GetAsyncKeyState` 仅作对账参考）；补单测：Ctrl 在 Win/Alt 任意状态下 `swallow=false`、`reset` 清全部锁存、pending 重试/退出 flush。
 - 验收：脚本 SendInput 压测（Win 自动重复、Win+X/箭头/Alt+Tab、Ctrl+Win+键、UIPI 提权前景、快速连按/退出）后 `GetAsyncKeyState` 无残留按下；真机观察不再出现锁 Win/Ctrl。
+
+**实现状态（2026-12-18 晚，已落地；真实键盘注入压测待用户现场验证）**：
+- `keyboardProc` 只做：锁内 `HotkeyState::onKey` 状态转移 → 推入 hook 线程队列 → `PostThreadMessage(kMsgProcess)` → 返回 swallow；**不做 SendInput / 文件 IO / 信号发射**。注入、probe 日志、动作分发全部在 hook 线程消息循环 `drainPosted()` 中执行。
+- `sendKey` 统一 scancode 注入（`KEYEVENTF_SCANCODE` + 扩展键 `KEYEVENTF_EXTENDEDKEY`，`HotkeyState::isExtendedKey` + `MapVirtualKey(MAPVK_VK_TO_VSC_EX)` 高字节 `E0`）。
+- 失败 key-down / key-up 都进 `m_pendingReleases`；每键 generation（256 槽数组）防止旧 up 释放新 down / 旧 down 延迟落地；成功 down/up 会清掉该键旧 pending；hook 线程 100ms `SetTimer` 重试（脱离主线程），`uninstall()` 带 ~500ms 有限重试 flush；`m_shuttingDown` 阻止退出期间 drain 再注入。
+- watchdog（每 100ms）自愈：`winInjected && !winDown`、5s 无物理按键活动且有 Win/Alt 按住（丢 up）、pending 超 3s 且状态机仍有锁存 → `reset()` + 补发释放 + probe 写 `watchdog=<原因>`。
+- `HotkeyState::reset()` 清 `shiftDown/ctrlDown`（以及全部 latch）；`keyboardProc` 用 `std::atomic` 快照 `s_instance`/`s_hook`；probe 每行追加 `mods=W/A/C/S/i`、`pending=N`（watchdog 行含原因）。
+- 单测新增：`hotkeyCtrlAlwaysPassThrough`、`hotkeyResetClearsAllLatches`、`hotkeyExtendedKeyClassification`；菜单/信号单测覆盖 Unlock 子菜单、lockApp、unlock hints、lnk/exe openLocation 跳转选中。ctest 2/2 绿；scratch 实机截图验证右键菜单（exe：设置应用锁 / Unlock 子菜单三项、子菜单左翻转不溢出）。
