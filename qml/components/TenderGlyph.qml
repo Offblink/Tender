@@ -431,14 +431,14 @@ Item {
             ctx.restore()
         }
         if (mute > 0.001) {
-            var sx0 = -1.2
-            var sy0 = -8.8
-            var sx1 = 9.6
-            var sy1 = 8.2
+            var sx0 = -9.6
+            var sy0 = -9.2
+            var sx1 = 8.8
+            var sy1 = 8.8
             var prog = easeOut(clamp(mute * 1.05, 0, 1))
             ctx.save()
             ctx.globalAlpha = a * clamp(mute * 1.5, 0, 1)
-            ctx.lineWidth = 1.8
+            ctx.lineWidth = 1.9
             ctx.beginPath()
             ctx.moveTo(sx0, sy0)
             ctx.lineTo(sx0 + (sx1 - sx0) * prog, sy0 + (sy1 - sy0) * prog)
