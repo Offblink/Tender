@@ -210,9 +210,9 @@
 - **动画**：打开：`opacity 0→1` + `scale 0.96→1`（`transformOrigin: TopLeft` 近点击点）+ 4–8px 位移，150–200ms `Emphasized` 曲线；关闭：opacity 1→0 100–120ms 后隐藏；嵌套子菜单同规则；`reducedMotion` → 1ms。
 - **文件卡片菜单**（Tender 自绘顶项；M2 之后在分隔线后追加系统/第三方 `IContextMenu` 动词树）：
   - 打开
-  - exe/lnk：**以管理员身份运行**、**置顶到启动页**（`start.pinned`，支持 `path:` 合成 appId）、**固定到任务栏**（`taskbar.pinned`）、**打开文件所在的位置**（进入父目录并选中该项）
+  - exe/lnk：**以管理员方式运行**（勾选，作为该文件的持久属性 `fileManager.adminRun`；勾选后双击/打开也走 runas）、**以管理员身份运行一次**（`Ctrl+Shift+Enter`）、**置顶到启动页**（`start.pinned`，支持 `path:` 合成 appId）、**固定到任务栏**（`taskbar.pinned`）、**设置应用锁**、**打开文件所在的位置**（进入父目录并选中该项）
   - 文件夹：**固定到快速访问 / 取消固定**、在终端中打开
-  - 通用：复制文件地址（`Ctrl+Shift+C`）、解锁文件…（常驻，不读 `unlock.contextMenu`）、属性（`Alt+Enter`，打开 Tender `PropertyWindow`）、在资源管理器中显示（逃生舱）
+  - 通用：**更改图标**（Tender 自绘 `FileGlyph` 选择器 `IconPickerDialog`，覆盖存 `fileManager.customIcons`）、**隐藏文件**（勾选，切换 `FILE_ATTRIBUTE_HIDDEN`；隐藏项在设置页「显示隐藏文件」关闭时不列出、开启时半透明显示）、复制文件地址（`Ctrl+Shift+C`）、解锁文件…（常驻，不读 `unlock.contextMenu`）、属性（`Alt+Enter`，打开 Tender `PropertyWindow`）、在资源管理器中显示（逃生舱）
   - **不含压缩项**
   - 回收站卡片：还原、删除（永久）、解锁文件…（按需）、属性
 - **空白背景菜单**：
@@ -260,6 +260,8 @@
 | `fileManager.lastPath` | 空 | Win+E 打开目录 |
 | `fileManager.windowGeometry` | 空 | `x,y,w,h` |
 | `fileManager.confirmDelete` | `true` | 删除确认 |
+| `fileManager.customIcons` | 空 | 自定义图标覆盖 `"<path>\t<glyphKind>"` |
+| `fileManager.adminRun` | 空 | 勾选「以管理员方式运行」的文件路径列表（该文件属性） |
 | `env.lastBuild` | 空 | Windows build 变更触发 reconcile |
 | `property.showInFileWindow` 等 | — | M-P 先不做配置，默认开 |
 
@@ -434,3 +436,14 @@
 - watchdog（每 100ms）自愈：`winInjected && !winDown`、5s 无物理按键活动且有 Win/Alt 按住（丢 up）、pending 超 3s 且状态机仍有锁存 → `reset()` + 补发释放 + probe 写 `watchdog=<原因>`。
 - `HotkeyState::reset()` 清 `shiftDown/ctrlDown`（以及全部 latch）；`keyboardProc` 用 `std::atomic` 快照 `s_instance`/`s_hook`；probe 每行追加 `mods=W/A/C/S/i`、`pending=N`（watchdog 行含原因）。
 - 单测新增：`hotkeyCtrlAlwaysPassThrough`、`hotkeyResetClearsAllLatches`、`hotkeyExtendedKeyClassification`；菜单/信号单测覆盖 Unlock 子菜单、lockApp、unlock hints、lnk/exe openLocation 跳转选中。ctest 2/2 绿；scratch 实机截图验证右键菜单（exe：设置应用锁 / Unlock 子菜单三项、子菜单左翻转不溢出）。
+
+---
+
+## 13. 菜单追加：更改图标 / 隐藏文件 / 管理员方式运行勾选 / 单次管理员运行（2026-12-19）
+
+- **更改图标**：文件/文件夹右键菜单 `changeIcon`「更改图标」→ `FileManagerService::changeIconRequested(path)` → `qml/components/IconPickerDialog.qml`（Tender 风格，仅内置自绘 `FileGlyph`：默认/folder/file/doc/text/image/video/audio/archive/code/pdf/exe/lnk，不引入 Windows/Shell 图标）；选择后 `File.setCustomIcon(path, kind)` 写入 `fileManager.customIcons`（`"<path>\t<kind>"`），扫描结果在 `applyCustomIcons` 时覆盖 `iconKind`；「恢复默认」删除覆盖。
+- **隐藏文件**：文件/文件夹右键菜单 `hideFile`「隐藏文件」为勾选项（`checked = FILE_ATTRIBUTE_HIDDEN`）；点击 `SetFileAttributesW` 切换隐藏位并刷新。
+- **显示隐藏文件（设置页）**：设置页新增「文件管理器」区与「显示隐藏文件」开关（`App.fileManagerShowHidden` / `App.setFileManagerShowHidden`），写 `fileManager.showHidden`，默认 `false`；`FileManagerService::loadDirectory` 按该开关传 `showHidden` 给扫描任务，开启时隐藏项以半透明卡片显示（`FileCard.hidden`），切换后立即刷新文件窗口。
+- **以管理员方式运行改为勾选属性**：`runAsAdmin` 菜单项变为勾选（`checked = isAdminRun(path)`，持久化在 `fileManager.adminRun`）；点击切换（`toggleAdminRun`），勾选后 `openItem`（双击/打开/菜单打开）使用 `runas` 动词。
+- **单次管理员运行**：新增菜单项 `runAsAdminOnce`「以管理员身份运行一次」，快捷键 `Ctrl+Shift+Enter`（文件窗口有选中且非回收站时）；只执行一次 `ShellExecuteExW(runas)`，不改持久属性。
+- 验收：`ctest` 新增 `fileManagerHiddenIconAndAdminRun`（菜单项/信号/自定义图标覆盖与恢复/`adminRun` 勾选持久化/隐藏位切换与按开关过滤+hidden 角色/默认设置）；`settingsDefaultsAndPersistence` 新增三个 key 的默认值与持久化断言。
