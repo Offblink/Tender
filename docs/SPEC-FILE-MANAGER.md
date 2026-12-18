@@ -1,22 +1,37 @@
-# Tender 文件管理器 / 资源管理器入口接管 · SPEC
+# Tender 文件管理器 / 资源管理器入口接管 · SPEC（修订版 2026-12-18）
 
-- 状态：已定稿（2026-12-18，四个方向由用户拍板）
-- 范围：自绘 QML 文件窗口 + 入口重定向 + 窗口内右键菜单 + 框选
-- 硬前提：**零 HKLM、零管理员、零注入、不改系统文件；Windows 更新与 Tender 更新后不失效**
-- 风格：沿用当前仓库的 **M3 Expressive** 深浅主题与 `qml/components`，不是旧 `docs/SPEC.md` 的 Metro 直角规范（那份已过期，勿引用其 token/圆角规则）
+- 状态：**按用户 2026-12-18 晚反馈重写的意图基线**（代码暂停，等本 spec 确认后再改）
+- 范围：自绘 QML 卡片式文件窗口 + 入口重定向 + 窗口内右键菜单 + 框选 + 属性窗口接管
+- 硬前提：**零 HKLM、零管理员、零注入、不改系统文件；更新不被刷**
+- 风格：当前 M3 Expressive 深浅主题；**所有图标由 Tender 自绘，禁止复用任何 Windows / Shell 图标**。
 
 ---
 
-## 0. 已拍板决定（不要重新讨论）
+## 0. 意图基线（用户原话整理，逐条不可偏离）
 
-| 决定 | 取值 | 后果 |
+| # | 用户反馈 | 修订后的口径 |
 |---|---|---|
-| 文件视图 | **自绘 QML 列表** | 右键菜单要枚举 `IContextMenu`，框选要自己写状态机 |
-| 接管边界 | **入口重定向** | Win+E、HKCU 文件夹动词、`CabinetWClass` 窗口 watcher → Tender 窗口；explorer 继续后台跑，不碰桌面/托盘/COM 文件操作 |
-| 原生 Explorer 菜单 | **不加任何项** | 不写新的 HKCU 经典动词、不做稀疏 MSIX；所有菜单只在 Tender 自己窗口里。既有 Unlock 原生右键开关保持开启、不纳入本次改动（见下） |
-| Unlock | **常驻、不设开关** | 自绘右键菜单恒有「解锁文件…」项（不读 `unlock.contextMenu`）；目标被占用或文件操作因占用失败时，自动弹出既有 `UnlockWindow`（显示占用方与强制操作） |
-| 回收站 | **特殊文件夹，纳入接管** | 回收站是特殊资源管理器窗口：侧栏/面包屑/地址栏都进 Tender 自己的回收站视图（列举、还原、清空在 Tender 内做）；watcher 遇到 `CabinetWClass` 的回收站命名空间也重定向进 Tender，不放给 Explorer |
-| Tender 更新形态 | **exe 固定路径原地覆盖** | 固定安装位 `%LOCALAPPDATA%\Programs\Tender\Tender.exe`；配置/备份在 `%APPDATA%\Tender`；路径变化时启动 reconcile 自愈 |
+| 1 | 「方角边框」 | 文件窗口必须是**真圆角 M3 窗口**：无方角外框、无 1px 方形描边；透明外角 + DWM 圆角偏好（`DWMWA_WINDOW_CORNER_PREFERENCE=ROUND`）或等效圆角裁切；最大化时方可方角。标题栏/内容面板沿用 `Expressive` 圆角 token。 |
+| 2 | 「还在复用 Windows 的图标（都说了不允许有）」 | **文件窗口、侧栏、标题栏、回收站、桌面图标层一律不许出现 Shell/Win 图标**（包括 exe 图标、Windows 驱动器图标、Shell 文件类型图标）。所有图标由 Tender 自绘（`FileGlyph.qml` / 公共 glyph 组件，Canvas 矢量，M3 几何，主题色自适应）。 |
+| 3 | 「文件和文件夹连图标的没有」 | 卡片视图里**每个文件/文件夹卡片必须有清晰的自绘图标**（文件夹 glyph、按类别的文件类型 glyph），不能丢图、不能白板（当前实现的 `FileIcon` 内联组件 `iconKey: iconKey` 自绑定导致空图标，重做时修复）。 |
+| 4 | 「压缩去掉」 | 右键菜单与代码中**删除「压缩为 ZIP」**（及任何 tar 压缩实现），不是隐藏。 |
+| 5 | 「菜单的渐显呢？」 | 右键菜单必须有 **M3 Expressive 入场渐显**（opacity 0→1 + 轻微 scale 0.96→1 / 位移 4–8px，150–200ms，自点击位置展开；关闭淡出；`reducedMotion` → 1ms）。 |
+| 6 | 「回收站顶部特有的清空呢」 | 进入回收站视图时，**顶部工具栏常驻「清空回收站」按钮**（错误色风格，二次确认 `Dialog`），不藏在右键菜单里；回收站为空时禁用。 |
+| 7 | 「原位置是什么鬼？」 | 回收站视图**不显示「原位置」列/字段**（数据层可留但不展示；卡片只显示名称，可附删除日期小字）。移除表头与详情中的原位置列。 |
+| 8 | 「排序作为单独的下拉列表显示在顶部」 | 工具栏放**独立排序下拉**（当前项 + 菜单）：名称 / 类型 / 大小 / 修改时间 / 创建时间 + 升序/降序切换（或下拉内两个方向项）；持久化 `fileManager.sortKey` / `sortOrder`。**不做列头排序，不做表格列头**。 |
+| 9 | 「真正在视图上，效仿启动页的应用卡片的」 | 主视图 = **卡片网格（Tile/Card Grid）**，视觉与交互对齐 `StartScreen.qml` 的应用卡片（可参考 Feel 资料库卡片墙但更简化）：自适应列宽网格、卡片圆角底色、自绘图标居中/上部、底部名称两行省略、悬停/按压/选中态、按 M3 Expressive 弹簧动效；**彻底废弃详细信息表格列**（不保留「名称/修改日期/创建时间/类型/大小」表头行）。排序只决定卡片顺序。 |
+| 10 | 「接管属性窗口」 | 新增下一步任务：**Tender 自绘属性窗口**替代 Shell 属性对话框（详见 §4.6 / M-P）。 |
+
+之前已拍板、继续有效的决定：
+
+- 文件视图是**自绘 QML**（不是 `IExplorerBrowser` 宿主）；不注入 explorer。
+- 接管边界 = **入口重定向**：Win+E + HKCU 文件夹动词 + `CabinetWClass` watcher → Tender FileWindow；explorer 后台继续跑。
+- 原生 Explorer 不加新右键项；既有 Unlock 原生开关保持开启（不动）。
+- **Unlock 常驻**：Tender 自绘右键菜单恒有「解锁文件…」（不读 `unlock.contextMenu`）；目标被占用/操作因占用失败（32/33/5 且确认占用）自动弹 `UnlockWindow`。
+- **回收站纳入接管**：Tender 自己的回收站视图（内部地址 `shell:RecycleBinFolder`），watcher 遇到回收站窗口也重定向进来。
+- Tender 更新：exe 固定路径原地覆盖 `%LOCALAPPDATA%\Programs\Tender\Tender.exe`，配置/备份在 `%APPDATA%\Tender`，启动 reconcile。
+- 快捷方式：双击打开；慢双击重命名（单击图标 → 停顿 → 再单击底部名称）；拖放响应（移动/复制/拖入回收站）。
+- 桌面图标层（D1–D4）见 `docs/SPEC-DESKTOP-ICONS.md`，同样**零 Windows 图标**。
 
 ---
 
@@ -24,416 +39,279 @@
 
 ### 1.1 目标
 
-1. **Win+E / 双击文件夹 / 其它程序打开文件夹** → 进 Tender 自己的文件窗口（`--open-folder`），不再弹 Explorer。
-2. Tender 文件窗口：地址栏/面包屑、侧栏、详细信息列表（列：名称/修改日期/类型/大小）、键盘操作、文件操作（打开/复制/剪切/粘贴/删除/重命名/新建文件夹/属性/复制路径/用资源管理器打开）。
-3. 窗口内右键菜单：Tender 自己的顶项 + 运行时从 Shell `IContextMenu` 枚举的全部系统/第三方动词（不自维护动词清单）。「解锁文件…」是常驻顶项，不是可选项；目标被占用/操作因占用失败时自动弹出 `UnlockWindow`。
-4. 框选（marquee）：空白处按住拖动矩形选多项，带自动滚动、修饰键、Esc 取消，不与文件拖出（OLE）抢左键。
-5. 回收站作为特殊文件夹纳入接管：Tender 内列出回收站内容（名称/原位置/删除日期/大小/类型），支持还原、清空回收站与永久删除（shell 动词）；默认地址 `shell:RecycleBinFolder`，不跳回 Explorer。
-6. 以上全部机制在 **Windows 功能更新/Cumulative Update** 与 **Tender 原地更新** 后保持有效；被重置时自动修复并有降级路径。
+1. `Win+E` / 双击文件夹 / 其它程序打开文件夹 → 进 Tender FileWindow（`--open-folder`）。
+2. 文件窗口：**卡片网格**展示当前目录的文件/文件夹；顶部导航（后退/前进/向上）、面包屑地址栏（`>` 分隔，每段可点、超宽左 `…`）、**排序下拉**、刷新、回收站清空按钮（仅回收站）；侧栏 快速访问 / 经常访问 / 此电脑+回收站；状态栏（项目数/选中数）。
+3. **全套自绘图标**：文件夹、文件类型、驱动器、回收站、标题栏 Tender 标识、快速访问（桌面/下载/图片/视频 四个专属图标为后话，先要求全部自绘不借用系统图标）。
+4. 窗口内右键菜单（自绘 M3，带渐显）+ 运行时枚举系统/第三方 `IContextMenu`（M2 helper 子进程）+ Tender 常驻项（Unlock、管理员运行、置顶启动页、固定任务栏、固定快速访问、打开文件所在位置、复制路径、属性、新建目录、在终端中打开；**无压缩**）。
+5. 框选（marquee）、慢双击重命名、F2 重命名、删除/重命名/新建/复制/粘贴、拖放（OLE 拖出 + `IDropTarget` 拖入 + 文件夹卡片/侧栏/面包屑/回收站落点，移动/复制语义）。
+6. **属性窗口接管（M-P）**：Tender 自绘属性窗口，作为文件/文件夹/快捷方式（后续驱动器/回收站项）属性入口，不调用系统属性对话框。
+7. 更新免疫：零 HKLM/管理员/注入/系统文件改动；被重置自动修复；还原路径可靠。
 
 ### 1.2 非目标
 
-- 替换 `explorer.exe` / Winlogon Shell / IFEO / 注入 explorer / 修改系统文件。
-- 往 Windows 原生 Explorer 菜单加项（经典或 Win11 一级）。
-- 接管桌面图标与其它虚拟文件夹（此电脑/控制面板/网络）的完整导航（v1 watcher 遇到非回收站虚拟路径放行给 Explorer）；**回收站除外**，必须由 Tender 自己显示。
-- 自带文件操作进度/冲突 UI（沿用 `IFileOperation` 的系统进度/冲突对话框，删除确认用 Tender 自己的 Dialog）。
-- 多标签页、双栏、预览窗格、内置递归搜索（递归搜索留给 Everything 集成，后续里程碑）。
-- 多屏文件窗口、多选跨文件夹。
+- 替换 `explorer.exe` / Winlogon Shell / IFEO / 注入 explorer。
+- 往原生 Explorer 菜单加项；不做稀疏 MSIX。
+- 桌面图标层实现放 D1–D4（独立 spec），本 spec 只管文件窗口。
+- 详细信息列表 / 双栏 / 标签页 / 预览窗格（卡片网格是唯一主视图；后续如要密集列表需用户另行批准）。
+- 递归搜索（后续接 Everything）、自带压缩/解压（已明确去掉）。
+- 接管所有系统文件对话框（文件打开/保存对话框沿用原生）。
 
 ---
 
-## 2. 更新免疫契约（贯穿所有里程碑）
+## 2. 更新免疫契约（不变）
 
-### 2.1 允许写入的系统状态（白名单）
-
-| 位置 | 用途 | 条件 |
-|---|---|---|
-| `HKCU\Software\Classes\Folder\shell\open\command` | 文件夹默认打开重定向（含 `DelegateExecute` 遮蔽，见 §6.1） | 仅 `fileManager.folderHandler=true` |
-| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | 自启（既有） | 仅 `autostart=true` |
-| `HKCU\Software\Classes\{*,Directory,lnkfile}\shell\Unlock...` | 既有 Unlock 功能，**本次不动** | 既有 `unlock.contextMenu` |
-
-除此之外**不写任何注册表/系统目录**。键盘钩子、`SetWinEventHook`、窗口、文件列表全部是运行期状态。
-
-### 2.2 路径与数据
-
-- exe 固定路径：`%LOCALAPPDATA%\Programs\Tender\Tender.exe`（安装/更新脚本原地覆盖；开发期 `dist\` 可继续用，reconcile 按实际 `QCoreApplication::applicationFilePath()` 写入）。
-- 配置：`%APPDATA%\Tender\config.ini`（QSettings）。
-- 备份：`%APPDATA%\Tender\folder-association.json`（见 §6.2）。
-- 所有状态键带版本；不把任何数据放进安装目录（更新覆盖不丢）。
-
-### 2.3 Reconcile（自愈）规则
-
-`FolderAssociation::reconcile()` 纯逻辑 + 可注入注册表读写接口（可单测），触发时机：
-
-1. 启动完成、窗口初始化后；
-2. 设置页切换 `fileManager.folderHandler` / `fileManager.redirectWindows` 时；
-3. 检测到 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuild` 与 config 里 `env.lastBuild` 不同（功能更新后）→ 全量校验一次；
-4. 每 10 分钟轻量校验（只读合并视图 `HKCR\Folder\shell\open\command` 是否指向当前 exe；不一致才重写）。
-
-行为：
-
-- `folderHandler=true`：校验/重写 HKCU 键，命令必须指向当前 `applicationFilePath()`，缺 `DelegateExecute` 遮蔽则补，写完 `SHChangeNotify(SHCNE_ASSOCCHANGED)`；状态写 `fileManager.assocStatus`（`ok` / `repaired` / `disabled` / `failed`）供设置页显示。
-- `folderHandler=false`：把我们写过的键按备份删回原样（只删属于 Tender 的值/键，不动用户原有其他动词）；`SHChangeNotify`。
-- 幂等：重复执行不产生额外改动、不覆盖我们的备份快照（首次写入前才快照）。
-- 降级：任何一步失败只记状态，不阻塞 Tender 启动，不弹模态框。
-
-### 2.4 崩溃/异常兜底
-
-- `--open-folder` 窗口加载失败或路径解析失败 → `ShellExecuteExW("explorer.exe", "/select,\"<path>\"")` 回落原生，退出码 3（不把用户卡在“点了没反应”）。
-- watcher 重定向时：先隐藏 Explorer 窗口 → 等 Tender 文件窗口确认可见（≤1000ms）→ 才 `WM_CLOSE` Explorer；超时则把 Explorer 窗口 `SW_SHOW` 还原，并记日志/状态 `fallback`。
-- watcher 和 HKCU 动词都可单独关闭（设置页开关）；两者都关时行为与原版 Windows 完全一致。
-- `Tender.exe --restore-folder-association` 无条件还原并退出（对齐 `--restore-taskbar` 语义）。
+- 允许的持久状态仅：`HKCU\Software\Classes\Folder\shell\open\command`（仅在 `fileManager.folderHandler=true` 时，含 `DelegateExecute` 遮蔽，见 M4）、既有 `HKCU\...\Run` 自启、既有 Unlock 右键键（不动）。
+- 配置/数据全在 `%APPDATA%\Tender`：`config.ini`、`folder-association.json`、窗口几何、quickAccess/frequent/sortKey/sortOrder。
+- exe 固定路径原地覆盖更新；启动/设置变更/Windows build 变更/10 分钟只读校验触发 reconcile；`--restore-folder-association` 无条件还原。
+- 崩溃/异常退路：`--open-folder` 失败回落 `explorer.exe /select`（退出码 3）；watcher 重定向失败 1s 内恢复 Explorer 窗口；关闭开关完全回到原生。
+- 桌面图标层 D1–D4 的生命周期契约见 `docs/SPEC-DESKTOP-ICONS.md` §1。
 
 ---
 
 ## 3. 架构与落点
 
-### 3.1 新增 C++
-
-| 文件 | 职责 |
+| 模块 | 职责 |
 |---|---|
-| `src/core/FileManagerService.{h,cpp}` | 导航（path/历史/刷新/错误）、模型持有、选择集、文件操作（打开/剪贴板/粘贴/删除/重命名/新建/属性）、回收站特殊视图（枚举/还原/清空）、QML 上下文属性名 `File` |
-| `src/core/FileListModel.{h,cpp}` | `QAbstractListModel`，角色：`path/name/isDir/size/sizeText/modified/modifiedText/typeName/iconKey/selected/hidden/extension`；首次详情列 + 网格复用 |
-| `src/core/FolderAssociation.{h,cpp}` | HKCU 读写/备份/还原/reconcile/合并视图校验；全纯函数 + 注入 `IRegistry` 接口；不被 QML 直接调用（经 `Settings`/`ShellController`） |
-| `src/core/FileShellWatcher.{h,cpp}` | `SetWinEventHook` + `CabinetWClass` 识别、路径解析（`IShellWindows`/`IShellBrowser`/`IFolderView`）、回收站命名空间 (`::{645FF040-5081-101B-9F08-00AA002F954E}`) 识别并重定向到 Tender 回收站视图、抑制表、防抖、超时回滚、probe 日志 |
-| `src/core/FileContextMenuClient.{h,cpp}` | 父进程侧：`QProcess` 管菜单 helper，JSON Lines 协议（`create/invoke/native/quit`），崩溃/超时收尾 |
-| `src/core/ContextMenuHost.cpp`（同一 exe，`--context-menu-host` 模式） | **子进程**：STA COM，`IShellFolder::GetUIObjectOf` / `CreateViewObject` → `IContextMenu(2/3)` 枚举树；`InvokeCommand`；原生 `TrackPopupMenuEx` 回退 |
+| `src/core/FileListModel.{h,cpp}` | 卡片网格数据模型（name/path/isDir/size/sizeText/modified/modifiedText/created/createdText/typeName/iconKind/iconKey/selected/hidden/extension）；选区存 path（不存 delegate）；排序与过滤在 C++。移除/不展示 `originalPath`（数据可保留但不暴露给 UI 列）。 |
+| `src/core/FileManagerService.{h,cpp}` | 异步目录枚举（Shell 枚举只用于元数据，**不取 Shell 图标**）、五键排序、历史/面包屑、快速访问/经常访问、回收站视图（`FOLDERID_RecycleBinFolder`，枚举+删除日期，**不显示原位置**）、**SVG/矢量 iconKind 分类**（按扩展名/类型映射到 Tender 自绘 glyph）、上下文菜单项与动作（无压缩）、文件操作（M1）、属性数据采集（M-P） |
+| `src/core/FileIconTheme.{h,cpp}` 或等价 | 文件类型 → 自绘 glyph `kind` 的映射表（extension/category → `doc/text/image/video/audio/archive/code/pdf/exe/lnk/generic` 等），纯逻辑可单测；不调用 `SHGetFileInfo`/`SHGetFileInfoW`/`IShellItemImageFactory` 取文件窗口图标。 |
+| `qml/components/FileGlyph.qml` | Tender 自绘 glyph 库（Canvas 24×24 设计框、主题色、DPR 适配）：`folder`、`recycle`、`drive`、`tender`（标题栏标识）、文件类型族（`file`、`doc`、`text`、`image`、`video`、`audio`、`archive`、`code`、`pdf`、`exe`、`lnk`…）；后续 `desktop`、`downloads`、`pictures`、`videos` 四个快速访问专属图标。**任何图标不得来自 `image://icon` 的 exe/驱动/扩展名 Shell 提取**。 |
+| `qml/FileWindow.qml` | 真圆角窗口框架 + 标题栏（自绘 `tender` 标识，不用 exe 图标）+ 工具栏（导航、面包屑、**排序下拉**、刷新、回收站「清空回收站」）+ 侧栏 + **卡片网格** + 状态栏 + 渐显右键菜单 + 内联重命名 + Dialog |
+| `qml/components/FileCard.qml` | 卡片（效仿 StartScreen 应用卡片）：自适应尺寸、自绘图标、名称、悬停/按压/选中、慢双击名称点击区、拖拽/落点高亮；不复用系统控件皮肤 |
+| `qml/components/FileSortMenu.qml` | 顶部排序下拉（名称/类型/大小/修改时间/创建时间 + 方向），M3 菜单渐显，与右键菜单共用菜单动效 |
+| `qml/components/FileBreadcrumb.qml` | 面包屑 `>` 分隔、每段可点、Flickable 溢出左 `…`、Ctrl+L 编辑地址 |
+| `qml/components/FileMenu.qml` | M3 右键菜单（渐显/淡出、分隔线、勾选/禁用、子菜单预留）；供 FileWindow 与桌面层复用 |
+| `qml/PropertyWindow.qml` | **属性窗口接管（M-P）**：自绘 M3 属性窗（常规/详细信息/权限或快捷方式信息），替代 Shell 属性对话框 |
+| `src/core/FilePropertyService.{h,cpp}` | M-P：采集属性（基础/时间/大小/递归目录大小/属性位/快捷方式目标/驱动器容量/回收站项删除时间等），`--property-probe` 供单测与探针 |
+| `src/core/FileContextMenuClient.{h,cpp}` + `ContextMenuHost.cpp` | M2：`Tender.exe --context-menu-host` 子进程（STA COM，`IAutoComplete`… 不，`IContextMenu(2/3)` 枚举 JSON Lines + `TrackPopupMenuEx` 回退），父进程渲染为自绘菜单，崩溃隔离 |
+| `src/core/FolderAssociation.{h,cpp}` | M4：HKCU 文件夹动词写入/备份/还原/reconcile + 合并视图校验（可注入 registry 单测） |
+| `src/core/FileShellWatcher.{h,cpp}` | M4：`SetWinEventHook` + `CabinetWClass` 识别/路径解析/回收站 `::{645FF040-5081-101B-9F08-00AA002F954E}` 重定向/抑制表/1s 回滚/probe |
+| `src/shell/HotkeyState/HotkeyHook` | 已有 Win+E（`KeyE=0x45`，纯 Win+E 才拦）保持 |
+| `src/shell/ShellController.{h,cpp}` | 窗口生命周期、second-instance `open-folder:`、自带窗口登记进 WindowTracker、文件窗口隐藏/锁定/关机、Unlock 弹窗、属性窗口打开 |
+| `src/core/AppRegistry.{h,cpp}` | 已有 `path:` 合成 appId 与 `launch`；保持，用于非开始菜单 exe/lnk 的置顶启动页/固定任务栏 |
 
-**为什么菜单要子进程**：第三方 shell 扩展（7-Zip/Git/云盘/杀软）会在进程内加载，坏扩展能把 Tender 主进程带崩（Tender 同时还是任务栏/应用锁，不能死）。helper 只影响一次菜单弹出。协议细节：
+### 3.1 图标系统（全新硬要求）
 
-```jsonl
-parent → host: {"cmd":"create","paths":["C:\\a\\x.txt",...],"backdrop":false}
-host  → parent: {"ok":true,"session":"s1","menu":[{"id":100,"label":"打开","enabled":true,"default":true,"submenu":[]},...]}
-parent → host: {"cmd":"invoke","session":"s1","id":100}
-parent → host: {"cmd":"native","session":"s1","x":640,"y":420}   // 回退原生菜单（物理屏幕坐标）
-parent → host: {"cmd":"quit"}
-```
-
-- `paths` 为空表示当前目录背景菜单；多选传多条。
-- 菜单树只读一次；`invoke` 用 `CMINVOKECOMMANDINFOEX`：`lpVerbW=MAKEINTRESOURCEW(id - idCmdFirst)`、`fMask=CMIC_MASK_UNICODE|CMIC_MASK_ASYNCOK`、`nShow=SW_SHOWNORMAL`。
-- 子菜单展开需要 `IContextMenu3::HandleMenuMsg2(WM_INITMENUPOPUP)`；`MF_OWNERDRAW` 或枚举异常 → 自动降级为 `native`。
-- host 空闲 15s 自退；父进程在菜单关闭后发 `quit`；host 崩溃 → 菜单关闭，不影响 Tender。
-
-### 3.2 改动现有 C++
-
-| 文件 | 改动 |
-|---|---|
-| `src/shell/HotkeyState.{h,cpp}` | 新常量 `KeyE=0x45`、`m_explorerKeyDown`、`setEnabled(..., bool explorerEnabled = false)`；仅吞纯 `Win+E`（`m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk==KeyE`），key-up 只吞不放；其它 Win+E 修饰组合放行 |
-| `src/shell/HotkeyHook.{h,cpp}` | 新信号 `explorerTapped()`；`updateEnabled()` 传 `settings->hotkeyExplorer()`；`dispatchAction("explorer")` |
-| `src/core/Settings.{h,cpp}` | 新键见 §5；`hotkey.explorer` 默认 `win+e`；`fileManager.*` 默认安全值（folderHandler/redirectWindows 默认 `false`，用户开过一次后持久化） |
-| `src/shell/ShellController.{h,cpp}` | 持有 `FileManagerService*`、`FileShellWatcher*`、`FileContextMenuClient*`；`m_fileWindow`（`findWindow("fileWindow")`）；`Q_INVOKABLE void openFileWindow(path = "", select = "")`、`closeFileWindow()`；`handleSecondInstance` 新命令 `open-folder:<path>`；锁定/退出/切换页面时隐藏/收尾；把窗口 HWND 注册进 `WindowTracker`（见下） |
-| `src/core/WindowTracker.{h,cpp}` | 新 `registerOwnWindow(HWND, title, iconKey)` / `unregisterOwnWindow(HWND)`：**只**把 FileWindow 放进 Tender 任务栏/切换器候选（`isCandidateWindow` 放行被登记的自有窗口）；其它 Tender 自有窗口继续排除 |
-| `src/core/Settings` 的 UI 映射 | `ShellController` 暴露 `Q_PROPERTY`：`hotkeyExplorerEnabled`、`folderHandlerEnabled`、`redirectWindowsEnabled`、`assocStatus` 与 `Q_INVOKABLE setFolderHandlerEnabled/setRedirectWindowsEnabled/reapplyFolderAssociation/restoreFolderAssociation` |
-| `src/main.cpp` | 注册 QML context：`File`（FileManagerService）、`FileMenu`（FileContextMenuClient）；`loadFromModule` 列表加 `FileWindow`；新 CLI 选项（§7）；`initWindows`/`shutdown`/锁定时窗口列表加 `m_fileWindow`；`--context-menu-host` 在创建 QApplication 前分流到 host 入口（隐藏控制台：`FreeConsole` 或用 GUI 子系统 + stderr 丢弃） |
-| `CMakeLists.txt` | 新源文件与 `tests` 目标 |
-
-### 3.3 新增/改动 QML
-
-| 文件 | 内容 |
-|---|---|
-| `qml/FileWindow.qml` | `objectName: "fileWindow"`，`Qt.Window \| Qt.FramelessWindowHint`（**非** `Qt.Tool`、非置顶），1120×720 默认、min 720×480，geometry 持久化；M3 Expressive 自绘标题栏（拖动 `startSystemMove()`、最小化/最大化/关闭、`startSystemResize()` 边角热区） |
-| `qml/components/FileBreadcrumb.qml` | 面包屑 + 可编辑地址（`Ctrl+L`），支持 `%ENV%` 展开、盘符、UNC、`shell:` 只做提示不接管 |
-| `qml/components/FileMenu.qml` | M3 自绘菜单（支持子菜单、分隔线、勾选/单选、禁用、默认项加粗、键盘上下/Enter/Esc/右键关闭） |
-| `qml/components/FileMarqueeLayer.qml`（或内联） | 选框 overlay、命中测试、自动滚动、Esc 恢复（§4.3） |
-| `qml/pages/SettingsPage.qml` | 新「文件管理器（接管资源管理器）」区：三个开关 + 状态行（正常/已自动修复/已还原/失败）+ 两个按钮（重新应用 / 恢复为 Windows 资源管理器，`Dialog.qml` 二次确认） |
-
-### 3.4 集成落点
-
-- 图标：走既有 `IconStore`/`icon` image provider，key 有界：`file:folder`、`file:drive`、`file:ext:.png`、`file:special:<type>`；不按全路径缓存。
-- 剪贴板：`OleSetClipboard` 写 `CF_HDROP` + `Preferred DropEffect`（与 Explorer/其他程序互通）；粘贴读 `CF_HDROP`；剪切态用 `Preferred DropEffect=DROPEFFECT_MOVE`。
-- 详情面板/确认框：复用 `Dialog.qml`、`Button.qml`、`InputField.qml`、`ScrollBar.qml`、`TenderGlyph.qml`、`SearchBox.qml`。
-- `Unlock` 集成（**常驻、不是可选项**）：
-  - Tender 自绘右键菜单（条目与背景菜单）恒有「解锁文件…」项，**不读取** `unlock.contextMenu`；既有原生 Explorer 右键开关保持开启、不关不删（那是 Unlock 自己的开关，与 Tender 菜单无关）。
-  - 点击 / 或文件操作因占用失败触发：调用既有 `ShellController::openUnlockForPath(path, hint)` 弹出 `UnlockWindow.qml`（内部 `UnlockService::scan` 列出占用进程，支持强制删除/移动/重命名，不重复实现）；`hint` 来自触发操作（delete / rename / move，菜单直接打开时为空）。
-  - 占用判定：`ERROR_SHARING_VIOLATION (32)` / `ERROR_LOCK_VIOLATION (33)` / 删除/重命名/移动返回 `ERROR_ACCESS_DENIED (5)` 时，调用 `UnlockService::scanSync` 或既有扫描确认有占用方后自动弹窗；未占用只内联报错，不弹窗。
-- 回收站视图：内部地址 `shell:RecycleBinFolder`；`FileManagerService` 用 `SHGetKnownFolderItem(FOLDERID_RecycleBinFolder)` 枚举，条目显示原名称/原位置/删除日期/大小/类型；操作走 shell 动词（还原、删除=永久删除、清空回收站）；文件窗口菜单/快捷键在回收站视图禁用「回收站删除」语义改为永久删除确认。
-- `App.openPage`/页面路由不动；FileWindow 是独立窗口，不是 `PageWindow` 的页。
+1. **零 Shell/Win 图标**：文件窗口相关代码不得调用 `SHGetFileInfo`/`SHGetFileInfoW`/`SIIGBF` 提取图标，不得把 exe/驱动器/文件扩展名图标写进 `IconStore` 供 FileWindow 使用；标题栏不再显示 `image://icon/file:tender`（exe 图标），改用 `FileGlyph kind:"tender"`（自绘几何标识）。
+2. 自绘 glyph 设计语言：M3 Expressive / Tender 当前主题；Canvas 24×24 设计框居中缩放、DPR-aware、无位图模糊、无阴影/渐变（沿用 token）；双色调（accent + 透明/表面色）表达层级；线宽 1.6–2.0、圆角端头。
+3. 必需 glyph 清单（本轮 R0 必须先有）：
+   - `folder`（文件夹）、`recycle`（回收站）、`drive`（驱动器，**不得画 Windows 徽标**，用几何磁盘/盘符盒造型）。
+   - `tender`（文件窗口标题栏标识）。
+   - 文件类型族：`file`（通用）、`doc`（文档）、`text`（文本）、`image`（图片）、`video`（视频）、`audio`（音频）、`archive`（压缩包）、`code`（代码）、`pdf`、`exe`（可执行）、`lnk`（快捷方式）、`folder-link`/其它可按需扩充。
+   - 四个快速访问专属图标（`desktop`/`downloads`/`pictures`/`videos`）为**下一步设计**（用户「后话」），在它们完成前快速访问项使用对应文件夹 glyph，但同样不得使用系统图标。
+4. 映射：`FileIconTheme::kindFor(name, isDir, ext, isLnk)` 纯函数映射（单测覆盖）；FileCard 用 `FileGlyph { kind: iconKind }` 渲染。
+5. **卡片图标必须真实显示**：修复当前 `FileIcon` 内联组件 `iconKey: iconKey` 自绑定导致文件/文件夹无图标的 bug；卡片上必须有图标。
 
 ---
 
 ## 4. 行为规格
 
-### 4.1 入口重定向
+### 4.1 窗口外观（R0）
 
-**A. Win+E（M0，零系统状态）**
-- 纯 `Win+E` 在 LL 钩子吞掉并 `explorerTapped()` → 打开/聚焦 FileWindow（已有则聚焦并导航到 `fileManager.lastPath` 或桌面/此电脑）。
-- `Win+Shift+E` 等修饰组合仍走系统（原行为）。
-- 设置 `hotkey.explorer=off` 恢复原生。
+- 真圆角：外窗口透明背景 + 圆角面板（`Expressive.shapeXl` 或 28px），并设置 DWM 窗口圆角偏好（`DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2`）保证四角无方角白边/黑角；去掉 1px 方形边框（如需分隔用 tonal 背景差/内描边）。
+- 标题栏：高 44，左侧 `FileGlyph kind:"tender"`（自绘，18–20px，不再用 exe 图标）+ 标题；拖动移动/双击最大化；最小/最大/关闭按钮自绘；不出现系统图标/方框。
+- 顶部工具栏：后退/前进/向上、面包屑（`>`）、**排序下拉**、刷新、回收站视图独有的「清空回收站」按钮（错误色，禁用态当空）。
+- 侧栏：快速访问 / 分隔线 / 经常访问 / 分隔线 / 此电脑（驱动器 custom `drive` 图标）+ 回收站（`recycle` glyph）；当前目录高亮 pill。
+- 状态栏：`N 项` · `已选 M 项`。
+- 外观硬线（用户已指出）：**不允许方角边框**；**不允许任何 Windows 图标**；**菜单必须有渐显**；**回收站顶部有清空**；**没有「原位置」、没有「压缩」**；视图是**启动页应用卡片式卡片网格**。
+- 最大化时圆角可归零；`reducedMotion` 下所有动效 → 1ms。
 
-**B. HKCU 文件夹动词（M4）**
-- 开启 `fileManager.folderHandler` 后写 HKCU（键位与 `DelegateExecute` 处理见 §6.1），命令 `"<exe>" --open-folder "%1"`。
-- 覆盖入口：双击文件夹、`Win+R` 输入文件夹、`ShellExecute("open", dir)`、`ShellExecute(NULL, dir)`。
-- 恢复：`--restore-folder-association` 或设置页「恢复为 Windows 资源管理器」→ 按备份还原 + `SHChangeNotify`。
-- 注意：不覆盖 `explorer.exe` 手动启动；不写 `Folder\shell\explore` 之类其它动词（除非 spike 证明必须，且纳入备份）。
+### 4.2 卡片网格主视图（R0，替代原详细信息表格）
 
-**C. CabinetWClass watcher（M4）**
-- `SetWinEventHook`：`EVENT_OBJECT_CREATE/SHOW`、`EVENT_SYSTEM_FOREGROUND`、`EVENT_OBJECT_NAMECHANGE`（覆盖 Explorer 复用已有窗口导航的情况）；回调只做判定与 `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`。
-- 命中条件：可见、非 cloaked、类名 `CabinetWClass`（26H2 实测确认；`ExploreWClass` 一并兼容）、不是 Tender 进程。
-- 取路径/选中项：`IShellWindows` 枚举匹配 HWND → `IServiceProvider`→`IShellBrowser`→`QueryActiveShellView`→`IFolderView`→`GetFolder`→`IShellItem`：先 `SIGDN_FILESYSPATH`，失败时取 `SIGDN_DESKTOPABSOLUTEPARSING`；若解析名以回收站 CLSID `::{645FF040-5081-101B-9F08-00AA002F954E}` 开头（或 `SIGDN_PARENTRELATIVEPARSING` 定位到回收站）→ 识别为回收站，重定向到 Tender 的 `shell:RecycleBinFolder` 视图（含选中项尽量保留）；其它虚拟文件夹（此电脑/控制面板/网络，无 FILESYSPATH 且不是回收站）→ 放行不拦，记 probe。
-- 流程：防抖 120ms/窗口 → 隐藏 Explorer 窗口（`SW_HIDE`，避免闪）→ `openFileWindow(path, selectNames)` → 确认 FileWindow 可见后 `PostMessageW(hwnd, WM_CLOSE, 0, 0)`；任何一步失败/超时 1000ms → `ShowWindow(SW_SHOW)` 还原 Explorer 并记 `fallback`。
-- 抑制：`m_suppressUntil` + 允许列表；Tender 自己的「用资源管理器打开」、文件对话框、用户设置关闭时不拦；watcher 自己产生的操作不再触发（防环）。
-- 退出/关闭 `fileManager.redirectWindows` 时即卸钩子；无任何持久化状态。
+- **唯一主视图**：卡片网格（`GridLayout`/`ListView` 网格模式 + `Flow` 或自算自适应列数，参考 Feel 资料库 `columns = max(1, (usable + spacing) // (minCardW + spacing))` 并把余数摊到列宽；或 StartScreen 的 `ReorderTileGrid` 风格）。
+- 卡片（效仿 StartScreen 应用卡片）：
+  - 尺寸：自适应列宽（最小约 112–132 逻辑 px，高度约 132–152）；间距 12；页边距 24。
+  - 内容：自绘图标居中（48–56px，`FileGlyph`）；底部名称 2 行内省略（12–14px，居中）；不再显示日期/类型/大小列。
+  - 态：默认 `surfaceContainerLow`（或透明 + 悬停 tonal）；悬停 `surfaceContainerHigh`；按压 `scale 0.975`（M3 quick 167ms）；选中 accent 描边/底色 + `selected` 标记；焦点环；隐藏文件降透明度（如显示）。
+  - 回收站卡片：名称 + 小字删除日期（`deletedText`）；**不显示原位置**。
+- 排序：顶部**下拉列表**（名称/类型/大小/修改时间/创建时间 + 升序/降序方向切换）；选后即时重排并持久化；卡片顺序 = 目录优先（沿用现有规则，可按用户后续要求调整）→ 排序键 → 自然序名称兜底。
+- 框选：空白处按住拖动矩形，与卡片矩形相交即选中；Ctrl/Shift 追加；自动/边界滚动；Esc 取消恢复快照；与卡片拖拽分流（卡片上按下=选中/点击/双击/慢双击/拖拽；空白=框选）。
+- 键盘：方向键在网格内移动选中（列数由布局决定）、Enter 打开、Backspace/Alt+Up 上级、Alt+Left/Right 历史、F2 重命名、Delete 删除（/Shift+Delete 永久）、Ctrl+A 全选、Home/End/PgUp/PgDn、直接打字前缀跳转（P1）。
 
-**D. 逃生舱**
-- 文件窗口菜单/Toolbar 恒有「用资源管理器打开」（`explorer.exe /select,"<path>"`，带抑制窗口登记，不在 watcher 里被立刻转回）。
-- 设置页一键关闭两个接管开关并恢复关联。
+### 4.3 点击 / 双击 / 慢双击重命名
 
-### 4.2 文件窗口与文件操作
+- **单击**：选中卡片（Ctrl 切换、Shift 连选、空白清空）。
+- **双击**：`< QStyleHints::mouseDoubleClickInterval()` 的第二次点击 → 打开：文件夹卡片进入；文件卡片 `ShellExecuteExW` 用系统关联打开（多个选中逐个打开）；回收站卡片按回收站语义（M1/M2 走 shell 动词）。
+- **慢双击重命名**（用户明确要求「单击图标——等一下——再单击底部名称」）：
+  1. 第一次单击卡片（原未选中）→ 仅选中，记录 item 与时间。
+  2. 停顿：间隔 `> mouseDoubleClickInterval()`（默认 ~500ms）且 `≤ 1500ms` 窗口。
+  3. 第二次单击**同一卡片的名称文本区域**（不是图标/空白）→ 进入内联重命名：文本框覆盖名称，预选主文件名（不含扩展名），文件夹全名；Enter 提交、Esc 取消、失焦提交（可配置）。
+  4. 间隔过短 = 双击打开；间隔 >1.5s 或点其它卡片/空白 = 重新选中；位移 >4px 取消并进入拖拽。
+  5. F2 直接进入重命名。
+  6. 提交 `IFileOperation::RenameItem`；非法字符/保留名拒绝；占用失败（32/33/5 且确认占用）自动弹 `UnlockWindow`（hint=rename）。
+- 回收站卡片不支持重命名（禁用）。
 
-**布局（M3 Expressive，沿用现有主题 token 与 `App.accentColor/onAccentColor/darkTheme/reducedMotion`）**
-- 标题栏：拖动移动、双击最大化、最小/最大/关闭；标题 `文件名 — Tender`。
-- 工具栏：后退/前进/向上、`FileBreadcrumb`（地址栏：目录间用 `>` 隔开，每一段可独立点击跳转；`Ctrl+L` 或点空白可编辑路径）、刷新、搜索框（当前目录名过滤，300ms 防抖）、视图切换（详细信息/网格，P1）、溢出菜单（显示隐藏文件、用资源管理器打开、选项）。
-- 排序：支持 **名称、类型、大小、修改时间、创建时间** 五个键；点列头切换键/升降序（列头显示 ▲/▼），持久化到 `fileManager.sortKey` / `fileManager.sortOrder`；目录始终排在文件前，同键值用自然序名称兜底（`QCollator` numeric）。
-- 侧栏：
-  - **快速访问**（用户固定/添加到收藏夹的目录 + 默认 桌面/下载/文档/图片；`fileManager.quickAccess` 持久化）；
-  - 分隔线；
-  - **经常访问**（`FileManagerService` 自动累计访问次数，取前 6 条，`fileManager.frequent` 持久化）；
-  - 分隔线；
-  - 此电脑与磁盘（含回收站条目），**回收站**进入 Tender 自己的回收站视图（内部地址 `shell:RecycleBinFolder`，不跳 Explorer）。
-- 回收站视图：列头显示 名称/原位置/删除日期/大小/类型；空时显示「回收站为空」；右键走回收站条目/背景的 shell 动词（还原、删除=永久删除、属性、清空回收站）；M0 只读（双击调用 shell open/属性；M1 起「还原」走 shell 动词，不直接移动 `$R` 文件）。
-- 主区：`ListView` 详细信息（名称/修改日期/创建日期/类型/大小，回收站视图为 名称/原位置/删除日期/类型/大小，目录始终排在前面）或网格（P1）。
-- 状态栏：`N 项` · `已选 M 项` · 单选时大小/路径 tooltip。
-- **双击**：双击目录进入该目录；双击文件用系统关联打开（`ShellExecuteExW`，多选时逐个打开）；与单击选区分开（间隔 `< QStyleHints::mouseDoubleClickInterval()`），不触发慢双击重命名。
-- **慢双击重命名（Explorer 语义）**：先单击图标/条目（只选中）→ 停顿（> 双击间隔，默认 ~500ms，重命名窗口 ≤ 1.5s）→ 再单击同一项的名称文本区域 → 进入内联重命名（预选主文件名，不含扩展名；目录全名）；间隔过久或点到其它项/空白则只重置状态；位移 > 4px 取消重命名起拖；`F2` 始终可重命名。提交走 `IFileOperation::RenameItem`，占用失败自动弹 `UnlockWindow`（hint=rename）。
-- **拖放（DnD）**：
-  - 拖出：选中项上左键位移超过 4–6px 阈值 → OLE `IDataObject`（`CF_HDROP` + `Preferred DropEffect`）+ `DoDragDrop`，可拖到 Explorer/桌面/其它程序；同卷默认移动、跨卷复制由 Shell 处理。
-  - 拖入：窗口实现 `IDropTarget`（`RegisterDragDrop`），接收 `CF_HDROP` + `Preferred DropEffect`；落点：目录行（移入/复制到该目录）、侧栏 快速访问/经常访问/盘符/回收站、面包屑路径段（拖到上级目录）、空白处=当前目录；同卷默认移动，跨卷复制，Ctrl 强制复制、Shift 强制移动；用 `IFileOperation::MoveItems/CopyItems`（系统进度/冲突 UI，`FOFX_SHOWELEVATIONPROMPT`），完成后刷新并选中落入项；禁止把目录移进自身/子孙目录；占用失败自动弹 `UnlockWindow`（hint=move）；拖到回收站条目=删除进回收站（`FOFX_RECYCLEONDELETE` + 确认）。
-  - 内部拖拽：列表/网格拖动选中项到目录行/侧栏/面包屑/回收站；落点高亮（accent 描边）；与框选按“按下点是否命中 item”分流（item 上=点击/拖拽/慢双击，空白=框选）。
-  - 拖拽期间不重建 delegate/模型；落点判定用内容坐标；高 DPI 坐标按物理/逻辑换算一致。
-- 桌面图标层（接管桌面图标与拖动重排）见独立规格 `docs/SPEC-DESKTOP-ICONS.md`（D1–D4）。
-- 空态/加载中/错误行（不可访问目录用 `Caption` + `red` token，不用模态框）。
+### 4.4 文件操作与拖放（M1）
 
-**数据层**
-- 枚举在 worker 线程（每线程 `CoInitializeEx(COINIT_APARTMENTTHREADED)`），`IShellFolder::EnumObjects`（或 `IShellItem` 枚举）拿显示名/大小/修改时间/类型/属性；取消令牌支持快速切目录；只保留 name/大小/类型/图标 key，路径由父路径 + 显示名重建，菜单调用时再按解析名创建 `IShellItem`。
-- 刷新：`ReadDirectoryChangesW` 监听当前目录（或 `SHChangeNotifyRegister`），300ms 防抖，按路径保持选区；正在地址栏编辑/重命名时不打断。
-- 隐藏文件默认不显示，`fileManager.showHidden=true` 时显示（半透明）；系统文件不显示。
-- 长路径：统一用 `\\?\` 前缀/Shell API 解析，不自己拼 MAX_PATH 缓冲。
-
-**操作**
-| 操作 | 实现 |
+| 操作 | 口径 |
 |---|---|
-| 打开 | 目录→导航；文件→`ShellExecuteExW`（多个全开）；失败内联错误行 |
-| 复制/剪切/粘贴 | 系统剪贴板 `CF_HDROP` + `Preferred DropEffect`；粘贴用 `IFileOperation::CopyItems/MoveItems`（`FOFX_SHOWELEVATIONPROMPT`、系统进度/冲突 UI），完成后刷新并按新路径选中粘贴项 |
-| 删除 | `IFileOperation::DeleteItems` + `FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE`（回收站）；`Shift+Delete` 永久删除且二次确认；确认框用 `Dialog.qml`（`fileManager.confirmDelete` 可关回收站确认）。**失败且占用（32/33/5 且确认有占用方）→ 自动弹 UnlockWindow（hint=delete）** |
-| 重命名 | 列表内联编辑（预填原名、不含扩展名选中），提交 `IFileOperation::RenameItem`；非法字符 `\/:*?"<>|`、保留名、空名拒绝；Esc 取消；因占用失败 → 自动弹 UnlockWindow（hint=rename） |
-| 新建文件夹 | `Ctrl+Shift+N` → 创建后进入内联重命名 |
-| 属性 | `ShellExecuteExW` `verb="properties"`（需 STA + 消息泵） |
-| 复制路径 | `QGuiApplication::clipboard()` |
-| 在资源管理器中打开 | `explorer.exe /select,"<path>"`，登记 watcher 抑制 |
-| 解锁文件… | 调 `UnlockService` 既有流程 |
-| 拖出 | OLE `IDataObject`（`CF_HDROP` + `Preferred DropEffect`）→ `DoDragDrop`，按下点在 item 上且移动 ≥ 阈值（4–6px）才启动 |
+| 打开 | 文件夹进入；文件 `ShellExecuteExW`；多选逐个打开 |
+| 复制/剪切/粘贴 | 系统剪贴板 `CF_HDROP` + `Preferred DropEffect`；`IFileOperation::CopyItems/MoveItems`；完成后刷新并选中落入项 |
+| 删除 | `IFileOperation::DeleteItems` + `FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE`（回收站）；`Shift+Delete` 永久删除+确认；`Dialog` 确认；**占用失败自动弹 UnlockWindow(hint=delete)** |
+| 重命名 | 慢双击或 F2 → 内联编辑 → `IFileOperation::RenameItem`；占用失败自动弹 UnlockWindow(hint=rename) |
+| 新建目录 | `Ctrl+Shift+N` → 创建 `新建文件夹`/`新建文件夹 (2)`… → 选中并进入内联重命名 |
+| 属性 | **打开 Tender 自绘 `PropertyWindow`（M-P）**，不调用 Shell 属性对话框 |
+| 复制文件地址 | `Ctrl+Shift+C` → 剪贴板完整路径 |
+| 解锁文件… | 恒在；点击弹 `UnlockWindow`（扫描并显示占用方） |
+| 在资源管理器中显示 | 逃生舱；`explorer.exe /select`，M4 watcher 抑制 |
+| 压缩 | **无**（用户要求删除压缩项） |
+| 拖出 | 卡片上左键位移 > 4–6px → OLE `IDataObject`（`CF_HDROP` + `Preferred DropEffect`）+ `DoDragDrop`；同卷默认移动/跨卷复制由 Shell 处理 |
+| 拖入 | 窗口 `RegisterDragDrop` 实现 `IDropTarget`；接收 `CF_HDROP`+`Preferred DropEffect`；落点：文件夹卡片（移入/复制到该目录）、侧栏 快速访问/经常访问/驱动器/回收站、面包屑路径段、空白=当前目录；同卷移动/跨卷复制；Ctrl 复制、Shift 移动；`IFileOperation` 系统进度/冲突 UI；禁止移进自身/子孙；占用失败弹 UnlockWindow(hint=move)；拖到回收站=回收站删除+确认 |
+| 内部拖动 | 卡片拖到文件夹卡片/侧栏/面包屑/回收站；落点高亮（accent 描边）；空白不触发卡片拖动（框选） |
 
-### 4.3 框选（marquee）
+### 4.5 右键菜单（渐显 + 完整项）
 
-状态机：`Idle` →（空白区左键按下）`Armed`（记内容坐标起点 + 选区快照）→（移动 > 4px）`Dragging` →（松开）`Commit` → `Idle`；`Esc`/失焦/右键任意时刻 → `Cancel` 并恢复快照。
+- **动画**：打开：`opacity 0→1` + `scale 0.96→1`（`transformOrigin: TopLeft` 近点击点）+ 4–8px 位移，150–200ms `Emphasized` 曲线；关闭：opacity 1→0 100–120ms 后隐藏；嵌套子菜单同规则；`reducedMotion` → 1ms。
+- **文件卡片菜单**（Tender 自绘顶项；M2 之后在分隔线后追加系统/第三方 `IContextMenu` 动词树）：
+  - 打开
+  - exe/lnk：**以管理员身份运行**、**置顶到启动页**（`start.pinned`，支持 `path:` 合成 appId）、**固定到任务栏**（`taskbar.pinned`）、**打开文件所在的位置**（进入父目录并选中该项）
+  - 文件夹：**固定到快速访问 / 取消固定**、在终端中打开
+  - 通用：复制文件地址（`Ctrl+Shift+C`）、解锁文件…（常驻，不读 `unlock.contextMenu`）、属性（`Alt+Enter`，打开 Tender `PropertyWindow`）、在资源管理器中显示（逃生舱）
+  - **不含压缩项**
+  - 回收站卡片：还原、删除（永久）、解锁文件…（按需）、属性
+- **空白背景菜单**：
+  - 新建目录（`Ctrl+Shift+N`）、在终端中打开（`wt.exe -d`，回落 PowerShell）、刷新（`F5`）、解锁此文件夹…、用资源管理器打开
+  - **回收站视图**：顶部按钮之外，背景菜单仍含「清空回收站」（二次确认，`SHEmptyRecycleBinW`）+ 刷新；另保留系统回收站背景动词（M2）
+- **回收站顶部按钮**：工具栏在回收站视图显示「清空回收站」→ 确认 Dialog → `SHEmptyRecycleBinW` → 刷新（空时禁用）。
+- 菜单键盘：↑↓ 导航、→/← 子菜单、Enter 执行、Esc 关闭；点击外部关闭（点击外部区域不穿透）。
+- 规则：M2 后菜单内容运行时枚举 `IContextMenu`（helper 子进程，防第三方扩展带崩 Tender）；枚举失败/owner-draw 回退「更多选项（系统菜单）」。
 
-- 起手分流：`pressed` 时若命中 item → 点选/双击/拖出分支，**永不进框选**；空白区 → 框选分支。右键 → 取消框选并按选区弹菜单。
-- 坐标：起点/终点用 `contentItem` 内容坐标（`contentY/contentX` 补偿），overlay 在视口坐标裁剪显示；`Rectangle` overlay `enabled: false`，不参与命中。
-- 命中：遍历已实例化 delegate（`listView.contentItem.children`，仅可见项），矩形与 item 矩形**相交**即命中（Explorer 语义）；`Ctrl`/`Shift` = 追加（保留已有选区），无修饰 = 替换。
-- 选区存储：C++ `FileListModel.selected` 角色 + `FileManager.selectedPaths()`；`FileManager.applyMarquee(ids, mode)` / `restoreSelection(snapshot)`；增量更新 `dataChanged`，不得 `beginResetModel`；不在 delegate 局部保存选中态。
-- 自动滚动：光标距视口上/下边缘 ≤28px 时每帧按比例滚动（最大约 12px/帧），起点固定在内容坐标；滚出再回来命中持续正确。
-- 性能：每次 pointer 更新只比较可见 delegate（~30 项）与上次命中集合的差量。
-- 多选后右键：保持既有选区并作用于全部；右键未选中项先把它设为单独选中（Explorer 语义）。
-- 网格视图同样使用 delegate 矩形，不另写逻辑。
+### 4.6 属性窗口接管（M-P，新增下一步任务）
 
-### 4.4 右键菜单
-
-- 打开：`FileMenu.qml` 自绘（M3 风格）。
-- 文件条目菜单（Tender 自己，顶项按用户定稿）：
-  - 通用：打开、复制文件地址（`Ctrl+Shift+C`）、压缩为 ZIP（对应截图「压缩到…」；系统压缩动词在 M2 并入）、解锁文件…（恒在，不读 `unlock.contextMenu`）、属性（`Alt+Enter`）、在资源管理器中显示（逃生舱）。
-  - `exe` / `lnk`：**以管理员身份运行**（`ShellExecuteExW` `verb="runas"`）、**置顶到启动页**（Tender `start.pinned`）、**固定到任务栏**（`taskbar.pinned`）、**打开文件所在的位置**（在 Tender 文件窗口打开父目录并选中该项）。
-  - 目录：**固定到快速访问 / 取消固定**（对应截图「添加到收藏夹」）、在终端中打开、在新窗口打开（P1）。
-  - 回收站条目：还原、删除（永久）、属性（M1/M2 走 shell 动词）。
-  - 其后是 Shell 动词树（M2：`FileContextMenuClient` 从 helper 枚举）；截图里的「固定到“开始”」映射为 Tender 自身的置顶启动页（不写系统开始菜单固定项）。
-- 空白处背景菜单（Tender 自己）：
-  - **新建目录**（`Ctrl+Shift+N`，创建 `新建文件夹` / `新建文件夹 (2)`… 后选中）、**在终端中打开**（优先 `wt.exe -d <dir>`，回落 PowerShell `Set-Location`）、刷新（`F5`）、解锁此文件夹…、用资源管理器打开；
-  - 回收站背景：清空回收站（二次确认，`SHEmptyRecycleBinW`）+ 刷新；
-  - M2 并入文件夹 `IContextMenu` 的背景动词（新建/粘贴/在终端中打开等，运行时枚举）。
-- 被占用自动弹窗：菜单内点击「解锁文件…」总是打开 `UnlockWindow`（它自己扫描并列出占用方；无占用时显示既有「未发现占用」状态）；文件操作失败且检测到占用时同样自动打开，不需要用户再点菜单。
-- 快捷方式：`Ctrl+Shift+C` 复制选中项完整路径；`Alt+Enter` 打开属性；`Ctrl+Shift+N` 新建目录。
-- 规则：
-  - 菜单内容**运行时枚举**，不硬编码系统/第三方动词；新装软件自动出现；Windows 更新不改变代码。
-  - helper 失败/超时（800ms）/检测到 owner-draw 无法枚举 → 菜单底部保留「更多选项（系统菜单）」，调用 helper `native`（`TrackPopupMenuEx` at 物理坐标）或降级用 `ShellExecute` 逐个内置动作；宿主崩溃只关菜单。
-  - 菜单选中执行后若涉及文件变化（删除/复制/粘贴/重命名/新建）→ 触发一次刷新 + 选区按路径修正。
-  - 键盘：↑↓ 导航、→/← 进出子菜单、Enter 执行、Esc 关闭；点击外部关闭。
-  - 多个选中项：传全部路径；单项目与背景分别处理。
-
-### 4.5 快捷键
-
-| 键 | 行为 |
-|---|---|
-| Win+E | 打开/聚焦文件窗口（全局；可关） |
-| Enter | 打开选中项 |
-| Backspace / Alt+Up | 上级目录 |
-| Alt+Left / Alt+Right | 历史后退/前进 |
-| Ctrl+L | 聚焦地址栏（Esc 还原） |
-| F5 | 刷新 |
-| Ctrl+A | 全选 |
-| Ctrl+C / X / V | 复制 / 剪切 / 粘贴 |
-| Delete / Shift+Delete | 回收站 / 永久删除（永久需确认） |
-| F2 | 重命名 |
-| Ctrl+Shift+N | 新建文件夹 |
-| Alt+Enter | 属性 |
-| Ctrl+W | 关闭窗口（回托盘/保留 FileWindow 隐藏；下次 Win+E 重开） |
-| ↑↓ / Home / End / PageUp / PageDown | 列表导航（Shift 扩展选区 P1） |
-| Esc | 依次：关菜单 → 取消框选 → 取消内联编辑 → 清选区 |
-| 直接打字 | 列表内按名称前缀跳转（P1） |
+- **目标**：用户从 Tender 文件窗口「属性」/`Alt+Enter` 打开的是 **Tender 自绘 `PropertyWindow.qml`**，不再调用 `ShellExecuteExW(..., "properties", ...)`，界面与图标全部 M3 Expressive + 自绘 glyph（不出现 Windows 属性对话框/系统图标）。
+- 入口：
+  - FileWindow 右键菜单「属性」、`Alt+Enter`、工具栏/溢出菜单可选；
+  - 桌面图标层（D3）右键「属性」同样打开此窗口；
+  - 后续可扩展：点击原生属性窗口时重定向（spike 后再定，不阻塞首版）。
+- 窗口形态：`PropertyWindow.qml`（objectName `propertyWindow`，Qt.Tool 无边框圆角置顶？或普通子窗口：与 FileWindow 同一视觉规范，M3 圆角、主题自适应、渐显打开）；Esc/关闭按钮关闭。
+- 内容（首版）：
+  - 头部：自绘 `FileGlyph`（按类型）+ 文件名（可复制/就地重命名? P1）+ 类型名。
+  - 常规：位置路径（可复制）、大小（文件字节/人类可读；文件夹递归大小异步并显示进度/取消）、包含项目数（文件夹）。
+  - 时间：创建时间、修改时间、访问时间（来自 Shell/文件系统属性，格式化显示）。
+  - 属性：只读 / 隐藏 / 系统 / 存档 开关（可修改时用 `SetFileAttributesW` 或 `IFileOperation`；P1）。
+  - 快捷方式（.lnk）：目标路径、参数、起始位置、快捷键（只读取显示，编辑 P1）。
+  - 回收站项：删除日期（**不显示原位置**，与用户口径一致）。
+  - 驱动器（后续）：卷标/文件系统/总容量/可用空间。
+  - 命名操作按钮：重命名（联动内联/对话框）、关闭；其它动作放底部/溢出。
+- 数据服务：`FilePropertyService` 提供同步/异步属性采集（`GetFileAttributesExW`、`SHGetFileInfo` 仅属性位不取图标、`GetFileInformationByHandleEx`/`FindFirstFile`、`IShellLinkW` 读 lnk、`GetDiskFreeSpaceExW` 驱动器、回收站删除时间）；**不取系统图标**。
+- 验收/CLI：`--property-probe <path> <file.json>` 输出属性 JSON；`--show-property <path>` 打开属性窗；`--grab-window propertyWindow --grab-file <png>`；真实点击「属性」打开截图；快捷方式/文件夹/回收站项/隐藏只读属性覆盖；无系统 Shell 属性对话框弹出。
 
 ---
 
-## 5. 配置项（`%APPDATA%\Tender\config.ini`）
+## 5. 配置（`%APPDATA%\Tender\config.ini`）
 
 | key | 默认 | 说明 |
 |---|---|---|
-| `hotkey.explorer` | `win+e` | `win+e` / `off`；Win+E 重定向 |
-| `fileManager.folderHandler` | `false` | HKCU 文件夹动词重定向（写入前自动备份） |
-| `fileManager.redirectWindows` | `false` | CabinetWClass watcher |
-| `fileManager.selfHeal` | `true` | 启动/build 变化/定时校验并自动修复 |
-| `fileManager.assocStatus` | `disabled` | `ok` / `repaired` / `disabled` / `failed` / `fallback` |
+| `hotkey.explorer` | `win+e` | `win+e` / `off` |
+| `fileManager.folderHandler` | `false` | HKCU 文件夹动词重定向（M4） |
+| `fileManager.redirectWindows` | `false` | CabinetWClass watcher（M4） |
+| `fileManager.selfHeal` | `true` | 启动/build 变化/定时 reconcile（M4） |
+| `fileManager.assocStatus` | `disabled` | `ok`/`repaired`/`disabled`/`failed`/`fallback`（M4） |
 | `fileManager.showHidden` | `false` | 显示隐藏文件 |
-| `fileManager.viewMode` | `details` | `details` / `grid`（grid 为 P1） |
-| `fileManager.sortKey` / `fileManager.sortOrder` | `name` / `asc` | 排序键：`name`/`type`/`size`/`modified`/`created`；`asc`/`desc` |
-| `fileManager.quickAccess` | 桌面/下载/文档/图片 | 侧栏「快速访问」固定目录列表（QStringList） |
-| `fileManager.frequent` | 空 | 侧栏「经常访问」：`"<count>\t<path>"` 列表，最多 6 条 |
-| `fileManager.lastPath` | 空 | 上次目录（Win+E 打开这里） |
-| `fileManager.windowGeometry` | 空 | `x,y,w,h`（QSettings 写入带引号或用单独数值键） |
-| `fileManager.confirmDelete` | `true` | 回收站删除前 Tender 确认框 |
-| `env.lastBuild` | 空 | 上次运行时的 Windows CurrentBuild（触发 reconcile） |
+| `fileManager.sortKey` / `fileManager.sortOrder` | `name` / `asc` | 排序键 `name`/`type`/`size`/`modified`/`created`；`asc`/`desc`（顶部下拉使用） |
+| `fileManager.quickAccess` | 桌面/下载/图片/视频 | 侧栏快速访问（真实配置已固定 4 项） |
+| `fileManager.frequent` | 空 | 侧栏经常访问 `"<count>\t<path>"`，最多 6 条 |
+| `fileManager.lastPath` | 空 | Win+E 打开目录 |
+| `fileManager.windowGeometry` | 空 | `x,y,w,h` |
+| `fileManager.confirmDelete` | `true` | 删除确认 |
+| `env.lastBuild` | 空 | Windows build 变更触发 reconcile |
+| `property.showInFileWindow` 等 | — | M-P 先不做配置，默认开 |
+
+（**移除** `fileManager.viewMode`/网格与详细信息切换：卡片网格是唯一视图。）
 
 ---
 
-## 6. 文件夹关联与更新免疫细则
-
-### 6.1 HKCU 文件夹动词（**M4 先做 spike 再写死**）
-
-本机 26H2 (build 26300) 实测：`HKCR\Folder\shell\open\command` 默认值=`C:\WINDOWS\Explorer.exe`，并且带 `DelegateExecute={11dbb47c-a525-400b-9e80-a54615a090c0}`（委托 Explorer 的 `IExecuteCommand`）。因此只改 command 默认值不会生效。
-
-Spike S1 必须实测（记录结果进本 spec 附录）：
-1. `HKCU\Software\Classes\Folder\shell\open\command` 写默认值指向 Tender，并把 `DelegateExecute` 写成空串/删除（HKCU 值遮蔽 HKLM 合并视图）——用 `RegGetValue(HKCR\Folder\shell\open\command)` 与真实 `ShellExecute` 验证是否走 Tender。
-2. 备选：`HKCU\Software\Classes\Directory\shell\open\command`（更具体类，HKLM 下 `Directory\shell` 无 `open`，可能天然无 `DelegateExecute` 遮蔽问题）。
-3. 覆盖测试五种入口：双击文件夹、`Win+R` 输路径、`ShellExecute("open", dir)`、`ShellExecute(NULL, dir)`、Explorer 内「在新窗口打开」。
-4. 若 HKCU 遮蔽 `DelegateExecute` 在 26H2 不可行 → 不硬改 HKLM，改由 watcher 作为主路径（有短暂 Explorer 窗口闪现，接受），`folderHandler` 置为不可用并在设置页说明。
-
-### 6.2 备份与还原
-
-`%APPDATA%\Tender\folder-association.json`：
-
-```json
-{
-  "version": 1,
-  "writtenAt": "2026-12-18T...",
-  "exePath": "C:\\Users\\...\\AppData\\Local\\Programs\\Tender\\Tender.exe",
-  "keys": [
-    {"path": "HKCU\\Software\\Classes\\Folder\\shell\\open\\command",
-     "values": [{"name": "", "type": "REG_SZ", "data": "\"<exe>\" --open-folder \"%1\""},
-                {"name": "DelegateExecute", "type": "REG_SZ", "data": ""}],
-     "createdKey": true}
-  ]
-}
-```
-
-- 首次写入前记录原有值（存在则存值，不存在标记 `createdKey:true`）；还原时逐值恢复/删除，最后删空键（仅限我们创建的键）+ `SHChangeNotify`。
-- 还原后 `fileManager.assocStatus=disabled`；不删备份文件（下次开启重新快照）。
-
-### 6.3 更新验收矩阵
-
-| 场景 | 模拟方式 | 期望 |
-|---|---|---|
-| Tender 原地更新 | 同一路径覆盖 exe、重启 | 键值不变；reconcile 报 `ok`；功能区全通 |
-| exe 路径变化 | 拷安装目录到别处并启动（临时改配置） | 启动 rewrite 命令指向新路径，`repaired`，旧备份更新 exePath |
-| 用户/系统重置关联 | 删除 HKCU\Software\Classes\Folder\shell\open | 下次启动 reconcile 重写，`repaired`；双击文件夹仍进 Tender |
-| Windows 功能更新 | 伪造 config `env.lastBuild` 为旧 build 后启动 | 触发全量校验；状态/日志可读 |
-| 还原 | 设置页还原或 `--restore-folder-association` | 注册表与开启前快照一致（除备份元数据）；Explorer 正常 |
-| 权限红线 | 进程完整性级别 + 注册表前后 diff | 无 HKLM 写入、无管理员、无系统文件改动 |
-| watcher 失效降级 | 关闭/杀掉 Tender 后系统行为 | 文件夹动词由 Tender 重新拉起（正常）；或关闭开关后就是原生 |
-
----
-
-## 7. CLI（验收/调试，沿用现有风格）
+## 6. CLI 验收入口
 
 | 选项 | 说明 |
 |---|---|
-| `--open-folder <path>` | 转发 `open-folder:<path>` 给主实例并退出；主实例不在则本进程打开 FileWindow；路径不存在/失败回落 explorer `/select` 退出码 3 |
-| `--show-file-window [--file-path <path>]` | 启动即显示文件窗口（配合 `--grab-window fileWindow`） |
-| `--file-probe <file>` | 写出 FileWindow/后端状态 JSON（path、条目数、选区、history、assocStatus）后退出 |
-| `--file-context-probe <file> --file-context-path <dir> [--file-context-item <name>]...` | 走 helper 枚举菜单树并写 JSON（item 的 id/label/enabled/default/submenu 深度/是否有 owner-draw 标记）后退出 |
-| `--folder-association-probe <file>` | 写合并视图关键值 + HKCU 值 + 备份摘要 JSON 后退出 |
-| `--apply-folder-association` / `--restore-folder-association` | 应用/无条件还原并退出（0 成功，1 失败） |
-| `--redirect-probe <file>` | 逐行写 watcher 决策（event/hwnd/class/path/suppressed/redirected/fallback） |
-| `--no-folder-redirect` | 冒烟时禁用 watcher 与关联处理（即使设置开着） |
-| `--context-menu-host` | 内部 helper 模式（stdin/stdout JSON Lines），不在 `--help` 主表宣传 |
+| `--open-folder <path>` | 转发主实例/打开 FileWindow；无效路径回落 explorer `/select` 退出码 3 |
+| `--show-file-window [--file-path <path>]` | 启动显示文件窗口（scratch 截图） |
+| `--file-probe <file> [--file-path <path>]` | 目录/回收站枚举 JSON（含 `iconKind`、`created`、`deletedText` 等；不输出原位置给 UI） |
+| `--property-probe <path> <file.json>` | M-P 属性 JSON |
+| `--show-property <path>` | M-P 显示属性窗口 |
+| `--grab-window fileWindow|propertyWindow|unlockWindow ...` | 截图验收 |
+| M2/M4 选项 | `--file-context-probe`、`--folder-association-probe`、`--apply/restore-folder-association`、`--redirect-probe`、`--no-folder-redirect`、`--context-menu-host` |
 
 ---
 
-## 8. 里程碑与顺序（每步独立可用、可验收）
+## 7. 里程碑（修订顺序；当前代码需先完成 R0 返工）
 
-> 顺序理由：先做**零系统写入**的文件窗口和 Win+E（即使后面全失败也能用）；菜单/框选依赖稳定的列表模型与选区；HKCU 动词与 watcher 放最后——只有窗口可信后才值得劫持“双击文件夹”，否则一个崩溃就把用户的文件夹入口弄坏。更新免疫是横切契约（§2），从 M0 就在代码里落 reconcile 框架与备份格式。
+> 当前已部署代码停在「旧表格版」实现（commit `e588e5c`），只作为可复用底座（枚举/排序/侧栏/回收站/热键/窗口管理/watcher 待做）；UI/图标/菜单必须按本 spec 重做，不做渐进修补。
 
-### M0 · 文件窗口骨架 + 只读浏览 + 回收站只读 + Win+E（零系统写入）
-- 落盘：`FileListModel`、`FileManagerService`（枚举/导航/历史/侧栏/排序/刷新/图标/回收站视图）、`FileWindow.qml`、`FileBreadcrumb.qml`、`HotkeyState/HotkeyHook` KeyE、`ShellController` 窗口接线、`WindowTracker` 自有窗口登记、`main.cpp` 注册与 CLI（`--open-folder`、`--show-file-window`、`--file-probe`）。
-- 行为：Win+E 打开/聚焦窗口、地址栏（面包屑 `>` 分隔、每段可点）/侧栏/后退前进向上、五键排序（名称/类型/大小/修改时间/创建时间）列头切换、侧栏「快速访问」「经常访问」分区带分隔线、双击进入、双击文件打开、F5 刷新、Ctrl+L、Alt+左右/上；不可访问目录内联报错；**侧栏「回收站」进入 Tender 回收站视图并列出回收站条目（名称/原位置/删除日期/大小/类型），不退回 Explorer**。
-- 验收：`ctest`；scratch 配置 `--show-file-window --file-path C:/... --grab-window fileWindow` 截图；`--file-probe` 条目/路径 JSON；`--file-probe --file-path shell:RecycleBinFolder` 回收站条目 JSON；注入 Win+E 探针确认吞键并开窗；Tender 任务栏/切换器出现 FileWindow 按钮；排序/快速访问/经常访问/面包屑点击实测；不写任何注册表（前后快照）。
-- 风险退路：窗口加载失败时 `--open-folder` 回落 explorer（§2.4）。
+### R0 · 视觉与交互返工（下一个开发起点，最高优先）
+- 落盘：
+  - `FileGlyph.qml` 扩充全套 glyph（`folder/recycle/drive/tender/file/doc/text/image/video/audio/archive/code/pdf/exe/lnk`…），全部自绘、主题/DPR 适配；
+  - 删除 Titlebar exe 图标、驱动器 Shell 图标、扩展名 Shell 图标路径；`FileIconTheme` 映射（纯函数+单测）；修复文件/文件夹卡片无图标 bug；
+  - `FileWindow.qml` 重写为**真圆角窗口** + **卡片网格**（`FileCard`）+ 顶部工具栏**排序下拉**（五键+方向，渐显）+ 面包屑 + 刷新 + 回收站顶部「清空回收站」；去掉表头/列宽/列头排序、去掉「原位置」展示；
+  - 右键菜单去掉「压缩为 ZIP」，加 **渐显/淡出动画**（复用给排序下拉/子菜单）；「属性」入口改为打开 `PropertyWindow` 占位仅限 M-P 未完成前暂不调用 Shell 对话框——R0 阶段可先保留 Tender 内部提示「属性窗口开发中」或直接等待 M-P，**不得调用 Shell 属性**；
+  - 保留既有菜单项：exe/lnk 管理员运行/置顶启动页/固定任务栏/打开文件所在位置；文件夹固定快速访问/终端；复制路径；解锁文件常驻；属性；空白新建目录/终端/刷新/解锁/用资源管理器打开。
+- 验收：`ctest`（图标映射/排序/模型单测）；scratch `--show-file-window --file-path` 截图：圆角无方角边框、全自定义图标（无 Windows 图标）、文件与文件夹都有图标、卡片网格自适应、排序下拉可用、菜单渐显（帧或时长验证）、回收站顶部清空按钮、无「原位置」「压缩」；真实配置快速访问 桌面/下载/图片/视频 正确显示。
 
-### M1 · 文件操作 + 系统剪贴板 + 任务栏/切换器打磨
-- 落盘：操作表 §4.2 全部（打开/复制/剪切/粘贴/删除/重命名/新建文件夹/属性/复制路径/用资源管理器打开/解锁文件…）、**回收站还原/清空/永久删除**、**操作因占用失败自动弹 `UnlockWindow`**、内联重命名、**慢双击重命名（单击图标→停顿→单击名称）**、**拖放（OLE 拖出/`IDropTarget` 拖入/目录与侧栏落点/移动复制语义）**、`ReadDirectoryChangesW` 自动刷新、隐藏文件开关、`File` 剪贴板桥。
-- 验收：单测（路径规范化、排序、非法文件名、回收站路径识别、慢双击时间状态机、落点解析/自身子孙目录守卫）；scratch 实测复制/粘贴/回收站/永久删/重命名/新建（进程内与跨 Explorer 剪贴板互认）；**慢双击时间矩阵（<双击间隔=双击打开、>间隔且点名称=重命名、间隔过久=仅选中、F2 直接改名）**；**拖拽移动/复制用例（列表→目录行、→侧栏、→面包屑、Explorer→Tender、Tender→Explorer、→回收站、Ctrl 复制 vs 默认移动、拖到自己子孙被拒）**；删除确认框截图；`--file-probe`；**用被占用文件测删除/重命名失败 → 自动弹 UnlockWindow**；回收站视图还原/清空实测；Explorer 中「用资源管理器打开」不被 watcher 干扰（watcher 还未上，先测命令本身）。
+### M1 · 文件操作 + 慢双击重命名 + 拖放 + Unlock 联动
+- 落盘：系统剪贴板复制/剪切/粘贴、`IFileOperation` 删除/重命名/新建（含内联编辑）、慢双击重命名状态机（单击图标→停顿→单击底部名称）、F2、拖出/拖入 OLE + 卡片/侧栏/面包屑/回收站落点、自身子孙守卫、占用失败自动弹 `UnlockWindow`（delete/rename/move）、回收站还原/永久删除、`ReadDirectoryChangesW` 自动刷新、隐藏文件。
+- 验收：见 §4.3/§4.4 全部矩阵（慢双击时间矩阵、拖放移动/复制、占用弹窗、回收站操作）。
 
-### M2 · 右键菜单（子进程 helper + 自绘 M3 菜单）
-- 落盘：`ContextMenuHost.cpp`、`FileContextMenuClient`、`FileMenu.qml`、菜单顶项（含 Unlock 集成、exe/lnk 管理员运行/置顶启动页/固定任务栏/打开文件所在位置、快速访问固定、复制地址、压缩为 ZIP、属性、空白处新建目录/在终端中打开）；`--file-context-probe`。
-- 行为：单/多选/背景菜单；枚举 `IContextMenu` 树；`invoke`；子菜单；owner-draw/失败自动原生菜单回退；helper 崩溃恢复；菜单动作后自动刷新；置顶启动页/固定任务栏对非开始菜单 exe/lnk 用 `path:` 合成 appId 持久化并可在任务栏/开始屏启动。
-- 验收：`--file-context-probe` 对「空白/文件夹/一个文本文件/多选」四组，断言含系统动词且无崩溃；**断言 Tender 菜单在 `unlock.contextMenu=false` 时仍恒有「解锁文件…」并点击弹出 UnlockWindow**；scratch 里实际点击「属性」「压缩(zip)」「发送到」等；**回收站条目/背景菜单含还原/清空回收站/永久删除**；故意让 helper 崩溃验证 Tender 存活；截图 M3 菜单。
-- 依赖：M1 的选区与路径。
+### M-P · 属性窗口接管（用户指定的下一步任务）
+- 落盘：`FilePropertyService.{h,cpp}`、`qml/PropertyWindow.qml`、菜单/`Alt+Enter` 接线、`--property-probe`/`--show-property`/`--grab-window propertyWindow`；删除「属性」走 Shell 的路径。
+- 行为：§4.6 全量字段；文件/文件夹（递归大小异步）/快捷方式/回收站项/隐藏只读属性；不弹系统属性对话框；全部自绘图标与 M3 圆角。
+- 验收：上述四类对象属性窗截图；`--property-probe` JSON 断言；快捷方式目标/参数正确；文件夹大小异步可取消；无 Shell 属性窗口出现。
+
+### M2 · 系统/第三方右键菜单（helper 子进程）
+- 落盘：`ContextMenuHost.cpp`（`--context-menu-host`，STA COM，`IContextMenu(2/3)` 枚举 JSON Lines + `TrackPopupMenuEx` 回退）、`FileContextMenuClient`、`FileMenu.qml` 子菜单/渐显统一；`--file-context-probe`。
+- 行为：Tender 顶项之后追加运行时枚举的 Shell 动词树（单/多选/背景；回收站条目还原/删除）；helper 崩溃/超时只关菜单回退原生；菜单动作后刷新。
+- 验收：`--file-context-probe` 四组；点击系统动词（属性除外——属性走 M-P）；helper 崩溃不拖垮 Tender；菜单渐显/子菜单截图。
 
 ### M3 · 框选（marquee）
-- 落盘：`FileMarqueeLayer.qml`/内联 overlay、`FileManager.applyMarquee/restoreSelection`、`selected` role 增量更新、自动滚动、修饰键、与拖出分流。
-- 验收：单测（矩形相交命中、选区快照恢复、修饰键语义）；scratch 实际拖拽：空白区拖选/滚出视口拖选/Ctrl 追加/Esc 取消/松手在窗外/拖出文件不被当框选；帧采样或 `--file-probe` 选区结果。
+- 落盘：卡片网格框选状态机（空白起手、4px 阈值、与卡片矩形相交命中、Ctrl/Shift 追加、自动滚动（若网格滚动）、Esc 恢复快照、与卡片拖动分流）；选区在 model path（已有方法）。
+- 验收：单测（矩形相交/快照）+ scratch 真机拖拽（空白拖选、滚出/滚动、Ctrl/Shift、Esc、卡片上起手不框选）。
 
 ### M4 · 入口重定向（HKCU 文件夹动词 + watcher + 自愈 UI）
-- 前置 spike S1（§6.1）先出结论记录在本文件附录。
-- 落盘：`FolderAssociation.{h,cpp}`、备份/reconcile、`FileShellWatcher.{h,cpp}`、`Settings` 新键 + SettingsPage 区块、`ShellController` 第二实例 `open-folder:<path>`、CLI（`--folder-association-probe`/`--apply-folder-association`/`--restore-folder-association`/`--redirect-probe`/`--no-folder-redirect`）。
-- 行为：§4.1 B/C/D 全部；两个开关默认关、打开后写入并立即生效；退出/还原必恢复；watcher 抑制与 1s 回滚。
-- 验收：五种入口测试（§6.1.3）全进 Tender；watcher 测试（Tender 启动后用 `explorer.exe <dir>` / 已有 Explorer 窗口导航 / 任务栏固定图标打开）都转 Tender 且无残留 Explorer 窗口、看不到闪烁；**打开 Explorer 回收站窗口（`explorer.exe shell:RecycleBinFolder`）也被重定向进 Tender 回收站视图**；「用资源管理器打开」不被拦；关闭开关立即恢复原生；杀 Tender 后行为回原生（watcher）/动词重拉起 Tender；恢复后注册表与快照一致。
+- 前置 spike S1：`HKCR\Folder\shell\open\command` 现有 `DelegateExecute={11dbb47c-a525-400b-9e80-a54615a090c0}`；实测 HKCU 空串遮蔽或 `Directory\shell\open\command`；不可行则 watcher 主路径 + 设置说明（不碰 HKLM）。
+- 落盘：`FolderAssociation`（HKCU 写入/备份/还原/reconcile/合并视图校验，可注入 registry 单测）、`FileShellWatcher`（`SetWinEventHook`，`CabinetWClass`，`IShellWindows/IShellBrowser/IFolderView`，回收站 `::{645FF040-5081-101B-9F08-00AA002F954E}` → Tender 回收站视图），Settings 区块（开关/状态/重新应用/恢复），CLI（`--apply-folder-association`/`--restore-folder-association`/`--folder-association-probe`/`--redirect-probe`/`--no-folder-redirect`）。
+- 验收：五种入口进 Tender；watcher 重定向（含回收站窗口）无残留/无闪烁、1s 回滚；「用资源管理器打开」不被拦；关闭开关立即恢复原生；还原后注册表==快照。
 
 ### M5 · 更新免疫验收 + 收尾
-- 落盘：`--restore-folder-association` 常驻；安装/更新脚本（固定路径 `%LOCALAPPDATA%\Programs\Tender`，退出→替换→启动）；设置页状态/修复按钮；日志/状态写入 config。
-- 验收：执行 §6.3 全矩阵并留证据（注册表快照 diff、`whoami /groups` 非提权、`--folder-association-probe`）；`ctest` 全绿；README 增补「文件管理器」一节与已知限制；scratch 临时件清理。
+- 安装/更新脚本（固定路径 `%LOCALAPPDATA%\Programs\Tender`，退出→替换→启动）、§2 更新矩阵全跑并留证据（注册表快照、`whoami /groups` 非提权）；`ctest` 全绿；README 更新；scratch 清理。
+
+### 之后：桌面图标层 D1–D4
+见 `docs/SPEC-DESKTOP-ICONS.md`（同步遵守**零 Windows 图标**：桌面图标/回收站/系统项全部 `FileGlyph` 自绘；卡片动效对齐 StartScreen；属性入口接 M-P 的 `PropertyWindow`）。
 
 ---
 
-## 9. 测试清单（新增）
+## 8. 当前实现差距清单（旧代码 → 本 spec）
 
-- `tests/test_filemanager.cpp`（或加入 `test_core.cpp`）：
-  - 路径规范化/面包屑分段/`%ENV%` 展开/非法路径拒绝；
-  - 排序：目录优先 + `QCollator` 自然序（`file2 < file10`）；
-  - 框选命中：`rectsIntersect` 矩形相交语义、修饰键模式、快照恢复；
-  - `FolderAssociation`：fake registry 上 enable→verify→delete key→reconcile→rewritten→restore==baseline；路径变化重写；`folderHandler=false` 清理自己写的键但不动用户原有动词；
-  - `HotkeyState`：纯 Win+E 吞 + up 吞；Win+Shift+E / Win+Ctrl+E 放行；关闭开关后 Win+E 放行；
-  - watcher 纯逻辑（路径/抑制/防抖判定，注入时钟与 fake window 事件）。
-- 真实环境探针（scratch，不动用户真实配置）：`--file-probe`、`--file-context-probe`、`--folder-association-probe`、`--redirect-probe`、`--grab-window fileWindow`。
-- 现有测试：`ctest --preset windows-msvc-release` 2/2 不得回归；改默认任务管理器规则/设置项时同步已有断言。
+| 项 | 旧实现（`e588e5c`） | 本 spec 要求 |
+|---|---|---|
+| 主视图 | 详细信息表格列 + 表头 | **卡片网格**（StartScreen 应用卡片风格），无表头 |
+| 排序 | 列头点击排序 | 顶部独立**排序下拉**（五键+方向） |
+| 图标 | 标题栏 exe 图标、驱动器/扩展名用 Shell 图标、列表行图标丢失 | **全部自绘 glyph**；文件与文件夹卡片必须显示图标 |
+| 窗口 | 方角外框/1px 边框 | 真圆角窗口、无方角边框 |
+| 菜单 | 含「压缩为 ZIP」；瞬时出现 | **删压缩**；**渐显/淡出 + scale/位移**；拆成可复用 `FileMenu.qml` |
+| 回收站 | 有「原位置」列；清空藏在右键菜单 | **无原位置**；顶部工具栏「清空回收站」按钮 + 确认；回收站卡片仅名称（+删除日期小字） |
+| 属性 | `ShellExecuteExW verb=properties` | **Tender `PropertyWindow`**（M-P） |
+| 慢双击重命名/拖放 | 未实现 | M1 实现（单击图标→停顿→单击底部名称；OLE 拖入拖出移动/复制） |
+| 框选/系统菜单/HKCU watcher | 未实现 | M3/M2/M4 |
 
 ---
 
-## 10. 风险与待验证 spike
+## 9. 风险与待验证
 
 | ID | 风险 | 应对/判据 |
 |---|---|---|
-| S1 | 26H2 `Folder\shell\open` 的 `DelegateExecute` 无法用 HKCU 遮蔽，或 `Directory` 备选不走 | M4 前先 spike；不可行则 watcher 主路径 + 设置页说明；不碰 HKLM |
+| S1 | 26H2 `Folder\shell\open` 的 `DelegateExecute` 无法用 HKCU 遮蔽 | M4 前先 spike；不可行则 watcher 主路径，不碰 HKLM |
 | S2 | Explorer 复用已有窗口/标签页导致 create 事件不出现 | 监听 `EVENT_OBJECT_NAMECHANGE` + 前台事件；26H2 实测 |
-| S3 | 第三方 Shell 扩展在 helper 里慢/崩溃/owner-draw | 子进程隔离 + 800ms 超时 + 原生菜单回退 + 忽略枚举失败项 |
-| S4 | OLE 拖出与框选/点击抢左键 | pressed 首行分流 + 4px 阈值；M3 验收专测 |
-| S5 | QML 中文 IME 在地址栏/重命名内联编辑组合输入 | 沿用现有 `TextInput` 并实测（README 既有已知限制） |
-| S6 | 删除/复制系统 UI 进度对话框在 worker STA 线程消息泵 | 按 `IFileOperation` 要求在 STA 线程运行 + 消息泵；实测回收站/冲突/取消 |
-| S7 | 长路径 >260 / junction / 无权限目录 | 全 Shell API 解析 + `\\?\`；错误内联展示；不崩 |
-| S8 | 功能性更新真来了但本机无法实测 | 代码层靠 watcher/HKCU 双路径 + reconcile + 状态提示；下次更新后按 §6.3 人工复验 |
+| S3 | 第三方 Shell 扩展在 helper 中慢/崩溃/owner-draw | 子进程隔离 + 800ms 超时 + 原生菜单回退 |
+| S4 | Windows 原生 Shell 属性窗口是否也要接管 | 首版只替换 Tender 内「属性」入口；原生窗口拦截作为后续 spike，不影响 M-P 交付 |
+| S5 | 卡片网格大量条目性能 | 虚拟化（ListView/GridView）+ 固定卡片尺寸/自适应列数；只重绘可见 delegate；图标 glyph 向量缓存 |
+| S6 | DWM 圆角/透明窗口在无边框 Qt 窗口上的表现 | `DWMWA_WINDOW_CORNER_PREFERENCE` + 透明外角实机截图验证 100%/150% DPI；最大化方角 |
+| S7 | 慢双击/双击/拖动/框选共用左键冲突 | 统一状态机：按下点（卡片 vs 空白）、4px 阈值、`mouseDoubleClickInterval()` 与 1.5s 重命名窗口；单测时间矩阵 |
 
 ---
 
-## 11. 完成定义（DoD）
+## 10. 完成定义（DoD）
 
-- 五类入口（Win+E、双击文件夹、Win+R、ShellExecute、其它程序的打开文件夹）都进 Tender FileWindow；「用资源管理器打开」与关闭开关可回到原生。
-- 右键菜单列出系统+第三方动词且可执行；helper 崩溃不影响主进程；菜单 UI 为 M3 自绘（失败可回退原生）。
-- 框选全部行为（自动滚动/修饰键/Esc/与拖出分流）实测通过。
-- §6.3 更新验收矩阵通过；无 HKLM/管理员/注入/系统文件改动；`--restore-folder-association` 可完全回退。
-- `ctest` 全绿；README / 本 spec 同步；临时 scratch 清理干净。
+- 窗口真圆角无方角边框；主视图为 StartScreen 风格卡片网格；顶部独立排序下拉；回收站顶部清空按钮；无「原位置」、无「压缩」；菜单渐显。
+- 文件/文件夹/驱动器/回收站/标题栏全部 Tender 自绘图标，零 Shell/Win 图标，卡片均有图标。
+- 双击打开、慢双击重命名、框选、拖放（移动/复制/回收站）、Unlock 常驻与占用自动弹窗、M2 系统菜单、M4 入口重定向、**M-P 属性窗口接管**全部按各里程碑验收通过。
+- `ctest` 全绿；更新免疫矩阵通过（零 HKLM/管理员/注入/系统文件改动）；README/spec 同步；无临时文件残留。
