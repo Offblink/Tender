@@ -379,3 +379,34 @@
 | 5 | 「还有窗口的长宽调整那个，你也补一下」 | FileWindow 是无边框窗口，补上**拖拽缩放**：8 个边缘/角落热区（左/右/上/下/四角）调用 `win.startSystemResize(Qt.LeftEdge|RightEdge|TopEdge|BottomEdge|*Corner)`，光标随方向（SizeHorCursor/SizeVerCursor/SizeFDiagCursor/SizeBDiagCursor）；最小尺寸 760×480（已有 minimumWidth/Height）；最大化时禁用边缘缩放、标题栏双击最大/还原保持；热区层级不得遮挡标题栏按钮、排序按钮、滚动条、卡片点击/右键；缩放后圆角/DWM/渐显动画/关闭存几何不变；双屏/高 DPI 下最小尺寸与边缘命中正常。验收：注入或真机拖右/下/右下角改尺寸、最小尺寸钳制、最大化切换、几何写入 `fileManager.windowGeometry`。 |
 
 **顺序**：这 5 项作为 R0.1 修正先于 M-P 属性窗口合入（都属 R0 验收闭环/同批菜单与窗口打磨）；实现时同步补单测/菜单项断言（含 Unlock 子菜单结构、exe/lnk 含 `lockApp`、lnk openLocation、resize 热区）。
+
+---
+
+## 12. 追加反馈：经常「锁 Win / 锁 Ctrl」（2026-12-18，inspect 结论，待修，未改代码）
+
+用户原话：「经常会锁win，锁ctrl，请你也inspect一下」。只读代码 inspect（未注入真实键盘以免干扰当前会话）：
+
+**A. Win 卡住（注入的 `KeyLWin` down 没有匹配 up）剩余可能路径（`src/shell/HotkeyHook.cpp` / `HotkeyState.cpp`）**
+
+1. **钩子回调里做 SendInput / flush → 可能触发 `LowLevelHooksTimeout`，Windows 跳过/摘钩**：`keyboardProc` 在回调内直接 `flushPendingReleases()`（每个非注入键）和 `applyInjections()`（每次带 inject 的键）。若回调慢/被系统判超时，物理 Win-up 再也进不了我们钩子 → `m_winInjected` 留下的 `KeyLWin down` 永远没有 up = Win 锁死。`logProbe` 每次按键还开文件（probe 模式），进一步放大。
+2. **失败的 key-up 重试绑定在主线程 500ms `QTimer`**：UIPI（前台提权窗口）下 `SendInput` 会一直失败；主线程忙/休眠/退出时 pending queue 可能没清掉；`uninstall()` 只 flush 一次就退出，若当时仍失败则进程退出后注入的 Win down 永久遗留。失败队列只按 vk 去重，不区分批次（旧的 Win-up 可能在新组合按下后才 flush，造成错序）。
+3. **`sendKey` 不区分扩展键**：`KeyLWin` / 箭头 / Ins / Del / Home / End 等用 `wVk + wScan=MapVirtualKey(vk,MAPVK_VK_TO_VSC)` 且未带 `KEYEVENTF_EXTENDEDKEY`；Win/扩展键应带扩展扫描码（scancode 0x5B + EXTENDEDKEY）更稳，否则部分前台/游戏/IME 可能把注入吃错。
+4. 状态机仍有的 desync 点：`reset()` 清了 Win/Alt/forwarded 但 **没清 `m_shiftDown`/`m_ctrlDown`**；若 Win-up 丢失后下一次 Win-down 因 `m_winDown` 仍为 true 被当自动重复忽略，没有自愈；`keyboardProc` 读 `s_instance`/`m_hook` 未加锁。
+5. **`m_winInjected` 只靠物理 Win-up 路径释放**；若钩子没收到 Win-up（超时/被卸载/进程异常退出）没有任何 watchdog 兜底。
+
+**B. Ctrl 卡住**
+
+- 代码事实：`HotkeyState::onKey` 对 Ctrl（`VK_CONTROL`/`VK_LCONTROL`/`VK_RCONTROL`）在数组最前直接 `m_ctrlDown = down; return r;`（`swallow=false`），**从不吞 Ctrl、从不注入 Ctrl**；`m_swallowUps`/`m_forwardedKeys` 只放 Tab/C/E/S/R/N/T 或 Win/Alt 组合下的普通键，不会放入 Ctrl。Tender 全仓只有 `HotkeyHook` 一个键盘钩子（另有一个 `WH_MOUSE_LL` 只处理点击外关面板），无其它键盘注入点。
+- 因此**代码路径上不存在 Tender 直接锁 OS Ctrl 的路径**。Ctrl 假性「锁住」的候选：
+  1. 用户实际遇到的是 **Win 卡住**（表现为所有按键被 Win 组合吃掉，看起来像修饰键锁住），或 **Alt 注入泄漏**（AltGr = Ctrl+Alt，可能被感知成 Ctrl 异常）；
+  2. 同一钩子回调超时/被摘后，键事件路径异常或 `SendInput` 失败/遗留；
+  3. 其它软件/键盘驱动/Sticky Keys，或 Tender 的 QML `Shortcut`（仅在窗口聚焦时吃特定 Ctrl+键，不锁 OS 键）。
+- 需要用 `--hook-probe` 日志（记录 Ctrl down/up `swallow=0`、inject 列表）与卡键时现场对照，才能区分「钩子超时/漏发」vs「其它来源」；不能先入为主改 Ctrl 逻辑。
+
+**C. 建议修法（下轮实现）**
+
+- 钩子回调里**不做 SendInput / 文件 IO**：只更新状态并 `PostThreadMessage` 给独立注入线程/消息循环，回调 1ms 内返回；`flushPendingReleases` 也移出回调。
+- 注入统一走 scancode（扩展键 `KEYEVENTF_SCANCODE|KEYEVENTF_EXTENDEDKEY`）；失败 key-down 也记录/回滚；pending 用 generation 防止旧 up 释放新 down；重试脱离主线程（专用线程或 hook 线程定时），前台切回/解锁/退出时强制 flush（退出带有限等待）。
+- 增加 **watchdog 自愈**：定时/前台变化/钩子重建时，若 `m_winInjected && !m_winDown` 或 pending 非空超时，强制补发 up 并 reset；`reset()` 同时清 `m_shiftDown/m_ctrlDown`；检测钩子失效可重装；`keyboardProc` 快照 `m_hook`。
+- 在 `--hook-probe` 中增加 Ctrl/Win/Alt 状态与 pending 记录（必要时 `GetAsyncKeyState` 仅作对账参考）；补单测：Ctrl 在 Win/Alt 任意状态下 `swallow=false`、`reset` 清全部锁存、pending 重试/退出 flush。
+- 验收：脚本 SendInput 压测（Win 自动重复、Win+X/箭头/Alt+Tab、Ctrl+Win+键、UIPI 提权前景、快速连按/退出）后 `GetAsyncKeyState` 无残留按下；真机观察不再出现锁 Win/Ctrl。
