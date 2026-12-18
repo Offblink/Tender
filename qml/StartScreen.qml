@@ -1869,17 +1869,6 @@ Window {
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.labelMedium.size
                             }
-
-                            Text {
-                                visible: Weather.message.length > 0 && Weather.hasData
-                                y: 222
-                                width: parent.width
-                                text: "更新失败 · 显示上次天气"
-                                elide: Text.ElideRight
-                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.7)
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
-                            }
                         }
 
                     }
