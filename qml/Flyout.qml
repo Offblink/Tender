@@ -1520,6 +1520,7 @@ Window {
             component EntryActionButton: Item {
                 id: actionBtn
                 property string glyph: ""
+                readonly property bool hovered: actionMouse.containsMouse
                 signal clicked()
 
                 width: 26
@@ -1726,7 +1727,9 @@ Window {
                     width: dayList.width
                     height: 48
                     radius: Expressive.shapeMd
-                    color: eventMouse.containsMouse
+                    readonly property bool hovered: eventMouse.containsMouse
+                        || pinButton.hovered || upButton.hovered || downButton.hovered
+                    color: eventRow.hovered
                         ? Expressive.surfaceContainerHighLight
                         : Expressive.surfaceContainerLowLight
 
@@ -1781,17 +1784,20 @@ Window {
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
-                        visible: eventMouse.containsMouse
+                        visible: eventRow.hovered
 
                         EntryActionButton {
+                            id: pinButton
                             glyph: "\uE718"
                             onClicked: calendarPage.pinEntry(modelData.id)
                         }
                         EntryActionButton {
+                            id: upButton
                             glyph: "\uE70E"
                             onClicked: calendarPage.moveEntry(modelData.id, -1)
                         }
                         EntryActionButton {
+                            id: downButton
                             glyph: "\uE70D"
                             onClicked: calendarPage.moveEntry(modelData.id, 1)
                         }
