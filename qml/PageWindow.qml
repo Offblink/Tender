@@ -394,13 +394,19 @@ Window {
             win.resetLoaders(App.page)
     }
 
+    Shortcut {
+        sequence: "Esc"
+        context: Qt.ApplicationShortcut
+        enabled: win.visible && App.page !== "" && !win.animating
+        onActivated: App.pageBack()
+    }
+
     Rectangle {
         id: stage
         anchors.fill: parent
         color: Expressive.surfaceLight
         clip: true
         opacity: 1
-        Keys.onEscapePressed: App.pageBack()
 
         Loader {
             id: loaderA
@@ -467,9 +473,4 @@ Window {
         }
     }
 
-    Item {
-        anchors.fill: parent
-        focus: true
-        Keys.onEscapePressed: App.pageBack()
-    }
 }

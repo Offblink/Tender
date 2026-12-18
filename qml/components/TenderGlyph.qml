@@ -49,6 +49,25 @@ Item {
     property real pulse: 0
     property real launch: 1
     property real phase: 0
+    property real winSpinAmt: (kind === "win" && hovered && !active) ? 1 : 0
+    property real winMergeAmt: (kind === "win" && active) ? 1 : 0
+
+    Behavior on winSpinAmt {
+        enabled: !root.reduced
+        NumberAnimation {
+            duration: root.winSpinAmt > 0.5 ? 220 : 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.65, 0.0, 0.35, 1.0]
+        }
+    }
+    Behavior on winMergeAmt {
+        enabled: !root.reduced
+        NumberAnimation {
+            duration: root.winMergeAmt > 0.5 ? 380 : 280
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.65, 0.0, 0.35, 1.0]
+        }
+    }
 
     readonly property int rippleDuration: {
         if (kind === "websearch")
@@ -202,6 +221,8 @@ Item {
     onLaunchTickChanged: { if (launchTick > 0) triggerLaunch() }
     onQueryTickChanged: { if (queryTick > 0) triggerPulse() }
     onActiveChanged: canvas.requestPaint()
+    onWinSpinAmtChanged: canvas.requestPaint()
+    onWinMergeAmtChanged: canvas.requestPaint()
     onHoverAmtChanged: canvas.requestPaint()
     onRippleChanged: canvas.requestPaint()
     onPulseChanged: canvas.requestPaint()
@@ -257,6 +278,26 @@ Item {
         ctx.arcTo(x, y, x + w, y, r)
         ctx.closePath()
     }
+    function tilePath(ctx, cx, cy, sz, rTL, rTR, rBR, rBL) {
+        var half = sz / 2
+        var x0 = cx - half, y0 = cy - half, x1 = cx + half, y1 = cy + half
+        ctx.beginPath()
+        ctx.moveTo(x0 + rTL, y0)
+        ctx.lineTo(x1 - rTR, y0)
+        if (rTR > 0.01)
+            ctx.quadraticCurveTo(x1, y0, x1, y0 + rTR)
+        ctx.lineTo(x1, y1 - rBR)
+        if (rBR > 0.01)
+            ctx.quadraticCurveTo(x1, y1, x1 - rBR, y1)
+        ctx.lineTo(x0 + rBL, y1)
+        if (rBL > 0.01)
+            ctx.quadraticCurveTo(x0, y1, x0, y1 - rBL)
+        ctx.lineTo(x0, y0 + rTL)
+        if (rTL > 0.01)
+            ctx.quadraticCurveTo(x0, y0, x0 + rTL, y0)
+        ctx.closePath()
+    }
+
     function boltPath(ctx) {
         ctx.beginPath()
         ctx.moveTo(1.5, -9.5)
@@ -292,17 +333,38 @@ Item {
     }
 
     function drawWin(ctx) {
+        var spin = clamp(root.winSpinAmt, 0, 1)
+        var merge = clamp(root.winMergeAmt, 0, 1)
         var h = clamp(root.hoverAmt, 0, 1)
-        var activeGrow = root.active ? 0.28 : 0
-        var centers = [[-4.5, -4.5], [4.5, -4.5], [-4.5, 4.5], [4.5, 4.5]]
+        var tileBase = 7 + 0.8 * merge
+        var gap = 2 + 0.4 * spin - 2.2 * merge
+        var rBase = 2 + 1.4 * spin
+        var rOuter = rBase + (4.5 - rBase) * merge + 0.4 * h * merge
+        var rInner = rBase * (1 - merge)
+        var offset = (tileBase + gap) / 2
+        var centers = [[-offset, -offset], [offset, -offset], [-offset, offset], [offset, offset]]
+        ctx.save()
+        if (merge > 0.01)
+            ctx.scale(1 + 0.04 * h * merge, 1 + 0.04 * h * merge)
+        ctx.rotate(spin * Math.PI / 4)
         ctx.fillStyle = paintColor(root.color, 1)
         for (var i = 0; i < 4; ++i) {
-            var p = clamp((h - i * 0.10) / 0.70, 0, 1)
-            var grow = Math.max(0.56 * easeOut(p), activeGrow)
-            var sz = 7 + grow
-            roundRect(ctx, centers[i][0] - sz / 2, centers[i][1] - sz / 2, sz, sz, 2)
+            var local = clamp(spin * 1.3 - i * 0.08, 0, 1)
+            var wave = Math.sin(Math.PI * local)
+            var sz = tileBase * (1 + 0.08 * wave)
+            var rTL = rInner, rTR = rInner, rBR = rInner, rBL = rInner
+            if (i === 0)
+                rTL = rOuter
+            else if (i === 1)
+                rTR = rOuter
+            else if (i === 2)
+                rBL = rOuter
+            else
+                rBR = rOuter
+            tilePath(ctx, centers[i][0], centers[i][1], sz, rTL, rTR, rBR, rBL)
             ctx.fill()
         }
+        ctx.restore()
     }
 
     function drawVolume(ctx) {
