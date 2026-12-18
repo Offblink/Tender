@@ -60,6 +60,8 @@ int main(int argc, char **argv)
                                       QStringLiteral("file"));
     QCommandLineOption showNotificationOpt(QStringLiteral("show-notification"),
                                            QStringLiteral("Show a sample custom notification toast on launch"));
+    QCommandLineOption showNotificationCenterOpt(QStringLiteral("show-notification-center"),
+                                                 QStringLiteral("Show the Win+N notification history panel on launch"));
     QCommandLineOption showRunOpt(QStringLiteral("show-run"),
                                   QStringLiteral("Show the Win+R Run window on launch"));
     QCommandLineOption runQueryOpt(QStringLiteral("run-query"),
@@ -185,6 +187,7 @@ int main(int argc, char **argv)
                                      QStringLiteral("ms"));
 
     parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
+                       showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
@@ -499,7 +502,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "RunWindow", "PageWindow", "LockOverlay"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -539,6 +542,8 @@ int main(int argc, char **argv)
             controller.toggleTrayOverflow();
         if (parser.isSet(showNotificationOpt))
             controller.showTestNotification();
+        if (parser.isSet(showNotificationCenterOpt))
+            controller.showNotificationCenter();
         if (parser.isSet(showRunOpt))
             controller.showRun(parser.value(runQueryOpt));
         if (parser.isSet(lockTestOpt)) {

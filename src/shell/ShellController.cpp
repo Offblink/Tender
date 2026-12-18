@@ -241,6 +241,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::hotkeyStartChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeySettingsChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyNotificationsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::taskbarModeChanged, this, &ShellController::onSettingsChanged);
@@ -273,6 +274,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         emit notificationsChanged();
         updateNotificationWindow();
     });
+    connect(m_notifyService, &NotificationService::historyChanged, this,
+            &ShellController::notificationsChanged);
 
     m_runService = new RunService(m_settings, this);
     connect(m_runService, &RunService::candidatesChanged, this, [this]() {
@@ -324,6 +327,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
+    connect(m_hook, &HotkeyHook::notificationsTapped, this, &ShellController::onHotkeyNotifications);
     connect(m_hook, &HotkeyHook::settingsTapped, this, [this]() {
         if (!m_pageWindow || lockActive())
             return;
@@ -433,6 +437,11 @@ bool ShellController::hotkeyCharmsEnabled() const
     return m_settings->hotkeyCharms() == QStringLiteral("win+c");
 }
 
+bool ShellController::hotkeyNotificationsEnabled() const
+{
+    return m_settings->hotkeyNotifications() == QStringLiteral("win+n");
+}
+
 bool ShellController::switcherAltTabEnabled() const
 {
     return m_settings->switcherAltTab();
@@ -509,6 +518,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
+    m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     if (m_lock)
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
@@ -556,6 +566,7 @@ void ShellController::showStart()
     if (!m_startWindow)
         return;
     closeFlyout();
+    closeNotificationCenter();
     hideContextMenu();
     if (m_switcherWindow && m_switcherWindow->isVisible())
         hideSwitcher();
@@ -688,6 +699,10 @@ void ShellController::showCharms()
 {
     if (!m_charmsWindow)
         return;
+    if (m_charmsClosing) {
+        m_charmsClosing = false;
+        emit charmsClosingChanged();
+    }
     const QRect g = primaryGeometry();
     const int w = 86;
     if (!m_charmsWindow->isVisible()) {
@@ -699,16 +714,173 @@ void ShellController::showCharms()
         m_charmsWindow->setGeometry(g.x() + g.width() - w - 8, g.y() + topMargin, w, h);
         m_charmsWindow->show();
         forceForeground(m_charmsWindow);
+    } else {
+        forceForeground(m_charmsWindow);
     }
 }
 
 void ShellController::hideCharms(bool restoreForeground)
 {
-    if (!m_charmsWindow || !m_charmsWindow->isVisible())
+    if (!m_charmsWindow || !m_charmsWindow->isVisible() || m_charmsClosing)
         return;
-    m_charmsWindow->hide();
-    if (restoreForeground)
+    if (m_settings->reducedMotion()) {
+        m_charmsWindow->hide();
+        if (restoreForeground)
+            restorePreviousForeground();
+        return;
+    }
+    m_charmsRestoreForeground = restoreForeground;
+    m_charmsClosing = true;
+    emit charmsClosingChanged();
+}
+
+void ShellController::finishHideCharms()
+{
+    if (!m_charmsClosing)
+        return;
+    m_charmsClosing = false;
+    emit charmsClosingChanged();
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        m_charmsWindow->hide();
+    if (m_charmsRestoreForeground)
         restorePreviousForeground();
+    m_charmsRestoreForeground = false;
+}
+
+void ShellController::showNotificationCenter()
+{
+    if (!m_notificationCenterWindow)
+        return;
+    if (m_notificationCenterClosing) {
+        m_notificationCenterClosing = false;
+        emit notificationCenterClosingChanged();
+    }
+    closeFlyout();
+    hideContextMenu();
+    if (m_charmsWindow && m_charmsWindow->isVisible() && !m_charmsClosing)
+        hideCharms(false);
+    if (!m_notificationCenterWindow->isVisible()) {
+        rememberForeground();
+        const QRect g = primaryGeometry();
+        const int w = 400;
+        const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
+        const int topMargin = 48;
+        const int bottomGap = barH + 24;
+        const int h = qMax(260, g.height() - topMargin - bottomGap);
+        m_notificationCenterWindow->setGeometry(g.x() + g.width() - w - 8, g.y() + topMargin, w, h);
+        m_notificationCenterWindow->show();
+        forceForeground(m_notificationCenterWindow);
+    } else {
+        forceForeground(m_notificationCenterWindow);
+    }
+}
+
+void ShellController::toggleNotificationCenter()
+{
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()
+        && !m_notificationCenterClosing) {
+        closeNotificationCenter();
+    } else {
+        showNotificationCenter();
+    }
+}
+
+void ShellController::closeNotificationCenter()
+{
+    if (!m_notificationCenterWindow || !m_notificationCenterWindow->isVisible()
+        || m_notificationCenterClosing)
+        return;
+    if (m_settings->reducedMotion()) {
+        m_notificationCenterWindow->hide();
+        return;
+    }
+    m_notificationCenterClosing = true;
+    emit notificationCenterClosingChanged();
+}
+
+void ShellController::finishNotificationCenterClose()
+{
+    if (!m_notificationCenterClosing)
+        return;
+    m_notificationCenterClosing = false;
+    emit notificationCenterClosingChanged();
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        m_notificationCenterWindow->hide();
+}
+
+void ShellController::activateNotificationHistory(const QString &key)
+{
+    if (!m_notifyService || key.startsWith(QStringLiteral("routine:")))
+        return;
+    QString appId;
+    uint id = 0;
+    bool found = false;
+    for (const QVariant &value : m_notifyService->history()) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("key")).toString() == key) {
+            appId = map.value(QStringLiteral("appId")).toString();
+            id = map.value(QStringLiteral("id")).toUInt();
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        return;
+    bool active = false;
+    for (const QVariant &value : m_notifyService->notifications()) {
+        if (value.toMap().value(QStringLiteral("id")).toUInt() == id) {
+            active = true;
+            break;
+        }
+    }
+    if (active)
+        m_notifyService->dismiss(id, true);
+    else if (!appId.isEmpty())
+        NotificationService::openAppByAumid(appId);
+    closeNotificationCenter();
+}
+
+void ShellController::dismissNotificationHistory(const QString &key)
+{
+    if (key.startsWith(QStringLiteral("routine:"))) {
+        if (m_routines)
+            m_routines->completeReminder(key.mid(8));
+        return;
+    }
+    if (!m_notifyService)
+        return;
+    uint id = 0;
+    bool found = false;
+    bool active = false;
+    for (const QVariant &value : m_notifyService->history()) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("key")).toString() == key) {
+            id = map.value(QStringLiteral("id")).toUInt();
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        return;
+    for (const QVariant &value : m_notifyService->notifications()) {
+        if (value.toMap().value(QStringLiteral("id")).toUInt() == id) {
+            active = true;
+            break;
+        }
+    }
+    if (active)
+        m_notifyService->dismiss(id, false);
+    m_notifyService->removeHistoryEntry(key);
+}
+
+void ShellController::clearNotificationHistory()
+{
+    if (!m_notifyService)
+        return;
+    const QVariantList active = m_notifyService->notifications();
+    for (const QVariant &value : active)
+        m_notifyService->dismiss(value.toMap().value(QStringLiteral("id")).toUInt(), false);
+    m_notifyService->clearHistory();
 }
 
 void ShellController::performShare(HWND target)
@@ -1059,6 +1231,11 @@ void ShellController::setHotkeySettingsEnabled(bool value)
     m_settings->setHotkeySettings(value ? QStringLiteral("win+s") : QStringLiteral("off"));
 }
 
+void ShellController::setHotkeyNotificationsEnabled(bool value)
+{
+    m_settings->setHotkeyNotifications(value ? QStringLiteral("win+n") : QStringLiteral("off"));
+}
+
 void ShellController::setSwitcherAltTab(bool value)
 {
     m_settings->setSwitcherAltTab(value);
@@ -1278,6 +1455,7 @@ void ShellController::showRun(const QString &initialQuery)
         return;
     }
     closeFlyout();
+    closeNotificationCenter();
     hideContextMenu();
     if (m_startWindow && m_startWindow->isVisible())
         hideStart();
@@ -1411,6 +1589,35 @@ QVariantList ShellController::notifications() const
     }
     if (m_notifyService)
         out.append(m_notifyService->notifications());
+    return out;
+}
+
+QVariantList ShellController::notificationHistory() const
+{
+    QVariantList out;
+    if (m_routines) {
+        const QVariantList reminders = m_routines->activeReminders();
+        for (const QVariant &value : reminders) {
+            const QVariantMap r = value.toMap();
+            QVariantMap map;
+            const QString routineId = r.value(QStringLiteral("id")).toString();
+            map.insert(QStringLiteral("key"), QStringLiteral("routine:") + routineId);
+            map.insert(QStringLiteral("kind"), QStringLiteral("routine"));
+            map.insert(QStringLiteral("routineId"), routineId);
+            map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+            map.insert(QStringLiteral("appId"), QString());
+            map.insert(QStringLiteral("appName"), QStringLiteral("提醒"));
+            map.insert(QStringLiteral("title"), r.value(QStringLiteral("title")));
+            map.insert(QStringLiteral("body"), r.value(QStringLiteral("body")));
+            map.insert(QStringLiteral("repeat"), r.value(QStringLiteral("repeat")));
+            map.insert(QStringLiteral("timeText"), r.value(QStringLiteral("time")));
+            map.insert(QStringLiteral("iconKey"), QString());
+            map.insert(QStringLiteral("timestamp"), 0);
+            out.push_back(map);
+        }
+    }
+    if (m_notifyService)
+        out.append(m_notifyService->history());
     return out;
 }
 
@@ -1560,6 +1767,7 @@ void ShellController::showSwitcher(const QString &mode, bool backward)
     if (!m_switcherWindow)
         return;
     closeFlyout();
+    closeNotificationCenter();
     if (m_startWindow && m_startWindow->isVisible())
         hideStart();
     if (m_pageWindow && m_pageWindow->isVisible())
@@ -1753,10 +1961,17 @@ void ShellController::onHotkeyCharms()
 {
     if (lockActive())
         return;
-    if (m_charmsWindow && m_charmsWindow->isVisible())
+    if (m_charmsWindow && m_charmsWindow->isVisible() && !m_charmsClosing)
         hideCharms(true);
     else
         showCharms();
+}
+
+void ShellController::onHotkeyNotifications()
+{
+    if (lockActive())
+        return;
+    toggleNotificationCenter();
 }
 
 void ShellController::onWinTabShow()
@@ -2123,6 +2338,8 @@ void ShellController::showFlyout(const QString &page)
         m_flyoutClosing = false;
         emit flyoutClosingChanged();
     }
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        closeNotificationCenter();
     hideContextMenu();
     m_flyoutAutoHideTimer.stop();
     m_flyoutQuick = false;
@@ -2164,6 +2381,8 @@ void ShellController::showQuickFlyout(const QString &page)
             m_flyoutClosing = false;
             emit flyoutClosingChanged();
         }
+        if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+            closeNotificationCenter();
         hideContextMenu();
         m_flyoutQuick = true;
         m_flyoutPage = page;
@@ -2228,6 +2447,8 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
         m_trayMenuClosing = false;
         emit trayMenuClosingChanged();
     }
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        closeNotificationCenter();
     m_trayMenuKind = kind;
     m_trayMenuPayload = payload;
     emit trayMenuChanged();
@@ -2512,7 +2733,9 @@ LRESULT CALLBACK ShellController::mouseHookProc(int nCode, WPARAM wParam, LPARAM
         const int y = mouse->pt.y;
         const bool flyoutOpen = self->m_flyoutWindow && self->m_flyoutWindow->isVisible();
         const bool menuOpen = self->m_trayMenuWindow && self->m_trayMenuWindow->isVisible();
-        if (flyoutOpen || menuOpen) {
+        const bool notifyOpen = self->m_notificationCenterWindow
+            && self->m_notificationCenterWindow->isVisible();
+        if (flyoutOpen || menuOpen || notifyOpen) {
             QMetaObject::invokeMethod(
                 self, [self, x, y]() { self->handleGlobalMouseDown(x, y); },
                 Qt::QueuedConnection);
@@ -2527,7 +2750,8 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         return;
     const bool flyoutVisible = m_flyoutWindow && m_flyoutWindow->isVisible();
     const bool menuVisible = m_trayMenuWindow && m_trayMenuWindow->isVisible();
-    if (!flyoutVisible && !menuVisible)
+    const bool notifyVisible = m_notificationCenterWindow && m_notificationCenterWindow->isVisible();
+    if (!flyoutVisible && !menuVisible && !notifyVisible)
         return;
 
     const auto physicalRect = [](QQuickWindow *window) -> QRect {
@@ -2549,6 +2773,8 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         closeFlyout();
     if (menuVisible && !physicalRect(m_trayMenuWindow).contains(pos))
         hideContextMenu();
+    if (notifyVisible && !physicalRect(m_notificationCenterWindow).contains(pos))
+        closeNotificationCenter();
 }
 
 bool ShellController::lockActive() const
@@ -2584,6 +2810,13 @@ void ShellController::updateLockWindowState()
             hideRunWindow(false);
         if (m_notifyWindow && m_notifyWindow->isVisible())
             m_notifyWindow->hide();
+        if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()) {
+            m_notificationCenterWindow->hide();
+            if (m_notificationCenterClosing) {
+                m_notificationCenterClosing = false;
+                emit notificationCenterClosingChanged();
+            }
+        }
         if (m_taskbarWindow && m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         return;
@@ -2626,7 +2859,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_runWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

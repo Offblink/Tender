@@ -168,6 +168,10 @@ void RoutineService::sortRoutines(QVector<Routine> &list)
     std::sort(list.begin(), list.end(), [](const Routine &a, const Routine &b) {
         if (a.time != b.time)
             return a.time < b.time;
+        if (a.repeat == QStringLiteral("once") && b.repeat == QStringLiteral("once")
+            && a.date != b.date) {
+            return a.date < b.date;
+        }
         return a.id < b.id;
     });
 }

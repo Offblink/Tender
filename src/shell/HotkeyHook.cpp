@@ -38,6 +38,7 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::hotkeyStartChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyCharmsChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeySettingsChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::hotkeyNotificationsChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyRunChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyTaskMgrChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::switcherAltTabChanged, this, &HotkeyHook::updateEnabled);
@@ -76,7 +77,8 @@ void HotkeyHook::updateEnabled()
                            m_settings->switcherAltTab(),
                            m_settings->hotkeyRun() == QStringLiteral("win+r"),
                            m_settings->hotkeyTaskMgr() == QStringLiteral("win+t"),
-                           m_settings->hotkeySettings() == QStringLiteral("win+s"));
+                           m_settings->hotkeySettings() == QStringLiteral("win+s"),
+                           m_settings->hotkeyNotifications() == QStringLiteral("win+n"));
     }
     applyInjections(releases);
 }
@@ -256,6 +258,8 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit runTapped();
     else if (action == QStringLiteral("taskMgr"))
         emit taskMgrTapped();
+    else if (action == QStringLiteral("notifications"))
+        emit notificationsTapped();
     else if (action == QStringLiteral("winTabShow"))
         emit winTabShow();
     else if (action == QStringLiteral("altTabShowFwd"))

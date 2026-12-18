@@ -248,6 +248,22 @@ void Settings::setHotkeySettings(const QString &value)
     emit hotkeySettingsChanged();
 }
 
+QString Settings::hotkeyNotifications() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.notifications"),
+                                       QStringLiteral("win+n")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+n");
+}
+
+void Settings::setHotkeyNotifications(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+n");
+    if (hotkeyNotifications() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.notifications"), v);
+    emit hotkeyNotificationsChanged();
+}
+
 QString Settings::hotkeyRun() const
 {
     const QString v = m_settings.value(QStringLiteral("hotkey.run"), QStringLiteral("win+r")).toString();

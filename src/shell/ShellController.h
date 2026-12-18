@@ -62,6 +62,9 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeySettingsEnabled READ hotkeySettingsEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool charmsClosing READ charmsClosing NOTIFY charmsClosingChanged)
+    Q_PROPERTY(bool notificationCenterClosing READ notificationCenterClosing NOTIFY notificationCenterClosingChanged)
     Q_PROPERTY(bool switcherAltTabEnabled READ switcherAltTabEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherWinTabEnabled READ switcherWinTabEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool switcherThumbnailsEnabled READ switcherThumbnailsEnabled NOTIFY settingsChanged)
@@ -81,6 +84,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool notifyBusy READ notifyBusy NOTIFY notifyStateChanged)
     Q_PROPERTY(QString notifyError READ notifyError NOTIFY notifyStateChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
+    Q_PROPERTY(QVariantList notificationHistory READ notificationHistory NOTIFY notificationsChanged)
     Q_PROPERTY(bool hotkeyRunEnabled READ hotkeyRunEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyTaskMgrEnabled READ hotkeyTaskMgrEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList taskManagerTasks READ taskManagerTasks NOTIFY taskManagerChanged)
@@ -143,6 +147,9 @@ public:
     bool hotkeyStartEnabled() const;
     bool hotkeyCharmsEnabled() const;
     bool hotkeySettingsEnabled() const;
+    bool hotkeyNotificationsEnabled() const;
+    bool charmsClosing() const { return m_charmsClosing; }
+    bool notificationCenterClosing() const { return m_notificationCenterClosing; }
     bool switcherAltTabEnabled() const;
     bool switcherWinTabEnabled() const;
     bool switcherThumbnailsEnabled() const;
@@ -166,6 +173,7 @@ public:
     bool notifyBusy() const;
     QString notifyError() const;
     QVariantList notifications() const;
+    QVariantList notificationHistory() const;
     bool hotkeyRunEnabled() const;
     bool hotkeyTaskMgrEnabled() const;
     QVariantList taskManagerTasks() const;
@@ -213,6 +221,13 @@ public:
     Q_INVOKABLE void openWebSearch(const QString &query);
     Q_INVOKABLE void charmsAction(const QString &action);
     Q_INVOKABLE void dismissCharms() { hideCharms(true); }
+    Q_INVOKABLE void finishHideCharms();
+    Q_INVOKABLE void toggleNotificationCenter();
+    Q_INVOKABLE void closeNotificationCenter();
+    Q_INVOKABLE void finishNotificationCenterClose();
+    Q_INVOKABLE void activateNotificationHistory(const QString &key);
+    Q_INVOKABLE void dismissNotificationHistory(const QString &key);
+    Q_INVOKABLE void clearNotificationHistory();
     Q_INVOKABLE void closePage();
     Q_INVOKABLE void pageBack();
     Q_INVOKABLE void openAppList() { openPage(QStringLiteral("applist")); }
@@ -224,6 +239,7 @@ public:
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
     Q_INVOKABLE void setHotkeySettingsEnabled(bool value);
+    Q_INVOKABLE void setHotkeyNotificationsEnabled(bool value);
     Q_INVOKABLE void setSwitcherAltTab(bool value);
     Q_INVOKABLE void setSwitcherWinTab(bool value);
     Q_INVOKABLE void setSwitcherThumbnails(bool value);
@@ -284,6 +300,7 @@ public:
     void showStart();
     void showCharms();
     void hideCharms(bool restoreForeground = true);
+    void showNotificationCenter();
     Q_INVOKABLE void openPage(const QString &name);
     Q_INVOKABLE void openPageFromCover(const QString &name, qreal x, qreal y, qreal w, qreal h,
                                        qreal radius, const QColor &color, const QString &title);
@@ -325,6 +342,8 @@ signals:
     void pageCoverChanged();
     void flyoutClosingChanged();
     void trayMenuClosingChanged();
+    void charmsClosingChanged();
+    void notificationCenterClosingChanged();
     void focusSearchRequested();
     void quitRequested();
     void settingsScrollYChanged();
@@ -333,6 +352,7 @@ signals:
 private slots:
     void onHotkeyStart();
     void onHotkeyCharms();
+    void onHotkeyNotifications();
     void onWinTabShow();
     void onAltTabShow(bool backward);
     void onAltTabStep(int delta);
@@ -395,6 +415,7 @@ private:
     QQuickWindow *m_flyoutWindow = nullptr;
     QQuickWindow *m_trayMenuWindow = nullptr;
     QQuickWindow *m_notifyWindow = nullptr;
+    QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
     bool m_runHiding = false;
 
@@ -408,6 +429,9 @@ private:
     QVariantAnimation *m_notifyAnim = nullptr;
     bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
+    bool m_charmsClosing = false;
+    bool m_charmsRestoreForeground = false;
+    bool m_notificationCenterClosing = false;
 
     HWND m_prevForeground = nullptr;
 

@@ -78,6 +78,7 @@ set(QML_FILES
     qml/Flyout.qml
     qml/TrayMenu.qml
     qml/NotificationToast.qml
+    qml/NotificationCenter.qml
     qml/RunWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml

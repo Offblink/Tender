@@ -1180,8 +1180,8 @@ Window {
 
                 Text {
                     visible: Weather.message.length > 0 && Weather.hasData
+                    text: "更新失败 · 显示上次天气"
                     width: parent.width
-                    text: Weather.message
                     wrapMode: Text.Wrap
                     elide: Text.ElideRight
                     maximumLineCount: 2

@@ -36,6 +36,7 @@ HotkeyState::Result HotkeyState::reset()
     m_charmsKeyDown = false;
     m_settingsKeyDown = false;
     m_runKeyDown = false;
+    m_notificationsKeyDown = false;
     m_altDown = false;
     m_altCombo = false;
     m_altInjected = false;
@@ -46,7 +47,7 @@ HotkeyState::Result HotkeyState::reset()
 }
 
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
-                             bool taskMgrEnabled, bool settingsEnabled)
+                             bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -55,6 +56,7 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_runEnabled = runEnabled;
     m_taskMgrEnabled = taskMgrEnabled;
     m_settingsEnabled = settingsEnabled;
+    m_notificationsEnabled = notificationsEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -63,7 +65,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     if (injected)
         return r;
 
-    const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled;
+    const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled
+        || m_notificationsEnabled;
 
     // Shift and Ctrl are passed through untouched; only tracked for modifiers.
     if (isShiftKey(vk)) {
@@ -93,6 +96,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_charmsKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
+            m_notificationsKeyDown = false;
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
@@ -113,6 +117,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_charmsKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
+            m_notificationsKeyDown = false;
         }
         return r;
     }
@@ -161,6 +166,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_settingsKeyDown = false;
         else if (vk == KeyR)
             m_runKeyDown = false;
+        else if (vk == KeyN)
+            m_notificationsKeyDown = false;
         r.swallow = true;
         return r;
     }
@@ -277,6 +284,22 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
         } else {
             m_runKeyDown = false;
+        }
+        return r;
+    }
+
+    // Win+N -> notification history (handled, not forwarded).
+    if (m_winDown && !m_altDown && vk == KeyN && m_notificationsEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyN);
+            if (!m_notificationsKeyDown) {
+                m_notificationsKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("notifications");
+            }
+        } else {
+            m_notificationsKeyDown = false;
         }
         return r;
     }

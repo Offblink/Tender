@@ -14,6 +14,7 @@ class Settings : public QObject
     Q_PROPERTY(QString hotkeyStart READ hotkeyStart WRITE setHotkeyStart NOTIFY hotkeyStartChanged)
     Q_PROPERTY(QString hotkeyCharms READ hotkeyCharms WRITE setHotkeyCharms NOTIFY hotkeyCharmsChanged)
     Q_PROPERTY(QString hotkeySettings READ hotkeySettings WRITE setHotkeySettings NOTIFY hotkeySettingsChanged)
+    Q_PROPERTY(QString hotkeyNotifications READ hotkeyNotifications WRITE setHotkeyNotifications NOTIFY hotkeyNotificationsChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode WRITE setTaskbarMode NOTIFY taskbarModeChanged)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch WRITE setCloseOnLaunch NOTIFY closeOnLaunchChanged)
@@ -52,6 +53,8 @@ public:
     void setHotkeyCharms(const QString &value);
     QString hotkeySettings() const;
     void setHotkeySettings(const QString &value);
+    QString hotkeyNotifications() const;
+    void setHotkeyNotifications(const QString &value);
     QString hotkeyRun() const;
     void setHotkeyRun(const QString &value);
     QString hotkeyTaskMgr() const;
@@ -122,6 +125,7 @@ signals:
     void hotkeyStartChanged();
     void hotkeyCharmsChanged();
     void hotkeySettingsChanged();
+    void hotkeyNotificationsChanged();
     void hotkeyRunChanged();
     void hotkeyTaskMgrChanged();
     void taskbarModeChanged();

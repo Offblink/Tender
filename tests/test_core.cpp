@@ -62,6 +62,7 @@ private slots:
     void hotkeyWinComboForwards();
     void hotkeyWinCharms();
     void hotkeyWinSettings();
+    void hotkeyWinN();
     void hotkeyWinCharmsRetriggersAfterRelease();
     void hotkeyWinRRetriggersAfterRelease();
     void hotkeyWinR();
@@ -223,6 +224,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.hotkeyStart(), QStringLiteral("win"));
         QCOMPARE(s.hotkeyCharms(), QStringLiteral("win+c"));
         QCOMPARE(s.hotkeySettings(), QStringLiteral("win+s"));
+        QCOMPARE(s.hotkeyNotifications(), QStringLiteral("win+n"));
         QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
@@ -250,6 +252,7 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setTaskbarMode(QStringLiteral("bogus"));
         s.setHotkeyStart(QStringLiteral("off"));
         s.setHotkeySettings(QStringLiteral("off"));
+        s.setHotkeyNotifications(QStringLiteral("off"));
         s.setHotkeyTaskMgr(QStringLiteral("off"));
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
@@ -284,6 +287,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s2.hotkeyStart(), QStringLiteral("off"));
         QCOMPARE(s2.hotkeySettings(), QStringLiteral("off"));
+        QCOMPARE(s2.hotkeyNotifications(), QStringLiteral("off"));
         QCOMPARE(s2.hotkeyTaskMgr(), QStringLiteral("off"));
         QCOMPARE(s2.switcherThumbnails(), false);
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
@@ -559,6 +563,49 @@ void TestCore::hotkeyWinSettings()
     QVERIFY(r.swallow);
     QVERIFY(r.action.isEmpty());
     QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyWinN()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyN, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("notifications"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat is swallowed without firing again.
+    r = st.onKey(HotkeyState::KeyN, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Release N while Win is still held, then press again: must fire again.
+    r = st.onKey(HotkeyState::KeyN, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyN, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("notifications"));
+    r = st.onKey(HotkeyState::KeyN, false, false);
+    QVERIFY(r.swallow);
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Disabled: Win+N is forwarded as a native combo.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false);
+    QVERIFY(off.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = off.onKey(HotkeyState::KeyN, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QCOMPARE(r.inject.size(), 2);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
+    QCOMPARE(r.inject[1].vk, HotkeyState::KeyN);
 }
 
 void TestCore::hotkeyWinCharmsRetriggersAfterRelease()
@@ -1263,6 +1310,22 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
                                    QStringLiteral("daily"), QString(), {}));
         service.tick(QDateTime(QDate(2026, 12, 20), QTime(9, 30)));
         QCOMPARE(service.activeReminders().size(), 1);
+    }
+
+    // Same-time one-shot routines sort by date ascending (earlier date first).
+    {
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-sort.json")));
+        QVERIFY(service.addRoutine(QStringLiteral("以后"), QStringLiteral("10:00"),
+                                   QStringLiteral("once"), QStringLiteral("2027-12-25"), {}));
+        QVERIFY(service.addRoutine(QStringLiteral("更以后"), QStringLiteral("10:00"),
+                                   QStringLiteral("once"), QStringLiteral("2027-12-22"), {}));
+        QVERIFY(service.addRoutine(QStringLiteral("最近"), QStringLiteral("10:00"),
+                                   QStringLiteral("once"), QStringLiteral("2027-12-18"), {}));
+        const QVariantList rows = service.routines();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("最近"));
+        QCOMPARE(rows.at(1).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("更以后"));
+        QCOMPARE(rows.at(2).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("以后"));
     }
 
     // Once routine: explicit date, completes permanently, default date = nearest.

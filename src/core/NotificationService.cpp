@@ -36,6 +36,7 @@
 #include <QSaveFile>
 #include <QStringList>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <thread>
@@ -247,6 +248,7 @@ QVariantMap extractNotification(const UserNotification &notification,
     map.insert(QStringLiteral("title"), texts.value(0));
     map.insert(QStringLiteral("body"), texts.mid(1).join(QStringLiteral("\n")));
     map.insert(QStringLiteral("timeText"), QDateTime::fromSecsSinceEpoch(unixSeconds).toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("timestamp"), unixSeconds);
     map.insert(QStringLiteral("iconKey"), iconKey);
     map.insert(QStringLiteral("iconData"), iconData);
     return map;
@@ -256,6 +258,13 @@ QString bannerBackupPath()
 {
     return QDir(Settings::configDir()).filePath(QStringLiteral("notify-banner-backup.json"));
 }
+
+QString historyFilePath()
+{
+    return QDir(Settings::configDir()).filePath(QStringLiteral("notification-history.json"));
+}
+
+constexpr int kMaxHistoryEntries = 100;
 
 QJsonObject readBannerBackup()
 {
@@ -320,6 +329,90 @@ NotificationService::NotificationService(Settings *settings, IconStore *icons, Q
         if (m_active)
             suppressNativeBanners(m_settings);
     });
+    loadHistory();
+}
+
+void NotificationService::loadHistory()
+{
+    QFile file(historyFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isArray())
+        return;
+    m_history.clear();
+    const QJsonArray rows = doc.array();
+    for (const QJsonValue &value : rows) {
+        if (m_history.size() >= kMaxHistoryEntries)
+            break;
+        const QVariantMap map = value.toObject().toVariantMap();
+        if (map.value(QStringLiteral("key")).toString().isEmpty())
+            continue;
+        m_history.append(map);
+    }
+}
+
+void NotificationService::saveHistory()
+{
+    QJsonArray rows;
+    for (const QVariant &value : m_history)
+        rows.append(QJsonObject::fromVariantMap(value.toMap()));
+    QSaveFile file(historyFilePath());
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(rows).toJson(QJsonDocument::Compact));
+    file.commit();
+}
+
+void NotificationService::prependHistoryEntry(const QVariantMap &raw)
+{
+    const uint id = raw.value(QStringLiteral("id")).toUInt();
+    qint64 timestamp = raw.value(QStringLiteral("timestamp")).toLongLong();
+    if (timestamp <= 0)
+        timestamp = QDateTime::currentSecsSinceEpoch();
+    QString key = raw.value(QStringLiteral("key")).toString();
+    if (key.isEmpty())
+        key = QStringLiteral("sys:%1:%2").arg(id).arg(timestamp);
+
+    QVariantMap entry;
+    entry.insert(QStringLiteral("key"), key);
+    entry.insert(QStringLiteral("id"), QVariant::fromValue<uint>(id));
+    entry.insert(QStringLiteral("appId"), raw.value(QStringLiteral("appId")).toString());
+    entry.insert(QStringLiteral("appName"), raw.value(QStringLiteral("appName")).toString());
+    entry.insert(QStringLiteral("title"), raw.value(QStringLiteral("title")).toString());
+    entry.insert(QStringLiteral("body"), raw.value(QStringLiteral("body")).toString());
+    entry.insert(QStringLiteral("timeText"), raw.value(QStringLiteral("timeText")).toString());
+    entry.insert(QStringLiteral("iconKey"), raw.value(QStringLiteral("iconKey")).toString());
+    entry.insert(QStringLiteral("timestamp"), timestamp);
+
+    for (int i = m_history.size() - 1; i >= 0; --i) {
+        if (m_history.at(i).toMap().value(QStringLiteral("key")).toString() == key)
+            m_history.removeAt(i);
+    }
+    m_history.prepend(entry);
+    while (m_history.size() > kMaxHistoryEntries)
+        m_history.removeLast();
+}
+
+void NotificationService::removeHistoryEntry(const QString &key)
+{
+    for (int i = 0; i < m_history.size(); ++i) {
+        if (m_history.at(i).toMap().value(QStringLiteral("key")).toString() == key) {
+            m_history.removeAt(i);
+            saveHistory();
+            emit historyChanged();
+            return;
+        }
+    }
+}
+
+void NotificationService::clearHistory()
+{
+    if (m_history.isEmpty())
+        return;
+    m_history.clear();
+    saveHistory();
+    emit historyChanged();
 }
 
 NotificationService::~NotificationService()
@@ -608,15 +701,21 @@ void NotificationService::injectTestNotification()
             m_notifications.removeAt(i);
     }
     QVariantMap map;
+    const QDateTime now = QDateTime::currentDateTime();
     map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
     map.insert(QStringLiteral("appId"), QStringLiteral("Tender.Test"));
     map.insert(QStringLiteral("appName"), QStringLiteral("Tender"));
     map.insert(QStringLiteral("title"), QStringLiteral("自定义系统通知"));
     map.insert(QStringLiteral("body"), QStringLiteral("点击卡片打开来源应用，Get It 收起这条通知。"));
-    map.insert(QStringLiteral("timeText"), QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("timeText"), now.toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("timestamp"), now.toSecsSinceEpoch());
+    map.insert(QStringLiteral("key"), QStringLiteral("test:%1").arg(now.toMSecsSinceEpoch()));
     map.insert(QStringLiteral("iconKey"), QString());
     m_notifications.prepend(map);
+    prependHistoryEntry(map);
+    saveHistory();
     emit notificationsChanged();
+    emit historyChanged();
 }
 
 void NotificationService::workerMain()
@@ -785,12 +884,27 @@ void NotificationService::handlePoll(const QVariantList &items)
 
     if (!m_baselined) {
         m_baselined = true;
-        for (const QVariant &value : cleaned)
-            m_seenIds.insert(value.toMap().value(QStringLiteral("id")).toUInt());
+        QList<QVariantMap> seed;
+        for (const QVariant &value : cleaned) {
+            const QVariantMap map = value.toMap();
+            m_seenIds.insert(map.value(QStringLiteral("id")).toUInt());
+            seed.append(map);
+        }
+        if (!seed.isEmpty()) {
+            std::sort(seed.begin(), seed.end(), [](const QVariantMap &a, const QVariantMap &b) {
+                return a.value(QStringLiteral("timestamp")).toLongLong()
+                    < b.value(QStringLiteral("timestamp")).toLongLong();
+            });
+            for (const QVariantMap &map : seed)
+                prependHistoryEntry(map);
+            saveHistory();
+            emit historyChanged();
+        }
         return;
     }
 
     bool changed = false;
+    QList<QVariantMap> fresh;
     for (auto it = m_seenIds.begin(); it != m_seenIds.end();) {
         if (!currentIds.contains(*it))
             it = m_seenIds.erase(it);
@@ -810,8 +924,19 @@ void NotificationService::handlePoll(const QVariantList &items)
         if (!m_seenIds.contains(id)) {
             m_seenIds.insert(id);
             m_notifications.prepend(map);
+            fresh.append(map);
             changed = true;
         }
+    }
+    if (!fresh.isEmpty()) {
+        std::sort(fresh.begin(), fresh.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            return a.value(QStringLiteral("timestamp")).toLongLong()
+                < b.value(QStringLiteral("timestamp")).toLongLong();
+        });
+        for (const QVariantMap &map : fresh)
+            prependHistoryEntry(map);
+        saveHistory();
+        emit historyChanged();
     }
     if (changed)
         emit notificationsChanged();

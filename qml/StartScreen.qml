@@ -258,7 +258,7 @@ Window {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
         if (!m)
             return null
-        var d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10))
+        var d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10))
         return isNaN(d.getTime()) ? null : d
     }
 
@@ -1874,7 +1874,7 @@ Window {
                                 visible: Weather.message.length > 0 && Weather.hasData
                                 y: 222
                                 width: parent.width
-                                text: Weather.message
+                                text: "更新失败 · 显示上次天气"
                                 elide: Text.ElideRight
                                 color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.7)
                                 font.family: Expressive.fontFamily

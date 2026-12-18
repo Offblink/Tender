@@ -27,6 +27,10 @@ public:
     bool busy() const { return m_busy; }
     QString error() const { return m_error; }
     QVariantList notifications() const { return m_notifications; }
+    QVariantList history() const { return m_history; }
+
+    void removeHistoryEntry(const QString &key);
+    void clearHistory();
 
     void setEnabled(bool enabled);
     void shutdown();
@@ -42,8 +46,12 @@ public:
 signals:
     void stateChanged();
     void notificationsChanged();
+    void historyChanged();
 
 private:
+    void loadHistory();
+    void saveHistory();
+    void prependHistoryEntry(const QVariantMap &raw);
     void startWorker();
     void stopWorker();
     void workerMain();
@@ -68,6 +76,7 @@ private:
 
     bool m_baselined = false;
     QVariantList m_notifications;
+    QVariantList m_history;
     QSet<uint> m_seenIds;
     QHash<uint, QString> m_appIds;
     QSet<QString> m_registeredIcons;

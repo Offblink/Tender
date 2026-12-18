@@ -31,6 +31,7 @@ signals:
     void settingsTapped();
     void runTapped();
     void taskMgrTapped();
+    void notificationsTapped();
     void winTabShow();
     void altTabShow(bool backward);
     void altTabStep(int delta);

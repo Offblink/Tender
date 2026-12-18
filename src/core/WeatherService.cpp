@@ -239,7 +239,7 @@ void WeatherService::requestWloc(const QStringList &bssids)
         const QByteArray body = reply->readAll();
         const QList<weather::Coordinates> points = weather::parseWlocResponse(body);
         if (points.isEmpty()) {
-            finishWithError(QStringLiteral("当前位置不在 Apple 定位数据库中"));
+            finishWithError(QStringLiteral("无法定位当前位置（当前 Wi-Fi 未收录）"));
             return;
         }
         const weather::Coordinates coord = weather::medianCoordinates(points);

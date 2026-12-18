@@ -111,6 +111,20 @@ Window {
                 id: card
                 readonly property bool isRoutine: kind === "routine"
                 property int snoozeMinutes: 10
+                property bool dismissing: false
+                property var afterFade: null
+
+                function fadeOut(action) {
+                    if (card.dismissing)
+                        return
+                    card.dismissing = true
+                    autoHideTimer.stop()
+                    appearAnim.stop()
+                    card.opacity = 1
+                    card.afterFade = action
+                    fadeOutAnim.restart()
+                }
+
                 width: toastList.width
                 height: 148
                 radius: Expressive.shapeLgInc
@@ -131,6 +145,21 @@ Window {
                     duration: App.reducedMotion ? 1 : 180
                     easing.type: Easing.OutCubic
                 }
+                NumberAnimation {
+                    id: fadeOutAnim
+                    target: card
+                    property: "opacity"
+                    from: 1
+                    to: 0
+                    duration: App.reducedMotion ? 1 : 220
+                    easing.type: Easing.OutCubic
+                    onFinished: {
+                        const action = card.afterFade
+                        card.afterFade = null
+                        if (action)
+                            action()
+                    }
+                }
 
                 // System notification cards auto-hide after 5s. Reminder cards
                 // stay until the user picks 延后 / 下次别叫我 / Get It.
@@ -138,7 +167,7 @@ Window {
                     id: autoHideTimer
                     interval: 5000
                     running: !card.isRoutine
-                    onTriggered: App.hideNotification(notifId)
+                    onTriggered: card.fadeOut(function() { App.hideNotification(notifId) })
                 }
 
                 Rectangle {
@@ -159,7 +188,7 @@ Window {
                     hoverEnabled: true
                     cursorShape: card.isRoutine ? Qt.ArrowCursor : Qt.PointingHandCursor
                     onClicked: {
-                        if (!card.isRoutine)
+                        if (!card.isRoutine && !card.dismissing)
                             App.activateNotification(notifId)
                     }
                 }
@@ -380,7 +409,7 @@ Window {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: App.completeReminder(routineId)
+                            onClicked: card.fadeOut(function() { App.completeReminder(routineId) })
                         }
                     }
                 }
@@ -417,7 +446,7 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: App.dismissNotification(notifId)
+                        onClicked: card.fadeOut(function() { App.dismissNotification(notifId) })
                     }
                 }
             }

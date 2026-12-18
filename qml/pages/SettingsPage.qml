@@ -238,7 +238,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后会关闭 Windows 原生通知横幅，由 Tender 弹出通知卡片；通知仍保留在 Win+N 通知中心。点击卡片打开来源应用，Get It 收起该通知。"
+                text: "开启后会关闭 Windows 原生通知横幅，由 Tender 弹出通知卡片；Win+N 可打开通知历史。点击卡片打开来源应用，Get It 收起该通知。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -268,6 +268,11 @@ Rectangle {
                 label: "Win+C 打开 charms"
                 checked: App.hotkeyCharmsEnabled
                 onToggled: (c) => App.setHotkeyCharmsEnabled(c)
+            }
+            ToggleRow {
+                label: "Win+N 打开通知历史"
+                checked: App.hotkeyNotificationsEnabled
+                onToggled: (c) => App.setHotkeyNotificationsEnabled(c)
             }
             ToggleRow {
                 label: "Win+S 打开设置"
