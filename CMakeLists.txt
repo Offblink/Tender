@@ -103,7 +103,6 @@ set(QML_FILES
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
     qml/pages/UsagePage.qml
-    qml/pages/AppListPage.qml
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
 )

@@ -287,8 +287,7 @@ Window {
         }
         if (k === "start") {
             return [
-                { label: "设置", action: "settings", arg: "" },
-                { label: "全部应用", action: "applist", arg: "" }
+                { label: "设置", action: "settings", arg: "" }
             ]
         }
         return []
@@ -340,8 +339,6 @@ Window {
             App.closeTaskbarWindow(arg)
         else if (action === "settings")
             App.openSettings()
-        else if (action === "applist")
-            App.openAppList()
     }
 
     Item {

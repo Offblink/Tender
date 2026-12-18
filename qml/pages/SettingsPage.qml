@@ -317,7 +317,7 @@ Rectangle {
 
             Text {
                 width: parent.width
-                text: "提示：在开始屏幕、搜索结果或全部应用页右键应用可固定/取消固定到任务栏。"
+                text: "提示：在开始屏幕或搜索结果中右键应用可固定/取消固定到任务栏。"
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily

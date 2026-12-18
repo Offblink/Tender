@@ -230,7 +230,6 @@ public:
     Q_INVOKABLE void clearNotificationHistory();
     Q_INVOKABLE void closePage();
     Q_INVOKABLE void pageBack();
-    Q_INVOKABLE void openAppList() { openPage(QStringLiteral("applist")); }
     Q_INVOKABLE void setAccent(const QString &name);
     Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setReducedMotion(bool value);

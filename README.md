@@ -6,7 +6,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）按行左对齐排布：同一行内紧邻卡片宽度与间距排列，拖动可在行内/行间换位，也可直接拖到下方另起一行（无需先填满上一行），松手自动归位并持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 自动换行生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」与各组全部应用卡片均支持按住拖动排序（按网格流式重排，非自由摆放；已置顶顺序写回 `start.pinned`，全部应用顺序写回 `start.appOrder`）；提醒卡片可拖动区域覆盖标题与列表下方空白（列表项可拖动、点击仍编辑，勾选与新建按钮保留原交互）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）按行左对齐排布：同一行内紧邻卡片宽度与间距排列，拖动可在行内/行间换位，也可直接拖到下方另起一行（无需先填满上一行），松手自动归位并持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 自动换行生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」与各组应用卡片均支持按住拖动排序（按网格流式重排，非自由摆放；已置顶顺序写回 `start.pinned`，各组应用顺序写回 `start.appOrder`）；提醒卡片可拖动区域覆盖标题与列表下方空白（列表项可拖动、点击仍编辑，勾选与新建按钮保留原交互）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），从右侧滑入（右→左）展开、滑出收起，再次 Win+C 或 Esc 关闭。
 - **设置（Win+S）**：快捷键直接打开 Tender 设置页（可在设置页的「热键与切换器」关闭）。
@@ -21,7 +21,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
 - **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
-- **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页、全部应用页与组件画廊。
+- **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
 
 ## 构建
@@ -46,7 +46,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|applist\|taskmgr\|states\|lock\|dyn\|usage` | 启动时打开设置 / 全部应用 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长页 |
+| `--show-page settings\|taskmgr\|states\|lock\|dyn\|usage` | 启动时打开设置 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -81,7 +81,7 @@ powershell -NoProfile -File tools/package.ps1
 | `start.cardOrder` | 6 项默认 | 开始屏顶部卡片顺序（缺省排布与新增卡片补齐依据） |
 | `taskbar.trayOrder` | 连接/音量/亮度/电池 | 任务栏托盘图标拖拽重排后的顺序 |
 | `start.cardLayout` | 空 | 开始屏卡片自由位置 `id:x:y` 列表（拖拽后写入） |
-| `start.appOrder` | 空 | 开始屏「全部应用」各组卡片的自定义顺序（appId 列表） |
+| `start.appOrder` | 空 | 开始屏各组应用卡片的自定义顺序（appId 列表） |
 | `autostart` | `false` | 开机自启 |
 | `weather.city` | 自动定位 | 手动指定城市名或 9 位城市代码 |
 | `run.history` / `run.last` | 自动记录 | 运行框历史（最多 20 条）/ 上次输入 |
@@ -99,9 +99,9 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|---|
 | ![Charms](docs/shots/charms.png) | ![Alt+Tab](docs/shots/switcher_alt.png) | ![Win+Tab](docs/shots/switcher_win.png) |
 
-| 设置 | 全部应用 | 组件画廊 |
-|---|---|---|
-| ![设置](docs/shots/settings.png) | ![全部应用](docs/shots/applist.png) | ![组件画廊](docs/shots/gallery.png) |
+| 设置 | 组件画廊 |
+|---|---|
+| ![设置](docs/shots/settings.png) | ![组件画廊](docs/shots/gallery.png) |
 
 ## 参考项目
 

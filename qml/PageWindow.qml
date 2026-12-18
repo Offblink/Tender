@@ -21,8 +21,6 @@ Window {
     function pageSource(name) {
         if (name === "settings")
             return "pages/SettingsPage.qml"
-        if (name === "applist")
-            return "pages/AppListPage.qml"
         if (name === "taskmgr")
             return "pages/TaskManagerPage.qml"
         if (name === "states")
