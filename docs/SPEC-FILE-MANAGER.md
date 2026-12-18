@@ -480,6 +480,7 @@
 
 ## 15. 已知问题（2026-12-19 用户截图上报，未排查/未修复）
 
+> **已修复（2026-12-19 夜续）**：左上角露出物根因 = FileWindow 设 `DWMWA_WINDOW_CORNER_PREFERENCE=ROUND` 后 DWM 自绘 8px 圆角/边框，QML surface 28px 圆角的透明区把原生标题栏小图标（"T"）露出来。改为与 picker/transfer 一致的 `DWMWCP_DONOTROUND(1)` + `DWMWA_BORDER_COLOR=DWMWA_COLOR_NONE`，真桌面截图确认无露出物且圆角正常。以下保留原记录。
 - **文件窗口左上角不明露出物**：标题 `Desktop — Tender` 的文件窗口（打开桌面目录）最左上角、Tender 自绘图标左侧露出一块约 20–30px 的不明小图形（灰白斜面/深色小方块 + 黑色小三角，形似残留控件/原生边框/圆角外露/占位图标）。根因未定位；待下次开发优先复现排查（可能涉及无边框窗口 DWM 圆角/透明角、ResizeHandle 或标题栏左侧布局/残留原生窗口图标）。用户原话：「Bug：不知道这里露出了什么，记进去」。
 - **新窗口圆角未生效（2026-12-19 深夜，用户桌面截图，未修）**：打开方式 / 选择文件（`pickerWindow`）与传输（`transferWindow`）三个窗口在桌面上仍是方角。`a320343` 把 flags 从 `Qt.Tool` 改成 `Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint` 并设 `DWMWA_WINDOW_CORNER_PREFERENCE=ROUND` 后无效；`QQuickWindow::grabWindow()` 截图带 alpha 会误导为“已圆角”。用户原话：「圆角？我问你这叫圆角吗？三个都不圆」。详见 `docs/SPEC-FILE-DIALOGS.md` §8.1。
 - **传输窗口高度固定（2026-12-19 深夜，用户反馈，未改）**：`TransferWindow.qml` / `ShellController::showTransferWindow()` 固定 620×460；用户要求高度随任务数量动态（有一个任务就高一个任务的高度）。详见 `docs/SPEC-FILE-DIALOGS.md` §8.2。

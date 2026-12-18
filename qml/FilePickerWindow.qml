@@ -6,7 +6,6 @@ Window {
     id: win
     objectName: "pickerWindow"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-    modality: Qt.ApplicationModal
     color: "transparent"
     visibility: Window.Hidden
     width: 920
@@ -16,6 +15,7 @@ Window {
     title: Picker.title
 
     property int openDuration: 220
+    property bool closingOut: false
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
     property int cardMinWidth: 124
@@ -33,6 +33,7 @@ Window {
     function playOpen() {
         openAnim.stop()
         closeAnim.stop()
+        win.closingOut = false
         if (App.reducedMotion) {
             surface.opacity = 1
             surface.scale = 1
@@ -43,12 +44,19 @@ Window {
         openAnim.start()
     }
 
-    function playClose() {
+    // Called by ShellController after a picker result (accept/cancel) so the
+    // window fades out before hiding instead of vanishing instantly.
+    function fadeOutToHide() {
         openAnim.stop()
         if (App.reducedMotion) {
-            Picker.cancel()
+            surface.opacity = 1
+            surface.scale = 1
+            App.finishHidePicker()
             return
         }
+        if (win.closingOut)
+            return
+        win.closingOut = true
         closeAnim.start()
     }
 
@@ -202,8 +210,10 @@ Window {
             easing.bezierCurve: Expressive.curveMain
         }
         onStopped: {
-            if (surface.opacity < 0.05)
-                Picker.cancel()
+            if (win.closingOut && surface.opacity < 0.05) {
+                win.closingOut = false
+                App.finishHidePicker()
+            }
         }
     }
 

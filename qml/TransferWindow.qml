@@ -9,20 +9,39 @@ Window {
     color: "transparent"
     visibility: Window.Hidden
     width: 620
-    height: 460
+    // One task card is 92px + 8px spacing; fixed chrome is 168px
+    // (title 44 + summary 40 + list margins 16 + bottom gap 14 + footer 54).
+    // Grow with the queue, cap at 70% of the desktop so the list scrolls.
+    readonly property int taskCount: Transfer.tasks.length
+    readonly property int contentHeight: 160 + taskCount * 100
+    readonly property int maxWindowHeight: Math.max(240, Math.round(Screen.desktopAvailableHeight * 0.7))
+    height: Math.min(maxWindowHeight, Math.max(dialogOpen ? 320 : 220, contentHeight))
     minimumWidth: 520
-    minimumHeight: 360
+    minimumHeight: 220
     title: "传输 — Tender"
 
+    property bool closingOut: false
+    property var lastConflictInfo: ({})
+    property var lastErrorInfo: ({})
     readonly property bool conflictOpen: Transfer.conflictInfo
         && Transfer.conflictInfo.type !== undefined
     readonly property bool errorOpen: Transfer.errorInfo
         && Transfer.errorInfo.message !== undefined
     readonly property bool dialogOpen: conflictOpen || errorOpen
 
+    onConflictOpenChanged: {
+        if (conflictOpen)
+            lastConflictInfo = Transfer.conflictInfo
+    }
+    onErrorOpenChanged: {
+        if (errorOpen)
+            lastErrorInfo = Transfer.errorInfo
+    }
+
     function playOpen() {
         openAnim.stop()
         closeAnim.stop()
+        win.closingOut = false
         if (App.reducedMotion) {
             surface.opacity = 1
             surface.scale = 1
@@ -31,6 +50,29 @@ Window {
         surface.opacity = 0
         surface.scale = 0.97
         openAnim.start()
+    }
+
+    function fadeOutToHide() {
+        openAnim.stop()
+        if (App.reducedMotion) {
+            surface.opacity = 1
+            surface.scale = 1
+            App.finishHideTransferWindow()
+            return
+        }
+        if (win.closingOut)
+            return
+        win.closingOut = true
+        closeAnim.start()
+    }
+
+    function cancelFadeOut() {
+        if (!win.closingOut)
+            return
+        closeAnim.stop()
+        win.closingOut = false
+        surface.opacity = 1
+        surface.scale = 1
     }
 
     onVisibleChanged: {
@@ -80,6 +122,12 @@ Window {
             duration: 140
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Expressive.curveMain
+        }
+        onStopped: {
+            if (win.closingOut) {
+                win.closingOut = false
+                App.finishHideTransferWindow()
+            }
         }
     }
 
@@ -481,17 +529,15 @@ Window {
 
     TransferConflictDialog {
         id: conflictDialog
-        anchors.fill: parent
         open: win.conflictOpen
-        info: win.conflictOpen ? Transfer.conflictInfo : ({})
+        info: win.conflictOpen ? Transfer.conflictInfo : win.lastConflictInfo
         onChosen: (policy) => Transfer.resolveConflict(policy)
     }
 
     TransferErrorDialog {
         id: errorDialog
-        anchors.fill: parent
         open: win.errorOpen
-        info: win.errorOpen ? Transfer.errorInfo : ({})
+        info: win.errorOpen ? Transfer.errorInfo : win.lastErrorInfo
         onChosen: (choice) => Transfer.resolveError(choice)
     }
 }

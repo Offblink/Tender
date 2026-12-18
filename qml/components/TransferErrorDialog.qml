@@ -1,16 +1,50 @@
 import QtQuick
+import QtQuick.Window
 import Tender
 
-// Tender error dialog for transfer failures (copy busy/permission, disk full,
-// invalid name, network errors…). Never uses Shell error dialogs.
-Item {
-    id: root
+// Tender error window for transfer failures (copy busy/permission, disk full,
+// invalid name, network errors…). Independent top-level window (drag anywhere
+// on the card), never modal; never shows Shell error dialogs.
+Window {
+    id: win
+    objectName: "transferErrorWindow"
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    color: "transparent"
+    visibility: Window.Hidden
+    width: 560
+    height: card.height + 24
+
     property var info: ({})
     property bool open: false
+    property bool shown: false
     signal chosen(string choice)
 
-    visible: open
-    z: 1000
+    onOpenChanged: {
+        if (open) {
+            hideTimer.stop()
+            win.x = Math.round(Screen.virtualX
+                + (Screen.desktopAvailableWidth - win.width) / 2)
+            win.y = Math.round(Screen.virtualY
+                + (Screen.desktopAvailableHeight - win.height) / 2)
+            win.show()
+            win.raise()
+            win.requestActivate()
+            win.shown = true
+        } else {
+            win.shown = false
+            if (win.visible)
+                hideTimer.restart()
+        }
+    }
+
+    Timer {
+        id: hideTimer
+        interval: App.reducedMotion ? 1 : 180
+        onTriggered: {
+            if (!win.open)
+                win.hide()
+        }
+    }
 
     function labelFor(choice) {
         switch (choice) {
@@ -22,31 +56,56 @@ Item {
         }
     }
 
-    Shortcut {
-        sequence: "Esc"
-        enabled: root.open
-        onActivated: root.chosen("cancel")
+    onClosing: function(close) {
+        close.accepted = false
+        win.chosen("cancel")
     }
 
-    Rectangle {
-        anchors.fill: parent
-        color: Expressive.withAlpha(Expressive.contentLight, 0.45)
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {}
-        }
+    Shortcut {
+        sequence: "Esc"
+        enabled: win.open
+        onActivated: win.chosen("cancel")
     }
 
     Rectangle {
         id: card
         width: 500
         height: column.implicitHeight + 48
-        anchors.centerIn: parent
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 12
         radius: Expressive.shapeXl
         color: Expressive.surfaceContainerHigh
         border.width: 1
         border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+        opacity: win.shown ? 1 : 0
+        scale: win.shown ? 1 : 0.96
+        transformOrigin: Item.Center
+
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 150
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Expressive.curveMain
+            }
+        }
+        Behavior on scale {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 160
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Expressive.curveMain
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            onPressed: (mouse) => {
+                if (mouse.button === Qt.LeftButton)
+                    win.startSystemMove()
+            }
+        }
 
         Column {
             id: column
@@ -68,7 +127,7 @@ Item {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: root.info && root.info.message ? root.info.message : "未知错误"
+                text: win.info && win.info.message ? win.info.message : "未知错误"
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
@@ -77,8 +136,8 @@ Item {
             Text {
                 width: parent.width
                 elide: Text.ElideMiddle
-                visible: !!(root.info && root.info.path)
-                text: root.info && root.info.path ? root.info.path : ""
+                visible: !!(win.info && win.info.path)
+                text: win.info && win.info.path ? win.info.path : ""
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -103,13 +162,13 @@ Item {
                     spacing: 8
 
                     Repeater {
-                        model: root.info && root.info.options ? root.info.options : []
+                        model: win.info && win.info.options ? win.info.options : []
 
                         delegate: Button {
                             required property var modelData
-                            text: root.labelFor(modelData)
+                            text: win.labelFor(modelData)
                             buttonRole: modelData === "retry" ? 1 : 2
-                            onClicked: root.chosen(modelData)
+                            onClicked: win.chosen(modelData)
                         }
                     }
                 }

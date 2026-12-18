@@ -13,6 +13,8 @@
 
 class IconStore;
 class Settings;
+class QFileSystemWatcher;
+class QTimer;
 
 /// Backend for the Tender file window: navigation, async directory listing,
 /// breadcrumb/sidebar data, sorting, selection, recycle-bin view, context-menu
@@ -37,6 +39,7 @@ class FileManagerService : public QObject
     Q_PROPERTY(bool canUp READ canUp NOTIFY pathChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
+    Q_PROPERTY(QString selectedFullName READ selectedFullName NOTIFY selectionChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
 
@@ -86,6 +89,7 @@ public:
     /// Internal: invoked on the main thread from a worker after a scan.
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
                          const QString &error, const QStringList &selectNames);
+    void applySelectionSize(int requestId, qint64 bytes);
     /// Called by ShellController when a transfer task finishes.
     void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
 
@@ -104,6 +108,7 @@ public:
     bool canUp() const;
     int selectedCount() const { return m_model.selectedCount(); }
     QString statusText() const;
+    QString selectedFullName() const;
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
 
@@ -146,6 +151,16 @@ public:
     Q_INVOKABLE void clearCut();
     Q_INVOKABLE bool confirmDelete() const;
 
+    // F5: inline rename / new folder / recycle restore / drag-drop.
+    Q_INVOKABLE bool isValidNewName(const QString &name) const;
+    Q_INVOKABLE bool requestRename(const QString &path, const QString &newName);
+    Q_INVOKABLE void restoreSelection();
+    Q_INVOKABLE void dropPaths(const QVariantList &paths, const QString &targetPath,
+                               const QString &action);
+    Q_INVOKABLE QString localPathFromUrl(const QString &url) const;
+    Q_INVOKABLE QString fileUrlForPath(const QString &path) const;
+    Q_INVOKABLE void setWatching(bool enabled);
+
 signals:
     void pathChanged();
     void loadingChanged();
@@ -162,6 +177,9 @@ signals:
     void transferRequested(const QString &kind, const QStringList &sources,
                            const QString &destDir, bool permanent,
                            const QStringList &selectNames, bool clearClipboardAfter);
+    void renameRequested(const QString &path, const QString &newName);
+    void newFolderRequested(const QString &dir, const QString &name);
+    void restoreRequested(const QStringList &sources);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
 
@@ -177,6 +195,8 @@ private:
     void recordVisit(const QString &path);
     void sortEntries(QVector<FileEntry> &entries) const;
     void createNewFolder();
+    void updateWatch(const QString &path);
+    void updateSelectionSize();
     void openTerminalAt(const QString &path);
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
@@ -200,4 +220,10 @@ private:
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
     bool m_countVisit = false;
+    QFileSystemWatcher *m_watcher = nullptr;
+    QTimer *m_watchTimer = nullptr;
+    QString m_watchedDir;
+    bool m_watchEnabled = true;
+    std::atomic<int> m_sizeRequestId{0};
+    QString m_selectedSizeText;
 };

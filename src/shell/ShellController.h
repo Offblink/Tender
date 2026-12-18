@@ -115,6 +115,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
+    Q_PROPERTY(int doubleClickInterval READ doubleClickInterval CONSTANT)
     Q_PROPERTY(qreal settingsScrollY READ settingsScrollY WRITE setSettingsScrollY NOTIFY settingsScrollYChanged)
     Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
     Q_PROPERTY(QString fileWindowTitle READ fileWindowTitle NOTIFY fileWindowTitleChanged)
@@ -141,6 +142,8 @@ public:
                                 const QString &requester = QString());
     Q_INVOKABLE void showTransferWindow();
     Q_INVOKABLE void closeTransferWindow();
+    Q_INVOKABLE void finishHideTransferWindow();
+    Q_INVOKABLE void finishHidePicker();
     Q_INVOKABLE void seedDemoTransfer();
     QString fileWindowTitle() const;
     bool hotkeyExplorerEnabled() const;
@@ -239,6 +242,7 @@ public:
     QString runQuery() const;
     QString version() const;
     QString qtVersion() const;
+    int doubleClickInterval() const;
 
     Q_INVOKABLE void hideStart();
     Q_INVOKABLE void toggleStart();

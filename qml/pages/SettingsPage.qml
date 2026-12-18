@@ -279,7 +279,7 @@ Rectangle {
             }
 
             ToggleRow {
-                label: "接管系统通知（原生横幅静音，Tender 自绘弹窗）"
+                label: "接管系统通知"
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
@@ -354,7 +354,7 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyExplorerEnabled(c)
             }
             ToggleRow {
-                label: "接管音量 / 静音键（Tender 卡片，不弹系统原生框）"
+                label: "接管音量 / 静音键"
                 checked: App.mediaKeysEnabled
                 onToggled: (c) => App.setMediaKeysEnabled(c)
             }

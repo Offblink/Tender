@@ -38,6 +38,7 @@
 #include <QEasingCurve>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -77,8 +78,22 @@ void forceForeground(QWindow *window)
         && AttachThreadInput(curThread, fgThread, TRUE);
     BringWindowToTop(hwnd);
     SetForegroundWindow(hwnd);
+    if (GetForegroundWindow() != hwnd)
+        SwitchToThisWindow(hwnd, TRUE);
     if (attached)
         AttachThreadInput(curThread, fgThread, FALSE);
+    // Background processes are often denied SetForegroundWindow (Win+E/Win+R
+    // arrive through the keyboard hook). For normal windows, a brief topmost
+    // round-trip reliably raises them above the current foreground window;
+    // topmost Tender windows (Start/taskbar) must keep their WS_EX_TOPMOST.
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (!(exStyle & WS_EX_TOPMOST)) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+    }
     window->requestActivate();
 }
 
@@ -361,8 +376,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_transfer, &FileTransferService::windowRequested, this,
             [this]() { showTransferWindow(); });
     connect(m_transfer, &FileTransferService::closeWindowRequested, this, [this]() {
-        if (m_transferWindow && m_transferWindow->isVisible())
+        if (!m_transferWindow || !m_transferWindow->isVisible())
+            return;
+        if (reducedMotion())
             m_transferWindow->hide();
+        else
+            QMetaObject::invokeMethod(m_transferWindow, "fadeOutToHide");
     });
     connect(m_transfer, &FileTransferService::transferFinished, this,
             [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
@@ -375,6 +394,21 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                 if (m_transfer)
                     m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent,
                                                        selectNames, clearClipboardAfter);
+            });
+    connect(m_file, &FileManagerService::renameRequested, this,
+            [this](const QString &path, const QString &newName) {
+                if (m_transfer)
+                    m_transfer->enqueueRename(path, newName);
+            });
+    connect(m_file, &FileManagerService::newFolderRequested, this,
+            [this](const QString &dir, const QString &name) {
+                if (m_transfer)
+                    m_transfer->enqueueNewFolder(dir, name);
+            });
+    connect(m_file, &FileManagerService::restoreRequested, this,
+            [this](const QStringList &sources) {
+                if (m_transfer)
+                    m_transfer->enqueueRestore(sources);
             });
     connect(m_file, &FileManagerService::pickerRequested, this,
             [this](const QString &mode, const QString &filter, const QString &startDir,
@@ -585,6 +619,11 @@ QString ShellController::qtVersion() const
     return QString::fromLatin1(qVersion());
 }
 
+int ShellController::doubleClickInterval() const
+{
+    return QGuiApplication::styleHints()->mouseDoubleClickInterval();
+}
+
 // ---------------- window discovery ----------------
 
 QQuickWindow *ShellController::findWindow(const QString &objectName) const
@@ -621,6 +660,22 @@ void ShellController::initWindows(bool galleryOnly)
     m_fileWindow = findWindow(QStringLiteral("fileWindow"));
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
+    if (m_transferWindow) {
+        connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
+            if (!m_transferWindow || !m_transferWindow->isVisible())
+                return;
+            // Only move: writing height from C++ would break the QML binding
+            // that derives the window height from the task count.
+            const QRect avail = primaryGeometry();
+            const int w = m_transferWindow->width() > 0 ? m_transferWindow->width() : 620;
+            const int x = avail.x() + (avail.width() - w) / 2;
+            const int y = avail.y() + (avail.height() - h) / 2;
+            if (m_transferWindow->x() != x)
+                m_transferWindow->setX(x);
+            if (m_transferWindow->y() != y)
+                m_transferWindow->setY(y);
+        });
+    }
     if (m_lock)
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
     applyTheme();
@@ -1135,9 +1190,14 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
     m_pickerWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
                                 avail.y() + (avail.height() - h) / 2, w, h);
     const HWND hwnd = reinterpret_cast<HWND>(m_pickerWindow->winId());
-    const DWORD cornerPref = 2; // DWMWCP_ROUND
+    // Let the QML surface (radius 28) be the only visible corner shape: DWM's own
+    // 8px rounding + border would otherwise draw a second, squarer outline around it.
+    const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
     DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
                           sizeof(cornerPref));
+    const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
+                          sizeof(borderColor));
     m_pickerWindow->show();
     forceForeground(m_pickerWindow);
 }
@@ -1154,8 +1214,12 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     const QString context = m_pickerContext;
     m_pickerRequester.clear();
     m_pickerContext.clear();
-    if (m_pickerWindow && m_pickerWindow->isVisible())
-        m_pickerWindow->hide();
+    if (m_pickerWindow && m_pickerWindow->isVisible()) {
+        if (reducedMotion())
+            m_pickerWindow->hide();
+        else
+            QMetaObject::invokeMethod(m_pickerWindow, "fadeOutToHide");
+    }
     if (accepted && requester == QStringLiteral("file.icon") && !context.isEmpty()) {
         if (m_file) {
             m_file->setCustomIcon(context, QDir::toNativeSeparators(path));
@@ -1182,24 +1246,44 @@ void ShellController::showTransferWindow()
 {
     if (!m_transferWindow || lockActive())
         return;
+    if (m_transferWindow->isVisible())
+        QMetaObject::invokeMethod(m_transferWindow, "cancelFadeOut");
     if (!m_transferWindow->isVisible()) {
         const QRect avail = primaryGeometry();
         const int w = 620;
-        const int h = 460;
-        m_transferWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
-                                      avail.y() + (avail.height() - h) / 2, w, h);
+        const int h = qMin(avail.height(), qMax(220, m_transferWindow->height()));
+        m_transferWindow->setX(avail.x() + (avail.width() - w) / 2);
+        m_transferWindow->setY(avail.y() + (avail.height() - h) / 2);
         const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
-        const DWORD cornerPref = 2;
+        const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
         DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
+        const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, 34, &borderColor, sizeof(borderColor));
         m_transferWindow->show();
     }
     forceForeground(m_transferWindow);
+}
+
+void ShellController::finishHidePicker()
+{
+    if (m_pickerWindow && m_pickerWindow->isVisible())
+        m_pickerWindow->hide();
 }
 
 void ShellController::closeTransferWindow()
 {
     if (m_transfer)
         m_transfer->clearFinished();
+    if (m_transferWindow && m_transferWindow->isVisible()) {
+        if (reducedMotion())
+            m_transferWindow->hide();
+        else
+            QMetaObject::invokeMethod(m_transferWindow, "fadeOutToHide");
+    }
+}
+
+void ShellController::finishHideTransferWindow()
+{
     if (m_transferWindow && m_transferWindow->isVisible())
         m_transferWindow->hide();
 }
@@ -1286,9 +1370,15 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
         m_fileWindow->setGeometry(target);
         m_fileWindow->show();
         const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
-        const DWORD cornerPref = 2; // DWMWCP_ROUND
+        // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
+        // rounding + frame would expose the native title-bar icon in the
+        // transparent corner (the top-left "T" artifact).
+        const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
         DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
                               sizeof(cornerPref));
+        const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
+                              sizeof(borderColor));
         m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("glyph:tender"));
     }
     forceForeground(m_fileWindow);

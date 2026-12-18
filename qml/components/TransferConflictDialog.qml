@@ -1,20 +1,55 @@
 import QtQuick
+import QtQuick.Window
 import Tender
 
-// Tender conflict dialog for same-name copy/move/rename conflicts.
-// Never uses Shell conflict UI. Options come from Transfer.conflictInfo:
+// Tender conflict window for same-name copy/move/rename conflicts.
+// Independent top-level window (drag anywhere on the card), never modal, so
+// the file window stays usable while it is open.
+// Options come from Transfer.conflictInfo:
 //   copy/move: replace | keepBoth | skip | allKeepBoth
 //   rename:    replace | cancel
-Item {
-    id: root
+Window {
+    id: win
+    objectName: "transferConflictWindow"
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    color: "transparent"
+    visibility: Window.Hidden
+    width: 560
+    height: card.height + 24
+
     property var info: ({})
     property bool open: false
+    property bool shown: false
     signal chosen(string policy)
 
-    visible: open
-    z: 1000
-
     readonly property bool renameConflict: info && info.type === "renameConflict"
+
+    onOpenChanged: {
+        if (open) {
+            hideTimer.stop()
+            win.x = Math.round(Screen.virtualX
+                + (Screen.desktopAvailableWidth - win.width) / 2)
+            win.y = Math.round(Screen.virtualY
+                + (Screen.desktopAvailableHeight - win.height) / 2)
+            win.show()
+            win.raise()
+            win.requestActivate()
+            win.shown = true
+        } else {
+            win.shown = false
+            if (win.visible)
+                hideTimer.restart()
+        }
+    }
+
+    Timer {
+        id: hideTimer
+        interval: App.reducedMotion ? 1 : 180
+        onTriggered: {
+            if (!win.open)
+                win.hide()
+        }
+    }
 
     function labelFor(policy) {
         switch (policy) {
@@ -27,31 +62,57 @@ Item {
         }
     }
 
-    Shortcut {
-        sequence: "Esc"
-        enabled: root.open
-        onActivated: root.chosen(root.renameConflict ? "cancel" : "skip")
+    onClosing: function(close) {
+        close.accepted = false
+        win.chosen(win.renameConflict ? "cancel" : "skip")
     }
 
-    Rectangle {
-        anchors.fill: parent
-        color: Expressive.withAlpha(Expressive.contentLight, 0.45)
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {}
-        }
+    Shortcut {
+        sequence: "Esc"
+        enabled: win.open
+        onActivated: win.chosen(win.renameConflict ? "cancel" : "skip")
     }
 
     Rectangle {
         id: card
         width: 500
         height: column.implicitHeight + 48
-        anchors.centerIn: parent
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 12
         radius: Expressive.shapeXl
         color: Expressive.surfaceContainerHigh
         border.width: 1
         border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+        opacity: win.shown ? 1 : 0
+        scale: win.shown ? 1 : 0.96
+        transformOrigin: Item.Center
+
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 150
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Expressive.curveMain
+            }
+        }
+        Behavior on scale {
+            enabled: !App.reducedMotion
+            NumberAnimation {
+                duration: 160
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Expressive.curveMain
+            }
+        }
+
+        // Drag anywhere on the card (buttons on top still receive clicks).
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            onPressed: (mouse) => {
+                if (mouse.button === Qt.LeftButton)
+                    win.startSystemMove()
+            }
+        }
 
         Column {
             id: column
@@ -62,7 +123,7 @@ Item {
 
             Text {
                 width: parent.width
-                text: root.renameConflict ? "名称已存在" : "目标位置已有同名项目"
+                text: win.renameConflict ? "名称已存在" : "目标位置已有同名项目"
                 wrapMode: Text.Wrap
                 color: Expressive.content
                 font.family: Expressive.fontFamily
@@ -76,24 +137,24 @@ Item {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
-                text: (root.info && root.info.sourceName ? root.info.sourceName : "")
-                    + "  →  " + (root.info && root.info.targetName ? root.info.targetName : "")
+                text: (win.info && win.info.sourceName ? win.info.sourceName : "")
+                    + "  →  " + (win.info && win.info.targetName ? win.info.targetName : "")
             }
 
             Text {
                 width: parent.width
                 elide: Text.ElideMiddle
-                text: root.info && root.info.targetPath ? root.info.targetPath : ""
+                text: win.info && win.info.targetPath ? win.info.targetPath : ""
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
             }
 
             Text {
-                visible: !root.renameConflict
+                visible: !win.renameConflict
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: root.renameConflict
+                text: win.renameConflict
                     ? ""
                     : "「替换」覆盖目标文件；「保留两者」自动创建 name (2)；「全部应用」将对本次剩余同名冲突均保留两者。"
                 color: Expressive.contentVariant
@@ -111,13 +172,13 @@ Item {
                     spacing: 8
 
                     Repeater {
-                        model: root.info && root.info.options ? root.info.options : []
+                        model: win.info && win.info.options ? win.info.options : []
 
                         delegate: Button {
                             required property var modelData
-                            text: root.labelFor(modelData)
+                            text: win.labelFor(modelData)
                             buttonRole: modelData === "replace" ? 1 : 2
-                            onClicked: root.chosen(modelData)
+                            onClicked: win.chosen(modelData)
                         }
                     }
                 }

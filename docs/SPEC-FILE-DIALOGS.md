@@ -2,7 +2,7 @@
 
 > 范围：接管目前仍由 Windows/Shell 提供的「选择文件/文件夹」「复制/移动/删除进度与冲突」「打开方式」等对话框与窗口。
 > 关联：`docs/SPEC-FILE-MANAGER.md` §14 清单、§4.4 文件操作、§7 M1/M2/M3；`docs/SPEC-DESKTOP-ICONS.md` D3。
-> 状态：**F1/F2/F3/F4 已实现（2026-12-19 夜）**；F5（接入 M1/D3）未做；**已知问题 2 项（§8：三窗口圆角未生效、传输窗口高度固定）——用户 2026-12-19 深夜叫停，暂时不开发**。
+> 状态：**F1/F2/F3/F4/F5（M1 部分）已实现（2026-12-19 夜）**；§8 两项已知问题已修复（圆角用 `DWMWCP_DONOTROUND` + `DWMWA_COLOR_NONE` 让 QML 28px 圆角成为唯一边界；传输窗口高度随任务数 `160 + 100n`，上限屏高 70%）。三个窗口改为**非模态独立窗口**（picker 去掉 `Qt.ApplicationModal`），冲突/错误对话框为独立可拖动顶层窗口，均有渐显/渐隐；文件窗口左下显示选中大小、右下显示选中全路径，图片卡片显示缩略图（`iconFile=图片路径`，≤64MB），复制到原目录自动 `name - 副本.ext`。D3 桌面层拖放待桌面图标层 D1/D2 落地后接入。
 > - F1：`FilePickerService` + `qml/FilePickerWindow.qml`（`pickerWindow`），5 处 `QFileDialog` 已迁移并删除 include（Lock `pickExecutable`、Unlock `pickFile`/`pickFolder`、Wallpaper `pickGif`、FileManager `chooseCustomIcon`）。CLI：`--picker-probe <mode> <filter> <json>`、`--show-picker <mode>`（可配 `--picker-filter`、`--picker-path`、`--picker-requester`）。
 > - F4：文件菜单「打开方式…」→ exe 选择器。**打开方式窗口先显示历史列表**（上次选择过的应用：应用名称 + 小字路径；点击行直接以该程序打开；右键菜单「删除」从历史移除；底部「选择文件」按钮进入程序选择器）。历史存 `fileManager.openWithHistory`（最多 12 条，新的在前）；选中的 exe/lnk 记入历史。
 > - F2：`FileTransferService` + `qml/TransferWindow.qml`（`transferWindow`）+ `TransferConflictDialog`/`TransferErrorDialog`；复制用 `CopyFile2` 回调做字节级进度/取消/速度/ETA，移动同卷 `MoveFileExW`、跨卷复制后删源，永久删除自管递归，回收站删除走无 UI `IFileOperation`；`FileManagerService` 的 copy/move/delete/emptyRecycle 已改走队列。CLI：`--transfer-probe <json>`、`--show-transfer`。
@@ -149,7 +149,7 @@
 | **F4** | 文件菜单「打开方式…」→ exe 选择器（可与 F1 同批） | F1 的 exe 模式 |
 | **F2** | `FileTransferService` + `TransferWindow.qml` + 进度/取消/速度/完成刷新；替换 `performFileOp` 的 Shell UI（copy/move/delete） | 无（与 F1 并行） |
 | **F3** | 冲突矩阵 + Unlock 直连（move/delete/rename）+ Tender 冲突 Dialog / 错误 Dialog + 自动重试 | F2；复用现有 UnlockWindow |
-| **F5** | 接入 M1（慢双击/F2 重命名、新建目录、拖放 OLE、回收站还原/清空/永久删除、自动刷新）与 D3 桌面层拖放 | F2/F3；`docs/SPEC-FILE-MANAGER.md` M1、`SPEC-DESKTOP-ICONS.md` D3 |
+| **F5** | 接入 M1（慢双击/F2 重命名、新建目录、拖放 OLE、回收站还原/清空/永久删除、自动刷新）与 D3 桌面层拖放 | F2/F3；`docs/SPEC-FILE-MANAGER.md` M1、`SPEC-DESKTOP-ICONS.md` D3。**M1 部分已实现**：行内重命名（F2/慢双击/菜单）→ `renameRequested` → `enqueueRename`；新建目录 → `newFolderRequested` → `enqueueNewFolder` 后自动行内重命名；回收站「还原/永久删除」（Shell `undelete` 动词 / `IFileOperation`）；QML Drag/DropArea 文件拖放（拖出 CF_HDROP、文件夹卡片/侧栏/面包屑/空白/回收站确认、自/子孙守卫）；`QFileSystemWatcher`（ReadDirectoryChangesW）120ms 防抖自动刷新并保留选区；复制到原目录自动 `name - 副本`。D3 待桌面图标层 D1/D2 实现后再接 |
 
 - M1 中原先直接调 `IFileOperation` 的删除/粘贴等先接到 F2；拖放/重命名/新建/还原在其后接入统一队列与冲突规则。
 - M2 系统/第三方右键菜单仍在 `FileManagerService`/`FileMenu` 自身框架，不属本 spec，但菜单视觉复用 `FileMenu.qml`。
@@ -162,7 +162,9 @@
 - 「打开方式」是否记住上一次 exe（P1）；未关联文件双击是否拦截到 Tender 打开方式（暂不做）。
 - 冲突 Dialog 默认按钮/快捷键、Unlock 重试上限、后台传输完成后窗口收起行为，开发前可按用户偏好再确认。
 
-## 8. 已知问题 / 待改（2026-12-19 深夜用户反馈；用户已叫停，暂时不开发）
+## 8. 已知问题 / 待改（2026-12-19 深夜用户反馈）
+
+> **已修复（2026-12-19 夜续）**：8.1 三窗口圆角（改为 `DWMWCP_DONOTROUND(1)` + `DWMWA_BORDER_COLOR=DWMWA_COLOR_NONE`，QML 28px 圆角成为唯一边界，真桌面截图验收）；8.2 传输窗口高度随任务数动态（`height = clamp(160 + 100*taskCount, 220, 屏高 70%)`，`dialogOpen` 时至少 320，ShellController 只 setX/setY 不写 height 以免破坏 QML 绑定）。以下保留原记录。
 
 > 用户原话：「圆角？我问你这叫圆角吗？三个都不圆」「传输窗口，高度不要固定，你有一个任务就高一个任务就好」「记进Handoff和spec，暂时不开发了」。
 > 桌面截图证据：`C:\Users\37549\Pictures\Screenshots\屏幕截图 2026-12-19 013354.png`（打开方式窗口实拍，四角为方角/几乎无圆角）。

@@ -249,6 +249,96 @@ int probeDeleteAccess(const QString &path)
     return 0;
 }
 
+// Recycle-bin items are enumerated either by their $R filesystem path or by
+// their shell parsing path (::{645FF040-...}\$R...). Shell verbs (restore and
+// permanent delete) need the parsing path.
+QString recycleParsingPathFor(const QString &path)
+{
+    if (path.startsWith(QStringLiteral("::")))
+        return path;
+    const QString normalized = QDir::fromNativeSeparators(path);
+    if (normalized.contains(QStringLiteral("/$Recycle.Bin/"), Qt::CaseInsensitive))
+        return QStringLiteral("::{645FF040-5081-101B-9F08-00AA002F954E}\\")
+            + QFileInfo(path).fileName();
+    return QString();
+}
+
+int shellDeletePermanentOne(const QString &parsingPath)
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(comHr);
+    IFileOperation *op = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op));
+    int code = 0;
+    if (FAILED(hr) || !op) {
+        code = win32ErrorFromHresult(hr);
+        if (needUninit)
+            CoUninitialize();
+        return code == 0 ? int(ERROR_GEN_FAILURE) : code;
+    }
+    op->SetOperationFlags(FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMATION
+                          | FOF_NOCONFIRMMKDIR);
+    const std::wstring w = QDir::toNativeSeparators(parsingPath).toStdWString();
+    IShellItem *item = nullptr;
+    hr = SHCreateItemFromParsingName(w.c_str(), nullptr, IID_PPV_ARGS(&item));
+    if (SUCCEEDED(hr) && item) {
+        hr = op->DeleteItem(item, nullptr);
+        item->Release();
+    }
+    if (SUCCEEDED(hr))
+        hr = op->PerformOperations();
+    BOOL aborted = FALSE;
+    op->GetAnyOperationsAborted(&aborted);
+    op->Release();
+    if (needUninit)
+        CoUninitialize();
+    if (FAILED(hr) || aborted)
+        code = win32ErrorFromHresult(hr) != 0 ? win32ErrorFromHresult(hr) : int(ERROR_GEN_FAILURE);
+    return code;
+}
+
+int shellRestoreOne(const QString &parsingPath)
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(comHr);
+    int code = 0;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    const std::wstring w = parsingPath.toStdWString();
+    HRESULT hr = SHParseDisplayName(w.c_str(), nullptr, &pidl, 0, nullptr);
+    if (FAILED(hr) || !pidl) {
+        code = win32ErrorFromHresult(hr);
+        if (needUninit)
+            CoUninitialize();
+        return code == 0 ? int(ERROR_PATH_NOT_FOUND) : code;
+    }
+    IShellFolder *parentFolder = nullptr;
+    PCUITEMID_CHILD child = nullptr;
+    hr = SHBindToParent(pidl, IID_IShellFolder, reinterpret_cast<void **>(&parentFolder), &child);
+    IContextMenu *menu = nullptr;
+    if (SUCCEEDED(hr) && parentFolder) {
+        hr = parentFolder->GetUIObjectOf(nullptr, 1, &child, IID_IContextMenu, nullptr,
+                                         reinterpret_cast<void **>(&menu));
+    }
+    if (SUCCEEDED(hr) && menu) {
+        CMINVOKECOMMANDINFOEX info{};
+        info.cbSize = sizeof(info);
+        info.fMask = CMIC_MASK_UNICODE;
+        info.lpVerb = "undelete";
+        info.lpVerbW = L"undelete";
+        info.nShow = SW_SHOWNORMAL;
+        hr = menu->InvokeCommand(reinterpret_cast<LPCMINVOKECOMMANDINFO>(&info));
+        menu->Release();
+    }
+    if (parentFolder)
+        parentFolder->Release();
+    CoTaskMemFree(pidl);
+    if (needUninit)
+        CoUninitialize();
+    if (FAILED(hr))
+        code = win32ErrorFromHresult(hr) != 0 ? win32ErrorFromHresult(hr) : int(ERROR_GEN_FAILURE);
+    return code;
+}
+
 int recycleDeleteOne(const QString &path)
 {
     const int pre = probeDeleteAccess(path);
@@ -446,6 +536,36 @@ QString FileTransferService::keepBothName(const QString &dir, const QString &nam
     }
     return QStringLiteral("%1 (%2)%3")
         .arg(base)
+        .arg(QDateTime::currentMSecsSinceEpoch())
+        .arg(ext);
+}
+
+QString FileTransferService::duplicateName(const QString &dir, const QString &name, bool isDir)
+{
+    auto exists = [&dir](const QString &n) {
+        return attrsOf(QDir::toNativeSeparators(QDir(dir).filePath(n)))
+            != INVALID_FILE_ATTRIBUTES;
+    };
+    QString stem = name;
+    QString ext;
+    if (!isDir) {
+        const int dot = name.lastIndexOf(QLatin1Char('.'));
+        if (dot > 0) {
+            stem = name.left(dot);
+            ext = name.mid(dot);
+        }
+    }
+    const QString copyStem = stem + QStringLiteral(" - 副本");
+    const QString first = copyStem + ext;
+    if (!exists(first))
+        return first;
+    for (int n = 2; n < 100000; ++n) {
+        const QString candidate = QStringLiteral("%1 (%2)%3").arg(copyStem).arg(n).arg(ext);
+        if (!exists(candidate))
+            return candidate;
+    }
+    return QStringLiteral("%1 (%2)%3")
+        .arg(copyStem)
         .arg(QDateTime::currentMSecsSinceEpoch())
         .arg(ext);
 }
@@ -859,6 +979,9 @@ int FileTransferService::enqueueTask(const QString &kind, const QStringList &sou
     } else if (kind == QStringLiteral("delete")) {
         if (sources.isEmpty())
             invalid = QStringLiteral("没有可删除的项目");
+    } else if (kind == QStringLiteral("restore")) {
+        if (sources.isEmpty())
+            invalid = QStringLiteral("没有可还原的项目");
     } else if (kind == QStringLiteral("rename")) {
         if (sources.size() != 1 || sources.first().isEmpty() || newName.trimmed().isEmpty())
             invalid = QStringLiteral("重命名参数无效");
@@ -923,6 +1046,11 @@ int FileTransferService::enqueueDelete(const QStringList &sources, bool permanen
 {
     return enqueueTask(QStringLiteral("delete"), sources, QString(), QString(), permanent, {},
                        false);
+}
+
+int FileTransferService::enqueueRestore(const QStringList &sources)
+{
+    return enqueueTask(QStringLiteral("restore"), sources, QString(), QString(), true, {}, false);
 }
 
 int FileTransferService::enqueueRename(const QString &path, const QString &newName)
@@ -1371,7 +1499,7 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
             selectNames.append(n);
     }
     const bool wasDelete = kind == QStringLiteral("delete")
-        || kind == QStringLiteral("emptyRecycle");
+        || kind == QStringLiteral("emptyRecycle") || kind == QStringLiteral("restore");
     const bool allSucceeded = state == QStringLiteral("done") && failed.isEmpty()
         && produced.size() == t.value(QStringLiteral("sources")).toList().size();
     const bool clearCut = t.value(QStringLiteral("clearClipboardAfter")).toBool() && allSucceeded;
@@ -1757,6 +1885,18 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         const qint64 bytesBase = exec->bytesDone.load();
         bool targetResolved = false;
         bool forceConflict = false;
+        // Copying into the source's own folder: auto-name the duplicate
+        // ("name - 副本.ext") instead of asking a same-name conflict.
+        if (kind == QStringLiteral("copy")) {
+            const QString srcParent = QDir::cleanPath(QDir::fromNativeSeparators(
+                QFileInfo(src).absolutePath()));
+            const QString destClean = QDir::cleanPath(QDir::fromNativeSeparators(destDir));
+            if (srcParent.compare(destClean, Qt::CaseInsensitive) == 0) {
+                const QString dup = duplicateName(destDir, base, isDirAttrs(srcAttrs));
+                target = QDir::toNativeSeparators(QDir(destDir).filePath(dup));
+                targetResolved = true;
+            }
+        }
         bool copied = false;
         int unlockTries = 0;
         for (int guard = 0; guard < 24; ++guard) {
@@ -1963,6 +2103,33 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
 
     auto processDelete = [&](const QString &src) -> int {
         const QString base = QFileInfo(src).fileName();
+        // Recycle-bin items live in a virtual shell folder: permanent delete
+        // must go through IFileOperation on the parsing path ($R + $I pair).
+        const QString recycleParsing = permanent ? recycleParsingPathFor(src) : QString();
+        if (!recycleParsing.isEmpty()) {
+            for (int shellGuard = 0; shellGuard < 20; ++shellGuard) {
+                if (exec->cancel.load())
+                    return 2;
+                const int serr = shellDeletePermanentOne(recycleParsing);
+                if (serr == 0) {
+                    exec->itemsDone.fetch_add(1);
+                    return 0;
+                }
+                const QString e = ask(QStringLiteral("error"), src, QString(),
+                                      QStringLiteral("删除失败：%1").arg(win32Message(serr)), serr,
+                                      QString());
+                if (exec->cancel.load())
+                    return 2;
+                if (e == QStringLiteral("retry"))
+                    continue;
+                if (e == QStringLiteral("cancel"))
+                    return 2;
+                failItem(src, QStringLiteral("删除失败：%1").arg(win32Message(serr)), serr);
+                return 1;
+            }
+            failItem(src, QStringLiteral("重试次数过多"), ERROR_TOO_MANY_OPEN_FILES);
+            return 1;
+        }
         int unlockTries = 0;
         bool attempted = false;
         const qint64 srcSize = computePathSize(src);
@@ -2193,6 +2360,23 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             if (st == 2) {
                 cancelled = true;
                 break;
+            }
+        }
+    } else if (kind == QStringLiteral("restore")) {
+        for (const QString &src : sources) {
+            const QString parsing = recycleParsingPathFor(src);
+            if (parsing.isEmpty()) {
+                failItem(src, QStringLiteral("不是回收站项目：%1").arg(src), ERROR_INVALID_PARAMETER);
+                continue;
+            }
+            const int err = shellRestoreOne(parsing);
+            if (err == 0) {
+                exec->itemsDone.fetch_add(1);
+                progressTick(true);
+                produced.append(QFileInfo(src).fileName());
+            } else {
+                failItem(src, QStringLiteral("还原失败：%1").arg(win32Message(err)), err);
+                progressTick(true);
             }
         }
     } else if (kind == QStringLiteral("copy") || kind == QStringLiteral("move")) {

@@ -114,6 +114,9 @@ private slots:
     void transferConflictProbe();
     void transferProbeScripted();
     void transferServiceQueueConflictAndUnlock();
+    void fileManagerF5Actions();
+    void fileManagerAutoRefresh();
+    void transferCopySameDirAndRestoreTask();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -3736,6 +3739,260 @@ void TestCore::transferServiceQueueConflictAndUnlock()
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();
+}
+
+void TestCore::fileManagerF5Actions()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("sub")));
+    QVERIFY(d.mkdir(QStringLiteral("sub/child")));
+    const QString filePath = QDir::toNativeSeparators(d.filePath(QStringLiteral("a.txt")));
+    QFile f(filePath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("a");
+    f.close();
+    const QString dirPath = FileManagerService::normalizeInputPath(dataDir.path());
+    const QString subPath = FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("sub")));
+    const QString childPath =
+        FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("sub/child")));
+    // Image files get a thumbnail source (iconFile = image path).
+    const QString pngPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("pic.png")));
+    {
+        QImage img(4, 4, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(pngPath));
+    }
+
+    Settings settings;
+    FileManagerService svc(nullptr, &settings);
+    QVERIFY(svc.navigate(dirPath));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dirPath, 5000);
+    auto *model = qobject_cast<FileListModel *>(svc.model());
+    QVERIFY(model);
+
+    // Status-bar selection size: file size immediate, folder size async.
+    int aRow = -1;
+    int subRow = -1;
+    for (int r = 0; r < model->count(); ++r) {
+        const QString n = QFileInfo(model->entryAt(r)->path).fileName();
+        if (n == QStringLiteral("a.txt"))
+            aRow = r;
+        else if (n == QStringLiteral("sub"))
+            subRow = r;
+    }
+    QVERIFY(aRow >= 0);
+    QVERIFY(subRow >= 0);
+    svc.selectRow(aRow, false, false);
+    QCOMPARE(svc.selectedFullName(), filePath);
+    QVERIFY(svc.statusText().contains(QStringLiteral("1 B")));
+    svc.selectRow(subRow, false, false);
+    QTRY_VERIFY_WITH_TIMEOUT(svc.statusText().contains(QStringLiteral("0 B")), 3000);
+    svc.clearSelection();
+    QVERIFY(!svc.statusText().contains(QStringLiteral("已选")));
+
+    auto iconFileRoleOf = [model](const QString &fileName) {
+        for (int r = 0; r < model->count(); ++r) {
+            if (QFileInfo(model->entryAt(r)->path).fileName() == fileName)
+                return model->index(r, 0).data(FileListModel::IconFileRole).toString();
+        }
+        return QString();
+    };
+    QCOMPARE(iconFileRoleOf(QStringLiteral("pic.png")),
+             QUrl::fromLocalFile(pngPath).toString());
+    QCOMPARE(iconFileRoleOf(QStringLiteral("a.txt")), QString());
+
+    QVERIFY(svc.isValidNewName(QStringLiteral("renamed.txt")));
+    QVERIFY(!svc.isValidNewName(QStringLiteral("bad/name")));
+    QSignalSpy renameSpy(&svc, &FileManagerService::renameRequested);
+    QVERIFY(!svc.requestRename(filePath, QStringLiteral("bad/name")));
+    QCOMPARE(renameSpy.count(), 0);
+    QVERIFY(svc.requestRename(filePath, QStringLiteral("renamed.txt")));
+    QCOMPARE(renameSpy.count(), 1);
+    QCOMPARE(renameSpy.at(0).at(0).toString(), filePath);
+    QCOMPARE(renameSpy.at(0).at(1).toString(), QStringLiteral("renamed.txt"));
+    QVERIFY(!svc.requestRename(filePath, QStringLiteral("a.txt")));
+
+    QSignalSpy transferSpy(&svc, &FileManagerService::transferRequested);
+    svc.dropPaths({filePath}, subPath, QStringLiteral("move"));
+    QCOMPARE(transferSpy.count(), 1);
+    {
+        const QVariantList args = transferSpy.at(0);
+        QCOMPARE(args.at(0).toString(), QStringLiteral("move"));
+        QCOMPARE(args.at(1).toStringList(), QStringList{filePath});
+        QCOMPARE(args.at(2).toString(), subPath);
+    }
+    svc.dropPaths({filePath}, dirPath, QStringLiteral("copy"));
+    QCOMPARE(transferSpy.count(), 2);
+    QCOMPARE(transferSpy.at(1).at(0).toString(), QStringLiteral("copy"));
+    QCOMPARE(transferSpy.at(1).at(2).toString(), dirPath);
+    svc.dropPaths({filePath}, QStringLiteral("shell:RecycleBinFolder"), QStringLiteral("move"));
+    QCOMPARE(transferSpy.count(), 3);
+    QCOMPARE(transferSpy.at(2).at(0).toString(), QStringLiteral("delete"));
+    QCOMPARE(transferSpy.at(2).at(3).toBool(), false);
+    // No-op / invalid drops: same-folder move, self/descendant copy or move.
+    svc.dropPaths({filePath}, dirPath, QStringLiteral("move"));
+    svc.dropPaths({subPath}, subPath, QStringLiteral("copy"));
+    svc.dropPaths({subPath}, childPath, QStringLiteral("copy"));
+    svc.dropPaths({subPath}, childPath, QStringLiteral("move"));
+    QCOMPARE(transferSpy.count(), 3);
+
+    QCOMPARE(svc.localPathFromUrl(svc.fileUrlForPath(filePath)), filePath);
+    QVERIFY(svc.fileUrlForPath(filePath).startsWith(QStringLiteral("file:")));
+
+    QSignalSpy folderSpy(&svc, &FileManagerService::newFolderRequested);
+    svc.invokeContextMenu(QStringLiteral("newFolder"), QString());
+    QCOMPARE(folderSpy.count(), 1);
+    QCOMPARE(folderSpy.at(0).at(0).toString(), dirPath);
+
+    bool hasRename = false;
+    for (const QVariant &v : svc.contextMenuItems(filePath, false)) {
+        if (v.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("rename"))
+            hasRename = true;
+    }
+    QVERIFY(hasRename);
+
+    // Recycle view menu exposes restore / permanent delete.
+    QVERIFY(svc.navigate(QStringLiteral("shell:RecycleBinFolder")));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.recycleView(), 5000);
+    QStringList recIds;
+    for (const QVariant &v : svc.contextMenuItems(QStringLiteral("x"), false))
+        recIds.append(v.toMap().value(QStringLiteral("id")).toString());
+    QVERIFY(recIds.contains(QStringLiteral("restore")));
+    QVERIFY(recIds.contains(QStringLiteral("deletePermanent")));
+    if (model->count() > 0) {
+        svc.selectRow(0, false, false);
+        QSignalSpy restoreSpy(&svc, &FileManagerService::restoreRequested);
+        svc.invokeContextMenu(QStringLiteral("restore"), QString());
+        QCOMPARE(restoreSpy.count(), 1);
+        QCOMPARE(restoreSpy.at(0).at(0).toStringList().size(), 1);
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+}
+
+void TestCore::fileManagerAutoRefresh()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    QDir d(dataDir.path());
+    const QString aPath = d.filePath(QStringLiteral("a.txt"));
+    {
+        QFile f(aPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("a");
+    }
+    const QString dirPath = FileManagerService::normalizeInputPath(dataDir.path());
+    Settings settings;
+    FileManagerService svc(nullptr, &settings);
+    QVERIFY(svc.navigate(dirPath));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dirPath, 5000);
+    auto *model = qobject_cast<FileListModel *>(svc.model());
+    QVERIFY(model);
+    QTRY_VERIFY_WITH_TIMEOUT(model->count() == 1, 3000);
+
+    const QString bPath = d.filePath(QStringLiteral("b.txt"));
+    {
+        QFile f(bPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("b");
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(model->count() == 2, 5000);
+    QVERIFY(QFile::remove(aPath));
+    QTRY_VERIFY_WITH_TIMEOUT(model->count() == 1, 5000);
+
+    svc.setWatching(false);
+    const QString cPath = d.filePath(QStringLiteral("c.txt"));
+    {
+        QFile f(cPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("c");
+    }
+    QTest::qWait(350);
+    QCOMPARE(model->count(), 1);
+    svc.setWatching(true);
+    QTRY_VERIFY_WITH_TIMEOUT(model->count() == 2, 5000);
+}
+
+void TestCore::transferCopySameDirAndRestoreTask()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("folder")));
+    auto writeText = [](const QString &path, const QByteArray &data) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(data);
+        return true;
+    };
+    const QString dir = QDir::toNativeSeparators(root.path());
+    const QString aTxt = QDir::toNativeSeparators(r.filePath(QStringLiteral("a.txt")));
+    const QString folder = QDir::toNativeSeparators(r.filePath(QStringLiteral("folder")));
+    QVERIFY(writeText(aTxt, "aaa"));
+    QVERIFY(writeText(QDir::toNativeSeparators(r.filePath(QStringLiteral("folder/x.txt"))), "x"));
+    QCOMPARE(FileTransferService::duplicateName(dir, QStringLiteral("a.txt"), false),
+             QStringLiteral("a - 副本.txt"));
+    QCOMPARE(FileTransferService::duplicateName(dir, QStringLiteral("folder"), true),
+             QStringLiteral("folder - 副本"));
+
+    FileTransferService svc;
+    QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+    auto waitFinished = [&](int expected) {
+        return QTest::qWaitFor([&]() { return finished.count() >= expected; }, 5000);
+    };
+    const int id1 = svc.enqueueCopy({aTxt}, dir);
+    QVERIFY(waitFinished(1));
+    QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("done"));
+    QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("producedNames")).toStringList(),
+             QStringList{QStringLiteral("a - 副本.txt")});
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(
+        r.filePath(QStringLiteral("a - 副本.txt")))));
+
+    svc.enqueueCopy({aTxt}, dir);
+    QVERIFY(waitFinished(2));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(
+        r.filePath(QStringLiteral("a - 副本 (2).txt")))));
+
+    svc.enqueueCopy({folder}, dir);
+    QVERIFY(waitFinished(3));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(
+        r.filePath(QStringLiteral("folder - 副本/x.txt")))));
+
+    svc.enqueueNewFolder(dir, QString());
+    QVERIFY(waitFinished(4));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(r.filePath(QStringLiteral("新建文件夹")))));
+    svc.enqueueNewFolder(dir, QString());
+    QVERIFY(waitFinished(5));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(r.filePath(QStringLiteral("新建文件夹 (2)")))));
+
+    svc.enqueueRename(aTxt, QStringLiteral("b.txt"));
+    QVERIFY(waitFinished(6));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(r.filePath(QStringLiteral("b.txt")))));
+    QVERIFY(!QFileInfo::exists(aTxt));
+
+    // Restore rejects non-recycle paths.
+    svc.enqueueRestore({aTxt});
+    QVERIFY(waitFinished(7));
+    bool sawRestoreFail = false;
+    for (const QVariant &v : svc.tasks()) {
+        const QVariantMap t = v.toMap();
+        if (t.value(QStringLiteral("kind")).toString() == QStringLiteral("restore")
+            && t.value(QStringLiteral("state")).toString() == QStringLiteral("failed"))
+            sawRestoreFail = true;
+    }
+    QVERIFY(sawRestoreFail);
+    Q_UNUSED(id1);
 }
 
 QTEST_MAIN(TestCore)

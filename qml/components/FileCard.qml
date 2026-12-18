@@ -5,6 +5,7 @@ import Tender
 Item {
     id: root
     property string name: ""
+    property string path: ""
     property string iconKind: "file"
     property string iconFile: ""
     property bool selected: false
@@ -12,10 +13,35 @@ Item {
     property bool cut: false
     property bool showDeleted: false
     property string deletedText: ""
+    property bool dragEnabled: false
+    property var dragPaths: []
+    property bool dragging: false
+    property bool dragged: false
+    property real pressX: 0
+    property real pressY: 0
 
     signal clicked(bool ctrl, bool shift)
+    signal nameClicked(bool ctrl, bool shift)
     signal doubleClicked(bool ctrl, bool shift)
     signal rightClicked(real localX, real localY)
+
+    // Out-of-app / in-app file drag (Qt's drag support creates CF_HDROP on Windows).
+    function uriList() {
+        var list = (root.dragPaths && root.dragPaths.length > 0)
+            ? root.dragPaths : (root.path.length > 0 ? [root.path] : [])
+        var out = []
+        for (var i = 0; i < list.length; ++i)
+            out.push(File.fileUrlForPath(list[i]))
+        return out.join("\r\n")
+    }
+
+    Drag.active: root.dragging
+    Drag.dragType: Drag.Automatic
+    Drag.source: root
+    Drag.hotSpot: Qt.point(root.width / 2, 36)
+    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+    Drag.proposedAction: Qt.MoveAction
+    Drag.mimeData: ({ "text/uri-list": root.uriList() })
 
     readonly property bool hovered: hover.hovered
 
@@ -67,6 +93,8 @@ Item {
             sourceSize.height: 104
             fillMode: Image.PreserveAspectFit
             smooth: true
+            asynchronous: true
+            cache: true
         }
 
         FileGlyph {
@@ -116,16 +144,44 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
+        onPressed: (event) => {
+            root.dragged = false
+            root.pressX = event.x
+            root.pressY = event.y
+        }
+        onPositionChanged: (event) => {
+            if (!pressed || !root.dragEnabled || root.dragging)
+                return
+            if (Math.abs(event.x - root.pressX) > 6 || Math.abs(event.y - root.pressY) > 6) {
+                root.dragging = true
+                root.dragged = true
+            }
+        }
+        onReleased: {
+            if (root.dragging)
+                root.dragging = false
+        }
+        onCanceled: {
+            root.dragging = false
+        }
         onClicked: (event) => {
             if (event.button === Qt.RightButton) {
                 root.rightClicked(event.x, event.y)
                 return
             }
-            root.clicked((event.modifiers & Qt.ControlModifier) !== 0,
-                         (event.modifiers & Qt.ShiftModifier) !== 0)
+            if (root.dragged) {
+                root.dragged = false
+                return
+            }
+            var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+            var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+            root.clicked(ctrl, shift)
+            var p = nameText.mapFromItem(mouse, event.x, event.y)
+            if (p.x >= 0 && p.y >= 0 && p.x <= nameText.width && p.y <= nameText.height)
+                root.nameClicked(ctrl, shift)
         }
         onDoubleClicked: (event) => {
-            if (event.button === Qt.LeftButton)
+            if (event.button === Qt.LeftButton && !root.dragged)
                 root.doubleClicked((event.modifiers & Qt.ControlModifier) !== 0,
                                    (event.modifiers & Qt.ShiftModifier) !== 0)
         }

@@ -20,6 +20,13 @@ Window {
     property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
+    property var pendingDropPaths: []
+    property string renamePath: ""
+    property string renameOriginal: ""
+    property string renameNewName: ""
+    property string lastClickPath: ""
+    property double lastClickAt: 0
+    property bool pendingNewFolderRename: false
     property bool menuBackdrop: false
     property string menuPath: ""
     property var menuItems: []
@@ -30,6 +37,103 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
                                  || sortMenu.open || sortMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
+                                 || renamePath.length > 0
+
+    function startRename(path) {
+        if (win.recycleView || path.length === 0)
+            return
+        var fname = path.replace(/[\\/]+$/, "")
+        var idx = Math.max(fname.lastIndexOf("\\"), fname.lastIndexOf("/"))
+        if (idx >= 0)
+            fname = fname.substring(idx + 1)
+        win.renamePath = path
+        win.renameOriginal = fname
+        win.renameNewName = fname
+        win.lastClickPath = ""
+        File.setWatching(false)
+    }
+
+    function cancelRename() {
+        if (win.renamePath.length === 0)
+            return
+        win.renamePath = ""
+        win.renameOriginal = ""
+        File.setWatching(true)
+    }
+
+    function commitRename() {
+        if (win.renamePath.length === 0)
+            return
+        var path = win.renamePath
+        var name = win.renameNewName.trim()
+        if (name.length === 0 || name === win.renameOriginal) {
+            win.cancelRename()
+            return
+        }
+        if (!File.isValidNewName(name))
+            return
+        win.renamePath = ""
+        win.renameOriginal = ""
+        File.setWatching(true)
+        File.requestRename(path, name)
+    }
+
+    function handleNameClick(path) {
+        if (win.recycleView || win.renamePath.length > 0)
+            return
+        var now = Date.now()
+        var delta = now - win.lastClickAt
+        if (path === win.lastClickPath && delta > App.doubleClickInterval && delta <= 1500) {
+            win.lastClickPath = ""
+            win.startRename(path)
+            return
+        }
+        win.lastClickPath = path
+        win.lastClickAt = now
+    }
+
+    function triggerNewFolder() {
+        if (win.recycleView)
+            return
+        win.pendingNewFolderRename = true
+        newFolderRenameTimer.restart()
+        File.invokeContextMenu("newFolder", "")
+    }
+
+    function handleDroppedPaths(paths, targetPath, recycleTarget, copy) {
+        if (!paths || paths.length === 0)
+            return
+        var isRecycle = recycleTarget
+            || String(targetPath).toLowerCase() === "shell:recyclebinfolder"
+        if (isRecycle) {
+            win.pendingDropPaths = paths
+            win.pendingAction = "dropRecycle"
+            confirmDialog.hasCancel = true
+            confirmDialog.show("移入回收站",
+                "将把选中的 " + paths.length + " 个项目移入回收站。",
+                "移入回收站", "取消")
+            return
+        }
+        File.dropPaths(paths, targetPath, copy ? "copy" : "move")
+    }
+
+    function acceptDrop(drop, targetPath, recycleTarget) {
+        var paths = []
+        if (drop.source && drop.source.dragPaths && drop.source.dragPaths.length > 0) {
+            paths = drop.source.dragPaths
+        } else if (drop.hasUrls) {
+            for (var i = 0; i < drop.urls.length; ++i) {
+                var p = File.localPathFromUrl(String(drop.urls[i]))
+                if (p.length > 0 && paths.indexOf(p) < 0)
+                    paths.push(p)
+            }
+        }
+        if (paths.length === 0)
+            return
+        drop.acceptProposedAction()
+        win.handleDroppedPaths(paths, targetPath, recycleTarget,
+                              drop.proposedAction === Qt.CopyAction)
+    }
 
     function toggleMaximize() {
         if (win.visibility === Window.Maximized)
@@ -291,6 +395,10 @@ Window {
             File.deleteSelection(pendingDeletePermanent)
         else if (action === "emptyRecycle")
             File.invokeContextMenu("emptyRecycle", "")
+        else if (action === "dropRecycle") {
+            File.dropPaths(pendingDropPaths, "shell:RecycleBinFolder", "move")
+            pendingDropPaths = []
+        }
     }
 
     function runMenuAction(action, path) {
@@ -302,7 +410,29 @@ Window {
             requestDelete(true)
             return
         }
+        if (action === "deletePermanent") {
+            requestDelete(true)
+            return
+        }
+        if (action === "restore") {
+            File.restoreSelection()
+            return
+        }
+        if (action === "rename") {
+            startRename(path.length > 0 ? path : File.firstSelectedPath())
+            return
+        }
+        if (action === "newFolder") {
+            triggerNewFolder()
+            return
+        }
         File.invokeContextMenu(action, path)
+    }
+
+    Timer {
+        id: newFolderRenameTimer
+        interval: 2000
+        onTriggered: win.pendingNewFolderRename = false
     }
 
     function rowIndexAt(x, y) {
@@ -401,6 +531,25 @@ Window {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: sr.activated()
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: Expressive.shapeFull
+            color: "transparent"
+            border.width: 2
+            border.color: App.accentColor
+            visible: srDrop.containsDrag
+        }
+        DropArea {
+            id: srDrop
+            anchors.fill: parent
+            enabled: !!(sr.rowData && sr.rowData.path) && !sr.current && !win.recycleView
+            onDropped: (drop) => {
+                if (sr.rowData && sr.rowData.path)
+                    win.acceptDrop(drop, sr.rowData.path,
+                        String(sr.rowData.path).toLowerCase() === "shell:recyclebinfolder")
+            }
         }
     }
 
@@ -651,6 +800,10 @@ Window {
                 segments: File.breadcrumb
                 path: File.recycleView ? "shell:RecycleBinFolder" : File.path
                 onNavigateRequested: (target) => File.navigate(target)
+                onPathsDropped: (paths, target, copy) => {
+                    if (!win.recycleView)
+                        win.handleDroppedPaths(paths, target, false, copy)
+                }
             }
         }
 
@@ -949,6 +1102,14 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 12
 
+                    // Blank-area drop target (current directory). Sits under the
+                    // GridView so folder-card drop areas take priority.
+                    DropArea {
+                        anchors.fill: parent
+                        enabled: !win.recycleView
+                        onDropped: (drop) => win.acceptDrop(drop, File.path, false)
+                    }
+
                     GridView {
                         id: grid
                         anchors.fill: parent
@@ -965,6 +1126,7 @@ Window {
                             id: cardSlot
                             required property string name
                             required property string path
+                            required property bool isDir
                             required property string iconKind
                             required property string iconFile
                             required property bool selected
@@ -982,6 +1144,7 @@ Window {
                                 width: parent.width - 12
                                 height: win.cardHeight
                                 name: cardSlot.name
+                                path: cardSlot.path
                                 iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
                                 iconFile: cardSlot.iconFile
                                 selected: cardSlot.selected
@@ -989,12 +1152,18 @@ Window {
                                 cut: cardSlot.cut
                                 showDeleted: win.recycleView
                                 deletedText: cardSlot.deletedText
+                                dragEnabled: !win.recycleView && win.renamePath.length === 0
+                                dragPaths: cardSlot.selected ? File.selectedPaths() : [cardSlot.path]
                                 onClicked: (ctrl, shift) => {
                                     File.selectRow(cardSlot.index, ctrl, shift)
                                     grid.currentIndex = cardSlot.index
                                     grid.forceActiveFocus()
                                 }
+                                onNameClicked: (ctrl, shift) => {
+                                    win.handleNameClick(cardSlot.path)
+                                }
                                 onDoubleClicked: (ctrl, shift) => {
+                                    win.lastClickPath = ""
                                     // Ctrl+Shift+双击：仅本次以管理员身份运行（不改持久属性）。
                                     if (ctrl && shift && File.runAsAdminOnce(cardSlot.path))
                                         return
@@ -1002,25 +1171,112 @@ Window {
                                     File.activateRow(cardSlot.index)
                                 }
                             }
+
+                            // Folder card as a drop target.
+                            Rectangle {
+                                z: 8
+                                x: 6
+                                y: 6
+                                width: parent.width - 12
+                                height: win.cardHeight
+                                radius: Expressive.shapeLgInc
+                                color: "transparent"
+                                border.width: 2
+                                border.color: App.accentColor
+                                visible: cardDrop.containsDrag
+                            }
+                            DropArea {
+                                id: cardDrop
+                                z: 9
+                                anchors.fill: parent
+                                enabled: cardSlot.isDir && !win.recycleView
+                                    && win.renamePath.length === 0
+                                onDropped: (drop) => win.acceptDrop(drop, cardSlot.path, false)
+                            }
+
+                            // Inline rename editor (F2 / slow double-click / new folder).
+                            Rectangle {
+                                id: renameBox
+                                visible: win.renamePath === cardSlot.path
+                                z: 20
+                                x: 10
+                                y: 6 + win.cardHeight - 58
+                                width: cardSlot.width - 20
+                                height: 36
+                                radius: Expressive.shapeSm
+                                color: Expressive.surfaceContainerHigh
+                                border.width: 1.5
+                                border.color: App.accentColor
+                                onVisibleChanged: {
+                                    if (visible) {
+                                        renameInput.text = win.renameNewName
+                                        Qt.callLater(function() {
+                                            if (win.renamePath === cardSlot.path) {
+                                                renameInput.forceActiveFocus()
+                                                var dot = win.renameNewName.lastIndexOf(".")
+                                                renameInput.select(0, dot > 0 ? dot
+                                                                    : win.renameNewName.length)
+                                            }
+                                        })
+                                    }
+                                }
+                                TextInput {
+                                    id: renameInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Expressive.content
+                                    selectionColor: App.accentColor
+                                    selectedTextColor: Expressive.content
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                    clip: true
+                                    selectByMouse: true
+                                    onTextEdited: win.renameNewName = text
+                                    Keys.onReturnPressed: win.commitRename()
+                                    Keys.onEnterPressed: win.commitRename()
+                                    Keys.onEscapePressed: win.cancelRename()
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus && win.renamePath === cardSlot.path)
+                                            win.commitRename()
+                                    }
+                                }
+                            }
                         }
                     }
 
                     // Right click: on a card selects + opens its menu, on blank opens the backdrop menu.
+                    // Left click on blank clears the selection; on a card it falls through to FileCard.
                     MouseArea {
                         id: gridRightClick
                         z: 5
                         anchors.fill: parent
-                        acceptedButtons: Qt.RightButton
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: (mouse) => {
+                            var idx = win.rowIndexAt(mouse.x, mouse.y)
+                            if (mouse.button === Qt.LeftButton) {
+                                if (idx >= 0) {
+                                    mouse.accepted = false
+                                    return
+                                }
+                                if (win.renamePath.length > 0)
+                                    win.commitRename()
+                                File.clearSelection()
+                                win.lastClickPath = ""
+                                mouse.accepted = true
+                                return
+                            }
                             if (mouse.button !== Qt.RightButton)
                                 return
-                            var idx = win.rowIndexAt(mouse.x, mouse.y)
                             var p = mapToItem(surface, mouse.x, mouse.y)
                             if (idx >= 0) {
                                 File.selectRow(idx, false, false)
                                 grid.currentIndex = idx
                                 win.showContextMenu(File.rowPath(idx), false, p.x, p.y)
                             } else {
+                                if (win.renamePath.length > 0)
+                                    win.commitRename()
                                 File.clearSelection()
                                 win.showContextMenu("", true, p.x, p.y)
                             }
@@ -1066,13 +1322,28 @@ Window {
             anchors.bottom: parent.bottom
             height: 30
             Text {
+                id: statusLeft
                 anchors.left: parent.left
                 anchors.leftMargin: 16
-                anchors.right: parent.right
-                anchors.rightMargin: 16
+                anchors.right: parent.horizontalCenter
+                anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 text: File.statusText
                 elide: Text.ElideRight
+                color: Expressive.contentVariant
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+            Text {
+                id: statusRight
+                anchors.left: parent.horizontalCenter
+                anchors.leftMargin: 8
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignRight
+                text: File.selectedFullName
+                elide: Text.ElideMiddle
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -1219,10 +1490,24 @@ Window {
 
     Connections {
         target: File
+        function onPathChanged() {
+            win.lastClickPath = ""
+            win.pendingNewFolderRename = false
+            if (win.renamePath.length > 0)
+                win.cancelRename()
+        }
         function onRevealRequested(row) {
             if (row >= 0 && row < grid.count) {
                 grid.currentIndex = row
                 grid.positionViewAtIndex(row, GridView.PositionAtCenter)
+            }
+        }
+        function onSelectionChanged() {
+            if (win.pendingNewFolderRename && File.selectedCount === 1
+                    && !win.recycleView && win.renamePath.length === 0) {
+                win.pendingNewFolderRename = false
+                newFolderRenameTimer.stop()
+                win.startRename(File.firstSelectedPath())
             }
         }
     }
@@ -1269,8 +1554,13 @@ Window {
         onActivated: File.openSelected()
     }
     Shortcut {
+        sequence: "F2"
+        enabled: !win.shortcutsBlocked && File.selectedCount === 1 && !win.recycleView
+        onActivated: win.startRename(File.firstSelectedPath())
+    }
+    Shortcut {
         sequence: "Esc"
-        enabled: !confirmDialog.open
+        enabled: !confirmDialog.open && win.renamePath.length === 0
         onActivated: {
             if (contextMenu.open || contextMenu.closing)
                 contextMenu.close()
@@ -1299,7 +1589,7 @@ Window {
     Shortcut {
         sequence: "Ctrl+Shift+N"
         enabled: !win.shortcutsBlocked && !win.recycleView
-        onActivated: File.invokeContextMenu("newFolder", "")
+        onActivated: win.triggerNewFolder()
     }
 
     // Required clipboard / delete shortcuts (R0).

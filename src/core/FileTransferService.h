@@ -36,6 +36,7 @@ public:
     static bool isNameConflictError(int code);
     static QString unlockHintFor(const QString &kind, int errorCode);
     static QString keepBothName(const QString &dir, const QString &name);
+    static QString duplicateName(const QString &dir, const QString &name, bool isDir);
     static bool isDescendantOrSelf(const QString &candidate, const QString &ancestor);
     static QString formatSpeed(double bytesPerSec);
     static QString formatEta(qint64 ms);
@@ -55,6 +56,7 @@ public:
     Q_INVOKABLE int enqueueCopy(const QStringList &sources, const QString &destDir);
     Q_INVOKABLE int enqueueMove(const QStringList &sources, const QString &destDir);
     Q_INVOKABLE int enqueueDelete(const QStringList &sources, bool permanent);
+    Q_INVOKABLE int enqueueRestore(const QStringList &sources);
     Q_INVOKABLE int enqueueRename(const QString &path, const QString &newName);
     Q_INVOKABLE int enqueueNewFolder(const QString &dir, const QString &name = QString());
     Q_INVOKABLE int enqueueEmptyRecycle();

@@ -7,6 +7,7 @@ Item {
     property string path: ""
     property bool editing: false
     signal navigateRequested(string target)
+    signal pathsDropped(var paths, string target, bool copy)
     implicitHeight: 40
 
     readonly property real sepWidth: 16
@@ -122,6 +123,29 @@ Item {
                         onClicked: {
                             if (crumb.seg)
                                 root.navigateRequested(crumb.seg.path)
+                        }
+                    }
+                    DropArea {
+                        id: crumbDrop
+                        anchors.fill: parent
+                        enabled: !root.editing && !!(crumb.seg && crumb.seg.path)
+                        onDropped: (drop) => {
+                            var paths = []
+                            if (drop.source && drop.source.dragPaths
+                                    && drop.source.dragPaths.length > 0) {
+                                paths = drop.source.dragPaths
+                            } else if (drop.hasUrls) {
+                                for (var i = 0; i < drop.urls.length; ++i) {
+                                    var p = File.localPathFromUrl(String(drop.urls[i]))
+                                    if (p.length > 0 && paths.indexOf(p) < 0)
+                                        paths.push(p)
+                                }
+                            }
+                            if (paths.length === 0 || !crumb.seg)
+                                return
+                            drop.acceptProposedAction()
+                            root.pathsDropped(paths, crumb.seg.path,
+                                              drop.proposedAction === Qt.CopyAction)
                         }
                     }
                 }
