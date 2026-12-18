@@ -14,20 +14,20 @@ Window {
     minimumHeight: 480
     title: App.fileWindowTitle
 
-    readonly property bool recycleView: File.recycleView
-    readonly property int rowHeight: 36
-    readonly property int colOrigin: recycleView ? 170 : 0
-    readonly property int colDate: 132
-    readonly property int colCreated: recycleView ? 0 : 132
-    readonly property int colType: 96
-    readonly property int colSize: 88
-
-    property bool menuVisible: false
-    property string menuPath: ""
+    property bool closingRequested: false
+    property int openDuration: 280
+    property string pendingAction: ""
+    property bool pendingDeletePermanent: false
     property bool menuBackdrop: false
+    property string menuPath: ""
     property var menuItems: []
-    property real menuX: 0
-    property real menuY: 0
+    property int cardMinWidth: 124
+    property int cardHeight: 142
+
+    readonly property bool recycleView: File.recycleView
+    readonly property bool menuOpen: contextMenu.open || contextMenu.closing
+                                 || sortMenu.open || sortMenu.closing
+    readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
 
     function toggleMaximize() {
         if (win.visibility === Window.Maximized)
@@ -36,32 +36,88 @@ Window {
             win.showMaximized()
     }
 
-    function showContextMenu(path, backdrop, x, y) {
-        menuPath = path
-        menuBackdrop = backdrop
-        menuItems = File.contextMenuItems(path, backdrop)
-        menuX = x
-        menuY = y
-        menuVisible = true
-    }
-
-    function closeContextMenu() {
-        menuVisible = false
-    }
-
-    function runMenuAction(action, path) {
-        closeContextMenu()
-        if (action === "emptyRecycle") {
-            confirmDialog.show("清空回收站", "将永久删除回收站中的所有项目，此操作不可恢复。", "清空", "取消")
+    // ---------------- window open/close fade (Tender style) ----------------
+    function playOpen(resume) {
+        openAnim.stop()
+        closeAnim.stop()
+        if (App.reducedMotion) {
+            surface.opacity = 1
+            surface.scale = 1
             return
         }
-        File.invokeContextMenu(action, path)
+        if (!resume) {
+            surface.opacity = 0
+            surface.scale = 0.97
+        }
+        win.openDuration = resume ? 200 : 280
+        openAnim.start()
     }
 
-    function sortArrow(key) {
-        if (File.sortKey !== key)
-            return ""
-        return File.sortDescending ? " ▼" : " ▲"
+    function playClose() {
+        openAnim.stop()
+        if (App.reducedMotion) {
+            App.finishCloseFileWindow()
+            return
+        }
+        closeAnim.start()
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            win.closingRequested = false
+            win.playOpen(false)
+        }
+    }
+    onClosingRequestedChanged: {
+        if (closingRequested) {
+            win.playClose()
+        } else if (visible) {
+            win.playOpen(true)
+        }
+    }
+
+    ParallelAnimation {
+        id: openAnim
+        NumberAnimation {
+            target: surface
+            property: "opacity"
+            to: 1
+            duration: win.openDuration
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            target: surface
+            property: "scale"
+            to: 1
+            duration: win.openDuration
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+    }
+
+    ParallelAnimation {
+        id: closeAnim
+        NumberAnimation {
+            target: surface
+            property: "opacity"
+            to: 0
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        NumberAnimation {
+            target: surface
+            property: "scale"
+            to: 0.97
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+        onStopped: {
+            if (win.closingRequested && surface.opacity < 0.05)
+                App.finishCloseFileWindow()
+        }
     }
 
     onClosing: function(close) {
@@ -69,6 +125,124 @@ Window {
         App.closeFileWindow()
     }
 
+    // ---------------- menus / dialogs ----------------
+    function showContextMenu(path, backdrop, x, y) {
+        sortMenu.close()
+        menuPath = path
+        menuBackdrop = backdrop
+        menuItems = File.contextMenuItems(path, backdrop)
+        contextMenu.show(x, y)
+    }
+
+    function closeContextMenu() {
+        contextMenu.close()
+    }
+
+    function sortLabel(key) {
+        switch (key) {
+        case "type": return "类型"
+        case "size": return "大小"
+        case "modified": return "修改时间"
+        case "created": return "创建时间"
+        default: return "名称"
+        }
+    }
+
+    function buildSortItems() {
+        return [
+            { id: "name", label: "名称", checked: File.sortKey === "name" },
+            { id: "type", label: "类型", checked: File.sortKey === "type" },
+            { id: "size", label: "大小", checked: File.sortKey === "size" },
+            { id: "modified", label: "修改时间", checked: File.sortKey === "modified" },
+            { id: "created", label: "创建时间", checked: File.sortKey === "created" },
+            { id: "", separator: true },
+            { id: "asc", label: "升序", checked: !File.sortDescending },
+            { id: "desc", label: "降序", checked: File.sortDescending }
+        ]
+    }
+
+    function toggleSortMenu() {
+        contextMenu.close()
+        if (sortMenu.open) {
+            sortMenu.close()
+            return
+        }
+        var p = sortButton.mapToItem(surface, 0, sortButton.height + 6)
+        sortMenu.show(p.x, p.y)
+    }
+
+    function runSortAction(id) {
+        if (id === "asc")
+            File.setSortDescending(false)
+        else if (id === "desc")
+            File.setSortDescending(true)
+        else if (id.length > 0)
+            File.setSortKey(id)
+    }
+
+    function requestEmptyRecycle() {
+        if (grid.count === 0)
+            return
+        pendingAction = "emptyRecycle"
+        confirmDialog.hasCancel = true
+        confirmDialog.show("清空回收站", "将永久删除回收站中的所有项目，此操作不可恢复。", "清空", "取消")
+    }
+
+    function requestDelete(permanent) {
+        if (File.selectedCount <= 0)
+            return
+        var effPermanent = permanent || win.recycleView
+        if (File.confirmDelete()) {
+            pendingAction = "delete"
+            pendingDeletePermanent = effPermanent
+            confirmDialog.hasCancel = true
+            confirmDialog.show(effPermanent ? "永久删除" : "删除到回收站",
+                effPermanent
+                    ? "将永久删除选中的 " + File.selectedCount + " 个项目，此操作不可恢复。"
+                    : "将把选中的 " + File.selectedCount + " 个项目移入回收站。",
+                effPermanent ? "永久删除" : "删除", "取消")
+        } else {
+            File.deleteSelection(effPermanent)
+        }
+    }
+
+    function confirmAccepted() {
+        var action = pendingAction
+        pendingAction = ""
+        if (action === "delete")
+            File.deleteSelection(pendingDeletePermanent)
+        else if (action === "emptyRecycle")
+            File.invokeContextMenu("emptyRecycle", "")
+    }
+
+    function runMenuAction(action, path) {
+        if (action === "emptyRecycle") {
+            requestEmptyRecycle()
+            return
+        }
+        if (action === "delete") {
+            requestDelete(true)
+            return
+        }
+        File.invokeContextMenu(action, path)
+    }
+
+    function rowIndexAt(x, y) {
+        var cw = grid.cellWidth
+        var ch = grid.cellHeight
+        if (cw <= 0 || ch <= 0)
+            return -1
+        var px = x + grid.contentX
+        var py = y + grid.contentY
+        var col = Math.floor(px / cw)
+        var row = Math.floor(py / ch)
+        if (col < 0 || col >= grid.cols || row < 0)
+            return -1
+        var idx = row * grid.cols + col
+        return idx < grid.count ? idx : -1
+    }
+
+    // ---------------- shared small components ----------------
     component NavButton: Rectangle {
         id: nb
         property string glyph: ""
@@ -80,6 +254,9 @@ Window {
             ? Expressive.withAlpha(Expressive.content, 0.08)
             : "transparent"
         opacity: nb.enabled ? 1.0 : 0.35
+        Behavior on color {
+            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        }
         Text {
             anchors.centerIn: parent
             text: nb.glyph
@@ -97,62 +274,68 @@ Window {
         }
     }
 
-    component FileIcon: Item {
-        id: fi
-        property string iconKey: ""
-        width: 18
-        height: 18
-        readonly property bool glyph: iconKey === "file:folder" || iconKey === "file:recycle"
-        FileGlyph {
-            anchors.fill: parent
-            visible: fi.glyph
-            kind: fi.iconKey === "file:recycle" ? "recycle" : "folder"
-        }
-        Image {
-            anchors.fill: parent
-            visible: !fi.glyph && fi.iconKey.length > 0
-            source: fi.iconKey.length > 0 ? "image://icon/" + fi.iconKey : ""
-            sourceSize: Qt.size(18, 18)
-            smooth: true
-            fillMode: Image.PreserveAspectFit
-        }
-    }
+    component SideRow: Item {
+        id: sr
+        property var rowData: ({})
+        property bool current: false
+        property bool highlighted: false
+        signal activated()
+        height: 38
 
-    component HeaderCell: Item {
-        id: hc
-        property string label: ""
-        property string sortKey: ""
-        property bool rightAligned: false
-        signal sortRequested()
-        height: header.height
+        Rectangle {
+            x: 4
+            y: 2
+            width: parent.width - 8
+            height: parent.height - 4
+            radius: Expressive.shapeFull
+            color: sr.current
+                ? Expressive.withAlpha(App.accentColor, 0.22)
+                : (srMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.content, 0.06)
+                    : "transparent")
+            Behavior on color {
+                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            }
+        }
+        FileGlyph {
+            x: 14
+            anchors.verticalCenter: parent.verticalCenter
+            width: 18
+            height: 18
+            kind: sr.rowData && sr.rowData.iconKind ? sr.rowData.iconKind : "folder"
+        }
         Text {
-            anchors.fill: parent
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: hc.rightAligned ? Text.AlignRight : Text.AlignLeft
-            text: hc.label + (hc.sortKey.length > 0 ? win.sortArrow(hc.sortKey) : "")
+            anchors.left: parent.left
+            anchors.leftMargin: 42
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: sr.rowData && sr.rowData.name ? sr.rowData.name : ""
             elide: Text.ElideRight
-            color: hc.sortKey === File.sortKey ? Expressive.content : Expressive.contentVariant
+            color: sr.current ? Expressive.content : Expressive.contentVariant
             font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
-            font.weight: 600
+            font.pixelSize: Expressive.type.bodyMedium.size
+            font.weight: sr.current ? 600 : 400
         }
         MouseArea {
+            id: srMouse
             anchors.fill: parent
-            enabled: hc.sortKey.length > 0
             hoverEnabled: true
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: hc.sortRequested()
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sr.activated()
         }
     }
 
+    // ---------------- surface ----------------
     Rectangle {
         id: surface
         anchors.fill: parent
         radius: win.visibility === Window.Maximized ? 0 : Expressive.shapeXl
         color: Expressive.surface
-        border.width: 1
-        border.color: Expressive.outlineVariant
         clip: true
+        opacity: 0
+        scale: 1
+        transformOrigin: Item.Center
 
         // ---------------- title bar ----------------
         Rectangle {
@@ -161,7 +344,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             height: 44
-            color: Expressive.surface
+            color: "transparent"
 
             MouseArea {
                 anchors.fill: parent
@@ -180,13 +363,11 @@ Window {
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10
-                Image {
+                FileGlyph {
                     width: 20
                     height: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    source: "image://icon/file:tender"
-                    sourceSize: Qt.size(20, 20)
-                    smooth: true
+                    kind: "tender"
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -209,9 +390,9 @@ Window {
                 spacing: 2
                 Repeater {
                     model: [
-                        {glyph: "—", action: "min"},
-                        {glyph: win.visibility === Window.Maximized ? "❐" : "□", action: "max"},
-                        {glyph: "✕", action: "close"}
+                        { glyph: "—", action: "min" },
+                        { glyph: win.visibility === Window.Maximized ? "❐" : "□", action: "max" },
+                        { glyph: "✕", action: "close" }
                     ]
                     delegate: Rectangle {
                         id: winBtn
@@ -225,6 +406,9 @@ Window {
                                 ? Expressive.error
                                 : Expressive.withAlpha(Expressive.content, 0.10))
                             : "transparent"
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        }
                         Text {
                             anchors.centerIn: parent
                             text: winBtn.modelData.glyph
@@ -254,13 +438,12 @@ Window {
         }
 
         // ---------------- toolbar ----------------
-        Rectangle {
+        Item {
             id: toolbar
             anchors.top: titleBar.bottom
             anchors.left: parent.left
             anchors.right: parent.right
             height: 52
-            color: Expressive.surface
 
             Row {
                 id: navRow
@@ -285,20 +468,105 @@ Window {
                 }
             }
 
-            NavButton {
-                id: refreshButton
+            Row {
+                id: rightRow
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                glyph: "⟳"
-                onClicked: File.refresh()
+                spacing: 6
+
+                // Sort dropdown trigger.
+                Rectangle {
+                    id: sortButton
+                    width: sortButtonRow.implicitWidth + 28
+                    height: 36
+                    radius: Expressive.shapeFull
+                    color: sortButtonMouse.containsMouse || sortMenu.open
+                        ? Expressive.surfaceContainerHigh
+                        : Expressive.surfaceContainerLow
+
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
+
+                    Row {
+                        id: sortButtonRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            text: "排序 · " + win.sortLabel(File.sortKey)
+                                + (File.sortDescending ? " ▼" : " ▲")
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: 500
+                        }
+                        Text {
+                            text: "▾"
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    MouseArea {
+                        id: sortButtonMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.toggleSortMenu()
+                    }
+                }
+
+                // Recycle bin: always-on clear button in the toolbar.
+                Rectangle {
+                    id: emptyRecycleButton
+                    visible: win.recycleView
+                    width: clearText.implicitWidth + 28
+                    height: 36
+                    radius: Expressive.shapeFull
+                    enabled: grid.count > 0
+                    opacity: enabled ? 1.0 : 0.4
+                    color: clearMouse.containsMouse && enabled
+                        ? Expressive.withAlpha(Expressive.error, 0.26)
+                        : Expressive.withAlpha(Expressive.error, 0.14)
+
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
+
+                    Text {
+                        id: clearText
+                        anchors.centerIn: parent
+                        text: "清空回收站"
+                        color: Expressive.error
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                        font.weight: 600
+                    }
+
+                    MouseArea {
+                        id: clearMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: emptyRecycleButton.enabled
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.requestEmptyRecycle()
+                    }
+                }
+
+                NavButton {
+                    id: refreshButton
+                    glyph: "⟳"
+                    onClicked: File.refresh()
+                }
             }
 
             FileBreadcrumb {
                 id: breadcrumb
                 anchors.left: navRow.right
                 anchors.leftMargin: 8
-                anchors.right: refreshButton.left
+                anchors.right: rightRow.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 height: 38
@@ -318,91 +586,267 @@ Window {
 
             Rectangle {
                 id: sidebar
-                width: 204
+                width: 212
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 color: Expressive.surfaceContainerLow
 
-                ListView {
-                    id: locationList
+                Flickable {
+                    id: sideFlick
                     anchors.fill: parent
-                    anchors.margins: 6
+                    anchors.margins: 8
                     clip: true
-                    model: File.sidebarModel
+                    contentWidth: width
+                    contentHeight: sideColumn.height
                     boundsBehavior: Flickable.StopAtBounds
-                    delegate: Item {
-                        id: sideDelegate
-                        width: locationList.width
-                        height: modelData.kind === "header" ? 28
-                            : (modelData.kind === "divider" ? 11 : 38)
+
+                    Column {
+                        id: sideColumn
+                        width: sideFlick.width
+                        spacing: 2
 
                         Text {
-                            visible: modelData.kind === "header"
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.kind === "header" ? modelData.name : ""
+                            text: "快速访问"
+                            leftPadding: 10
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
                             color: Expressive.contentVariant
                             font.family: Expressive.fontFamily
                             font.pixelSize: 11
                             font.weight: 600
                         }
+
+                        // Quick access: press-drag reorders with magnetic sibling shift.
+                        Item {
+                            id: quickArea
+                            width: sideColumn.width
+                            height: Math.max(pitch, File.quickAccess.length * pitch)
+                            property real pitch: 42
+                            property real rowH: 38
+                            property int dragIndex: -1
+                            property int targetIndex: -1
+                            property bool shiftAnim: false
+                            property real pointerY: 0
+                            property real pressY: 0
+                            property real dragOffset: 0
+
+                            function cancelDrag() {
+                                dragIndex = -1
+                                targetIndex = -1
+                                shiftAnim = false
+                            }
+
+                            Repeater {
+                                model: File.quickAccess
+                                delegate: Item {
+                                    id: quickSlot
+                                    property var item: modelData
+                                    property int delegateIndex: index
+                                    readonly property bool isDragging: quickArea.dragIndex === delegateIndex
+                                    readonly property bool current: item && item.path === File.path
+                                    readonly property real shift: {
+                                        var D = quickArea.dragIndex
+                                        var H = quickArea.targetIndex
+                                        if (D < 0 || H < 0 || delegateIndex === D)
+                                            return 0
+                                        var w = quickArea.pitch
+                                        if (D < H && delegateIndex > D && delegateIndex <= H)
+                                            return -w
+                                        if (D > H && delegateIndex >= H && delegateIndex < D)
+                                            return w
+                                        return 0
+                                    }
+                                    width: quickArea.width
+                                    height: quickArea.pitch
+                                    y: delegateIndex * quickArea.pitch
+                                    z: isDragging ? 20 : 0
+
+                                    Item {
+                                        id: quickChip
+                                        x: 4
+                                        width: quickSlot.width - 8
+                                        height: quickArea.rowH
+                                        y: 2 + (quickSlot.isDragging
+                                                ? (quickArea.pointerY - quickArea.dragOffset - quickSlot.y)
+                                                : quickSlot.shift)
+                                        scale: quickSlot.isDragging ? 1.04 : 1.0
+
+                                        Behavior on y {
+                                            enabled: !quickSlot.isDragging && quickArea.shiftAnim
+                                            NumberAnimation {
+                                                duration: App.reducedMotion ? 1 : 200
+                                                easing.type: Easing.OutBack
+                                                easing.overshoot: 1.04
+                                            }
+                                        }
+                                        Behavior on scale {
+                                            enabled: !App.reducedMotion
+                                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                        }
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: Expressive.shapeFull
+                                            color: quickSlot.current
+                                                ? Expressive.withAlpha(App.accentColor, 0.22)
+                                                : (qMouse.containsMouse
+                                                    ? Expressive.withAlpha(Expressive.content, 0.06)
+                                                    : "transparent")
+                                            Behavior on color {
+                                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                            }
+                                        }
+                                        FileGlyph {
+                                            x: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 18
+                                            height: 18
+                                            kind: quickSlot.item && quickSlot.item.iconKind
+                                                ? quickSlot.item.iconKind : "folder"
+                                        }
+                                        Text {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 38
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: quickSlot.item && quickSlot.item.name ? quickSlot.item.name : ""
+                                            elide: Text.ElideRight
+                                            color: quickSlot.current ? Expressive.content : Expressive.contentVariant
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.bodyMedium.size
+                                            font.weight: quickSlot.current ? 600 : 400
+                                        }
+
+                                        MouseArea {
+                                            id: qMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            property bool didDrag: false
+
+                                            onPressed: (ev) => {
+                                                if (ev.button !== Qt.LeftButton)
+                                                    return
+                                                var p = mapToItem(quickArea, ev.x, ev.y)
+                                                quickArea.pressY = p.y
+                                                quickArea.pointerY = p.y
+                                                quickArea.dragOffset = p.y - quickSlot.y
+                                                quickArea.targetIndex = quickSlot.delegateIndex
+                                                quickArea.shiftAnim = true
+                                                quickArea.dragIndex = quickSlot.delegateIndex
+                                                didDrag = false
+                                            }
+                                            onPositionChanged: (ev) => {
+                                                if (quickArea.dragIndex !== quickSlot.delegateIndex)
+                                                    return
+                                                var p = mapToItem(quickArea, ev.x, ev.y)
+                                                quickArea.pointerY = p.y
+                                                var center = p.y - quickArea.dragOffset + quickArea.rowH / 2
+                                                var maxIdx = Math.max(0, File.quickAccess.length - 1)
+                                                quickArea.targetIndex = Math.max(0, Math.min(maxIdx,
+                                                    Math.round((center - quickArea.pitch / 2) / quickArea.pitch)))
+                                                if (Math.abs(p.y - quickArea.pressY) > 5)
+                                                    didDrag = true
+                                            }
+                                            onReleased: (ev) => {
+                                                if (quickArea.dragIndex === quickSlot.delegateIndex) {
+                                                    var from = quickSlot.delegateIndex
+                                                    var to = quickArea.targetIndex
+                                                    var dragged = didDrag
+                                                    quickArea.shiftAnim = false
+                                                    quickArea.dragIndex = -1
+                                                    quickArea.targetIndex = -1
+                                                    didDrag = false
+                                                    if (dragged) {
+                                                        if (from !== to)
+                                                            File.moveQuickAccess(from, to)
+                                                        return
+                                                    }
+                                                }
+                                                if (ev.button === Qt.LeftButton && quickSlot.item)
+                                                    File.navigate(quickSlot.item.path)
+                                            }
+                                            onCanceled: {
+                                                quickArea.cancelDrag()
+                                                didDrag = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Rectangle {
-                            visible: modelData.kind === "divider"
-                            anchors.verticalCenter: parent.verticalCenter
                             width: parent.width
                             height: 1
-                            color: Expressive.outlineVariant
+                            color: Expressive.withAlpha(Expressive.outlineVariant, 0.7)
                         }
-                        Item {
-                            id: sideItem
-                            visible: modelData.kind === "item"
-                            anchors.fill: parent
-                            readonly property bool current: modelData.kind === "item"
-                                && modelData.path === File.path
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: Expressive.shapeFull
-                                color: sideItem.current
-                                    ? Expressive.withAlpha(App.accentColor, 0.22)
-                                    : (locMouse.containsMouse
-                                        ? Expressive.withAlpha(Expressive.content, 0.06)
-                                        : "transparent")
+
+                        Text {
+                            text: "经常访问"
+                            leftPadding: 10
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: 11
+                            font.weight: 600
+                        }
+
+                        Repeater {
+                            model: File.frequent
+                            delegate: SideRow {
+                                width: sideColumn.width
+                                rowData: modelData
+                                current: modelData && modelData.path === File.path
+                                onActivated: {
+                                    if (modelData)
+                                        File.navigate(modelData.path)
+                                }
                             }
-                            FileIcon {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 18
-                                height: 18
-                                iconKey: modelData.kind === "item" ? modelData.iconKey : ""
-                            }
-                            Text {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 38
-                                anchors.right: parent.right
-                                anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.kind === "item" ? modelData.name : ""
-                                elide: Text.ElideRight
-                                color: sideItem.current ? Expressive.content : Expressive.contentVariant
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
-                                font.weight: sideItem.current ? 600 : 400
-                            }
-                            MouseArea {
-                                id: locMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (modelData.kind === "item")
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Expressive.withAlpha(Expressive.outlineVariant, 0.7)
+                        }
+
+                        Text {
+                            text: "此电脑"
+                            leftPadding: 10
+                            height: 28
+                            verticalAlignment: Text.AlignVCenter
+                            color: Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: 11
+                            font.weight: 600
+                        }
+
+                        Repeater {
+                            model: File.locations
+                            delegate: SideRow {
+                                width: sideColumn.width
+                                rowData: modelData
+                                current: modelData && modelData.path === File.path
+                                onActivated: {
+                                    if (modelData)
                                         File.navigate(modelData.path)
                                 }
                             }
                         }
                     }
+                }
+
+                ScrollBar {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    target: sideFlick
+                    active: sideFlick.contentHeight > sideFlick.height
                 }
             }
 
@@ -412,7 +856,7 @@ Window {
                 anchors.left: sidebar.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                color: Expressive.outlineVariant
+                color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
             }
 
             Item {
@@ -422,264 +866,126 @@ Window {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
-                readonly property real nameX: 12
-                readonly property real nameW: Math.max(150,
-                    width - win.colOrigin - win.colDate - win.colCreated - win.colType - win.colSize - 64)
-                readonly property real originX: nameX + nameW + 8
-                readonly property real dateX: originX + win.colOrigin + (win.colOrigin > 0 ? 8 : 0)
-                readonly property real createdX: dateX + win.colDate + 8
-                readonly property real typeX: win.recycleView ? dateX + win.colDate + 8
-                                                            : createdX + win.colCreated + 8
-                readonly property real sizeX: typeX + win.colType + 8
+                Item {
+                    id: gridHost
+                    anchors.fill: parent
+                    anchors.margins: 12
 
-                Rectangle {
-                    id: header
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    height: 34
-                    color: Expressive.surfaceContainerLow
+                    GridView {
+                        id: grid
+                        anchors.fill: parent
+                        clip: true
+                        model: File.model
+                        readonly property int cols: Math.max(1,
+                            Math.floor((width + 12) / (win.cardMinWidth + 12)))
+                        cellWidth: Math.floor(width / cols)
+                        cellHeight: win.cardHeight + 12
+                        boundsBehavior: Flickable.StopAtBounds
+                        cacheBuffer: 300
 
-                    HeaderCell {
-                        x: mainArea.nameX + 26
-                        width: mainArea.nameW - 26
-                        label: "名称"
-                        sortKey: "name"
-                        onSortRequested: File.setSort("name")
-                    }
-                    HeaderCell {
-                        x: mainArea.originX
-                        width: win.colOrigin
-                        visible: win.recycleView
-                        label: "原位置"
-                    }
-                    HeaderCell {
-                        x: mainArea.dateX
-                        width: win.colDate
-                        label: win.recycleView ? "删除日期" : "修改日期"
-                        sortKey: win.recycleView ? "" : "modified"
-                        onSortRequested: File.setSort("modified")
-                    }
-                    HeaderCell {
-                        x: mainArea.createdX
-                        width: win.recycleView ? 0 : win.colCreated
-                        visible: !win.recycleView
-                        label: "创建日期"
-                        sortKey: win.recycleView ? "" : "created"
-                        onSortRequested: File.setSort("created")
-                    }
-                    HeaderCell {
-                        x: mainArea.typeX
-                        width: win.colType
-                        label: "类型"
-                        sortKey: "type"
-                        onSortRequested: File.setSort("type")
-                    }
-                    HeaderCell {
-                        x: mainArea.sizeX
-                        width: win.colSize
-                        label: "大小"
-                        sortKey: "size"
-                        rightAligned: true
-                        onSortRequested: File.setSort("size")
-                    }
-                }
+                        delegate: Item {
+                            id: cardSlot
+                            required property string name
+                            required property string iconKind
+                            required property bool selected
+                            required property bool hidden
+                            required property bool cut
+                            required property string deletedText
+                            required property int index
+                            width: grid.cellWidth
+                            height: grid.cellHeight
 
-                Rectangle {
-                    id: headerLine
-                    anchors.top: header.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 1
-                    color: Expressive.outlineVariant
-                }
-
-                ListView {
-                    id: fileList
-                    anchors.top: headerLine.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.bottom: parent.bottom
-                    clip: true
-                    model: File.model
-                    boundsBehavior: Flickable.StopAtBounds
-                    delegate: Rectangle {
-                        id: row
-                        property int rowIndex: index
-                        width: fileList.width
-                        height: win.rowHeight
-                        radius: Expressive.shapeSm
-                        color: selected
-                            ? Expressive.withAlpha(App.accentColor, 0.22)
-                            : (rowMouse.containsMouse
-                                ? Expressive.withAlpha(Expressive.content, 0.06)
-                                : "transparent")
-
-                        FileIcon {
-                            x: mainArea.nameX
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            height: 18
-                            iconKey: iconKey
-                        }
-                        Text {
-                            x: mainArea.nameX + 26
-                            width: mainArea.nameW - 26
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: name
-                            elide: Text.ElideRight
-                            color: hidden ? Expressive.contentVariant : Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        Text {
-                            x: mainArea.originX
-                            width: win.colOrigin
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: originalPath
-                            visible: win.recycleView
-                            elide: Text.ElideMiddle
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        Text {
-                            x: mainArea.dateX
-                            width: win.colDate
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: win.recycleView ? deletedText : modifiedText
-                            elide: Text.ElideRight
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        Text {
-                            x: mainArea.createdX
-                            width: win.colCreated
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: createdText
-                            visible: !win.recycleView
-                            elide: Text.ElideRight
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        Text {
-                            x: mainArea.typeX
-                            width: win.colType
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: typeName
-                            elide: Text.ElideRight
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        Text {
-                            x: mainArea.sizeX
-                            width: win.colSize
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: sizeText
-                            horizontalAlignment: Text.AlignRight
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                        }
-                        MouseArea {
-                            id: rowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton
-                            onClicked: (mouse) => {
-                                var ctrl = (mouse.modifiers & Qt.ControlModifier) !== 0
-                                var shift = (mouse.modifiers & Qt.ShiftModifier) !== 0
-                                File.selectRow(row.rowIndex, ctrl, shift)
-                                fileList.currentIndex = row.rowIndex
-                                fileList.forceActiveFocus()
-                                win.closeContextMenu()
-                            }
-                            onDoubleClicked: (mouse) => {
-                                File.selectRow(row.rowIndex, false, false)
-                                win.closeContextMenu()
-                                File.activateRow(row.rowIndex)
+                            FileCard {
+                                id: card
+                                x: 6
+                                y: 6
+                                width: parent.width - 12
+                                height: win.cardHeight
+                                name: cardSlot.name
+                                iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
+                                selected: cardSlot.selected
+                                hidden: cardSlot.hidden
+                                cut: cardSlot.cut
+                                showDeleted: win.recycleView
+                                deletedText: cardSlot.deletedText
+                                onClicked: (ctrl, shift) => {
+                                    File.selectRow(cardSlot.index, ctrl, shift)
+                                    grid.currentIndex = cardSlot.index
+                                    grid.forceActiveFocus()
+                                }
+                                onDoubleClicked: {
+                                    File.selectRow(cardSlot.index, false, false)
+                                    File.activateRow(cardSlot.index)
+                                }
                             }
                         }
                     }
-                }
 
-                // Right-click anywhere on the list (row or blank area).
-                MouseArea {
-                    id: listRightClick
-                    z: 5
-                    anchors.top: headerLine.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.bottom: parent.bottom
-                    acceptedButtons: Qt.RightButton
-                    onPressed: (mouse) => {
-                        if (mouse.button !== Qt.RightButton)
-                            return
-                        var row = Math.floor((mouse.y + fileList.contentY) / win.rowHeight)
-                        var path = ""
-                        var backdrop = true
-                        if (row >= 0 && row < fileList.count) {
-                            path = File.rowPath(row)
-                            backdrop = false
-                            File.selectRow(row, false, false)
-                            fileList.currentIndex = row
-                        } else {
-                            File.clearSelection()
+                    // Right click: on a card selects + opens its menu, on blank opens the backdrop menu.
+                    MouseArea {
+                        id: gridRightClick
+                        z: 5
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onPressed: (mouse) => {
+                            if (mouse.button !== Qt.RightButton)
+                                return
+                            var idx = win.rowIndexAt(mouse.x, mouse.y)
+                            var p = mapToItem(surface, mouse.x, mouse.y)
+                            if (idx >= 0) {
+                                File.selectRow(idx, false, false)
+                                grid.currentIndex = idx
+                                win.showContextMenu(File.rowPath(idx), false, p.x, p.y)
+                            } else {
+                                File.clearSelection()
+                                win.showContextMenu("", true, p.x, p.y)
+                            }
+                            mouse.accepted = true
                         }
-                        var p = mapToItem(surface, mouse.x, mouse.y)
-                        win.showContextMenu(path, backdrop, p.x, p.y)
-                        mouse.accepted = true
                     }
-                }
 
-                ScrollBar {
-                    z: 6
-                    target: fileList
-                    anchors.right: parent.right
-                    anchors.rightMargin: 2
-                    anchors.top: headerLine.bottom
-                    anchors.bottom: parent.bottom
-                    active: fileList.count > 0
-                }
+                    ScrollBar {
+                        z: 6
+                        target: grid
+                        anchors.right: parent.right
+                        anchors.rightMargin: -4
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        active: grid.count > 0
+                    }
 
-                Column {
-                    anchors.centerIn: parent
-                    spacing: 6
-                    visible: File.loading || File.error.length > 0 || fileList.count === 0
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: File.loading
-                            ? "正在加载…"
-                            : (File.error.length > 0
-                                ? File.error
-                                : (win.recycleView ? "回收站为空" : "此文件夹为空"))
-                        color: File.error.length > 0 ? Expressive.error : Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        visible: File.loading || File.error.length > 0 || grid.count === 0
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: File.loading
+                                ? "正在加载…"
+                                : (File.error.length > 0
+                                    ? File.error
+                                    : (win.recycleView ? "回收站为空" : "此文件夹为空"))
+                            color: File.error.length > 0 ? Expressive.error : Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
                     }
                 }
             }
         }
 
         // ---------------- status bar ----------------
-        Rectangle {
+        Item {
             id: statusBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 30
-            color: Expressive.surfaceContainerLow
             Text {
                 anchors.left: parent.left
-                anchors.leftMargin: 14
+                anchors.leftMargin: 16
                 anchors.right: parent.right
-                anchors.rightMargin: 14
+                anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 text: File.statusText
                 elide: Text.ElideRight
@@ -689,96 +995,50 @@ Window {
             }
         }
 
-        // ---------------- context menu ----------------
+        // ---------------- context menu overlay ----------------
         Item {
-            id: contextMenuOverlay
+            id: contextOverlay
             anchors.fill: parent
-            visible: win.menuVisible
             z: 900
+            visible: contextMenu.open || contextMenu.closing
 
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 onPressed: (mouse) => {
-                    win.closeContextMenu()
+                    contextMenu.close()
                     mouse.accepted = true
                 }
             }
 
-            Rectangle {
-                id: menuCard
-                width: 272
-                height: menuColumn.implicitHeight + 16
-                x: Math.max(8, Math.min(win.menuX, surface.width - width - 8))
-                y: Math.max(8, Math.min(win.menuY, surface.height - height - 8))
-                radius: Expressive.shapeMd
-                color: Expressive.surfaceContainerHigh
-                border.width: 1
-                border.color: Expressive.outlineVariant
+            FileMenu {
+                id: contextMenu
+                items: win.menuItems
+                onTriggered: (id) => win.runMenuAction(id, win.menuPath)
+            }
+        }
 
-                Column {
-                    id: menuColumn
-                    x: 8
-                    y: 8
-                    width: parent.width - 16
-                    spacing: 2
-                    Repeater {
-                        model: win.menuItems
-                        delegate: Item {
-                            id: menuRow
-                            property var item: modelData
-                            width: menuColumn.width
-                            height: item && item.separator ? 9 : 34
+        // ---------------- sort dropdown overlay ----------------
+        Item {
+            id: sortOverlay
+            anchors.fill: parent
+            z: 890
+            visible: sortMenu.open || sortMenu.closing
 
-                            Rectangle {
-                                visible: menuRow.item && menuRow.item.separator
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width
-                                height: 1
-                                color: Expressive.outlineVariant
-                            }
-                            Rectangle {
-                                visible: menuRow.item && !menuRow.item.separator
-                                anchors.fill: parent
-                                radius: Expressive.shapeSm
-                                color: menuMouse.containsMouse
-                                    ? Expressive.withAlpha(App.accentColor, 0.18)
-                                    : "transparent"
-                                opacity: menuRow.item && menuRow.item.enabled === false ? 0.4 : 1.0
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 10
-                                    anchors.right: shortcutText.left
-                                    anchors.rightMargin: 8
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: menuRow.item ? menuRow.item.label : ""
-                                    elide: Text.ElideRight
-                                    color: Expressive.content
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
-                                }
-                                Text {
-                                    id: shortcutText
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: 10
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: menuRow.item ? menuRow.item.shortcut : ""
-                                    color: Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
-                                }
-                                MouseArea {
-                                    id: menuMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: menuRow.item && menuRow.item.enabled !== false
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.runMenuAction(menuRow.item.id, win.menuPath)
-                                }
-                            }
-                        }
-                    }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onPressed: (mouse) => {
+                    sortMenu.close()
+                    mouse.accepted = true
                 }
+            }
+
+            FileMenu {
+                id: sortMenu
+                menuWidth: 220
+                items: win.buildSortItems()
+                onTriggered: (id) => win.runSortAction(id)
             }
         }
 
@@ -786,72 +1046,119 @@ Window {
             id: confirmDialog
             anchors.fill: parent
             z: 1000
-            onAccepted: File.invokeContextMenu("emptyRecycle", "")
+            onAccepted: win.confirmAccepted()
+            onCancelled: win.pendingAction = ""
         }
+    }
 
-        Shortcut {
-            sequence: "Ctrl+L"
-            onActivated: breadcrumb.startEdit()
+    Connections {
+        target: File
+        function onPropertyRequested(path) {
+            win.pendingAction = ""
+            confirmDialog.hasCancel = false
+            confirmDialog.show("属性", "属性窗口（Tender 自绘）正在开发中。\n" + path, "知道了", "")
         }
-        Shortcut {
-            sequence: "F5"
-            onActivated: File.refresh()
+    }
+
+    // ---------------- shortcuts ----------------
+    Shortcut {
+        sequence: "Ctrl+L"
+        enabled: !confirmDialog.open
+        onActivated: breadcrumb.startEdit()
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: !confirmDialog.open
+        onActivated: File.refresh()
+    }
+    Shortcut {
+        sequence: "Alt+Left"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.back()
+    }
+    Shortcut {
+        sequence: "Alt+Right"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.forward()
+    }
+    Shortcut {
+        sequence: "Alt+Up"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.up()
+    }
+    Shortcut {
+        sequence: "Backspace"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.up()
+    }
+    Shortcut {
+        sequence: "Ctrl+A"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.selectAll()
+    }
+    Shortcut {
+        sequence: "Return"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.openSelected()
+    }
+    Shortcut {
+        sequence: "Esc"
+        enabled: !confirmDialog.open
+        onActivated: {
+            if (contextMenu.open || contextMenu.closing)
+                contextMenu.close()
+            else if (sortMenu.open || sortMenu.closing)
+                sortMenu.close()
+            else if (quickArea.dragIndex >= 0)
+                quickArea.cancelDrag()
+            else
+                File.clearSelection()
         }
-        Shortcut {
-            sequence: "Alt+Left"
-            onActivated: File.back()
-        }
-        Shortcut {
-            sequence: "Alt+Right"
-            onActivated: File.forward()
-        }
-        Shortcut {
-            sequence: "Alt+Up"
-            onActivated: File.up()
-        }
-        Shortcut {
-            sequence: "Backspace"
-            enabled: !breadcrumb.editing
-            onActivated: File.up()
-        }
-        Shortcut {
-            sequence: "Ctrl+A"
-            enabled: !breadcrumb.editing
-            onActivated: File.selectAll()
-        }
-        Shortcut {
-            sequence: "Return"
-            enabled: !breadcrumb.editing && !win.menuVisible
-            onActivated: File.openSelected()
-        }
-        Shortcut {
-            sequence: "Esc"
-            enabled: !breadcrumb.editing
-            onActivated: {
-                if (win.menuVisible)
-                    win.closeContextMenu()
-                else
-                    File.clearSelection()
-            }
-        }
-        Shortcut {
-            sequence: "Ctrl+W"
-            onActivated: App.closeFileWindow()
-        }
-        Shortcut {
-            sequence: "Ctrl+Shift+C"
-            enabled: !breadcrumb.editing
-            onActivated: File.copyPath("")
-        }
-        Shortcut {
-            sequence: "Alt+Return"
-            enabled: !breadcrumb.editing
-            onActivated: File.invokeContextMenu("properties", File.firstSelectedPath())
-        }
-        Shortcut {
-            sequence: "Ctrl+Shift+N"
-            enabled: !breadcrumb.editing && !win.recycleView
-            onActivated: File.invokeContextMenu("newFolder", "")
-        }
+    }
+    Shortcut {
+        sequence: "Ctrl+W"
+        onActivated: App.closeFileWindow()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+C"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.copyPath("")
+    }
+    Shortcut {
+        sequence: "Alt+Return"
+        enabled: !win.shortcutsBlocked
+        onActivated: File.invokeContextMenu("properties", File.firstSelectedPath())
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: !win.shortcutsBlocked && !win.recycleView
+        onActivated: File.invokeContextMenu("newFolder", "")
+    }
+
+    // Required clipboard / delete shortcuts (R0).
+    Shortcut {
+        sequence: "Ctrl+C"
+        enabled: !win.shortcutsBlocked && File.selectedCount > 0 && !win.recycleView
+        onActivated: File.copySelection()
+    }
+    Shortcut {
+        sequence: "Ctrl+X"
+        enabled: !win.shortcutsBlocked && File.selectedCount > 0 && !win.recycleView
+        onActivated: File.cutSelection()
+    }
+    Shortcut {
+        sequence: "Ctrl+V"
+        enabled: !win.shortcutsBlocked && !win.recycleView
+        onActivated: File.paste()
+    }
+    Shortcut {
+        sequence: "Delete"
+        enabled: !win.shortcutsBlocked && File.selectedCount > 0
+        onActivated: win.requestDelete(false)
+    }
+    Shortcut {
+        sequence: "Shift+Delete"
+        enabled: !win.shortcutsBlocked && File.selectedCount > 0
+        onActivated: win.requestDelete(true)
     }
 }

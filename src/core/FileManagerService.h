@@ -3,7 +3,6 @@
 #include "core/FileListModel.h"
 
 #include <QHash>
-#include <QImage>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -17,7 +16,9 @@ class Settings;
 
 /// Backend for the Tender file window: navigation, async directory listing,
 /// breadcrumb/sidebar data, sorting, selection, recycle-bin view, context-menu
-/// item model and the read-mostly M0/M1 actions.
+/// item model, clipboard/IFileOperation actions and quick-access ordering.
+/// Never extracts Shell/Windows icons: every entry carries a self-drawn
+/// glyph kind from FileIconTheme.
 class FileManagerService : public QObject
 {
     Q_OBJECT
@@ -48,7 +49,7 @@ public:
         Initial,
     };
 
-    explicit FileManagerService(IconStore *icons, Settings *settings = nullptr,
+    explicit FileManagerService(IconStore *icons = nullptr, Settings *settings = nullptr,
                                 QObject *parent = nullptr);
     ~FileManagerService() override;
 
@@ -58,13 +59,22 @@ public:
     static bool isShellPath(const QString &path);
     static bool isRecyclePath(const QString &path);
 
+    /// Pure DROPFILES (CF_HDROP) blob helpers (unit-testable, no clipboard).
+    static QByteArray encodeDropFiles(const QStringList &paths);
+    static QStringList decodeDropFiles(const QByteArray &data);
+
+    /// System clipboard read/write: CF_HDROP + "Preferred DropEffect".
+    static bool writeClipboardPaths(const QStringList &paths, bool cut);
+    static bool readClipboardPaths(QStringList *paths, bool *cut);
+    static void clearClipboardPaths();
+
     /// Synchronous probe used by `--file-probe` (no GUI).
     static bool probeToFile(const QString &dir, const QString &file);
 
     /// Internal: invoked on the main thread from a worker after a scan.
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
-                         QHash<QString, QImage> icons, const QString &error,
-                         const QString &selectName);
+                         const QString &error, const QStringList &selectNames);
+    void applyFileOpResult(int opId, const QStringList &failed, const QString &error);
 
     QString path() const { return m_path; }
     bool recycleView() const { return isRecyclePath(m_path); }
@@ -96,6 +106,9 @@ public:
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void openInExplorer(const QString &target);
     Q_INVOKABLE void setSort(const QString &key);
+    Q_INVOKABLE void setSortKey(const QString &key);
+    Q_INVOKABLE void setSortDescending(bool descending);
+    Q_INVOKABLE void moveQuickAccess(int from, int to);
 
     Q_INVOKABLE QVariantList contextMenuItems(const QString &path, bool backdrop);
     Q_INVOKABLE void invokeContextMenu(const QString &action, const QString &path);
@@ -104,6 +117,14 @@ public:
     Q_INVOKABLE void copyPath(const QString &path);
     Q_INVOKABLE QString firstSelectedPath() const;
     Q_INVOKABLE QString rowPath(int row) const;
+    Q_INVOKABLE QStringList selectedPaths() const;
+
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void cutSelection();
+    Q_INVOKABLE void paste();
+    Q_INVOKABLE void deleteSelection(bool permanent);
+    Q_INVOKABLE void clearCut();
+    Q_INVOKABLE bool confirmDelete() const;
 
 signals:
     void pathChanged();
@@ -116,9 +137,11 @@ signals:
     void locationsChanged();
     void unlockRequested(const QString &path, const QString &hint);
     void pinRequested(const QString &path, const QString &target);
+    void propertyRequested(const QString &path);
 
 private:
-    void loadDirectory(const QString &target, HistoryMode mode, const QString &selectName = {});
+    void loadDirectory(const QString &target, HistoryMode mode,
+                       const QStringList &selectNames = {});
     void setError(const QString &error);
     void setLoading(bool loading);
     void buildLocations();
@@ -129,11 +152,12 @@ private:
     void sortEntries(QVector<FileEntry> &entries) const;
     void createNewFolder();
     void openTerminalAt(const QString &path);
-    void compressToZip(const QString &path);
     void runAsAdmin(const QString &path);
     void showProperties(const QString &path);
+    void startFileOp(const QString &kind, const QStringList &sources, const QString &destDir,
+                     bool permanent, const QString &hint, const QStringList &selectNames,
+                     bool clearClipboardAfter);
 
-    IconStore *m_icons = nullptr;
     Settings *m_settings = nullptr;
     FileListModel m_model;
     QVariantList m_locations;
@@ -147,9 +171,15 @@ private:
     QStringList m_forward;
     QThreadPool m_pool;
     std::atomic<int> m_requestId{0};
-    QSet<QString> m_knownIconKeys;
+    std::atomic<int> m_opId{0};
+    QSet<QString> m_cutPaths;
     int m_lastSelectedRow = -1;
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
     bool m_countVisit = false;
+    bool m_opBusy = false;
+    QString m_pendingOpKind;
+    QString m_pendingHint;
+    QStringList m_pendingSelectNames;
+    bool m_pendingClearClipboard = false;
 };

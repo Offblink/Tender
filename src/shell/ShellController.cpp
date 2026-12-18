@@ -1103,6 +1103,8 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
             initial = QDir::homePath();
         m_file->navigate(initial);
     }
+    if (m_fileWindow->property("closingRequested").toBool())
+        m_fileWindow->setProperty("closingRequested", false);
     if (!m_fileWindow->isVisible()) {
         const QRect avail = primaryGeometry();
         QRect target;
@@ -1132,6 +1134,9 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
         m_fileWindow->setGeometry(target);
         m_fileWindow->show();
         const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+        const DWORD cornerPref = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
+                              sizeof(cornerPref));
         m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("file:tender"));
     }
     forceForeground(m_fileWindow);
@@ -1139,14 +1144,28 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
 
 void ShellController::closeFileWindow()
 {
+    if (!m_fileWindow || !m_fileWindow->isVisible())
+        return;
+    if (reducedMotion() || !m_fileWindow->property("closingRequested").isValid()) {
+        finishCloseFileWindow();
+        return;
+    }
+    m_fileWindow->setProperty("closingRequested", true);
+}
+
+void ShellController::finishCloseFileWindow()
+{
     if (!m_fileWindow)
         return;
+    if (m_fileWindow->property("closingRequested").toBool())
+        m_fileWindow->setProperty("closingRequested", false);
     if (m_fileWindow->isVisible() && m_fileWindow->visibility() != QWindow::Maximized) {
         const QRect g = m_fileWindow->geometry();
         m_settings->setFileManagerWindowGeometry(
             QStringLiteral("%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
     }
-    m_fileWindow->hide();
+    if (m_fileWindow->isVisible())
+        m_fileWindow->hide();
     const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
     m_tracker->unregisterOwnWindow(hwnd);
 }
@@ -3048,6 +3067,8 @@ void ShellController::updateLockWindowState()
         if (m_unlockWindow && m_unlockWindow->isVisible())
             m_unlockWindow->hide();
         if (m_fileWindow && m_fileWindow->isVisible()) {
+            if (m_fileWindow->property("closingRequested").toBool())
+                m_fileWindow->setProperty("closingRequested", false);
             m_fileWindow->hide();
             if (m_tracker)
                 m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_fileWindow->winId()));
@@ -3095,7 +3116,7 @@ void ShellController::shutdown()
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
     if (m_fileWindow && m_fileWindow->isVisible())
-        closeFileWindow();
+        finishCloseFileWindow();
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();

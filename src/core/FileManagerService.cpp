@@ -1,8 +1,7 @@
 #include "core/FileManagerService.h"
 
-#include "core/IconProvider.h"
+#include "core/FileIconTheme.h"
 #include "core/Settings.h"
-#include "core/Win32Util.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -13,8 +12,8 @@
 #include <propsys.h>
 #include <knownfolders.h>
 
-#include <QCollator>
 #include <QClipboard>
+#include <QCollator>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -33,6 +32,10 @@
 #include <algorithm>
 #include <string>
 
+#ifndef FOFX_RECYCLEONDELETE
+#define FOFX_RECYCLEONDELETE 0x00080000
+#endif
+
 namespace {
 
 qint64 fileTimeToMs(const FILETIME &ft)
@@ -44,37 +47,6 @@ qint64 fileTimeToMs(const FILETIME &ft)
     return ms > 0 ? ms : 0;
 }
 
-QImage shellTypeIcon(bool folder, const QString &ext)
-{
-    SHFILEINFOW sfi{};
-    const QString sample = folder ? QStringLiteral("folder")
-                                  : (QStringLiteral("file") + ext);
-    const DWORD attrs = folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-    const DWORD_PTR res = SHGetFileInfoW(
-        reinterpret_cast<LPCWSTR>(sample.utf16()), attrs, &sfi, sizeof(sfi),
-        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
-    if (!res || !sfi.hIcon)
-        return {};
-    QImage image = winutil::imageFromHIcon(sfi.hIcon);
-    DestroyIcon(sfi.hIcon);
-    return image;
-}
-
-QImage shellPathIcon(const QString &path)
-{
-    if (path.isEmpty())
-        return {};
-    SHFILEINFOW sfi{};
-    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
-    const DWORD_PTR res = SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
-                                         SHGFI_ICON | SHGFI_LARGEICON);
-    if (!res || !sfi.hIcon)
-        return {};
-    QImage image = winutil::imageFromHIcon(sfi.hIcon);
-    DestroyIcon(sfi.hIcon);
-    return image;
-}
-
 QString fileExtension(const QString &name, bool isDir)
 {
     if (isDir)
@@ -83,15 +55,6 @@ QString fileExtension(const QString &name, bool isDir)
     if (dot <= 0 || dot >= name.size() - 1)
         return {};
     return name.mid(dot + 1).toLower();
-}
-
-QString iconKeyFor(bool isDir, const QString &ext)
-{
-    if (isDir)
-        return QStringLiteral("file:folder");
-    if (ext.isEmpty())
-        return QStringLiteral("file:file");
-    return QStringLiteral("file:ext:") + ext;
 }
 
 QString localizedKnownFolderName(const QString &path)
@@ -121,13 +84,22 @@ QString localizedKnownFolderName(const QString &path)
     return {};
 }
 
+bool openClipboardRetry(HWND owner)
+{
+    for (int i = 0; i < 12; ++i) {
+        if (OpenClipboard(owner))
+            return true;
+        Sleep(10);
+    }
+    return false;
+}
+
 struct DirScanResult {
     QVector<FileEntry> entries;
-    QHash<QString, QImage> icons;
     QString error;
 };
 
-DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool showHidden)
+DirScanResult scanDirectory(const QString &path, bool showHidden)
 {
     DirScanResult result;
 
@@ -171,8 +143,11 @@ DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool 
     IShellItem *item = nullptr;
     while (enumerator->Next(1, &item, nullptr) == S_OK) {
         SFGAOF attrs = 0;
-        const bool attrsOk = SUCCEEDED(item->GetAttributes(SFGAO_FOLDER | SFGAO_HIDDEN | SFGAO_SYSTEM, &attrs));
-        const bool isDir = attrsOk && (attrs & SFGAO_FOLDER);
+        const bool attrsOk = SUCCEEDED(item->GetAttributes(
+            SFGAO_FOLDER | SFGAO_HIDDEN | SFGAO_SYSTEM | SFGAO_STREAM | SFGAO_LINK, &attrs));
+        // Zip-like containers carry SFGAO_FOLDER too; treat them as files.
+        const bool isDir = attrsOk && (attrs & SFGAO_FOLDER) && !(attrs & SFGAO_STREAM);
+        const bool isLnkAttr = attrsOk && (attrs & SFGAO_LINK);
         const bool hidden = attrsOk && (attrs & SFGAO_HIDDEN);
         const bool system = attrsOk && (attrs & SFGAO_SYSTEM);
         if (system || (hidden && !showHidden)) {
@@ -212,6 +187,17 @@ DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool 
             name = QFileInfo(fullPath).fileName();
         if (name.isEmpty())
             name = fullPath;
+        // Recycle items report their original full path as the display name;
+        // the card only shows the item name (never the original location).
+        if (recycleMode && (name.contains(QLatin1Char('\\')) || name.contains(QLatin1Char('/')))) {
+            QString cleaned = name;
+            while (cleaned.endsWith(QLatin1Char('\\')) || cleaned.endsWith(QLatin1Char('/')))
+                cleaned.chop(1);
+            cleaned.replace(QLatin1Char('/'), QLatin1Char('\\'));
+            const int sep = cleaned.lastIndexOf(QLatin1Char('\\'));
+            if (sep >= 0 && sep < cleaned.size() - 1)
+                name = cleaned.mid(sep + 1);
+        }
 
         FileEntry entry;
         entry.name = name;
@@ -275,6 +261,8 @@ DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool 
         entry.deletedAt = deletedAt;
         entry.originalPath = originalPath;
         entry.extension = fileExtension(name, isDir);
+        if (entry.extension.isEmpty() && !isDir)
+            entry.extension = fileExtension(QFileInfo(fullPath).fileName(), false);
         if (typeName.isEmpty()) {
             if (isDir)
                 typeName = QStringLiteral("文件夹");
@@ -284,18 +272,8 @@ DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool 
                 typeName = QStringLiteral("文件");
         }
         entry.typeName = typeName;
-
-        const QString iconKey = iconKeyFor(isDir, entry.extension);
-        entry.iconKey = iconKey;
-        if (!knownIcons.contains(iconKey)) {
-            const QImage image = isDir ? shellTypeIcon(true, QString())
-                                       : shellTypeIcon(false, entry.extension.isEmpty()
-                                                                ? QString()
-                                                                : QStringLiteral(".") + entry.extension);
-            if (!image.isNull())
-                result.icons.insert(iconKey, image);
-            knownIcons.insert(iconKey);
-        }
+        entry.iconKind = FileIconTheme::kindFor(name, isDir, entry.extension,
+                                                isLnkAttr || entry.extension == QStringLiteral("lnk"));
 
         result.entries.push_back(std::move(entry));
         item->Release();
@@ -326,29 +304,26 @@ class FileScanTask : public QRunnable
 {
 public:
     FileScanTask(FileManagerService *service, int requestId, QString path,
-                 QSet<QString> knownIcons, bool showHidden, QString selectName)
+                 bool showHidden, QStringList selectNames)
         : m_service(service)
         , m_requestId(requestId)
         , m_path(std::move(path))
-        , m_knownIcons(std::move(knownIcons))
         , m_showHidden(showHidden)
-        , m_selectName(std::move(selectName))
+        , m_selectNames(std::move(selectNames))
     {
     }
 
     void run() override
     {
-        DirScanResult result = scanDirectory(m_path, m_knownIcons, m_showHidden);
+        DirScanResult result = scanDirectory(m_path, m_showHidden);
         FileManagerService *service = m_service;
         if (!service)
             return;
         QMetaObject::invokeMethod(
             service,
             [service, id = m_requestId, path = m_path, entries = std::move(result.entries),
-             icons = std::move(result.icons), error = std::move(result.error),
-             select = std::move(m_selectName)]() mutable {
-                service->applyScanResult(id, path, std::move(entries), std::move(icons), error,
-                                         select);
+             error = std::move(result.error), select = std::move(m_selectNames)]() mutable {
+                service->applyScanResult(id, path, std::move(entries), error, select);
             },
             Qt::QueuedConnection);
     }
@@ -357,34 +332,156 @@ private:
     FileManagerService *m_service = nullptr;
     int m_requestId = 0;
     QString m_path;
-    QSet<QString> m_knownIcons;
     bool m_showHidden = false;
-    QString m_selectName;
+    QStringList m_selectNames;
+};
+
+struct FileOpSpec {
+    QString kind; // copy | move | delete
+    QStringList sources;
+    QString destDir;
+    bool permanent = false;
+};
+
+struct FileOpOutcome {
+    QStringList failed;
+    QString error;
+};
+
+FileOpOutcome performFileOp(const FileOpSpec &spec)
+{
+    FileOpOutcome out;
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(comHr);
+
+    IFileOperation *op = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op));
+    if (FAILED(hr) || !op) {
+        out.error = QStringLiteral("无法初始化文件操作");
+        if (needUninit)
+            CoUninitialize();
+        return out;
+    }
+
+    const bool isDelete = spec.kind == QStringLiteral("delete");
+    DWORD flags = FOF_NOCONFIRMMKDIR;
+    if (isDelete) {
+        if (spec.permanent)
+            flags |= FOF_NOCONFIRMATION;
+        else
+            flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION;
+    } else {
+        flags |= FOF_ALLOWUNDO;
+    }
+    op->SetOperationFlags(flags);
+
+    IShellItem *dest = nullptr;
+    if (!isDelete && !spec.destDir.isEmpty()) {
+        const std::wstring wdest = QDir::toNativeSeparators(spec.destDir).toStdWString();
+        SHCreateItemFromParsingName(wdest.c_str(), nullptr, IID_PPV_ARGS(&dest));
+    }
+
+    int queued = 0;
+    for (const QString &source : spec.sources) {
+        const std::wstring wsrc = QDir::toNativeSeparators(source).toStdWString();
+        IShellItem *item = nullptr;
+        if (FAILED(SHCreateItemFromParsingName(wsrc.c_str(), nullptr, IID_PPV_ARGS(&item))) || !item) {
+            out.failed.append(source);
+            continue;
+        }
+        HRESULT qhr = E_FAIL;
+        if (isDelete)
+            qhr = op->DeleteItem(item, nullptr);
+        else if (spec.kind == QStringLiteral("move") && dest)
+            qhr = op->MoveItem(item, dest, nullptr, nullptr);
+        else if (dest)
+            qhr = op->CopyItem(item, dest, nullptr, nullptr);
+        item->Release();
+        if (SUCCEEDED(qhr))
+            ++queued;
+        else
+            out.failed.append(source);
+    }
+
+    if (queued > 0) {
+        hr = op->PerformOperations();
+        BOOL aborted = FALSE;
+        op->GetAnyOperationsAborted(&aborted);
+        if (FAILED(hr) && out.error.isEmpty())
+            out.error = QStringLiteral("文件操作失败（0x%1）")
+                            .arg(quint32(hr), 8, 16, QLatin1Char('0'));
+    }
+    if (dest)
+        dest->Release();
+    op->Release();
+    if (needUninit)
+        CoUninitialize();
+
+    // Verify which sources were not moved/deleted/copied.
+    for (const QString &source : spec.sources) {
+        if (out.failed.contains(source))
+            continue;
+        const QFileInfo srcInfo(source);
+        bool failed = false;
+        if (isDelete) {
+            failed = srcInfo.exists();
+        } else {
+            const QString base = srcInfo.fileName();
+            const QString dst = QDir(spec.destDir).filePath(base);
+            if (spec.kind == QStringLiteral("move"))
+                failed = srcInfo.exists() && !QFileInfo::exists(dst);
+            else
+                failed = !QFileInfo::exists(dst) && srcInfo.exists();
+        }
+        if (failed)
+            out.failed.append(source);
+    }
+    return out;
+}
+
+class FileOpTask : public QRunnable
+{
+public:
+    FileOpTask(FileManagerService *service, int opId, FileOpSpec spec)
+        : m_service(service)
+        , m_opId(opId)
+        , m_spec(std::move(spec))
+    {
+    }
+
+    void run() override
+    {
+        FileOpOutcome outcome = performFileOp(m_spec);
+        FileManagerService *svc = m_service;
+        if (!svc)
+            return;
+        QMetaObject::invokeMethod(
+            svc,
+            [svc, id = m_opId, failed = std::move(outcome.failed), error = std::move(outcome.error)]() {
+                svc->applyFileOpResult(id, failed, error);
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    FileManagerService *m_service = nullptr;
+    int m_opId = 0;
+    FileOpSpec m_spec;
 };
 
 } // namespace
 
 FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QObject *parent)
     : QObject(parent)
-    , m_icons(icons)
     , m_settings(settings)
 {
+    Q_UNUSED(icons);
     m_pool.setMaxThreadCount(2);
 
     if (m_settings) {
         m_sortKey = m_settings->fileManagerSortKey();
         m_sortDescending = m_settings->fileManagerSortDescending();
     }
-
-    auto registerBaseIcon = [this](const QString &key, const QImage &image) {
-        m_knownIconKeys.insert(key);
-        if (m_icons && !image.isNull() && !m_icons->contains(key))
-            m_icons->setImage(key, image);
-    };
-    registerBaseIcon(QStringLiteral("file:folder"), shellTypeIcon(true, QString()));
-    registerBaseIcon(QStringLiteral("file:file"), shellTypeIcon(false, QString()));
-    registerBaseIcon(QStringLiteral("file:drive"), shellPathIcon(QStringLiteral("C:\\")));
-    registerBaseIcon(QStringLiteral("file:recycle"), shellTypeIcon(true, QString()));
 
     connect(&m_model, &FileListModel::selectionChanged, this, [this]() {
         emit selectionChanged();
@@ -417,6 +514,7 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
 FileManagerService::~FileManagerService()
 {
     m_requestId.fetch_add(1);
+    m_opId.fetch_add(1);
     m_pool.waitForDone();
 }
 
@@ -434,12 +532,13 @@ void FileManagerService::rebuildQuickAccess()
             continue;
         QVariantMap map;
         map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+        map.insert(QStringLiteral("section"), QStringLiteral("quick"));
         const QString localized = localizedKnownFolderName(path);
         map.insert(QStringLiteral("name"),
                    !localized.isEmpty() ? localized
                    : (info.fileName().isEmpty() ? path : info.fileName()));
         map.insert(QStringLiteral("path"), path);
-        map.insert(QStringLiteral("iconKey"), QStringLiteral("file:folder"));
+        map.insert(QStringLiteral("iconKind"), QStringLiteral("folder"));
         m_quickAccess.append(map);
     }
 }
@@ -460,12 +559,13 @@ void FileManagerService::rebuildFrequent()
         const QFileInfo info(path);
         QVariantMap map;
         map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+        map.insert(QStringLiteral("section"), QStringLiteral("frequent"));
         const QString localized = localizedKnownFolderName(path);
         map.insert(QStringLiteral("name"),
                    !localized.isEmpty() ? localized
                    : (info.fileName().isEmpty() ? path : info.fileName()));
         map.insert(QStringLiteral("path"), path);
-        map.insert(QStringLiteral("iconKey"), QStringLiteral("file:folder"));
+        map.insert(QStringLiteral("iconKind"), QStringLiteral("folder"));
         map.insert(QStringLiteral("count"), count);
         m_frequent.append(map);
     }
@@ -528,19 +628,21 @@ void FileManagerService::buildLocations()
             const QString letter = root.left(2);
             QVariantMap map;
             map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+            map.insert(QStringLiteral("section"), QStringLiteral("locations"));
             map.insert(QStringLiteral("name"),
                        (label.isEmpty() ? typeText : label) + QStringLiteral(" (%1)").arg(letter));
             map.insert(QStringLiteral("path"), QDir::toNativeSeparators(root));
-            map.insert(QStringLiteral("iconKey"), QStringLiteral("file:drive"));
+            map.insert(QStringLiteral("iconKind"), QStringLiteral("drive"));
             m_locations.append(map);
         }
     }
 
     QVariantMap recycle;
     recycle.insert(QStringLiteral("kind"), QStringLiteral("item"));
+    recycle.insert(QStringLiteral("section"), QStringLiteral("locations"));
     recycle.insert(QStringLiteral("name"), QStringLiteral("回收站"));
     recycle.insert(QStringLiteral("path"), QStringLiteral("shell:RecycleBinFolder"));
-    recycle.insert(QStringLiteral("iconKey"), QStringLiteral("file:recycle"));
+    recycle.insert(QStringLiteral("iconKind"), QStringLiteral("recycle"));
     m_locations.append(recycle);
 
     rebuildQuickAccess();
@@ -648,6 +750,189 @@ bool FileManagerService::isRecyclePath(const QString &path)
     return p.compare(clsid, Qt::CaseInsensitive) == 0;
 }
 
+QByteArray FileManagerService::encodeDropFiles(const QStringList &paths)
+{
+    QByteArray out;
+    if (paths.isEmpty())
+        return out;
+    out.resize(int(sizeof(DROPFILES)));
+    DROPFILES df{};
+    df.pFiles = sizeof(DROPFILES);
+    df.fWide = TRUE;
+    memcpy(out.data(), &df, sizeof(df));
+    const QChar nul(0);
+    for (const QString &raw : paths) {
+        const QString native = QDir::toNativeSeparators(raw);
+        out.append(reinterpret_cast<const char *>(native.utf16()),
+                   native.size() * int(sizeof(QChar)));
+        out.append(reinterpret_cast<const char *>(&nul), int(sizeof(QChar)));
+    }
+    out.append(reinterpret_cast<const char *>(&nul), int(sizeof(QChar)));
+    return out;
+}
+
+QStringList FileManagerService::decodeDropFiles(const QByteArray &data)
+{
+    QStringList out;
+    if (data.size() < int(sizeof(DROPFILES)))
+        return out;
+    DROPFILES df{};
+    memcpy(&df, data.constData(), sizeof(df));
+    if (df.pFiles < int(sizeof(DROPFILES)) || df.pFiles >= data.size())
+        return out;
+    const char *p = data.constData() + df.pFiles;
+    const char *end = data.constData() + data.size();
+    if (df.fWide) {
+        QString cur;
+        while (p + int(sizeof(QChar)) <= end) {
+            quint16 ch = 0;
+            memcpy(&ch, p, sizeof(ch));
+            p += int(sizeof(QChar));
+            if (ch == 0) {
+                if (cur.isEmpty())
+                    break;
+                out.append(cur);
+                cur.clear();
+            } else {
+                cur.append(QChar(ch));
+            }
+        }
+        if (!cur.isEmpty())
+            out.append(cur);
+    } else {
+        while (p < end) {
+            const char *start = p;
+            while (p < end && *p != '\0')
+                ++p;
+            if (p == start)
+                break;
+            out.append(QString::fromLocal8Bit(QByteArray(start, int(p - start))));
+            if (p < end)
+                ++p;
+        }
+    }
+    return out;
+}
+
+bool FileManagerService::writeClipboardPaths(const QStringList &paths, bool cut)
+{
+    if (paths.isEmpty())
+        return false;
+    const QByteArray blob = encodeDropFiles(paths);
+    if (blob.isEmpty())
+        return false;
+    if (!openClipboardRetry(nullptr))
+        return false;
+    bool ok = false;
+    if (EmptyClipboard()) {
+        HGLOBAL hDrop = GlobalAlloc(GMEM_MOVEABLE, SIZE_T(blob.size()));
+        if (hDrop) {
+            void *dst = GlobalLock(hDrop);
+            if (dst) {
+                memcpy(dst, blob.constData(), size_t(blob.size()));
+                GlobalUnlock(hDrop);
+            }
+            if (SetClipboardData(CF_HDROP, hDrop))
+                ok = true;
+            else
+                GlobalFree(hDrop);
+        }
+        const UINT fmt = RegisterClipboardFormatW(L"Preferred DropEffect");
+        HGLOBAL hEff = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+        if (fmt && hEff) {
+            void *dst = GlobalLock(hEff);
+            if (dst) {
+                const DWORD effect = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+                memcpy(dst, &effect, sizeof(effect));
+                GlobalUnlock(hEff);
+            }
+            if (!SetClipboardData(fmt, hEff))
+                GlobalFree(hEff);
+        } else if (hEff) {
+            GlobalFree(hEff);
+        }
+    }
+    CloseClipboard();
+    return ok;
+}
+
+bool FileManagerService::readClipboardPaths(QStringList *paths, bool *cut)
+{
+    if (!paths)
+        return false;
+    paths->clear();
+    if (cut)
+        *cut = false;
+    if (!openClipboardRetry(nullptr))
+        return false;
+    HANDLE hDrop = GetClipboardData(CF_HDROP);
+    if (!hDrop) {
+        CloseClipboard();
+        return false;
+    }
+    const SIZE_T total = GlobalSize(hDrop);
+    const DROPFILES *df = static_cast<const DROPFILES *>(GlobalLock(hDrop));
+    if (df) {
+        const char *base = reinterpret_cast<const char *>(df);
+        const SIZE_T header = sizeof(DROPFILES);
+        if (df->pFiles >= header && SIZE_T(df->pFiles) < total) {
+            const char *p = base + df->pFiles;
+            const char *end = base + total;
+            if (df->fWide) {
+                QString cur;
+                while (p + int(sizeof(QChar)) <= end) {
+                    quint16 ch = 0;
+                    memcpy(&ch, p, sizeof(ch));
+                    p += int(sizeof(QChar));
+                    if (ch == 0) {
+                        if (cur.isEmpty())
+                            break;
+                        paths->append(cur);
+                        cur.clear();
+                    } else {
+                        cur.append(QChar(ch));
+                    }
+                }
+                if (!cur.isEmpty())
+                    paths->append(cur);
+            } else {
+                while (p < end) {
+                    const char *start = p;
+                    while (p < end && *p != '\0')
+                        ++p;
+                    if (p == start)
+                        break;
+                    paths->append(QString::fromLocal8Bit(QByteArray(start, int(p - start))));
+                    if (p < end)
+                        ++p;
+                }
+            }
+        }
+        GlobalUnlock(hDrop);
+    }
+    const UINT fmt = RegisterClipboardFormatW(L"Preferred DropEffect");
+    if (fmt && cut) {
+        HANDLE hEff = GetClipboardData(fmt);
+        if (hEff) {
+            const DWORD *eff = static_cast<const DWORD *>(GlobalLock(hEff));
+            if (eff) {
+                *cut = ((*eff) & DROPEFFECT_MOVE) != 0;
+                GlobalUnlock(hEff);
+            }
+        }
+    }
+    CloseClipboard();
+    return !paths->isEmpty();
+}
+
+void FileManagerService::clearClipboardPaths()
+{
+    if (!openClipboardRetry(nullptr))
+        return;
+    EmptyClipboard();
+    CloseClipboard();
+}
+
 QVariantList FileManagerService::breadcrumb() const
 {
     QVariantList out;
@@ -743,7 +1028,7 @@ void FileManagerService::setLoading(bool loading)
 }
 
 void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
-                                       const QString &selectName)
+                                       const QStringList &selectNames)
 {
     if (target.isEmpty())
         return;
@@ -777,7 +1062,7 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
     setLoading(true);
 
     const int requestId = ++m_requestId;
-    m_pool.start(new FileScanTask(this, requestId, target, m_knownIconKeys, false, selectName));
+    m_pool.start(new FileScanTask(this, requestId, target, false, selectNames));
 }
 
 bool FileManagerService::navigate(const QString &input)
@@ -811,7 +1096,7 @@ bool FileManagerService::navigate(const QString &input)
             setError(QStringLiteral("路径无效：") + input);
             return false;
         }
-        loadDirectory(parent, HistoryMode::NewEntry, info.fileName());
+        loadDirectory(parent, HistoryMode::NewEntry, {info.fileName()});
         return true;
     }
     if (!info.isDir()) {
@@ -870,17 +1155,10 @@ void FileManagerService::refresh()
 
 void FileManagerService::applyScanResult(int requestId, const QString &path,
                                          QVector<FileEntry> entries,
-                                         QHash<QString, QImage> icons, const QString &error,
-                                         const QString &selectName)
+                                         const QString &error, const QStringList &selectNames)
 {
     if (requestId != m_requestId.load() || path != m_path)
         return;
-
-    for (auto it = icons.cbegin(); it != icons.cend(); ++it) {
-        m_knownIconKeys.insert(it.key());
-        if (m_icons)
-            m_icons->setImage(it.key(), it.value());
-    }
 
     if (!error.isEmpty()) {
         m_model.clear();
@@ -892,8 +1170,9 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     setError(QString());
     sortEntries(entries);
     m_model.setEntries(std::move(entries));
-    if (!selectName.isEmpty())
-        m_model.selectPaths({selectName});
+    m_model.setCutPaths(m_cutPaths);
+    if (!selectNames.isEmpty())
+        m_model.selectPaths(selectNames);
     setLoading(false);
     if (m_countVisit) {
         m_countVisit = false;
@@ -939,7 +1218,6 @@ void FileManagerService::openInExplorer(const QString &target)
     if (normalized.isEmpty())
         return;
     const QFileInfo info(normalized);
-    const std::wstring native = normalized.toStdWString();
     if (info.isDir()) {
         const std::wstring params = QStringLiteral("\"%1\"").arg(normalized).toStdWString();
         ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
@@ -1059,6 +1337,65 @@ void FileManagerService::setSort(const QString &key)
     emit sortChanged();
 }
 
+void FileManagerService::setSortKey(const QString &key)
+{
+    static const QStringList allowed = {
+        QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
+        QStringLiteral("modified"), QStringLiteral("created")
+    };
+    const QString k = allowed.contains(key) ? key : QStringLiteral("name");
+    if (m_sortKey == k)
+        return;
+    m_sortKey = k;
+    if (m_settings)
+        m_settings->setFileManagerSortKey(m_sortKey);
+    QVector<FileEntry> entries = m_model.entries();
+    sortEntries(entries);
+    m_model.setEntries(std::move(entries));
+    emit sortChanged();
+}
+
+void FileManagerService::setSortDescending(bool descending)
+{
+    if (m_sortDescending == descending)
+        return;
+    m_sortDescending = descending;
+    if (m_settings)
+        m_settings->setFileManagerSortDescending(m_sortDescending);
+    QVector<FileEntry> entries = m_model.entries();
+    sortEntries(entries);
+    m_model.setEntries(std::move(entries));
+    emit sortChanged();
+}
+
+void FileManagerService::moveQuickAccess(int from, int to)
+{
+    if (!m_settings)
+        return;
+    if (from == to || from < 0 || to < 0 || from >= m_quickAccess.size()
+        || to >= m_quickAccess.size())
+        return;
+    const QString fromPath = m_quickAccess.at(from).toMap().value(QStringLiteral("path")).toString();
+    const QString toPath = m_quickAccess.at(to).toMap().value(QStringLiteral("path")).toString();
+    QStringList list = m_settings->fileManagerQuickAccess();
+    int rawFrom = -1;
+    int rawTo = -1;
+    for (int i = 0; i < list.size(); ++i) {
+        const QString normalized = normalizeInputPath(list.at(i));
+        if (rawFrom < 0 && normalized.compare(fromPath, Qt::CaseInsensitive) == 0)
+            rawFrom = i;
+        if (rawTo < 0 && normalized.compare(toPath, Qt::CaseInsensitive) == 0)
+            rawTo = i;
+    }
+    if (rawFrom < 0 || rawTo < 0)
+        return;
+    list.move(rawFrom, rawTo);
+    m_settings->setFileManagerQuickAccess(list);
+    rebuildQuickAccess();
+    rebuildSidebar();
+    emit locationsChanged();
+}
+
 QVariantList FileManagerService::contextMenuItems(const QString &path, bool backdrop)
 {
     QVariantList items;
@@ -1107,12 +1444,16 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     }
 
     const QFileInfo info(path);
-    const bool exists = info.exists();
+    // QFileInfo::exists() reports false for regular .lnk files on Windows;
+    // query the Win32 attributes directly so shortcut items get their menu.
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    const DWORD fileAttrs = GetFileAttributesW(wpath.c_str());
+    const bool exists = fileAttrs != INVALID_FILE_ATTRIBUTES;
     if (!exists) {
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
         return items;
     }
-    const bool isDir = info.isDir();
+    const bool isDir = (fileAttrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
     const QString ext = info.suffix().toLower();
     const bool isExe = !isDir && ext == QStringLiteral("exe");
     const bool isLnk = !isDir && ext == QStringLiteral("lnk");
@@ -1131,7 +1472,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
     }
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
-    add(QStringLiteral("compress"), QStringLiteral("压缩为 ZIP"));
     addSeparator();
     add(QStringLiteral("unlock"), QStringLiteral("解锁文件…"));
     addSeparator();
@@ -1159,50 +1499,7 @@ void FileManagerService::showProperties(const QString &path)
 {
     if (path.isEmpty())
         return;
-    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.lpVerb = L"properties";
-    sei.lpFile = wpath.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    ShellExecuteExW(&sei);
-}
-
-void FileManagerService::compressToZip(const QString &path)
-{
-    if (path.isEmpty() || isRecyclePath(path))
-        return;
-    const QFileInfo info(path);
-    if (!info.exists())
-        return;
-    const QString tar = QStandardPaths::findExecutable(QStringLiteral("tar"));
-    if (tar.isEmpty()) {
-        setError(QStringLiteral("未找到 tar.exe，无法压缩"));
-        return;
-    }
-    const QString parent = info.absolutePath();
-    const QString base = info.fileName();
-    QString zipName = base + QStringLiteral(".zip");
-    int n = 2;
-    while (QFileInfo::exists(QDir(parent).filePath(zipName)))
-        zipName = QStringLiteral("%1 (%2).zip").arg(base).arg(n++);
-    const QString zipPath = QDir(parent).filePath(zipName);
-    auto *process = new QProcess(this);
-    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, process, parent, zipName](int code, QProcess::ExitStatus) {
-                process->deleteLater();
-                if (code != 0) {
-                    setError(QStringLiteral("压缩失败"));
-                    return;
-                }
-                if (m_path.compare(parent, Qt::CaseInsensitive) == 0)
-                    loadDirectory(parent, HistoryMode::Refresh, zipName);
-                else
-                    refresh();
-            });
-    process->start(tar, {QStringLiteral("-a"), QStringLiteral("-c"), QStringLiteral("-f"),
-                         zipPath, QStringLiteral("-C"), parent, base});
+    emit propertyRequested(path);
 }
 
 void FileManagerService::createNewFolder()
@@ -1217,7 +1514,7 @@ void FileManagerService::createNewFolder()
         setError(QStringLiteral("无法新建文件夹"));
         return;
     }
-    loadDirectory(m_path, HistoryMode::Refresh, name);
+    loadDirectory(m_path, HistoryMode::Refresh, {name});
 }
 
 void FileManagerService::openTerminalAt(const QString &path)
@@ -1269,8 +1566,6 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             navigate(path);
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
-    } else if (action == QStringLiteral("compress")) {
-        compressToZip(path);
     } else if (action == QStringLiteral("properties")) {
         showProperties(path);
     } else if (action == QStringLiteral("unlock")) {
@@ -1297,7 +1592,7 @@ bool FileManagerService::isQuickAccessPinned(const QString &path) const
     if (normalized.isEmpty())
         return false;
     for (const QString &p : m_settings->fileManagerQuickAccess()) {
-        if (p.compare(normalized, Qt::CaseInsensitive) == 0)
+        if (normalizeInputPath(p).compare(normalized, Qt::CaseInsensitive) == 0)
             return true;
     }
     return false;
@@ -1313,7 +1608,7 @@ void FileManagerService::toggleQuickAccessPin(const QString &path)
     QStringList list = m_settings->fileManagerQuickAccess();
     bool removed = false;
     for (int i = list.size() - 1; i >= 0; --i) {
-        if (list.at(i).compare(normalized, Qt::CaseInsensitive) == 0) {
+        if (normalizeInputPath(list.at(i)).compare(normalized, Qt::CaseInsensitive) == 0) {
             list.removeAt(i);
             removed = true;
         }
@@ -1350,6 +1645,127 @@ QString FileManagerService::rowPath(int row) const
     return entry ? entry->path : QString();
 }
 
+QStringList FileManagerService::selectedPaths() const
+{
+    const QSet<QString> selected = m_model.selectedPaths();
+    QStringList out;
+    if (selected.isEmpty())
+        return out;
+    for (const FileEntry &entry : m_model.entries()) {
+        if (selected.contains(entry.path))
+            out.append(entry.path);
+    }
+    return out;
+}
+
+bool FileManagerService::confirmDelete() const
+{
+    return m_settings ? m_settings->fileManagerConfirmDelete() : true;
+}
+
+void FileManagerService::copySelection()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || recycleView())
+        return;
+    if (writeClipboardPaths(paths, false)) {
+        m_cutPaths.clear();
+        m_model.setCutPaths({});
+    }
+}
+
+void FileManagerService::cutSelection()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || recycleView())
+        return;
+    if (writeClipboardPaths(paths, true)) {
+        m_cutPaths = QSet<QString>(paths.begin(), paths.end());
+        m_model.setCutPaths(m_cutPaths);
+    }
+}
+
+void FileManagerService::clearCut()
+{
+    if (m_cutPaths.isEmpty())
+        return;
+    m_cutPaths.clear();
+    m_model.setCutPaths({});
+}
+
+void FileManagerService::paste()
+{
+    if (m_path.isEmpty() || recycleView() || isShellPath(m_path))
+        return;
+    QStringList paths;
+    bool cut = false;
+    if (!readClipboardPaths(&paths, &cut))
+        return;
+    QStringList names;
+    names.reserve(paths.size());
+    for (const QString &p : paths)
+        names.append(QFileInfo(p).fileName());
+    startFileOp(cut ? QStringLiteral("move") : QStringLiteral("copy"), paths, m_path, false,
+                QStringLiteral("move"), names, cut);
+}
+
+void FileManagerService::deleteSelection(bool permanent)
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+        return;
+    const bool perm = permanent || recycleView() || isShellPath(m_path);
+    startFileOp(QStringLiteral("delete"), paths, QString(), perm, QStringLiteral("delete"), {},
+                false);
+}
+
+void FileManagerService::startFileOp(const QString &kind, const QStringList &sources,
+                                     const QString &destDir, bool permanent, const QString &hint,
+                                     const QStringList &selectNames, bool clearClipboardAfter)
+{
+    if (sources.isEmpty() || m_opBusy)
+        return;
+    m_opBusy = true;
+    m_pendingOpKind = kind;
+    m_pendingHint = hint;
+    m_pendingSelectNames = selectNames;
+    m_pendingClearClipboard = clearClipboardAfter;
+    const int opId = ++m_opId;
+    FileOpSpec spec;
+    spec.kind = kind;
+    spec.sources = sources;
+    spec.destDir = destDir;
+    spec.permanent = permanent;
+    m_pool.start(new FileOpTask(this, opId, std::move(spec)));
+}
+
+void FileManagerService::applyFileOpResult(int opId, const QStringList &failed,
+                                           const QString &error)
+{
+    if (opId != m_opId.load())
+        return;
+    m_opBusy = false;
+    if (!error.isEmpty())
+        setError(error);
+    else if (!failed.isEmpty())
+        setError(QStringLiteral("操作未完成，文件可能被占用"));
+    if (!failed.isEmpty())
+        emit unlockRequested(failed.first(), m_pendingHint);
+    if (m_pendingClearClipboard) {
+        m_cutPaths.clear();
+        m_model.setCutPaths({});
+        clearClipboardPaths();
+    }
+    const QStringList selectNames = m_pendingSelectNames;
+    const bool wasDelete = m_pendingOpKind == QStringLiteral("delete");
+    m_pendingSelectNames.clear();
+    m_pendingClearClipboard = false;
+    if (wasDelete)
+        m_model.clearSelection();
+    if (!m_path.isEmpty())
+        loadDirectory(m_path, HistoryMode::Refresh, selectNames);
+}
+
 bool FileManagerService::probeToFile(const QString &dir, const QString &file)
 {
     const QString normalized = normalizeInputPath(dir);
@@ -1365,8 +1781,7 @@ bool FileManagerService::probeToFile(const QString &dir, const QString &file)
     if (normalized.isEmpty()) {
         error = QStringLiteral("路径无效");
     } else if (recycle) {
-        DirScanResult result = scanDirectory(QStringLiteral("shell:RecycleBinFolder"),
-                                             QSet<QString>(), false);
+        DirScanResult result = scanDirectory(QStringLiteral("shell:RecycleBinFolder"), false);
         entries = std::move(result.entries);
         error = result.error;
         ok = error.isEmpty();
@@ -1375,7 +1790,7 @@ bool FileManagerService::probeToFile(const QString &dir, const QString &file)
     } else if (!QFileInfo(normalized).isDir()) {
         error = QStringLiteral("不是文件夹");
     } else {
-        DirScanResult result = scanDirectory(normalized, QSet<QString>(), false);
+        DirScanResult result = scanDirectory(normalized, false);
         entries = std::move(result.entries);
         error = result.error;
         ok = error.isEmpty();
@@ -1397,9 +1812,8 @@ bool FileManagerService::probeToFile(const QString &dir, const QString &file)
         row.insert(QStringLiteral("created"), e.created);
         row.insert(QStringLiteral("createdText"), FileListModel::formatModified(e.created));
         row.insert(QStringLiteral("typeName"), e.typeName);
-        row.insert(QStringLiteral("iconKey"), e.iconKey);
+        row.insert(QStringLiteral("iconKind"), e.iconKind);
         row.insert(QStringLiteral("hidden"), e.hidden);
-        row.insert(QStringLiteral("originalPath"), e.originalPath);
         row.insert(QStringLiteral("deletedAt"), e.deletedAt);
         row.insert(QStringLiteral("deletedText"), FileListModel::formatModified(e.deletedAt));
         array.append(row);

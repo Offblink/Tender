@@ -28,6 +28,8 @@ set(APP_SOURCES
     src/core/EverythingSearch.cpp
     src/core/FileListModel.h
     src/core/FileListModel.cpp
+    src/core/FileIconTheme.h
+    src/core/FileIconTheme.cpp
     src/core/FileManagerService.h
     src/core/FileManagerService.cpp
     src/core/NotificationService.h
@@ -105,6 +107,8 @@ set(QML_FILES
     qml/components/InputField.qml
     qml/components/FileBreadcrumb.qml
     qml/components/FileGlyph.qml
+    qml/components/FileCard.qml
+    qml/components/FileMenu.qml
     qml/components/TenderGlyph.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
@@ -160,6 +164,7 @@ if(BUILD_TESTING)
         src/core/Pinyin.h src/core/Pinyin.cpp src/core/PinyinData.inc
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp
         src/core/FileListModel.h src/core/FileListModel.cpp
+        src/core/FileIconTheme.h src/core/FileIconTheme.cpp
         src/core/FileManagerService.h src/core/FileManagerService.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp

@@ -408,6 +408,19 @@ void Settings::setFileManagerSortDescending(bool value)
     m_settings.sync();
 }
 
+bool Settings::fileManagerConfirmDelete() const
+{
+    return m_settings.value(QStringLiteral("fileManager.confirmDelete"), true).toBool();
+}
+
+void Settings::setFileManagerConfirmDelete(bool value)
+{
+    if (fileManagerConfirmDelete() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.confirmDelete"), value);
+    m_settings.sync();
+}
+
 bool Settings::mediaKeysEnabled() const
 {
     return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();

@@ -11,6 +11,7 @@ struct FileEntry {
     QString path;
     QString typeName;
     QString iconKey;
+    QString iconKind;
     QString extension;
     QString originalPath;
     bool isDir = false;
@@ -50,6 +51,8 @@ public:
         DeletedTextRole,
         CreatedRole,
         CreatedTextRole,
+        IconKindRole,
+        CutRole,
     };
 
     explicit FileListModel(QObject *parent = nullptr);
@@ -80,6 +83,8 @@ public:
     void selectPaths(const QStringList &names);
     void applyMarquee(const QVector<int> &rows, bool add);
     void restoreSelection(const QSet<QString> &paths);
+    void setCutPaths(const QSet<QString> &paths);
+    QSet<QString> cutPaths() const { return m_cutPaths; }
 
 signals:
     void countChanged();
@@ -90,4 +95,5 @@ private:
 
     QVector<FileEntry> m_entries;
     QSet<QString> m_selected;
+    QSet<QString> m_cutPaths;
 };

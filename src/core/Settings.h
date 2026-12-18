@@ -76,6 +76,8 @@ public:
     void setFileManagerSortKey(const QString &key);
     bool fileManagerSortDescending() const;
     void setFileManagerSortDescending(bool value);
+    bool fileManagerConfirmDelete() const;
+    void setFileManagerConfirmDelete(bool value);
     bool mediaKeysEnabled() const;
     void setMediaKeysEnabled(bool value);
 

@@ -77,6 +77,10 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const
         return e.created;
     case CreatedTextRole:
         return formatModified(e.created);
+    case IconKindRole:
+        return e.iconKind;
+    case CutRole:
+        return m_cutPaths.contains(e.path);
     default:
         return {};
     }
@@ -102,6 +106,8 @@ QHash<int, QByteArray> FileListModel::roleNames() const
         {DeletedTextRole, "deletedText"},
         {CreatedRole, "created"},
         {CreatedTextRole, "createdText"},
+        {IconKindRole, "iconKind"},
+        {CutRole, "cut"},
     };
 }
 
@@ -264,6 +270,21 @@ void FileListModel::applyMarquee(const QVector<int> &rows, bool add)
             m_selected.insert(m_entries.at(row).path);
     }
     emitSelectionDiff(before);
+}
+
+void FileListModel::setCutPaths(const QSet<QString> &paths)
+{
+    if (m_cutPaths == paths)
+        return;
+    const QSet<QString> before = m_cutPaths;
+    m_cutPaths = paths;
+    for (int r = 0; r < m_entries.size(); ++r) {
+        const QString &path = m_entries.at(r).path;
+        if (before.contains(path) != m_cutPaths.contains(path)) {
+            const QModelIndex idx = createIndex(r, 0);
+            emit dataChanged(idx, idx, {CutRole});
+        }
+    }
 }
 
 void FileListModel::restoreSelection(const QSet<QString> &paths)

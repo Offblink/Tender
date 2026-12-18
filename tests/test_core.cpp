@@ -4,6 +4,7 @@
 #include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
 #include "core/FileListModel.h"
+#include "core/FileIconTheme.h"
 #include "core/FileManagerService.h"
 #include "core/IconProvider.h"
 #include "core/RunMatcher.h"
@@ -25,6 +26,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <objbase.h>
+#include <shellapi.h>
 #include <cstring>
 #include <QTemporaryDir>
 #include <QVariantMap>
@@ -86,6 +88,7 @@ private slots:
     void hotkeyMediaKeys();
     void hotkeyWinE();
     void fileListModelAndFormatting();
+    void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
@@ -1185,6 +1188,7 @@ void TestCore::fileListModelAndFormatting()
     a.path = QStringLiteral("C:\\d\\a.txt");
     a.size = 2048;
     a.iconKey = QStringLiteral("file:ext:txt");
+    a.iconKind = QStringLiteral("text");
     a.extension = QStringLiteral("txt");
     a.typeName = QStringLiteral("TXT 文件");
     FileEntry b;
@@ -1206,6 +1210,13 @@ void TestCore::fileListModelAndFormatting()
     QCOMPARE(model.count(), 3);
     QCOMPARE(model.index(0, 0).data(FileListModel::PathRole).toString(), QStringLiteral("C:\\d\\a.txt"));
     QCOMPARE(model.index(1, 0).data(FileListModel::IsDirRole).toBool(), true);
+    QCOMPARE(model.index(0, 0).data(FileListModel::IconKindRole).toString(), QStringLiteral("text"));
+    QVERIFY(!model.index(0, 0).data(FileListModel::CutRole).toBool());
+    model.setCutPaths({QStringLiteral("C:\\d\\a.txt")});
+    QVERIFY(model.index(0, 0).data(FileListModel::CutRole).toBool());
+    QVERIFY(!model.index(1, 0).data(FileListModel::CutRole).toBool());
+    model.setCutPaths({});
+    QVERIFY(!model.index(0, 0).data(FileListModel::CutRole).toBool());
     QCOMPARE(model.index(0, 0).data(FileListModel::SizeTextRole).toString(), QStringLiteral("2 KB"));
     QCOMPARE(FileListModel::formatSize(0), QStringLiteral("0 B"));
     QCOMPARE(FileListModel::formatSize(1536), QStringLiteral("2 KB"));
@@ -1246,6 +1257,48 @@ void TestCore::fileListModelAndFormatting()
     QCOMPARE(model.selectedCount(), 0);
     model.restoreSelection(snapshot);
     QCOMPARE(model.selectedCount(), 3);
+}
+
+void TestCore::fileIconThemeAndDropFiles()
+{
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("dir"), true), QStringLiteral("folder"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.txt"), false, QStringLiteral("txt")), QStringLiteral("text"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.docx"), false, QStringLiteral("docx")), QStringLiteral("doc"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.png"), false, QStringLiteral("png")), QStringLiteral("image"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.mp4"), false, QStringLiteral("mp4")), QStringLiteral("video"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.mp3"), false, QStringLiteral("mp3")), QStringLiteral("audio"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.zip"), false, QStringLiteral("zip")), QStringLiteral("archive"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.cpp"), false, QStringLiteral("cpp")), QStringLiteral("code"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.pdf"), false, QStringLiteral("pdf")), QStringLiteral("pdf"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.exe"), false, QStringLiteral("exe")), QStringLiteral("exe"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.lnk"), false, QStringLiteral("lnk")), QStringLiteral("lnk"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.lnk"), false, QString(), true), QStringLiteral("lnk"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("noext"), false, QString()), QStringLiteral("file"));
+    QCOMPARE(FileIconTheme::kindFor(QStringLiteral("a.unknownext"), false, QStringLiteral("unknownext")), QStringLiteral("file"));
+
+    const QStringList paths = {
+        QStringLiteral("C:\\Users\\37549\\Desktop\\a b.txt"),
+        QStringLiteral("C:\\Users\\37549\\中文目录\\测试.png")
+    };
+    const QByteArray blob = FileManagerService::encodeDropFiles(paths);
+    QVERIFY(blob.size() > 20);
+    const QStringList decoded = FileManagerService::decodeDropFiles(blob);
+    QCOMPARE(decoded, paths);
+    QVERIFY(FileManagerService::decodeDropFiles(QByteArray()).isEmpty());
+    QVERIFY(FileManagerService::decodeDropFiles(QByteArray("junk")).isEmpty());
+
+    // System clipboard CF_HDROP + Preferred DropEffect roundtrip (copy / cut).
+    if (FileManagerService::writeClipboardPaths(paths, true)) {
+        QStringList got;
+        bool cut = false;
+        QVERIFY(FileManagerService::readClipboardPaths(&got, &cut));
+        QCOMPARE(got, paths);
+        QVERIFY(cut);
+        QVERIFY(FileManagerService::writeClipboardPaths(paths, false));
+        QVERIFY(FileManagerService::readClipboardPaths(&got, &cut));
+        QVERIFY(!cut);
+        FileManagerService::clearClipboardPaths();
+    }
 }
 
 void TestCore::fileManagerPathUtils()
@@ -1315,6 +1368,8 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QCOMPARE(model->index(0, 0).data(FileListModel::NameRole).toString(), QStringLiteral("zdir"));
         QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("a.txt"));
         QCOMPARE(model->index(2, 0).data(FileListModel::NameRole).toString(), QStringLiteral("b.txt"));
+        QCOMPARE(model->index(0, 0).data(FileListModel::IconKindRole).toString(), QStringLiteral("folder"));
+        QCOMPARE(model->index(1, 0).data(FileListModel::IconKindRole).toString(), QStringLiteral("text"));
         QVERIFY(!model->index(0, 0).data(FileListModel::CreatedTextRole).toString().isEmpty());
 
         // Sort by size ascending -> dir, b(5), a(100); click again -> descending.
@@ -1361,6 +1416,18 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(sawFrequentHeader);
         QVERIFY(sawQuickItem);
         QVERIFY(sawFrequentItem);
+
+        // Quick access magnetic reorder persists the new order.
+        const QVariantList quickBefore = svc.quickAccess();
+        if (quickBefore.size() >= 2) {
+            const QString firstName = quickBefore.at(0).toMap().value(QStringLiteral("path")).toString();
+            const QString secondName = quickBefore.at(1).toMap().value(QStringLiteral("path")).toString();
+            svc.moveQuickAccess(0, 1);
+            const QVariantList quickAfter = svc.quickAccess();
+            QCOMPARE(quickAfter.at(0).toMap().value(QStringLiteral("path")).toString(), secondName);
+            QCOMPARE(quickAfter.at(1).toMap().value(QStringLiteral("path")).toString(), firstName);
+            QCOMPARE(s.fileManagerQuickAccess().at(0), secondName);
+        }
         svc.toggleQuickAccessPin(dir);
         QVERIFY(!svc.isQuickAccessPinned(dir));
 
@@ -1374,7 +1441,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(itemIds.contains(QStringLiteral("open")));
         QVERIFY(itemIds.contains(QStringLiteral("pinQuick")));
         QVERIFY(itemIds.contains(QStringLiteral("copyPath")));
-        QVERIFY(itemIds.contains(QStringLiteral("compress")));
+        QVERIFY(!itemIds.contains(QStringLiteral("compress")));
         QVERIFY(itemIds.contains(QStringLiteral("unlock")));
         QVERIFY(itemIds.contains(QStringLiteral("properties")));
         QVERIFY(!itemIds.contains(QStringLiteral("runAsAdmin")));
@@ -1384,9 +1451,37 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
                 ids.append(v.toMap().value(QStringLiteral("id")).toString());
             return ids;
         }();
+        const QString txtPath = d.filePath(QStringLiteral("a.txt"));
+        const QStringList txtIds = [&]() {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(txtPath, false))
+                ids.append(v.toMap().value(QStringLiteral("id")).toString());
+            return ids;
+        }();
+        QVERIFY(txtIds.contains(QStringLiteral("open")));
+        QVERIFY(txtIds.contains(QStringLiteral("copyPath")));
+        QVERIFY(txtIds.contains(QStringLiteral("properties")));
+        QVERIFY(!txtIds.contains(QStringLiteral("compress")));
+
         QVERIFY(backdropIds.contains(QStringLiteral("newFolder")));
         QVERIFY(backdropIds.contains(QStringLiteral("openTerminal")));
         QVERIFY(backdropIds.contains(QStringLiteral("unlock")));
+
+        // lnk item (even an empty one) still gets the regular file menu.
+        const QString lnkPath = d.filePath(QStringLiteral("short.lnk"));
+        QFile lnk(lnkPath);
+        QVERIFY(lnk.open(QIODevice::WriteOnly));
+        lnk.write("x");
+        lnk.close();
+        const QStringList lnkIds = [&]() {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(lnkPath, false))
+                ids.append(v.toMap().value(QStringLiteral("id")).toString());
+            return ids;
+        }();
+        QVERIFY(lnkIds.contains(QStringLiteral("open")));
+        QVERIFY(lnkIds.contains(QStringLiteral("properties")));
+        QVERIFY(!lnkIds.contains(QStringLiteral("compress")));
 
         // exe item exposes admin run / pin / location actions.
         const QString exePath = d.filePath(QStringLiteral("tool.exe"));

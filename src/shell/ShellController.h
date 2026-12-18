@@ -135,6 +135,7 @@ public:
     bool hotkeyExplorerEnabled() const;
     Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
     Q_INVOKABLE void closeFileWindow();
+    Q_INVOKABLE void finishCloseFileWindow();
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
 
     QString accentName() const;

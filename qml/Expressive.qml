@@ -124,6 +124,20 @@ QtObject {
     readonly property string fontFamily: "Segoe UI"
 
     function withAlpha(c, a) {
+        if (typeof c === "string") {
+            var s = c
+            if (s.charAt(0) === "#") {
+                if (s.length === 7)
+                    return Qt.rgba(parseInt(s.substr(1, 2), 16) / 255,
+                                   parseInt(s.substr(3, 2), 16) / 255,
+                                   parseInt(s.substr(5, 2), 16) / 255, a)
+                if (s.length === 9)
+                    return Qt.rgba(parseInt(s.substr(3, 2), 16) / 255,
+                                   parseInt(s.substr(5, 2), 16) / 255,
+                                   parseInt(s.substr(7, 2), 16) / 255, a)
+            }
+            return Qt.rgba(0, 0, 0, a)
+        }
         return Qt.rgba(c.r, c.g, c.b, a)
     }
 
