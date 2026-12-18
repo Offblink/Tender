@@ -2,7 +2,7 @@
 
 > 范围：接管目前仍由 Windows/Shell 提供的「选择文件/文件夹」「复制/移动/删除进度与冲突」「打开方式」等对话框与窗口。
 > 关联：`docs/SPEC-FILE-MANAGER.md` §14 清单、§4.4 文件操作、§7 M1/M2/M3；`docs/SPEC-DESKTOP-ICONS.md` D3。
-> 状态：**F1/F2/F3/F4 已实现（2026-12-19 夜）**；F5（接入 M1/D3）未做。
+> 状态：**F1/F2/F3/F4 已实现（2026-12-19 夜）**；F5（接入 M1/D3）未做；**已知问题 2 项（§8：三窗口圆角未生效、传输窗口高度固定）——用户 2026-12-19 深夜叫停，暂时不开发**。
 > - F1：`FilePickerService` + `qml/FilePickerWindow.qml`（`pickerWindow`），5 处 `QFileDialog` 已迁移并删除 include（Lock `pickExecutable`、Unlock `pickFile`/`pickFolder`、Wallpaper `pickGif`、FileManager `chooseCustomIcon`）。CLI：`--picker-probe <mode> <filter> <json>`、`--show-picker <mode>`（可配 `--picker-filter`、`--picker-path`、`--picker-requester`）。
 > - F4：文件菜单「打开方式…」→ exe 选择器。**打开方式窗口先显示历史列表**（上次选择过的应用：应用名称 + 小字路径；点击行直接以该程序打开；右键菜单「删除」从历史移除；底部「选择文件」按钮进入程序选择器）。历史存 `fileManager.openWithHistory`（最多 12 条，新的在前）；选中的 exe/lnk 记入历史。
 > - F2：`FileTransferService` + `qml/TransferWindow.qml`（`transferWindow`）+ `TransferConflictDialog`/`TransferErrorDialog`；复制用 `CopyFile2` 回调做字节级进度/取消/速度/ETA，移动同卷 `MoveFileExW`、跨卷复制后删源，永久删除自管递归，回收站删除走无 UI `IFileOperation`；`FileManagerService` 的 copy/move/delete/emptyRecycle 已改走队列。CLI：`--transfer-probe <json>`、`--show-transfer`。
@@ -161,3 +161,34 @@
 - `saveFile` 模式无调用点，先留接口不实现 UI。
 - 「打开方式」是否记住上一次 exe（P1）；未关联文件双击是否拦截到 Tender 打开方式（暂不做）。
 - 冲突 Dialog 默认按钮/快捷键、Unlock 重试上限、后台传输完成后窗口收起行为，开发前可按用户偏好再确认。
+
+## 8. 已知问题 / 待改（2026-12-19 深夜用户反馈；用户已叫停，暂时不开发）
+
+> 用户原话：「圆角？我问你这叫圆角吗？三个都不圆」「传输窗口，高度不要固定，你有一个任务就高一个任务就好」「记进Handoff和spec，暂时不开发了」。
+> 桌面截图证据：`C:\Users\37549\Pictures\Screenshots\屏幕截图 2026-12-19 013354.png`（打开方式窗口实拍，四角为方角/几乎无圆角）。
+
+### 8.1 【Bug】打开方式 / 选择文件 / 传输 三个窗口圆角无效
+
+- 涉及窗口：`qml/FilePickerWindow.qml`（`pickerWindow`，涵盖「打开方式」与「选择文件」）、`qml/TransferWindow.qml`（`transferWindow`）。
+- 现状实现（HEAD `a320343`）：
+  - `Window { color: "transparent"; flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint }`（picker 额外 `modality: Qt.ApplicationModal`；transfer 无 modality），`visibility: Window.Hidden`，由 `ShellController` 设置 geometry 后 `show()`。
+  - 根 `surface` Rectangle：`anchors.fill: parent; radius: Expressive.shapeXl`（28）；transfer/picker 有 `border.width: 1`。
+  - `ShellController::openPickerInternal()` 与 `showTransferWindow()` 在 `show()` 前 `DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref=2 /* DWMWCP_ROUND */, sizeof)`。
+  - 前次尝试（`a320343`）仅将 flags 从 `Qt.Tool` 改为 `Qt.Window`；**用户桌面实拍仍为方角**。
+- 验证陷阱：`QQuickWindow::grabWindow()`（`--grab-window`）抓的是 QML 场景（带 alpha），截图看起来是圆角，**不能代表桌面合成后的实际外观**；必须以真实桌面截图/PrintWindow 验收。
+- 待排查方向（未定根因）：
+  1. 对比 `FileWindow.qml` 在桌面上是否真的圆角（历史说法为 DWM ROUND，需实拍确认）；对比 `UnlockWindow.qml`。
+  2. `color: "transparent"` 是否真正启用透明窗口（Windows 可能需要 `Qt::WA_TranslucentBackground` / `QQuickWindow::setColor(Qt::transparent)` / 正确 flags 组合）；若顶层窗口 clear color 不透明，QML 内 Rectangle 的 radius 之外会被窗口矩形底色填满。
+  3. `Qt.WindowStaysOnTopHint` 是否影响 DWM corner pref；`DwmSetWindowAttribute` 是否应在 `show()` 之后或 `winId()` 创建后再调用；或窗口样式（WS_EX_*）导致 DWM 不圆角。
+  4. 兜底：真正的透明窗口合成，或 `SetWindowRgn` / DWM 属性正确设置；需保持无边框、8 向 ResizeHandle 与阴影/拖动。
+- 验收：真实桌面截图确认 打开方式 / 选择文件 / 传输 三窗口四角圆角生效且与 FileWindow 风格一致。
+
+### 8.2 【待改】传输窗口高度固定 → 随任务数量动态高度
+
+- 现状：`qml/TransferWindow.qml` `height: 460` / `minimumHeight: 360`；`listCard` 填满剩余高度；`ShellController::showTransferWindow()` 固定 `setGeometry(..., 620, 460)`。
+- 要求（用户原话「你有一个任务就高一个任务就好」）：
+  - 窗口高度随任务数量增减：1 个任务时紧凑（标题 44 + summary 40 + 列表 1 张任务卡 92 + 卡片内边距/间距 ~16 + footer 54 ≈ 250–280px）；多个任务逐增；
+  - 设最小高度（约 220）与最大高度（屏高约 70%，超出列表滚动）；
+  - 任务入队/完成/清空/重试时实时更新高度；`ShellController` 不应以固定高度覆盖（只设置宽度/居中位置，或读取 QML 期望高度后居中）；
+  - 保留现有 1.2s 才显示、全部完成自动关闭清历史、失败留窗行为。
+- 验收：1 个任务窗口紧凑；2+ 任务逐个变高；超出上限可滚动；窗口居中不漂移。
