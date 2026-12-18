@@ -378,15 +378,7 @@ Item {
         ctx.restore()
     }
 
-    function drawVolume(ctx) {
-        var a = root.available ? 1 : 0.38
-        var h = clamp(root.hoverAmt, 0, 1)
-        var pw = pulseWave()
-        ctx.save()
-        var sc = 1 + 0.06 * h + 0.06 * pw
-        ctx.scale(sc, sc)
-        ctx.globalAlpha = a
-        ctx.fillStyle = paintColor(root.color, 1)
+    function speakerBody(ctx) {
         ctx.beginPath()
         ctx.moveTo(-11, -3.5)
         ctx.lineTo(-7.5, -3.5)
@@ -395,12 +387,57 @@ Item {
         ctx.lineTo(-7.5, 3.5)
         ctx.lineTo(-11, 3.5)
         ctx.closePath()
-        ctx.fill()
+    }
 
+    function drawVolume(ctx) {
+        var a = root.available ? 1 : 0.38
+        var h = clamp(root.hoverAmt, 0, 1)
+        var pw = pulseWave()
+        var mute = clamp(root.muteAmt, 0, 1)
+        var sx0 = -11.2
+        var sy0 = -8.6
+        var sx1 = -0.5
+        var sy1 = 8.6
+        ctx.save()
+        var sc = 1 + 0.06 * h + 0.06 * pw
+        ctx.scale(sc, sc)
+        ctx.fillStyle = paintColor(root.color, 1)
         ctx.strokeStyle = paintColor(root.color, 1)
         ctx.lineWidth = 1.7
         ctx.lineCap = "round"
-        var mute = clamp(root.muteAmt, 0, 1)
+        if (mute > 0.01) {
+            var mdx = sx1 - sx0
+            var mdy = sy1 - sy0
+            var ml = Math.sqrt(mdx * mdx + mdy * mdy)
+            var ux = mdx / ml
+            var uy = mdy / ml
+            var nx = -uy
+            var ny = ux
+            var gapHalf = 2.0 * clamp(mute * 1.4, 0, 1)
+            for (var side = -1; side <= 1; side += 2) {
+                ctx.save()
+                var off = side * gapHalf
+                var ax = sx0 + nx * off - ux * 40
+                var ay = sy0 + ny * off - uy * 40
+                var bx = sx1 + nx * off + ux * 40
+                var by = sy1 + ny * off + uy * 40
+                ctx.beginPath()
+                ctx.moveTo(ax, ay)
+                ctx.lineTo(bx, by)
+                ctx.lineTo(bx + nx * side * 60, by + ny * side * 60)
+                ctx.lineTo(ax + nx * side * 60, ay + ny * side * 60)
+                ctx.closePath()
+                ctx.clip()
+                ctx.globalAlpha = a
+                speakerBody(ctx)
+                ctx.fill()
+                ctx.restore()
+            }
+        } else {
+            ctx.globalAlpha = a
+            speakerBody(ctx)
+            ctx.fill()
+        }
         var inv = 1 - mute
         var arcs = root.level <= 0 ? 0 : (root.level <= 33 ? 1 : (root.level <= 66 ? 2 : 3))
         var spec = [[1.5, 4, 5.5], [4, 6.5, 9], [6.5, 9, 12.5]]
@@ -431,10 +468,6 @@ Item {
             ctx.restore()
         }
         if (mute > 0.001) {
-            var sx0 = -9.6
-            var sy0 = -9.2
-            var sx1 = 8.8
-            var sy1 = 8.8
             var prog = easeOut(clamp(mute * 1.05, 0, 1))
             ctx.save()
             ctx.globalAlpha = a * clamp(mute * 1.5, 0, 1)
