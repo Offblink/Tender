@@ -65,6 +65,8 @@ public:
     void setHotkeyExplorer(const QString &value);
     QString fileManagerLastPath() const;
     void setFileManagerLastPath(const QString &value);
+    QString fileManagerLastPickerDir() const;
+    void setFileManagerLastPickerDir(const QString &value);
     QString fileManagerWindowGeometry() const;
     void setFileManagerWindowGeometry(const QString &value);
     QStringList fileManagerQuickAccess() const;
@@ -84,6 +86,8 @@ public:
     void setFileManagerCustomIcons(const QStringList &entries);
     QStringList fileManagerAdminRun() const;
     void setFileManagerAdminRun(const QStringList &paths);
+    QStringList fileManagerOpenWithHistory() const;
+    void setFileManagerOpenWithHistory(const QStringList &paths);
     bool mediaKeysEnabled() const;
     void setMediaKeysEnabled(bool value);
 

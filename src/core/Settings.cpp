@@ -324,6 +324,19 @@ void Settings::setFileManagerLastPath(const QString &value)
     m_settings.sync();
 }
 
+QString Settings::fileManagerLastPickerDir() const
+{
+    return m_settings.value(QStringLiteral("fileManager.lastPickerDir"), QString()).toString();
+}
+
+void Settings::setFileManagerLastPickerDir(const QString &value)
+{
+    if (fileManagerLastPickerDir() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.lastPickerDir"), value);
+    m_settings.sync();
+}
+
 QString Settings::fileManagerWindowGeometry() const
 {
     return m_settings.value(QStringLiteral("fileManager.windowGeometry"), QString()).toString();
@@ -457,6 +470,19 @@ void Settings::setFileManagerAdminRun(const QStringList &paths)
     if (fileManagerAdminRun() == paths)
         return;
     m_settings.setValue(QStringLiteral("fileManager.adminRun"), paths);
+    m_settings.sync();
+}
+
+QStringList Settings::fileManagerOpenWithHistory() const
+{
+    return m_settings.value(QStringLiteral("fileManager.openWithHistory")).toStringList();
+}
+
+void Settings::setFileManagerOpenWithHistory(const QStringList &paths)
+{
+    if (fileManagerOpenWithHistory() == paths)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.openWithHistory"), paths);
     m_settings.sync();
 }
 

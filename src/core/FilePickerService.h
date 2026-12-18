@@ -1,0 +1,179 @@
+#pragma once
+
+#include "core/FileListModel.h"
+
+#include <QObject>
+#include <QStringList>
+#include <QThreadPool>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <atomic>
+
+class Settings;
+
+/// Tender's own file/folder picker backend (replaces every QFileDialog).
+/// Shares directory enumeration, icon overrides, sorting and path rules with
+/// FileManagerService so both windows behave identically. Results are
+/// delivered asynchronously through picked()/cancelled(); never blocks the UI.
+class FilePickerService : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool active READ active NOTIFY activeChanged)
+    Q_PROPERTY(QString view READ view NOTIFY viewChanged)
+    Q_PROPERTY(bool historyFirst READ historyFirst NOTIFY viewChanged)
+    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+    Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
+    Q_PROPERTY(QString filter READ filter NOTIFY modeChanged)
+    Q_PROPERTY(QString title READ title NOTIFY modeChanged)
+    Q_PROPERTY(QString primaryText READ primaryText NOTIFY modeChanged)
+    Q_PROPERTY(QString path READ path NOTIFY pathChanged)
+    Q_PROPERTY(bool recycleView READ recycleView NOTIFY pathChanged)
+    Q_PROPERTY(QVariantList breadcrumb READ breadcrumb NOTIFY pathChanged)
+    Q_PROPERTY(QVariantList quickAccess READ quickAccess NOTIFY locationsChanged)
+    Q_PROPERTY(QVariantList frequent READ frequent NOTIFY locationsChanged)
+    Q_PROPERTY(QVariantList locations READ locations NOTIFY locationsChanged)
+    Q_PROPERTY(QObject *model READ model CONSTANT)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(bool canBack READ canBack NOTIFY historyChanged)
+    Q_PROPERTY(bool canForward READ canForward NOTIFY historyChanged)
+    Q_PROPERTY(bool canUp READ canUp NOTIFY pathChanged)
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectedPath READ selectedPath NOTIFY selectionChanged)
+    Q_PROPERTY(bool confirmEnabled READ confirmEnabled NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY selectionChanged)
+    Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
+    Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
+
+public:
+    explicit FilePickerService(Settings *settings = nullptr, QObject *parent = nullptr);
+    ~FilePickerService() override;
+
+    static QStringList validModes();
+    static QString titleForMode(const QString &mode);
+    static QString primaryTextForMode(const QString &mode);
+    static QStringList extensionsForMode(const QString &mode);
+    static QStringList parseFilter(const QString &filter);
+    static bool matchesExtensions(const QString &name, bool isDir, const QStringList &extensions);
+    static bool matchesExtension(const QString &extension, bool isDir,
+                                 const QStringList &extensions);
+    static bool isAllowedByMode(const QString &mode, const QString &filter,
+                                const QString &name, bool isDir);
+    static bool canSelect(const QString &mode, const QString &filter,
+                          const QString &name, bool isDir);
+    static QVariantMap buildPreview(const QString &mode, const QString &path);
+    static bool probeToFile(const QString &mode, const QString &filter, const QString &dir,
+                            const QString &outFile);
+
+    bool active() const { return m_active; }
+    QString view() const { return m_view; }
+    bool historyFirst() const { return m_historyFirst; }
+    QVariantList history() const { return m_history; }
+    void setHistoryFirst(bool enabled);
+    QString mode() const { return m_mode; }
+    QString filter() const { return m_filter; }
+    QString title() const { return m_historyFirst ? QStringLiteral("打开方式") : titleForMode(m_mode); }
+    QString primaryText() const { return primaryTextForMode(m_mode); }
+    QString path() const { return m_path; }
+    bool recycleView() const;
+    QVariantList breadcrumb() const;
+    QVariantList quickAccess() const { return m_quickAccess; }
+    QVariantList frequent() const { return m_frequent; }
+    QVariantList locations() const { return m_locations; }
+    QObject *model() { return &m_model; }
+    bool loading() const { return m_loading; }
+    QString error() const { return m_error; }
+    bool canBack() const { return !m_back.isEmpty(); }
+    bool canForward() const { return !m_forward.isEmpty(); }
+    bool canUp() const;
+    int selectedCount() const { return m_model.selectedCount(); }
+    QString selectedPath() const;
+    bool confirmEnabled() const;
+    QVariantMap preview() const { return m_preview; }
+    QString statusText() const;
+    QString sortKey() const { return m_sortKey; }
+    bool sortDescending() const { return m_sortDescending; }
+
+    Q_INVOKABLE void open(const QString &mode, const QString &filter = QString(),
+                          const QString &startDir = QString());
+    Q_INVOKABLE void showBrowser();
+    Q_INVOKABLE void showHistory();
+    Q_INVOKABLE void activateHistory(int index);
+    Q_INVOKABLE void removeHistory(int index);
+    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void accept();
+    Q_INVOKABLE bool navigate(const QString &input);
+    Q_INVOKABLE void back();
+    Q_INVOKABLE void forward();
+    Q_INVOKABLE void up();
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void selectRow(int row, bool ctrl = false, bool shift = false);
+    Q_INVOKABLE void activateRow(int row);
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void setSortKey(const QString &key);
+    Q_INVOKABLE void setSortDescending(bool descending);
+    Q_INVOKABLE QString rowPath(int row) const;
+    Q_INVOKABLE bool rowSelectable(int row) const;
+    Q_INVOKABLE void setSort(const QString &key);
+
+    void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
+                         const QString &error, const QStringList &selectNames);
+
+signals:
+    void picked(const QString &path);
+    void cancelled();
+    void activeChanged();
+    void viewChanged();
+    void modeChanged();
+    void pathChanged();
+    void locationsChanged();
+    void loadingChanged();
+    void errorChanged();
+    void historyChanged();
+    void selectionChanged();
+    void previewChanged();
+    void sortChanged();
+
+private:
+    enum class HistoryMode { NewEntry, Back, Forward, Refresh, Initial };
+    void loadDirectory(const QString &target, HistoryMode mode,
+                       const QStringList &selectNames = {});
+    void buildLocations();
+    bool entryAllowed(const FileEntry &entry) const;
+    bool entrySelectable(const FileEntry &entry) const;
+    void applyFilterAndSort(QVector<FileEntry> &entries) const;
+    void updatePreview();
+    QString confirmPath() const;
+    QString resolveInitialDir(const QString &startDir) const;
+    void rebuildHistory();
+    void recordHistory(const QString &path);
+    void setError(const QString &error);
+    void setLoading(bool loading);
+
+    Settings *m_settings = nullptr;
+    FileListModel m_model;
+    QVariantList m_locations;
+    QVariantList m_quickAccess;
+    QVariantList m_frequent;
+    QString m_mode = QStringLiteral("openFile");
+    QString m_filter;
+    QString m_path;
+    QString m_error;
+    QString m_selectedPath;
+    QVariantMap m_preview;
+    bool m_active = false;
+    bool m_loading = false;
+    bool m_historyFirst = false;
+    QString m_view = QStringLiteral("browse");
+    QString m_startDirHint;
+    QVariantList m_history;
+    QStringList m_back;
+    QStringList m_forward;
+    QString m_sortKey = QStringLiteral("name");
+    bool m_sortDescending = false;
+    QThreadPool m_pool;
+    std::atomic<int> m_requestId{0};
+};

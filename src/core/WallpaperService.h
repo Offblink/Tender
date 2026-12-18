@@ -35,13 +35,15 @@ public:
     void startFromSettings();
     void shutdown();
 
-    Q_INVOKABLE QString pickGif();
+    Q_INVOKABLE void pickGif();
     Q_INVOKABLE QVariantMap inspectGif(const QString &path) const;
     Q_INVOKABLE bool apply(const QString &path, const QString &crop = QString());
     Q_INVOKABLE void stop();
 
 signals:
     void changed();
+    void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
+                         const QString &requester);
 
 private:
     struct Impl;

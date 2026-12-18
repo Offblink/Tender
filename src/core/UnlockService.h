@@ -46,8 +46,8 @@ public:
     QString contextPath() const { return m_contextPath; }
     QString contextActionHint() const { return m_contextActionHint; }
 
-    Q_INVOKABLE QString pickFile();
-    Q_INVOKABLE QString pickFolder();
+    Q_INVOKABLE void pickFile();
+    Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void scan(const QString &path);
     Q_INVOKABLE void execute(const QString &action, const QString &path,
                              const QString &dest, bool allowSystem = false);
@@ -66,6 +66,8 @@ public:
 signals:
     void changed();
     void contextMenuChanged();
+    void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
+                         const QString &requester);
 
 private:
     Settings *m_settings = nullptr;

@@ -71,10 +71,23 @@ public:
     /// Synchronous probe used by `--file-probe` (no GUI).
     static bool probeToFile(const QString &dir, const QString &file);
 
+    /// Shared directory enumeration / icon override / sort helpers reused by
+    /// the Tender file picker so both share a single rule set.
+    static QVector<FileEntry> scanDirectoryEntries(const QString &path, bool showHidden,
+                                                    QString *error = nullptr);
+    static void applyCustomIconsToEntries(const Settings *settings,
+                                          QVector<FileEntry> &entries);
+    static void sortEntriesBy(QVector<FileEntry> &entries, const QString &key, bool desc);
+
+    /// "打开方式…" argument quoting + execution with a chosen executable.
+    static QString openWithArguments(const QStringList &files);
+    bool openWithExecutable(const QString &exePath, const QStringList &files);
+
     /// Internal: invoked on the main thread from a worker after a scan.
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
                          const QString &error, const QStringList &selectNames);
-    void applyFileOpResult(int opId, const QStringList &failed, const QString &error);
+    /// Called by ShellController when a transfer task finishes.
+    void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
 
     QString path() const { return m_path; }
     bool recycleView() const { return isRecyclePath(m_path); }
@@ -146,6 +159,11 @@ signals:
     void pinRequested(const QString &path, const QString &target);
     void lockAppRequested(const QString &path);
     void revealRequested(int row);
+    void transferRequested(const QString &kind, const QStringList &sources,
+                           const QString &destDir, bool permanent,
+                           const QStringList &selectNames, bool clearClipboardAfter);
+    void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
+                         const QString &requester, const QString &context);
 
 private:
     void loadDirectory(const QString &target, HistoryMode mode,
@@ -163,9 +181,6 @@ private:
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
     void applyCustomIcons(QVector<FileEntry> &entries) const;
-    void startFileOp(const QString &kind, const QStringList &sources, const QString &destDir,
-                     bool permanent, const QString &hint, const QStringList &selectNames,
-                     bool clearClipboardAfter);
 
     Settings *m_settings = nullptr;
     FileListModel m_model;
@@ -180,15 +195,9 @@ private:
     QStringList m_forward;
     QThreadPool m_pool;
     std::atomic<int> m_requestId{0};
-    std::atomic<int> m_opId{0};
     QSet<QString> m_cutPaths;
     int m_lastSelectedRow = -1;
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
     bool m_countVisit = false;
-    bool m_opBusy = false;
-    QString m_pendingOpKind;
-    QString m_pendingHint;
-    QStringList m_pendingSelectNames;
-    bool m_pendingClearClipboard = false;
 };

@@ -16,7 +16,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1610,14 +1609,16 @@ void UnlockService::setContextPath(const QString &path, const QString &actionHin
     emit changed();
 }
 
-QString UnlockService::pickFile()
+void UnlockService::pickFile()
 {
-    return QFileDialog::getOpenFileName(nullptr, QStringLiteral("选择文件"), QString());
+    emit pickerRequested(QStringLiteral("openFile"), QString(), QString(),
+                         QStringLiteral("unlock.file"));
 }
 
-QString UnlockService::pickFolder()
+void UnlockService::pickFolder()
 {
-    return QFileDialog::getExistingDirectory(nullptr, QStringLiteral("选择文件夹"), QString());
+    emit pickerRequested(QStringLiteral("pickFolder"), QString(), QString(),
+                         QStringLiteral("unlock.folder"));
 }
 
 void UnlockService::clearResult()

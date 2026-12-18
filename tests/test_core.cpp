@@ -7,6 +7,8 @@
 #include "core/FileListModel.h"
 #include "core/FileIconTheme.h"
 #include "core/FileManagerService.h"
+#include "core/FilePickerService.h"
+#include "core/FileTransferService.h"
 #include "core/IconProvider.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
@@ -24,6 +26,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -103,6 +106,14 @@ private slots:
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
     void fileManagerHiddenIconAndAdminRun();
+    void fileManagerOpenWithAndIconPicker();
+    void filePickerFiltersAndProbe();
+    void filePickerServiceSelectionAndAccept();
+    void pickerOpenWithHistory();
+    void transferRulesConflictAndNames();
+    void transferConflictProbe();
+    void transferProbeScripted();
+    void transferServiceQueueConflictAndUnlock();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -2911,6 +2922,810 @@ void TestCore::attentionTrackerShellMessages()
     tracker.prune(alive);
     QVERIFY(tracker.state(9) == AttentionState::Flashing);
     QVERIFY(tracker.state(7) == AttentionState::None);
+}
+
+void TestCore::fileManagerOpenWithAndIconPicker()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("sub")));
+    const QString txtPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("note.txt")));
+    QFile f(txtPath);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("hello");
+    f.close();
+
+    {
+        Settings s;
+        IconStore icons;
+        FileManagerService svc(&icons, &s);
+        const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+        QVERIFY(svc.navigate(dir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+
+        QStringList txtIds;
+        for (const QVariant &v : svc.contextMenuItems(txtPath, false))
+            txtIds.append(v.toMap().value(QStringLiteral("id")).toString());
+        QVERIFY(txtIds.contains(QStringLiteral("openWith")));
+        QCOMPARE(txtIds.indexOf(QStringLiteral("openWith")),
+                 txtIds.indexOf(QStringLiteral("open")) + 1);
+        QVariantMap openWithItem;
+        for (const QVariant &v : svc.contextMenuItems(txtPath, false)) {
+            if (v.toMap().value(QStringLiteral("id")).toString() == QStringLiteral("openWith"))
+                openWithItem = v.toMap();
+        }
+        QCOMPARE(openWithItem.value(QStringLiteral("label")).toString(),
+                 QStringLiteral("打开方式…"));
+
+        QStringList dirIds;
+        for (const QVariant &v : svc.contextMenuItems(dir, false))
+            dirIds.append(v.toMap().value(QStringLiteral("id")).toString());
+        QVERIFY(!dirIds.contains(QStringLiteral("openWith")));
+
+        QStringList recycleIds;
+        for (const QVariant &v : svc.contextMenuItems(QStringLiteral("shell:RecycleBinFolder"), false))
+            recycleIds.append(v.toMap().value(QStringLiteral("id")).toString());
+        QVERIFY(!recycleIds.contains(QStringLiteral("openWith")));
+
+        QCOMPARE(FileManagerService::openWithArguments(
+                     {QStringLiteral("C:\\a b\\c.txt"), QStringLiteral("D:\\d.txt")}),
+                 QStringLiteral("\"C:\\a b\\c.txt\" \"D:\\d.txt\""));
+        QCOMPARE(FileManagerService::openWithArguments(QStringList()), QString());
+
+        QSignalSpy pickSpy(&svc, &FileManagerService::pickerRequested);
+        svc.invokeContextMenu(QStringLiteral("openWith"), txtPath);
+        QCOMPARE(pickSpy.count(), 1);
+        QCOMPARE(pickSpy.at(0).at(0).toString(), QStringLiteral("openExecutable"));
+        QCOMPARE(pickSpy.at(0).at(3).toString(), QStringLiteral("file.openWith"));
+        const QJsonDocument ctx = QJsonDocument::fromJson(pickSpy.at(0).at(4).toString().toUtf8());
+        QVERIFY(ctx.isArray());
+        QCOMPARE(ctx.array().size(), 1);
+        QCOMPARE(ctx.array().at(0).toString(), txtPath);
+
+        svc.invokeContextMenu(QStringLiteral("changeIcon"), txtPath);
+        QCOMPARE(pickSpy.count(), 2);
+        QCOMPARE(pickSpy.at(1).at(0).toString(), QStringLiteral("pickIcon"));
+        QCOMPARE(pickSpy.at(1).at(3).toString(), QStringLiteral("file.icon"));
+        QCOMPARE(pickSpy.at(1).at(4).toString(), txtPath);
+
+        svc.invokeContextMenu(QStringLiteral("openWith"), dir);
+        QCOMPARE(pickSpy.count(), 2);
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::filePickerFiltersAndProbe()
+{
+    QVERIFY(FilePickerService::validModes().contains(QStringLiteral("saveFile")));
+    QCOMPARE(FilePickerService::titleForMode(QStringLiteral("openExecutable")),
+             QStringLiteral("选择程序"));
+    QCOMPARE(FilePickerService::primaryTextForMode(QStringLiteral("pickFolder")),
+             QStringLiteral("选择此文件夹"));
+    QCOMPARE(FilePickerService::primaryTextForMode(QStringLiteral("pickIcon")),
+             QStringLiteral("使用此图标"));
+
+    const QStringList parsed = FilePickerService::parseFilter(QStringLiteral("*.EXE; lnk|txt"));
+    QCOMPARE(parsed, QStringList({QStringLiteral("exe"), QStringLiteral("lnk"),
+                                  QStringLiteral("txt")}));
+    QVERIFY(FilePickerService::matchesExtensions(QStringLiteral("Tool.EXE"), false,
+                                                 {QStringLiteral("exe")}));
+    QVERIFY(FilePickerService::matchesExtensions(QStringLiteral("dir"), true, {}));
+    QVERIFY(!FilePickerService::matchesExtensions(QStringLiteral("readme"), false,
+                                                  {QStringLiteral("exe")}));
+
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("openExecutable"), QString(),
+                                               QStringLiteral("a.exe"), false));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("openExecutable"), QString(),
+                                               QStringLiteral("s.lnk"), false));
+    QVERIFY(!FilePickerService::isAllowedByMode(QStringLiteral("openExecutable"), QString(),
+                                                QStringLiteral("a.txt"), false));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("openExecutable"), QString(),
+                                               QStringLiteral("sub"), true));
+    QVERIFY(!FilePickerService::isAllowedByMode(QStringLiteral("pickFolder"), QString(),
+                                                QStringLiteral("a.txt"), false));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("pickFolder"), QString(),
+                                               QStringLiteral("sub"), true));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("pickImage"), QString(),
+                                               QStringLiteral("a.GIF"), false));
+    QVERIFY(!FilePickerService::isAllowedByMode(QStringLiteral("pickImage"), QString(),
+                                                QStringLiteral("a.webp"), false));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("pickIcon"), QString(),
+                                               QStringLiteral("a.ICO"), false));
+    QVERIFY(FilePickerService::isAllowedByMode(QStringLiteral("openFile"), QStringLiteral("txt"),
+                                               QStringLiteral("a.txt"), false));
+    QVERIFY(!FilePickerService::isAllowedByMode(QStringLiteral("openFile"), QStringLiteral("txt"),
+                                                QStringLiteral("a.pdf"), false));
+
+    QVERIFY(FilePickerService::canSelect(QStringLiteral("pickFolder"), QString(),
+                                         QStringLiteral("sub"), true));
+    QVERIFY(!FilePickerService::canSelect(QStringLiteral("pickFolder"), QString(),
+                                          QStringLiteral("a.txt"), false));
+    QVERIFY(!FilePickerService::canSelect(QStringLiteral("openFile"), QString(),
+                                          QStringLiteral("sub"), true));
+    QVERIFY(FilePickerService::canSelect(QStringLiteral("openFile"), QString(),
+                                         QStringLiteral("a.txt"), false));
+    QVERIFY(FilePickerService::canSelect(QStringLiteral("openExecutable"), QString(),
+                                         QStringLiteral("a.exe"), false));
+    QVERIFY(!FilePickerService::canSelect(QStringLiteral("openExecutable"), QString(),
+                                          QStringLiteral("a.txt"), false));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QDir d(dir.path());
+    QVERIFY(d.mkdir(QStringLiteral("sub")));
+    auto writeFile = [&d](const QString &name) {
+        QFile f(d.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+    };
+    writeFile(QStringLiteral("tool.exe"));
+    writeFile(QStringLiteral("note.txt"));
+    writeFile(QStringLiteral("short.lnk"));
+    writeFile(QStringLiteral("pic.GIF"));
+    writeFile(QStringLiteral("icon.ICO"));
+    writeFile(QStringLiteral("doc.pdf"));
+
+    const QString outExe = d.filePath(QStringLiteral("probe-exe.json"));
+    QVERIFY(FilePickerService::probeToFile(QStringLiteral("openExecutable"), QString(),
+                                           dir.path(), outExe));
+    {
+        QFile f(outExe);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        QVERIFY(root.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(root.value(QStringLiteral("count")).toInt(), 3);
+        QCOMPARE(root.value(QStringLiteral("selectableCount")).toInt(), 2);
+        QVERIFY(!root.value(QStringLiteral("confirmable")).toBool());
+        QCOMPARE(root.value(QStringLiteral("primaryText")).toString(), QStringLiteral("选择"));
+    }
+    const QString outFolder = d.filePath(QStringLiteral("probe-folder.json"));
+    QVERIFY(FilePickerService::probeToFile(QStringLiteral("pickFolder"), QString(),
+                                           dir.path(), outFolder));
+    {
+        QFile f(outFolder);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("count")).toInt(), 1);
+        QCOMPARE(root.value(QStringLiteral("selectableCount")).toInt(), 1);
+        QVERIFY(root.value(QStringLiteral("confirmable")).toBool());
+        QCOMPARE(root.value(QStringLiteral("primaryText")).toString(),
+                 QStringLiteral("选择此文件夹"));
+    }
+    const QString outOpen = d.filePath(QStringLiteral("probe-open.json"));
+    QVERIFY(FilePickerService::probeToFile(QStringLiteral("openFile"), QStringLiteral("TXT"),
+                                           dir.path(), outOpen));
+    {
+        QFile f(outOpen);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("count")).toInt(), 2);
+        QCOMPARE(root.value(QStringLiteral("selectableCount")).toInt(), 1);
+    }
+    const QString outIcon = d.filePath(QStringLiteral("probe-icon.json"));
+    QVERIFY(FilePickerService::probeToFile(QStringLiteral("pickIcon"), QString(), dir.path(),
+                                           outIcon));
+    {
+        QFile f(outIcon);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("count")).toInt(), 2);
+        QCOMPARE(root.value(QStringLiteral("selectableCount")).toInt(), 1);
+    }
+
+    const QString pngPath = d.filePath(QStringLiteral("preview.png"));
+    QImage img(20, 10, QImage::Format_RGB32);
+    img.fill(Qt::red);
+    QVERIFY(img.save(pngPath));
+    const QVariantMap preview = FilePickerService::buildPreview(QStringLiteral("pickImage"),
+                                                                pngPath);
+    QVERIFY(preview.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(preview.value(QStringLiteral("width")).toInt(), 20);
+    QCOMPARE(preview.value(QStringLiteral("height")).toInt(), 10);
+    QCOMPARE(preview.value(QStringLiteral("frames")).toInt(), 1);
+    QVERIFY(preview.value(QStringLiteral("url")).toString().startsWith(QStringLiteral("file:")));
+    const QVariantMap badPreview = FilePickerService::buildPreview(
+        QStringLiteral("pickIcon"), d.filePath(QStringLiteral("missing.ico")));
+    QVERIFY(!badPreview.value(QStringLiteral("ok")).toBool());
+    QVERIFY(!badPreview.value(QStringLiteral("error")).toString().isEmpty());
+}
+
+void TestCore::filePickerServiceSelectionAndAccept()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("sub")));
+    auto writeFile = [&d](const QString &name) {
+        QFile f(d.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+    };
+    writeFile(QStringLiteral("tool.exe"));
+    writeFile(QStringLiteral("icon.ico"));
+    writeFile(QStringLiteral("note.txt"));
+
+    const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+    {
+        Settings s;
+        FilePickerService picker(&s);
+        QSignalSpy pickedSpy(&picker, &FilePickerService::picked);
+        QSignalSpy cancelSpy(&picker, &FilePickerService::cancelled);
+
+        picker.open(QStringLiteral("pickIcon"), QString(), dir);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        auto *model = qobject_cast<FileListModel *>(picker.model());
+        QVERIFY(model);
+        QCOMPARE(model->count(), 2); // sub + icon.ico (filtered)
+        QVERIFY(!picker.confirmEnabled());
+        int rowSub = -1;
+        int rowIcon = -1;
+        for (int r = 0; r < model->count(); ++r) {
+            const QString n = model->index(r, 0).data(FileListModel::NameRole).toString();
+            if (n == QStringLiteral("sub"))
+                rowSub = r;
+            if (n == QStringLiteral("icon.ico"))
+                rowIcon = r;
+        }
+        QVERIFY(rowSub >= 0);
+        QVERIFY(rowIcon >= 0);
+        picker.selectRow(rowSub, false, false);
+        QCOMPARE(picker.selectedCount(), 0);
+        picker.selectRow(rowIcon, false, false);
+        QVERIFY(picker.confirmEnabled());
+        QCOMPARE(picker.selectedPath(), QDir::toNativeSeparators(d.filePath(QStringLiteral("icon.ico"))));
+        QCOMPARE(picker.preview().value(QStringLiteral("path")).toString(),
+                 QDir::toNativeSeparators(d.filePath(QStringLiteral("icon.ico"))));
+        QVERIFY(picker.preview().value(QStringLiteral("url")).toString()
+                    .startsWith(QStringLiteral("file:")));
+        picker.accept();
+        QCOMPARE(pickedSpy.count(), 1);
+        QCOMPARE(pickedSpy.at(0).at(0).toString(), picker.selectedPath());
+
+        picker.open(QStringLiteral("openExecutable"), QString(), dir);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(model->count(), 2); // sub + tool.exe
+        int rowExe = -1;
+        for (int r = 0; r < model->count(); ++r) {
+            if (model->index(r, 0).data(FileListModel::NameRole).toString()
+                == QStringLiteral("tool.exe"))
+                rowExe = r;
+        }
+        QVERIFY(rowExe >= 0);
+        picker.activateRow(rowExe);
+        QCOMPARE(pickedSpy.count(), 2);
+        QCOMPARE(pickedSpy.at(1).at(0).toString(),
+                 QDir::toNativeSeparators(d.filePath(QStringLiteral("tool.exe"))));
+
+        picker.open(QStringLiteral("openFile"), QString(), dir);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(model->count(), 4);
+        picker.cancel();
+        QCOMPARE(cancelSpy.count(), 1);
+        QVERIFY(!picker.active());
+
+        picker.open(QStringLiteral("openFile"), QString(), dir);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QVERIFY(picker.navigate(QDir::toNativeSeparators(d.filePath(QStringLiteral("sub")))));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading()
+                                     && picker.path()
+                                         == FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("sub"))),
+                                 5000);
+        QVERIFY(picker.canBack());
+        picker.back();
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        picker.cancel();
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::pickerOpenWithHistory()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    auto writeFile = [&d](const QString &name) {
+        QFile f(d.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("MZ");
+        f.close();
+    };
+    writeFile(QStringLiteral("exe1.exe"));
+    writeFile(QStringLiteral("exe2.exe"));
+    const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+    const QString exe1 = QDir::toNativeSeparators(d.filePath(QStringLiteral("exe1.exe")));
+    const QString exe2 = QDir::toNativeSeparators(d.filePath(QStringLiteral("exe2.exe")));
+
+    {
+        Settings s;
+        FilePickerService picker(&s);
+        QSignalSpy pickedSpy(&picker, &FilePickerService::picked);
+
+        picker.setHistoryFirst(true);
+        picker.open(QStringLiteral("openExecutable"), QString(), dir);
+        QCOMPARE(picker.view(), QStringLiteral("history"));
+        QCOMPARE(picker.title(), QStringLiteral("打开方式"));
+        QVERIFY(picker.history().isEmpty());
+        QVERIFY(picker.active());
+
+        // 选择文件 → browse the exe picker → accept records the history entry.
+        picker.showBrowser();
+        QCOMPARE(picker.view(), QStringLiteral("browse"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        auto *model = qobject_cast<FileListModel *>(picker.model());
+        QVERIFY(model);
+        int row1 = -1;
+        int row2 = -1;
+        for (int r = 0; r < model->count(); ++r) {
+            const QString n = model->index(r, 0).data(FileListModel::NameRole).toString();
+            if (n == QStringLiteral("exe1.exe"))
+                row1 = r;
+            if (n == QStringLiteral("exe2.exe"))
+                row2 = r;
+        }
+        QVERIFY(row1 >= 0);
+        QVERIFY(row2 >= 0);
+        picker.selectRow(row1, false, false);
+        picker.accept();
+        QCOMPARE(pickedSpy.count(), 1);
+        QCOMPARE(pickedSpy.at(0).at(0).toString(), exe1);
+        QCOMPARE(s.fileManagerOpenWithHistory(),
+                 QStringList({FileManagerService::normalizeInputPath(exe1)}));
+        picker.open(QStringLiteral("openExecutable"), QString(), dir);
+        QCOMPARE(picker.view(), QStringLiteral("history"));
+        QCOMPARE(picker.history().size(), 1);
+        QCOMPARE(picker.history().at(0).toMap().value(QStringLiteral("name")).toString(),
+                 QStringLiteral("exe1"));
+        QCOMPARE(picker.history().at(0).toMap().value(QStringLiteral("path")).toString(), exe1);
+        QVERIFY(picker.history().at(0).toMap().value(QStringLiteral("exists")).toBool());
+
+        // History row activation picks directly.
+        picker.activateHistory(0);
+        QCOMPARE(pickedSpy.count(), 2);
+        QCOMPARE(pickedSpy.at(1).at(0).toString(), exe1);
+
+        // Pick another exe through the browser: newest first.
+        picker.open(QStringLiteral("openExecutable"), QString(), dir);
+        picker.showBrowser();
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        picker.selectRow(row2, false, false);
+        picker.accept();
+        QCOMPARE(pickedSpy.count(), 3);
+        QCOMPARE(s.fileManagerOpenWithHistory().size(), 2);
+        picker.open(QStringLiteral("openExecutable"), QString(), dir);
+        QCOMPARE(picker.history().size(), 2);
+        QCOMPARE(picker.history().at(0).toMap().value(QStringLiteral("name")).toString(),
+                 QStringLiteral("exe2"));
+
+        // Right-click delete removes only that entry.
+        picker.removeHistory(0);
+        QCOMPARE(picker.history().size(), 1);
+        QCOMPARE(picker.history().at(0).toMap().value(QStringLiteral("name")).toString(),
+                 QStringLiteral("exe1"));
+        QCOMPARE(s.fileManagerOpenWithHistory().size(), 1);
+
+        picker.showHistory();
+        QCOMPARE(picker.view(), QStringLiteral("history"));
+        picker.cancel();
+        QVERIFY(!picker.active());
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::transferRulesConflictAndNames()
+{
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("move"), 32),
+             QStringLiteral("unlock:move"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("delete"), 5),
+             QStringLiteral("unlock:delete"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("rename"), 33),
+             QStringLiteral("unlock:rename"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("copy"), 32),
+             QStringLiteral("error"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("copy"), 80),
+             QStringLiteral("conflict"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("move"), 183),
+             QStringLiteral("conflict"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("rename"), 80),
+             QStringLiteral("conflict"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("delete"), 80),
+             QStringLiteral("error"));
+    QCOMPARE(FileTransferService::classifyConflict(QStringLiteral("move"), 112),
+             QStringLiteral("error"));
+    QVERIFY(FileTransferService::isBusyError(5));
+    QVERIFY(FileTransferService::isBusyError(32));
+    QVERIFY(FileTransferService::isBusyError(33));
+    QVERIFY(!FileTransferService::isBusyError(80));
+    QVERIFY(FileTransferService::isNameConflictError(80));
+    QVERIFY(FileTransferService::isNameConflictError(183));
+    QCOMPARE(FileTransferService::unlockHintFor(QStringLiteral("move"), 32),
+             QStringLiteral("move"));
+    QCOMPARE(FileTransferService::unlockHintFor(QStringLiteral("copy"), 32), QString());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto touch = [&dir](const QString &name) {
+        QFile f(QDir(dir.path()).filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+    };
+    touch(QStringLiteral("a.txt"));
+    QCOMPARE(FileTransferService::keepBothName(dir.path(), QStringLiteral("a.txt")),
+             QStringLiteral("a (2).txt"));
+    touch(QStringLiteral("a (2).txt"));
+    QCOMPARE(FileTransferService::keepBothName(dir.path(), QStringLiteral("a.txt")),
+             QStringLiteral("a (3).txt"));
+    touch(QStringLiteral("archive.tar.gz"));
+    QCOMPARE(FileTransferService::keepBothName(dir.path(), QStringLiteral("archive.tar.gz")),
+             QStringLiteral("archive.tar (2).gz"));
+    touch(QStringLiteral("readme"));
+    QCOMPARE(FileTransferService::keepBothName(dir.path(), QStringLiteral("readme")),
+             QStringLiteral("readme (2)"));
+    touch(QStringLiteral("x (2).txt"));
+    QCOMPARE(FileTransferService::keepBothName(dir.path(), QStringLiteral("x (2).txt")),
+             QStringLiteral("x (3).txt"));
+    QTemporaryDir caseDir;
+    QVERIFY(caseDir.isValid());
+    QFile upper(QDir(caseDir.path()).filePath(QStringLiteral("A.TXT")));
+    QVERIFY(upper.open(QIODevice::WriteOnly));
+    upper.write("x");
+    upper.close();
+    QCOMPARE(FileTransferService::keepBothName(caseDir.path(), QStringLiteral("a.txt")),
+             QStringLiteral("a (2).txt"));
+
+    QVERIFY(FileTransferService::isDescendantOrSelf(QStringLiteral("C:\\foo\\bar"),
+                                                    QStringLiteral("C:\\foo")));
+    QVERIFY(FileTransferService::isDescendantOrSelf(QStringLiteral("C:\\foo"),
+                                                    QStringLiteral("C:\\foo")));
+    QVERIFY(FileTransferService::isDescendantOrSelf(QStringLiteral("C:\\FOO\\bar"),
+                                                    QStringLiteral("c:\\foo")));
+    QVERIFY(!FileTransferService::isDescendantOrSelf(QStringLiteral("C:\\foobar"),
+                                                     QStringLiteral("C:\\foo")));
+    QVERIFY(!FileTransferService::isDescendantOrSelf(QStringLiteral("D:\\x"),
+                                                     QStringLiteral("C:\\")));
+    QVERIFY(FileTransferService::isDescendantOrSelf(QStringLiteral("C:\\Windows"),
+                                                    QStringLiteral("C:\\")));
+
+    QCOMPARE(FileTransferService::formatSpeed(0), QString());
+    QVERIFY(FileTransferService::formatSpeed(512).contains(QStringLiteral("B/s")));
+    QCOMPARE(FileTransferService::formatSpeed(1536), QStringLiteral("1.5 KB/s"));
+    QCOMPARE(FileTransferService::formatEta(-1), QString());
+    QCOMPARE(FileTransferService::formatEta(500), QStringLiteral("<1 秒"));
+    QCOMPARE(FileTransferService::formatEta(65000), QStringLiteral("1 分 5 秒"));
+    QCOMPARE(FileTransferService::actionLabel(QStringLiteral("copy")), QStringLiteral("复制"));
+
+    QVariantMap c;
+    c.insert(QStringLiteral("kind"), QStringLiteral("move"));
+    c.insert(QStringLiteral("errorCode"), 32);
+    const QVariantMap r = FileTransferService::classifyCase(c);
+    QCOMPARE(r.value(QStringLiteral("dialog")).toString(), QStringLiteral("unlock"));
+    QCOMPARE(r.value(QStringLiteral("unlockHint")).toString(), QStringLiteral("move"));
+    QVERIFY(r.value(QStringLiteral("retry")).toBool());
+    c.insert(QStringLiteral("kind"), QStringLiteral("rename"));
+    c.insert(QStringLiteral("errorCode"), 80);
+    const QVariantMap r2 = FileTransferService::classifyCase(c);
+    QCOMPARE(r2.value(QStringLiteral("dialog")).toString(), QStringLiteral("conflictDialog"));
+    const QStringList opts = r2.value(QStringLiteral("options")).toStringList();
+    QVERIFY(opts.contains(QStringLiteral("replace")));
+    QVERIFY(opts.contains(QStringLiteral("cancel")));
+    QVERIFY(!opts.contains(QStringLiteral("keepBoth")));
+}
+
+void TestCore::transferConflictProbe()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile existing(QDir(dir.path()).filePath(QStringLiteral("a.txt")));
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    existing.write("x");
+    existing.close();
+
+    QJsonArray cases;
+    auto addCase = [&cases](const QString &kind, int code,
+                            const QString &dirPath = QString(),
+                            const QString &name = QString()) {
+        QJsonObject o;
+        o.insert(QStringLiteral("kind"), kind);
+        o.insert(QStringLiteral("errorCode"), code);
+        if (!dirPath.isEmpty())
+            o.insert(QStringLiteral("dir"), dirPath);
+        if (!name.isEmpty())
+            o.insert(QStringLiteral("name"), name);
+        cases.append(o);
+    };
+    addCase(QStringLiteral("move"), 32);
+    addCase(QStringLiteral("delete"), 5);
+    addCase(QStringLiteral("rename"), 33);
+    addCase(QStringLiteral("copy"), 32);
+    addCase(QStringLiteral("copy"), 80, dir.path(), QStringLiteral("a.txt"));
+    addCase(QStringLiteral("rename"), 183);
+    addCase(QStringLiteral("move"), 112);
+
+    QJsonObject spec;
+    spec.insert(QStringLiteral("cases"), cases);
+    const QString specPath = QDir(dir.path()).filePath(QStringLiteral("cases.json"));
+    const QString outPath = QDir(dir.path()).filePath(QStringLiteral("cases.out.json"));
+    QFile specFile(specPath);
+    QVERIFY(specFile.open(QIODevice::WriteOnly));
+    specFile.write(QJsonDocument(spec).toJson());
+    specFile.close();
+
+    QVERIFY(FileTransferService::probeConflictToFile(specPath, outPath));
+    QFile outFile(outPath);
+    QVERIFY(outFile.open(QIODevice::ReadOnly));
+    const QJsonArray results = QJsonDocument::fromJson(outFile.readAll())
+                                   .object()
+                                   .value(QStringLiteral("results"))
+                                   .toArray();
+    QCOMPARE(results.size(), 7);
+    QCOMPARE(results.at(0).toObject().value(QStringLiteral("dialog")).toString(),
+             QStringLiteral("unlock"));
+    QCOMPARE(results.at(0).toObject().value(QStringLiteral("unlockHint")).toString(),
+             QStringLiteral("move"));
+    QCOMPARE(results.at(1).toObject().value(QStringLiteral("unlockHint")).toString(),
+             QStringLiteral("delete"));
+    QCOMPARE(results.at(2).toObject().value(QStringLiteral("unlockHint")).toString(),
+             QStringLiteral("rename"));
+    QCOMPARE(results.at(3).toObject().value(QStringLiteral("dialog")).toString(),
+             QStringLiteral("errorDialog"));
+    QCOMPARE(results.at(4).toObject().value(QStringLiteral("dialog")).toString(),
+             QStringLiteral("conflictDialog"));
+    QCOMPARE(results.at(4).toObject().value(QStringLiteral("keepBothName")).toString(),
+             QStringLiteral("a (2).txt"));
+    QCOMPARE(results.at(5).toObject().value(QStringLiteral("dialog")).toString(),
+             QStringLiteral("conflictDialog"));
+    QCOMPARE(results.at(6).toObject().value(QStringLiteral("dialog")).toString(),
+             QStringLiteral("errorDialog"));
+}
+
+void TestCore::transferProbeScripted()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("src")));
+    QVERIFY(r.mkdir(QStringLiteral("dest")));
+    QVERIFY(r.mkdir(QStringLiteral("src/sub")));
+    QVERIFY(r.mkdir(QStringLiteral("src/sub/inner")));
+    auto writeText = [](const QString &path, const QByteArray &data) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(data);
+        return true;
+    };
+    auto readText = [](const QString &path) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return QByteArray();
+        return f.readAll();
+    };
+    const QString srcDir = QDir::toNativeSeparators(r.filePath(QStringLiteral("src")));
+    const QString destDir = QDir::toNativeSeparators(r.filePath(QStringLiteral("dest")));
+    const QString aTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("a.txt")));
+    const QString bTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("b.txt")));
+    const QString mvTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("mv.txt")));
+    const QString delTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("del.txt")));
+    const QString renTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("ren.txt")));
+    const QString subDir = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("sub")));
+    const QString innerDir = QDir::toNativeSeparators(QDir(subDir).filePath(QStringLiteral("inner")));
+    QVERIFY(writeText(aTxt, "new-a"));
+    QVERIFY(writeText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("a.txt"))), "old-a"));
+    QVERIFY(writeText(bTxt, "bee"));
+    QVERIFY(writeText(mvTxt, "move-me"));
+    QVERIFY(writeText(delTxt, "delete-me"));
+    QVERIFY(writeText(renTxt, "rename-me"));
+    QVERIFY(writeText(QDir::toNativeSeparators(QDir(subDir).filePath(QStringLiteral("c.txt"))), "cee"));
+
+    QJsonArray ops;
+    auto op = [&ops](const QString &kind, const QStringList &sources, const QString &dest,
+                     const QString &conflict = QString(), const QString &newName = QString(),
+                     bool permanent = false) {
+        QJsonObject o;
+        o.insert(QStringLiteral("kind"), kind);
+        o.insert(QStringLiteral("sources"), QJsonArray::fromStringList(sources));
+        if (!dest.isEmpty()) {
+            if (kind == QStringLiteral("rename") || kind == QStringLiteral("delete"))
+                o.insert(QStringLiteral("dest"), dest); // ignored unless destDir
+            o.insert(QStringLiteral("dest"), dest);
+        }
+        if (!conflict.isEmpty())
+            o.insert(QStringLiteral("conflict"), conflict);
+        if (!newName.isEmpty())
+            o.insert(QStringLiteral("newName"), newName);
+        if (permanent)
+            o.insert(QStringLiteral("permanent"), true);
+        ops.append(o);
+    };
+    op(QStringLiteral("copy"), {aTxt}, destDir, QStringLiteral("keepBoth"));
+    op(QStringLiteral("copy"), {bTxt}, destDir, QStringLiteral("replace"));
+    op(QStringLiteral("copy"), {bTxt}, destDir, QStringLiteral("replace"));
+    op(QStringLiteral("copy"), {bTxt}, destDir, QStringLiteral("skip"));
+    op(QStringLiteral("copy"), {subDir}, destDir, QStringLiteral("keepBoth"));
+    op(QStringLiteral("move"), {mvTxt}, destDir);
+    op(QStringLiteral("delete"), {delTxt}, QString(), QString(), QString(), true);
+    op(QStringLiteral("rename"), {renTxt}, QString(), QString(), QStringLiteral("renamed.txt"));
+    op(QStringLiteral("newFolder"), {destDir}, QString(), QString(), QStringLiteral("新建文件夹"));
+    op(QStringLiteral("move"), {subDir}, innerDir);
+
+    const QString outPath = r.filePath(QStringLiteral("probe.out.json"));
+    QJsonObject spec;
+    spec.insert(QStringLiteral("out"), outPath);
+    spec.insert(QStringLiteral("ops"), ops);
+    const QString specPath = r.filePath(QStringLiteral("probe.json"));
+    QFile specFile(specPath);
+    QVERIFY(specFile.open(QIODevice::WriteOnly));
+    specFile.write(QJsonDocument(spec).toJson());
+    specFile.close();
+
+    QVERIFY(FileTransferService::probeTransferToFile(specPath));
+    QFile outFile(outPath);
+    QVERIFY(outFile.open(QIODevice::ReadOnly));
+    const QJsonArray resultOps = QJsonDocument::fromJson(outFile.readAll())
+                                     .object()
+                                     .value(QStringLiteral("ops"))
+                                     .toArray();
+    QCOMPARE(resultOps.size(), 10);
+
+    auto result = [&resultOps](int i) { return resultOps.at(i).toObject(); };
+    auto producedNames = [&result](int i) {
+        QStringList names;
+        for (const QJsonValue &v : result(i).value(QStringLiteral("producedNames")).toArray())
+            names.append(v.toString());
+        return names;
+    };
+
+    QCOMPARE(result(0).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QCOMPARE(producedNames(0), QStringList({QStringLiteral("a (2).txt")}));
+    QCOMPARE(readText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("a.txt")))),
+             QByteArray("old-a"));
+    QCOMPARE(readText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("a (2).txt")))),
+             QByteArray("new-a"));
+
+    QCOMPARE(result(1).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QCOMPARE(readText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("b.txt")))),
+             QByteArray("bee"));
+    QCOMPARE(result(2).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QVERIFY(producedNames(3).isEmpty());
+    QCOMPARE(result(3).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+
+    QCOMPARE(result(4).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QCOMPARE(readText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("sub/c.txt")))),
+             QByteArray("cee"));
+
+    QCOMPARE(result(5).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QVERIFY(!QFileInfo::exists(mvTxt));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("mv.txt")))));
+    QCOMPARE(result(5).value(QStringLiteral("sourceExists")).toArray().at(0).toBool(), false);
+
+    QCOMPARE(result(6).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QVERIFY(!QFileInfo::exists(delTxt));
+
+    QCOMPARE(result(7).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QVERIFY(!QFileInfo::exists(renTxt));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("renamed.txt")))));
+    QCOMPARE(producedNames(7), QStringList({QStringLiteral("renamed.txt")}));
+
+    QCOMPARE(result(8).value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+    QVERIFY(QDir(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("新建文件夹")))).exists());
+    QCOMPARE(producedNames(8), QStringList({QStringLiteral("新建文件夹")}));
+
+    QCOMPARE(result(9).value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
+    QVERIFY(result(9).value(QStringLiteral("error")).toString().contains(QStringLiteral("子文件夹")));
+    QVERIFY(QFileInfo::exists(subDir));
+}
+
+void TestCore::transferServiceQueueConflictAndUnlock()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("src")));
+    QVERIFY(r.mkdir(QStringLiteral("dest")));
+    auto writeText = [](const QString &path, const QByteArray &data) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(data);
+        return true;
+    };
+    const QString srcDir = QDir::toNativeSeparators(r.filePath(QStringLiteral("src")));
+    const QString destDir = QDir::toNativeSeparators(r.filePath(QStringLiteral("dest")));
+    const QString aTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("a.txt")));
+    const QString bTxt = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("b.txt")));
+    const QString locked = QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("locked.txt")));
+    QVERIFY(writeText(aTxt, "aaa"));
+    QVERIFY(writeText(bTxt, "bbb"));
+    QVERIFY(writeText(locked, "locked"));
+    QVERIFY(writeText(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("b.txt"))), "old-b"));
+
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+
+        const int id1 = svc.enqueueCopy({aTxt}, destDir);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+        QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("done"));
+        QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("a.txt")))));
+
+        const int id2 = svc.enqueueCopy({bTxt}, destDir);
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.conflictInfo().isEmpty(), 5000);
+        QCOMPARE(svc.conflictInfo().value(QStringLiteral("type")).toString(),
+                 QStringLiteral("nameConflict"));
+        const QVariantList opts = svc.conflictInfo().value(QStringLiteral("options")).toList();
+        QVERIFY(opts.contains(QStringLiteral("replace")));
+        QVERIFY(opts.contains(QStringLiteral("keepBoth")));
+        QVERIFY(opts.contains(QStringLiteral("allKeepBoth")));
+        svc.resolveConflict(QStringLiteral("keepBoth"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 2, 5000);
+        const QVariantMap task2 = svc.tasks().at(1).toMap();
+        QCOMPARE(task2.value(QStringLiteral("id")).toInt(), id2);
+        QCOMPARE(task2.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+        QVERIFY(task2.value(QStringLiteral("producedNames")).toStringList()
+                    .contains(QStringLiteral("b (2).txt")));
+        QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("b (2).txt")))));
+
+        HANDLE h = CreateFileW(locked.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(h != INVALID_HANDLE_VALUE);
+        QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+        const int id3 = svc.enqueueMove({locked}, destDir);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
+        QCOMPARE(unlockSpy.at(0).at(0).toString(), locked);
+        QCOMPARE(unlockSpy.at(0).at(1).toString(), QStringLiteral("move"));
+        QVERIFY(svc.conflictInfo().isEmpty());
+        svc.handleUnlockResult(locked, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 5000);
+        QVariantMap task3;
+        for (const QVariant &v : svc.tasks()) {
+            if (v.toMap().value(QStringLiteral("id")).toInt() == id3)
+                task3 = v.toMap();
+        }
+        QCOMPARE(task3.value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
+        QVERIFY(task3.value(QStringLiteral("error")).toString().contains(QStringLiteral("Unlock")));
+        QVERIFY(QFileInfo::exists(locked));
+        CloseHandle(h);
+
+        svc.retryTask(id3);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 4, 5000);
+        QVariantMap task3b;
+        for (const QVariant &v : svc.tasks()) {
+            if (v.toMap().value(QStringLiteral("id")).toInt() == id3)
+                task3b = v.toMap();
+        }
+        QCOMPARE(task3b.value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+        QVERIFY(!QFileInfo::exists(locked));
+        QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt")))));
+        Q_UNUSED(id1);
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
 }
 
 QTEST_MAIN(TestCore)

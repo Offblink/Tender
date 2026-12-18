@@ -18,7 +18,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -353,139 +352,6 @@ private:
     QStringList m_selectNames;
 };
 
-struct FileOpSpec {
-    QString kind; // copy | move | delete
-    QStringList sources;
-    QString destDir;
-    bool permanent = false;
-};
-
-struct FileOpOutcome {
-    QStringList failed;
-    QString error;
-};
-
-FileOpOutcome performFileOp(const FileOpSpec &spec)
-{
-    FileOpOutcome out;
-    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool needUninit = SUCCEEDED(comHr);
-
-    IFileOperation *op = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op));
-    if (FAILED(hr) || !op) {
-        out.error = QStringLiteral("无法初始化文件操作");
-        if (needUninit)
-            CoUninitialize();
-        return out;
-    }
-
-    const bool isDelete = spec.kind == QStringLiteral("delete");
-    DWORD flags = FOF_NOCONFIRMMKDIR;
-    if (isDelete) {
-        if (spec.permanent)
-            flags |= FOF_NOCONFIRMATION;
-        else
-            flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION;
-    } else {
-        flags |= FOF_ALLOWUNDO;
-    }
-    op->SetOperationFlags(flags);
-
-    IShellItem *dest = nullptr;
-    if (!isDelete && !spec.destDir.isEmpty()) {
-        const std::wstring wdest = QDir::toNativeSeparators(spec.destDir).toStdWString();
-        SHCreateItemFromParsingName(wdest.c_str(), nullptr, IID_PPV_ARGS(&dest));
-    }
-
-    int queued = 0;
-    for (const QString &source : spec.sources) {
-        const std::wstring wsrc = QDir::toNativeSeparators(source).toStdWString();
-        IShellItem *item = nullptr;
-        if (FAILED(SHCreateItemFromParsingName(wsrc.c_str(), nullptr, IID_PPV_ARGS(&item))) || !item) {
-            out.failed.append(source);
-            continue;
-        }
-        HRESULT qhr = E_FAIL;
-        if (isDelete)
-            qhr = op->DeleteItem(item, nullptr);
-        else if (spec.kind == QStringLiteral("move") && dest)
-            qhr = op->MoveItem(item, dest, nullptr, nullptr);
-        else if (dest)
-            qhr = op->CopyItem(item, dest, nullptr, nullptr);
-        item->Release();
-        if (SUCCEEDED(qhr))
-            ++queued;
-        else
-            out.failed.append(source);
-    }
-
-    if (queued > 0) {
-        hr = op->PerformOperations();
-        BOOL aborted = FALSE;
-        op->GetAnyOperationsAborted(&aborted);
-        if (FAILED(hr) && out.error.isEmpty())
-            out.error = QStringLiteral("文件操作失败（0x%1）")
-                            .arg(quint32(hr), 8, 16, QLatin1Char('0'));
-    }
-    if (dest)
-        dest->Release();
-    op->Release();
-    if (needUninit)
-        CoUninitialize();
-
-    // Verify which sources were not moved/deleted/copied.
-    for (const QString &source : spec.sources) {
-        if (out.failed.contains(source))
-            continue;
-        const QFileInfo srcInfo(source);
-        bool failed = false;
-        if (isDelete) {
-            failed = srcInfo.exists();
-        } else {
-            const QString base = srcInfo.fileName();
-            const QString dst = QDir(spec.destDir).filePath(base);
-            if (spec.kind == QStringLiteral("move"))
-                failed = srcInfo.exists() && !QFileInfo::exists(dst);
-            else
-                failed = !QFileInfo::exists(dst) && srcInfo.exists();
-        }
-        if (failed)
-            out.failed.append(source);
-    }
-    return out;
-}
-
-class FileOpTask : public QRunnable
-{
-public:
-    FileOpTask(FileManagerService *service, int opId, FileOpSpec spec)
-        : m_service(service)
-        , m_opId(opId)
-        , m_spec(std::move(spec))
-    {
-    }
-
-    void run() override
-    {
-        FileOpOutcome outcome = performFileOp(m_spec);
-        FileManagerService *svc = m_service;
-        if (!svc)
-            return;
-        QMetaObject::invokeMethod(
-            svc,
-            [svc, id = m_opId, failed = std::move(outcome.failed), error = std::move(outcome.error)]() {
-                svc->applyFileOpResult(id, failed, error);
-            },
-            Qt::QueuedConnection);
-    }
-
-private:
-    FileManagerService *m_service = nullptr;
-    int m_opId = 0;
-    FileOpSpec m_spec;
-};
-
 } // namespace
 
 FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QObject *parent)
@@ -531,8 +397,153 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
 FileManagerService::~FileManagerService()
 {
     m_requestId.fetch_add(1);
-    m_opId.fetch_add(1);
     m_pool.waitForDone();
+}
+
+QVector<FileEntry> FileManagerService::scanDirectoryEntries(const QString &path, bool showHidden,
+                                                             QString *error)
+{
+    DirScanResult result = scanDirectory(path, showHidden);
+    if (error)
+        *error = result.error;
+    return result.entries;
+}
+
+void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
+                                                   QVector<FileEntry> &entries)
+{
+    if (!settings)
+        return;
+    const QStringList raw = settings->fileManagerCustomIcons();
+    if (raw.isEmpty())
+        return;
+    QHash<QString, QString> overrides;
+    for (const QString &line : raw) {
+        const int tab = line.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        const QString p = normalizeInputPath(line.left(tab));
+        if (p.isEmpty())
+            continue;
+        overrides.insert(p.toLower(), line.mid(tab + 1));
+    }
+    if (overrides.isEmpty())
+        return;
+    for (FileEntry &e : entries) {
+        const auto it = overrides.constFind(e.path.toLower());
+        if (it == overrides.constEnd() || it.value().isEmpty())
+            continue;
+        const QString value = it.value();
+        if (value.endsWith(QStringLiteral(".ico"), Qt::CaseInsensitive))
+            e.iconFile = QDir::toNativeSeparators(value);
+        else
+            e.iconKind = value;
+    }
+}
+
+void FileManagerService::sortEntriesBy(QVector<FileEntry> &entries, const QString &key,
+                                       bool desc)
+{
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(entries.begin(), entries.end(), [&](const FileEntry &a, const FileEntry &b) {
+        if (a.isDir != b.isDir)
+            return a.isDir;
+        int cmp = 0;
+        if (key == QStringLiteral("type")) {
+            cmp = collator.compare(a.typeName, b.typeName);
+            if (cmp == 0)
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("size")) {
+            if (a.size != b.size)
+                cmp = a.size < b.size ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("modified")) {
+            if (a.modified != b.modified)
+                cmp = a.modified < b.modified ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("created")) {
+            if (a.created != b.created)
+                cmp = a.created < b.created ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else {
+            cmp = collator.compare(a.name, b.name);
+            if (cmp == 0)
+                cmp = a.name.compare(b.name, Qt::CaseInsensitive);
+        }
+        return desc ? (cmp > 0) : (cmp < 0);
+    });
+}
+
+QString FileManagerService::openWithArguments(const QStringList &files)
+{
+    QStringList parts;
+    parts.reserve(files.size());
+    for (const QString &file : files) {
+        if (file.isEmpty())
+            continue;
+        QString quoted = QDir::toNativeSeparators(file);
+        quoted.replace(QLatin1Char('"'), QLatin1Char('\''));
+        parts.append(QLatin1Char('"') + quoted + QLatin1Char('"'));
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+bool FileManagerService::openWithExecutable(const QString &exePath, const QStringList &files)
+{
+    if (exePath.isEmpty() || files.isEmpty())
+        return false;
+    QString target = QDir::toNativeSeparators(exePath);
+    const QFileInfo exeInfo(target);
+    if (exeInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0) {
+        const QString resolved = winutil::resolveShortcutTarget(target);
+        if (resolved.isEmpty()) {
+            setError(QStringLiteral("无法解析快捷方式目标：") + exeInfo.fileName());
+            return false;
+        }
+        target = QDir::toNativeSeparators(resolved);
+    }
+    const DWORD attrs = pathAttributes(target);
+    if (attrs == INVALID_FILE_ATTRIBUTES || attributeIsDir(attrs)) {
+        setError(QStringLiteral("所选程序无效：") + exeInfo.fileName());
+        return false;
+    }
+    const QString params = openWithArguments(files);
+    const std::wstring wexe = target.toStdWString();
+    const std::wstring wparams = params.toStdWString();
+    const QString workDir = QFileInfo(target).absolutePath();
+    const std::wstring wdir = QDir::toNativeSeparators(workDir).toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    sei.lpVerb = L"open";
+    sei.lpFile = wexe.c_str();
+    sei.lpParameters = wparams.c_str();
+    sei.lpDirectory = wdir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
+        setError(QStringLiteral("无法使用所选程序打开文件：%1").arg(exeInfo.fileName()));
+        return false;
+    }
+    return true;
+}
+
+void FileManagerService::finishTransfer(const QStringList &selectNames, bool clearCut,
+                                        bool wasDelete)
+{
+    if (clearCut) {
+        m_cutPaths.clear();
+        m_model.setCutPaths({});
+        clearClipboardPaths();
+    }
+    if (wasDelete)
+        m_model.clearSelection();
+    if (!m_path.isEmpty())
+        loadDirectory(m_path, HistoryMode::Refresh, selectNames);
 }
 
 void FileManagerService::rebuildQuickAccess()
@@ -1290,41 +1301,7 @@ void FileManagerService::openSelected()
 
 void FileManagerService::sortEntries(QVector<FileEntry> &entries) const
 {
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    const QString key = m_sortKey;
-    const bool desc = m_sortDescending;
-    std::sort(entries.begin(), entries.end(), [&](const FileEntry &a, const FileEntry &b) {
-        if (a.isDir != b.isDir)
-            return a.isDir;
-        int cmp = 0;
-        if (key == QStringLiteral("type")) {
-            cmp = collator.compare(a.typeName, b.typeName);
-            if (cmp == 0)
-                cmp = collator.compare(a.name, b.name);
-        } else if (key == QStringLiteral("size")) {
-            if (a.size != b.size)
-                cmp = a.size < b.size ? -1 : 1;
-            else
-                cmp = collator.compare(a.name, b.name);
-        } else if (key == QStringLiteral("modified")) {
-            if (a.modified != b.modified)
-                cmp = a.modified < b.modified ? -1 : 1;
-            else
-                cmp = collator.compare(a.name, b.name);
-        } else if (key == QStringLiteral("created")) {
-            if (a.created != b.created)
-                cmp = a.created < b.created ? -1 : 1;
-            else
-                cmp = collator.compare(a.name, b.name);
-        } else {
-            cmp = collator.compare(a.name, b.name);
-            if (cmp == 0)
-                cmp = a.name.compare(b.name, Qt::CaseInsensitive);
-        }
-        return desc ? (cmp > 0) : (cmp < 0);
-    });
+    sortEntriesBy(entries, m_sortKey, m_sortDescending);
 }
 
 void FileManagerService::setSort(const QString &key)
@@ -1492,6 +1469,8 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     const bool isLnk = !isDir && ext == QStringLiteral("lnk");
 
     add(QStringLiteral("open"), QStringLiteral("打开"));
+    if (!isDir)
+        add(QStringLiteral("openWith"), QStringLiteral("打开方式…"));
     if (isExe || isLnk) {
         add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员方式运行"), QString(), true,
             QVariantList(), isAdminRun(path));
@@ -1643,42 +1622,13 @@ void FileManagerService::chooseCustomIcon(const QString &path)
     if (path.isEmpty() || recycleView() || isRecyclePath(path) || isShellPath(path))
         return;
     const QString startDir = QFileInfo(path).absolutePath();
-    const QString picked = QFileDialog::getOpenFileName(
-        nullptr, QStringLiteral("选择图标"), startDir, QStringLiteral("图标文件 (*.ico)"));
-    if (picked.isEmpty())
-        return;
-    setCustomIcon(path, QDir::toNativeSeparators(picked));
+    emit pickerRequested(QStringLiteral("pickIcon"), QString(), startDir,
+                         QStringLiteral("file.icon"), path);
 }
 
 void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
 {
-    if (!m_settings)
-        return;
-    const QStringList raw = m_settings->fileManagerCustomIcons();
-    if (raw.isEmpty())
-        return;
-    QHash<QString, QString> overrides;
-    for (const QString &line : raw) {
-        const int tab = line.indexOf(QLatin1Char('\t'));
-        if (tab <= 0)
-            continue;
-        const QString p = normalizeInputPath(line.left(tab));
-        if (p.isEmpty())
-            continue;
-        overrides.insert(p.toLower(), line.mid(tab + 1));
-    }
-    if (overrides.isEmpty())
-        return;
-    for (FileEntry &e : entries) {
-        const auto it = overrides.constFind(e.path.toLower());
-        if (it == overrides.constEnd() || it.value().isEmpty())
-            continue;
-        const QString value = it.value();
-        if (value.endsWith(QStringLiteral(".ico"), Qt::CaseInsensitive))
-            e.iconFile = QDir::toNativeSeparators(value);
-        else
-            e.iconKind = value;
-    }
+    applyCustomIconsToEntries(m_settings, entries);
 }
 
 bool FileManagerService::runAsAdminOnce(const QString &path)
@@ -1793,6 +1743,33 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             return;
         }
         openItem(path, QFileInfo(path).fileName());
+    } else if (action == QStringLiteral("openWith")) {
+        QStringList targets;
+        const QStringList selected = selectedPaths();
+        auto eligible = [](const QString &p) {
+            const DWORD attrs = pathAttributes(p);
+            return attrs != INVALID_FILE_ATTRIBUTES && !attributeIsDir(attrs);
+        };
+        if (selected.contains(path) && selected.size() > 1) {
+            for (const QString &p : selected) {
+                if (eligible(p))
+                    targets.append(p);
+            }
+        } else if (eligible(path)) {
+            targets.append(path);
+        }
+        if (targets.isEmpty())
+            return;
+        QString startDir = QStringLiteral("C:\\Windows\\System32");
+        const QString last = m_settings ? m_settings->fileManagerLastPickerDir() : QString();
+        if (!last.isEmpty() && QDir(last).exists())
+            startDir = last;
+        QJsonArray arr;
+        for (const QString &p : targets)
+            arr.append(p);
+        emit pickerRequested(QStringLiteral("openExecutable"), QString(), startDir,
+                             QStringLiteral("file.openWith"),
+                             QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
     } else if (action == QStringLiteral("runAsAdmin")) {
         toggleAdminRun(path);
     } else if (action == QStringLiteral("runAsAdminOnce")) {
@@ -1854,8 +1831,8 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
     } else if (action == QStringLiteral("refresh")) {
         refresh();
     } else if (action == QStringLiteral("emptyRecycle")) {
-        SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
-        refresh();
+        emit transferRequested(QStringLiteral("emptyRecycle"), QStringList(), QString(), false,
+                               QStringList(), false);
     } else if (action == QStringLiteral("openInExplorer")) {
         openInExplorer(path.isEmpty() ? m_path : path);
     } else if (action == QStringLiteral("openTerminal")) {
@@ -1984,8 +1961,8 @@ void FileManagerService::paste()
     names.reserve(paths.size());
     for (const QString &p : paths)
         names.append(QFileInfo(p).fileName());
-    startFileOp(cut ? QStringLiteral("move") : QStringLiteral("copy"), paths, m_path, false,
-                QStringLiteral("move"), names, cut);
+    emit transferRequested(cut ? QStringLiteral("move") : QStringLiteral("copy"), paths, m_path,
+                           false, names, cut);
 }
 
 void FileManagerService::deleteSelection(bool permanent)
@@ -1994,55 +1971,7 @@ void FileManagerService::deleteSelection(bool permanent)
     if (paths.isEmpty())
         return;
     const bool perm = permanent || recycleView() || isShellPath(m_path);
-    startFileOp(QStringLiteral("delete"), paths, QString(), perm, QStringLiteral("delete"), {},
-                false);
-}
-
-void FileManagerService::startFileOp(const QString &kind, const QStringList &sources,
-                                     const QString &destDir, bool permanent, const QString &hint,
-                                     const QStringList &selectNames, bool clearClipboardAfter)
-{
-    if (sources.isEmpty() || m_opBusy)
-        return;
-    m_opBusy = true;
-    m_pendingOpKind = kind;
-    m_pendingHint = hint;
-    m_pendingSelectNames = selectNames;
-    m_pendingClearClipboard = clearClipboardAfter;
-    const int opId = ++m_opId;
-    FileOpSpec spec;
-    spec.kind = kind;
-    spec.sources = sources;
-    spec.destDir = destDir;
-    spec.permanent = permanent;
-    m_pool.start(new FileOpTask(this, opId, std::move(spec)));
-}
-
-void FileManagerService::applyFileOpResult(int opId, const QStringList &failed,
-                                           const QString &error)
-{
-    if (opId != m_opId.load())
-        return;
-    m_opBusy = false;
-    if (!error.isEmpty())
-        setError(error);
-    else if (!failed.isEmpty())
-        setError(QStringLiteral("操作未完成，文件可能被占用"));
-    if (!failed.isEmpty())
-        emit unlockRequested(failed.first(), m_pendingHint);
-    if (m_pendingClearClipboard) {
-        m_cutPaths.clear();
-        m_model.setCutPaths({});
-        clearClipboardPaths();
-    }
-    const QStringList selectNames = m_pendingSelectNames;
-    const bool wasDelete = m_pendingOpKind == QStringLiteral("delete");
-    m_pendingSelectNames.clear();
-    m_pendingClearClipboard = false;
-    if (wasDelete)
-        m_model.clearSelection();
-    if (!m_path.isEmpty())
-        loadDirectory(m_path, HistoryMode::Refresh, selectNames);
+    emit transferRequested(QStringLiteral("delete"), paths, QString(), perm, QStringList(), false);
 }
 
 bool FileManagerService::probeToFile(const QString &dir, const QString &file)

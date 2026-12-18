@@ -1,6 +1,8 @@
 #include "core/AppRegistry.h"
 #include "core/EverythingSearch.h"
 #include "core/FileManagerService.h"
+#include "core/FilePickerService.h"
+#include "core/FileTransferService.h"
 #include "core/IconProvider.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
@@ -105,6 +107,32 @@ int main(int argc, char **argv)
     QCommandLineOption fileProbeOpt(QStringLiteral("file-probe"),
                                     QStringLiteral("Write a directory listing JSON to a file and exit"),
                                     QStringLiteral("file"));
+    QCommandLineOption pickerProbeOpt(QStringLiteral("picker-probe"),
+                                      QStringLiteral("Write picker listing JSON to a file and exit (--picker-probe <mode> <filter> <json>)"),
+                                      QStringLiteral("mode"));
+    QCommandLineOption showPickerOpt(QStringLiteral("show-picker"),
+                                     QStringLiteral("Show the Tender file picker on launch (openExecutable|openFile|pickFolder|pickImage|pickIcon)"),
+                                     QStringLiteral("mode"));
+    QCommandLineOption pickerFilterOpt(QStringLiteral("picker-filter"),
+                                       QStringLiteral("Extension filter for --show-picker / --picker-probe"),
+                                       QStringLiteral("filter"));
+    QCommandLineOption pickerPathOpt(QStringLiteral("picker-path"),
+                                     QStringLiteral("Initial directory for --show-picker / --picker-probe"),
+                                     QStringLiteral("path"));
+    QCommandLineOption pickerRequesterOpt(QStringLiteral("picker-requester"),
+                                          QStringLiteral("Requester id for --show-picker (e.g. file.openWith)"),
+                                          QStringLiteral("requester"));
+    QCommandLineOption showTransferOpt(QStringLiteral("show-transfer"),
+                                       QStringLiteral("Show the transfer window with demo tasks on launch"));
+    QCommandLineOption transferProbeOpt(QStringLiteral("transfer-probe"),
+                                        QStringLiteral("Run scripted file transfer ops from JSON and write results"),
+                                        QStringLiteral("file"));
+    QCommandLineOption conflictProbeOpt(QStringLiteral("conflict-probe"),
+                                        QStringLiteral("Classify conflict cases from JSON and write decisions"),
+                                        QStringLiteral("file"));
+    QCommandLineOption conflictProbeOutOpt(QStringLiteral("conflict-probe-out"),
+                                           QStringLiteral("Output JSON path for --conflict-probe"),
+                                           QStringLiteral("file"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
                                 QStringLiteral("file"));
@@ -207,6 +235,9 @@ int main(int argc, char **argv)
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
+                       pickerProbeOpt, showPickerOpt, pickerFilterOpt, pickerPathOpt,
+                       pickerRequesterOpt,
+                       showTransferOpt, transferProbeOpt, conflictProbeOpt, conflictProbeOutOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, usageProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt,
@@ -239,6 +270,37 @@ int main(int argc, char **argv)
     if (parser.isSet(fileProbeOpt)) {
         const QString dir = parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QDir::homePath();
         return FileManagerService::probeToFile(dir, parser.value(fileProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(pickerProbeOpt)) {
+        const QString mode = parser.value(pickerProbeOpt);
+        const QStringList pos = parser.positionalArguments();
+        QString filter;
+        QString outFile;
+        if (pos.size() >= 2) {
+            filter = pos.at(0);
+            outFile = pos.at(1);
+        } else if (pos.size() == 1) {
+            filter = parser.isSet(pickerFilterOpt) ? parser.value(pickerFilterOpt) : QString();
+            outFile = pos.at(0);
+        }
+        if (outFile.isEmpty()) {
+            qWarning("Tender picker-probe: missing output path");
+            return 1;
+        }
+        const QString dir = parser.isSet(pickerPathOpt) ? parser.value(pickerPathOpt)
+                                                        : QDir::homePath();
+        return FilePickerService::probeToFile(mode, filter, dir, outFile) ? 0 : 1;
+    }
+
+    if (parser.isSet(transferProbeOpt))
+        return FileTransferService::probeTransferToFile(parser.value(transferProbeOpt)) ? 0 : 1;
+
+    if (parser.isSet(conflictProbeOpt)) {
+        const bool ok = FileTransferService::probeConflictToFile(
+            parser.value(conflictProbeOpt),
+            parser.isSet(conflictProbeOutOpt) ? parser.value(conflictProbeOutOpt) : QString());
+        return ok ? 0 : 1;
     }
 
     if (parser.isSet(notifyProbeOpt)) {
@@ -547,6 +609,8 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Unlock"), controller.unlockService());
     engine.rootContext()->setContextProperty(QStringLiteral("Usage"), controller.usageService());
     engine.rootContext()->setContextProperty(QStringLiteral("File"), controller.fileManagerService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Picker"), controller.filePickerService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), controller.transferService());
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -562,7 +626,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -594,6 +658,16 @@ int main(int argc, char **argv)
             controller.openPage(parser.value(pageOpt));
         if (parser.isSet(showFileWindowOpt))
             controller.openFileWindow(parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QString());
+        if (parser.isSet(showPickerOpt))
+            controller.openPicker(parser.value(showPickerOpt),
+                                  parser.isSet(pickerFilterOpt) ? parser.value(pickerFilterOpt)
+                                                                : QString(),
+                                  parser.isSet(pickerPathOpt) ? parser.value(pickerPathOpt)
+                                                              : QString(),
+                                  parser.isSet(pickerRequesterOpt)
+                                      ? parser.value(pickerRequesterOpt) : QString());
+        if (parser.isSet(showTransferOpt))
+            controller.seedDemoTransfer();
         if (openFolderRequested)
             controller.openFileWindow(openFolderPath);
         if (parser.isSet(showFlyoutOpt))

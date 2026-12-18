@@ -354,14 +354,7 @@ Rectangle {
                         Button {
                             text: "选择图片…"
                             buttonRole: 2
-                            onClicked: {
-                                var p = Wallpaper.pickGif()
-                                if (p.length > 0) {
-                                    page.selectedPath = p
-                                    page.selectedCrop = ""
-                                    page.reloadInfo()
-                                }
-                            }
+                            onClicked: Wallpaper.pickGif()
                         }
                         Button {
                             text: "清除选区（铺满）"
@@ -420,6 +413,19 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    Connections {
+        target: App
+        function onPickerResult(requester, accepted, path) {
+            if (requester !== "wallpaper.gif")
+                return
+            if (!accepted || path.length === 0)
+                return
+            page.selectedPath = path
+            page.selectedCrop = ""
+            page.reloadInfo()
         }
     }
 

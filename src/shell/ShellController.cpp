@@ -14,6 +14,8 @@
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/FileManagerService.h"
+#include "core/FilePickerService.h"
+#include "core/FileTransferService.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
@@ -37,6 +39,9 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonValue>
 #include <QMenu>
 #include <QPainter>
 #include <QPixmap>
@@ -345,6 +350,41 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             lockApp(appId);
     });
 
+    m_picker = new FilePickerService(m_settings, this);
+    m_transfer = new FileTransferService(m_settings, this);
+    connect(m_picker, &FilePickerService::picked, this,
+            [this](const QString &path) { handlePickerResult(true, path); });
+    connect(m_picker, &FilePickerService::cancelled, this,
+            [this]() { handlePickerResult(false, QString()); });
+    connect(m_transfer, &FileTransferService::unlockRequested, this,
+            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
+    connect(m_transfer, &FileTransferService::windowRequested, this,
+            [this]() { showTransferWindow(); });
+    connect(m_transfer, &FileTransferService::transferFinished, this,
+            [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
+                if (m_file)
+                    m_file->finishTransfer(selectNames, clearCut, wasDelete);
+            });
+    connect(m_file, &FileManagerService::transferRequested, this,
+            [this](const QString &kind, const QStringList &sources, const QString &destDir,
+                   bool permanent, const QStringList &selectNames, bool clearClipboardAfter) {
+                if (m_transfer)
+                    m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent,
+                                                       selectNames, clearClipboardAfter);
+            });
+    connect(m_file, &FileManagerService::pickerRequested, this,
+            [this](const QString &mode, const QString &filter, const QString &startDir,
+                   const QString &requester, const QString &context) {
+                openPickerInternal(mode, filter, startDir, requester, context);
+            });
+    auto forwardPicker = [this](const QString &mode, const QString &filter,
+                                const QString &startDir, const QString &requester) {
+        openPickerInternal(mode, filter, startDir, requester, QString());
+    };
+    connect(m_lock, &LockService::pickerRequested, this, forwardPicker);
+    connect(m_unlock, &UnlockService::pickerRequested, this, forwardPicker);
+    connect(m_wallpaper, &WallpaperService::pickerRequested, this, forwardPicker);
+
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
@@ -575,6 +615,8 @@ void ShellController::initWindows(bool galleryOnly)
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
     m_fileWindow = findWindow(QStringLiteral("fileWindow"));
+    m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
+    m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     if (m_lock)
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
     applyTheme();
@@ -1061,12 +1103,106 @@ void ShellController::openUnlockForPath(const QString &path, const QString &acti
     forceForeground(m_unlockWindow);
 }
 
-void ShellController::closeUnlockWindow()
+void ShellController::closeUnlockWindow(bool ok)
 {
-    if (!m_unlockWindow || !m_unlockWindow->isVisible())
-        return;
-    m_unlockWindow->hide();
+    const QString path = m_unlock ? m_unlock->contextPath() : QString();
+    if (m_unlockWindow && m_unlockWindow->isVisible())
+        m_unlockWindow->hide();
+    if (m_transfer)
+        m_transfer->handleUnlockResult(path, ok);
     restorePreviousForeground();
+}
+
+void ShellController::openPickerInternal(const QString &mode, const QString &filter,
+                                         const QString &startDir, const QString &requester,
+                                         const QString &context)
+{
+    if (!m_picker || !m_pickerWindow || lockActive())
+        return;
+    if (m_fileWindow && m_fileWindow->isVisible())
+        rememberForeground();
+    m_pickerRequester = requester;
+    m_pickerContext = context;
+    m_picker->setHistoryFirst(requester == QStringLiteral("file.openWith"));
+    m_picker->open(mode, filter, startDir);
+    const QRect avail = primaryGeometry();
+    const int w = qMin(920, qMax(720, avail.width() - 80));
+    const int h = qMin(640, qMax(480, avail.height() - 80));
+    m_pickerWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
+                                avail.y() + (avail.height() - h) / 2, w, h);
+    const HWND hwnd = reinterpret_cast<HWND>(m_pickerWindow->winId());
+    const DWORD cornerPref = 2; // DWMWCP_ROUND
+    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
+                          sizeof(cornerPref));
+    m_pickerWindow->show();
+    forceForeground(m_pickerWindow);
+}
+
+void ShellController::openPicker(const QString &mode, const QString &filter,
+                                 const QString &startDir, const QString &requester)
+{
+    openPickerInternal(mode, filter, startDir, requester, QString());
+}
+
+void ShellController::handlePickerResult(bool accepted, const QString &path)
+{
+    const QString requester = m_pickerRequester;
+    const QString context = m_pickerContext;
+    m_pickerRequester.clear();
+    m_pickerContext.clear();
+    if (m_pickerWindow && m_pickerWindow->isVisible())
+        m_pickerWindow->hide();
+    if (accepted && requester == QStringLiteral("file.icon") && !context.isEmpty()) {
+        if (m_file) {
+            m_file->setCustomIcon(context, QDir::toNativeSeparators(path));
+            m_file->refresh();
+        }
+    } else if (accepted && requester == QStringLiteral("file.openWith")) {
+        if (m_file) {
+            const QJsonDocument doc = QJsonDocument::fromJson(context.toUtf8());
+            QStringList files;
+            for (const QJsonValue &v : doc.array())
+                files.append(v.toString());
+            m_file->openWithExecutable(path, files);
+        }
+    } else {
+        emit pickerResult(requester, accepted, path);
+    }
+    if (m_unlockWindow && m_unlockWindow->isVisible())
+        forceForeground(m_unlockWindow);
+    else if (m_fileWindow && m_fileWindow->isVisible())
+        forceForeground(m_fileWindow);
+}
+
+void ShellController::showTransferWindow()
+{
+    if (!m_transferWindow || lockActive())
+        return;
+    if (!m_transferWindow->isVisible()) {
+        const QRect avail = primaryGeometry();
+        const int w = 620;
+        const int h = 460;
+        m_transferWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
+                                      avail.y() + (avail.height() - h) / 2, w, h);
+        const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
+        const DWORD cornerPref = 2;
+        DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
+        m_transferWindow->show();
+    }
+    forceForeground(m_transferWindow);
+}
+
+void ShellController::closeTransferWindow()
+{
+    if (m_transferWindow && m_transferWindow->isVisible())
+        m_transferWindow->hide();
+}
+
+void ShellController::seedDemoTransfer()
+{
+    if (m_transfer)
+        m_transfer->seedDemo();
+    showTransferWindow();
 }
 
 QString ShellController::fileWindowTitle() const
@@ -3095,6 +3231,13 @@ void ShellController::updateLockWindowState()
             hideRunWindow(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
             m_unlockWindow->hide();
+        if (m_pickerWindow && m_pickerWindow->isVisible()) {
+            if (m_picker)
+                m_picker->cancel();
+            m_pickerWindow->hide();
+        }
+        if (m_transferWindow && m_transferWindow->isVisible())
+            m_transferWindow->hide();
         if (m_fileWindow && m_fileWindow->isVisible()) {
             if (m_fileWindow->property("closingRequested").toBool())
                 m_fileWindow->setProperty("closingRequested", false);

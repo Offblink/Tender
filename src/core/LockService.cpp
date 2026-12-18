@@ -11,7 +11,6 @@
 #include <QDir>
 #include <QEvent>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -849,10 +848,10 @@ bool LockService::resume(const QString &pin)
     return true;
 }
 
-QString LockService::pickExecutable()
+void LockService::pickExecutable()
 {
-    return QFileDialog::getOpenFileName(nullptr, QStringLiteral("选择要锁的程序"), QString(),
-                                        QStringLiteral("程序 (*.exe);;所有文件 (*)"));
+    emit pickerRequested(QStringLiteral("openExecutable"), QString(), QString(),
+                         QStringLiteral("lock.executable"));
 }
 
 QVariantList LockService::runningApps() const

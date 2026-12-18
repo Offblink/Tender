@@ -136,7 +136,7 @@ public:
     Q_INVOKABLE bool removeRule(const QString &id);
     Q_INVOKABLE bool setRuleEnabled(const QString &id, bool enabled);
     Q_INVOKABLE bool setRulePin(const QString &id, const QString &pin);
-    Q_INVOKABLE QString pickExecutable();
+    Q_INVOKABLE void pickExecutable();
     Q_INVOKABLE QVariantList runningApps() const;
     Q_INVOKABLE bool pause(int minutes, const QString &pin);
     Q_INVOKABLE bool resume(const QString &pin);
@@ -169,6 +169,8 @@ signals:
     void changed();
     void overlayVisibleChanged();
     void overlayChanged();
+    void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
+                         const QString &requester);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

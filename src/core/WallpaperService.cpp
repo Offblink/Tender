@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "core/WallpaperService.h"
 
 #include "core/Settings.h"
@@ -10,7 +14,6 @@
 #include <windows.h>
 
 #include <QDir>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QThread>
 #include <QTimer>
@@ -519,12 +522,10 @@ qreal WallpaperService::screenAspect() const
     return qreal(vw) / qreal(vh);
 }
 
-QString WallpaperService::pickGif()
+void WallpaperService::pickGif()
 {
-    return QFileDialog::getOpenFileName(
-        nullptr, QStringLiteral("选择壁纸图片"), QString(),
-        QStringLiteral("图片（GIF / PNG / JPG / BMP / TIFF）(*.gif *.png *.jpg *.jpeg *.bmp *.tif *.tiff);;"
-                       "GIF 动图 (*.gif);;静态图片 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;所有文件 (*)"));
+    emit pickerRequested(QStringLiteral("pickImage"), QString(), QString(),
+                         QStringLiteral("wallpaper.gif"));
 }
 
 QVariantMap WallpaperService::inspectGif(const QString &path) const

@@ -32,6 +32,10 @@ set(APP_SOURCES
     src/core/FileIconTheme.cpp
     src/core/FileManagerService.h
     src/core/FileManagerService.cpp
+    src/core/FilePickerService.h
+    src/core/FilePickerService.cpp
+    src/core/FileTransferService.h
+    src/core/FileTransferService.cpp
     src/core/NotificationService.h
     src/core/NotificationService.cpp
     src/core/RunMatcher.h
@@ -88,6 +92,8 @@ set(QML_FILES
     qml/RunWindow.qml
     qml/UnlockWindow.qml
     qml/FileWindow.qml
+    qml/FilePickerWindow.qml
+    qml/TransferWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -110,6 +116,8 @@ set(QML_FILES
     qml/components/FileCard.qml
     qml/components/FileMenu.qml
     qml/components/FileSubMenu.qml
+    qml/components/TransferConflictDialog.qml
+    qml/components/TransferErrorDialog.qml
     qml/components/TenderGlyph.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
@@ -167,6 +175,8 @@ if(BUILD_TESTING)
         src/core/FileListModel.h src/core/FileListModel.cpp
         src/core/FileIconTheme.h src/core/FileIconTheme.cpp
         src/core/FileManagerService.h src/core/FileManagerService.cpp
+        src/core/FilePickerService.h src/core/FilePickerService.cpp
+        src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/core/StateService.h src/core/StateService.cpp

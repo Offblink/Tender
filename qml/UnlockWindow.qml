@@ -99,10 +99,8 @@ Window {
             }
             dest = name
         } else if (hint === "move") {
-            var dir = Unlock.pickFolder()
-            if (dir.length === 0)
-                return
-            dest = dir
+            Unlock.pickFolder()
+            return
         }
         Unlock.clearResult()
         executing = true
@@ -112,7 +110,7 @@ Window {
     function closeWindow() {
         if (executing)
             Unlock.cancel()
-        App.closeUnlockWindow()
+        App.closeUnlockWindow(false)
     }
 
     function handleEscape() {
@@ -132,6 +130,20 @@ Window {
             startFromContext()
         } else {
             handledContext = ""
+        }
+    }
+
+    Connections {
+        target: App
+        function onPickerResult(requester, accepted, path) {
+            if (requester !== "unlock.folder" || !win.visible || win.finished || win.executing)
+                return
+            if (!accepted || path.length === 0)
+                return
+            win.dest = path
+            Unlock.clearResult()
+            win.executing = true
+            Unlock.execute(win.hint, win.path, win.dest, win.allowSystem)
         }
     }
 
@@ -161,7 +173,7 @@ Window {
                 if (Unlock.lastOk) {
                     // Confirm succeeded: close this window right away and
                     // refresh the file window so the change is visible.
-                    App.closeUnlockWindow()
+                    App.closeUnlockWindow(true)
                     if (File.path.length > 0)
                         File.refresh()
                 }

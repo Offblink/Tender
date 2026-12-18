@@ -35,6 +35,8 @@ class WallpaperService;
 class UnlockService;
 class UsageService;
 class FileManagerService;
+class FilePickerService;
+class FileTransferService;
 class IconStore;
 
 class ShellController : public QObject
@@ -132,6 +134,14 @@ public:
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
     FileManagerService *fileManagerService() const { return m_file; }
+    FilePickerService *filePickerService() const { return m_picker; }
+    FileTransferService *transferService() const { return m_transfer; }
+    Q_INVOKABLE void openPicker(const QString &mode, const QString &filter = QString(),
+                                const QString &startDir = QString(),
+                                const QString &requester = QString());
+    Q_INVOKABLE void showTransferWindow();
+    Q_INVOKABLE void closeTransferWindow();
+    Q_INVOKABLE void seedDemoTransfer();
     QString fileWindowTitle() const;
     bool hotkeyExplorerEnabled() const;
     Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
@@ -330,7 +340,7 @@ public:
     void presentPage();
     void resetPageCover();
     void openUnlockForPath(const QString &path, const QString &actionHint = QString());
-    Q_INVOKABLE void closeUnlockWindow();
+    Q_INVOKABLE void closeUnlockWindow(bool ok);
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
     qreal settingsScrollY() const { return m_settingsScrollY; }
@@ -376,6 +386,7 @@ signals:
     void settingsScrollYChanged();
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
+    void pickerResult(const QString &requester, bool accepted, const QString &path);
 
 private slots:
     void onHotkeyStart();
@@ -408,6 +419,9 @@ private:
     void hideRunWindow(bool restoreForeground);
     void updateLockWindowState();
     void updateFileWindowTitle();
+    void openPickerInternal(const QString &mode, const QString &filter, const QString &startDir,
+                            const QString &requester, const QString &context);
+    void handlePickerResult(bool accepted, const QString &path);
     bool lockActive() const;
     void applyTheme();
     void createTray();
@@ -434,6 +448,8 @@ private:
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
     FileManagerService *m_file = nullptr;
+    FilePickerService *m_picker = nullptr;
+    FileTransferService *m_transfer = nullptr;
     IconStore *m_icons = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
@@ -452,6 +468,10 @@ private:
     QQuickWindow *m_runWindow = nullptr;
     QQuickWindow *m_unlockWindow = nullptr;
     QQuickWindow *m_fileWindow = nullptr;
+    QQuickWindow *m_pickerWindow = nullptr;
+    QQuickWindow *m_transferWindow = nullptr;
+    QString m_pickerRequester;
+    QString m_pickerContext;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;
