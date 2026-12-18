@@ -1244,6 +1244,59 @@ Window {
             }
             readonly property string selectedKey: formatDate(selectedDate)
             readonly property var selectedEntries: stateMap[selectedKey] || []
+
+            ListModel { id: dayModel }
+
+            onSelectedEntriesChanged: syncDay()
+            Component.onCompleted: syncDay()
+
+            function entryRow(e) {
+                return {
+                    entryId: e && e.id ? e.id : "",
+                    title: e && e.title ? e.title : "",
+                    state: e && e.state ? e.state : "",
+                    stateLabel: e && e.stateLabel ? e.stateLabel : "",
+                    colorHex: e && e.colorHex ? e.colorHex : "",
+                    date: e && e.date ? e.date : ""
+                }
+            }
+
+            function syncDay() {
+                var target = selectedEntries || []
+                var keys = {}
+                for (var i = 0; i < target.length; ++i)
+                    keys[entryRow(target[i]).entryId] = true
+                // Drop removed rows first so the remaining cards slide up.
+                for (var j = dayModel.count - 1; j >= 0; --j) {
+                    if (!keys[dayModel.get(j).entryId])
+                        dayModel.remove(j)
+                }
+                // Keep target order: insert new rows, move reordered rows, and
+                // update changed fields in place without rebuilding delegates.
+                for (var t = 0; t < target.length; ++t) {
+                    var row = entryRow(target[t])
+                    var found = -1
+                    for (var m = t; m < dayModel.count; ++m) {
+                        if (dayModel.get(m).entryId === row.entryId) {
+                            found = m
+                            break
+                        }
+                    }
+                    if (found < 0) {
+                        dayModel.insert(t, row)
+                        continue
+                    }
+                    if (found !== t)
+                        dayModel.move(found, t, 1)
+                    var current = dayModel.get(t)
+                    for (var prop in row) {
+                        if (current[prop] !== row[prop])
+                            dayModel.setProperty(t, prop, row[prop])
+                    }
+                }
+                while (dayModel.count > target.length)
+                    dayModel.remove(dayModel.count - 1)
+            }
             readonly property string selectedDateLabel: {
                 var base = selectedDate.getFullYear() + "年"
                     + (selectedDate.getMonth() + 1) + "月" + selectedDate.getDate() + "日 周"
@@ -1720,7 +1773,44 @@ Window {
                 width: parent.width - 40
                 clip: true
                 spacing: 4
-                model: calendarPage.selectedEntries
+                model: dayModel
+                boundsBehavior: Flickable.StopAtBounds
+
+                populate: Transition {}
+
+                add: Transition {
+                    NumberAnimation {
+                        property: "opacity"
+                        from: 0
+                        to: 1
+                        duration: App.reducedMotion ? 1 : 160
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                remove: Transition {
+                    NumberAnimation {
+                        property: "opacity"
+                        to: 0
+                        duration: App.reducedMotion ? 1 : 150
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                move: Transition {
+                    NumberAnimation {
+                        property: "y"
+                        duration: App.reducedMotion ? 1 : 180
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.04
+                    }
+                }
+                displaced: Transition {
+                    NumberAnimation {
+                        property: "y"
+                        duration: App.reducedMotion ? 1 : 180
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.04
+                    }
+                }
 
                 delegate: Rectangle {
                     id: eventRow
@@ -1743,7 +1833,7 @@ Window {
                         width: 4
                         height: 28
                         radius: 2
-                        color: modelData.colorHex || App.accentColor
+                        color: colorHex || App.accentColor
                     }
 
                     Column {
@@ -1754,7 +1844,7 @@ Window {
 
                         Text {
                             width: parent.width
-                            text: modelData.title.length > 0 ? modelData.title : "未命名状态"
+                            text: title.length > 0 ? title : "未命名状态"
                             elide: Text.ElideRight
                             color: Expressive.content
                             font.family: Expressive.fontFamily
@@ -1764,7 +1854,7 @@ Window {
 
                         Text {
                             width: parent.width
-                            text: modelData.stateLabel || ""
+                            text: stateLabel || ""
                             elide: Text.ElideRight
                             color: Expressive.contentVariant
                             font.family: Expressive.fontFamily
@@ -1776,7 +1866,12 @@ Window {
                         id: eventMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: calendarPage.openEdit(modelData)
+                        onClicked: calendarPage.openEdit({
+                            id: entryId,
+                            date: calendarPage.selectedKey,
+                            title: title,
+                            state: state
+                        })
                     }
 
                     Row {
@@ -1789,17 +1884,17 @@ Window {
                         EntryActionButton {
                             id: pinButton
                             glyph: "\uE718"
-                            onClicked: calendarPage.pinEntry(modelData.id)
+                            onClicked: calendarPage.pinEntry(entryId)
                         }
                         EntryActionButton {
                             id: upButton
                             glyph: "\uE70E"
-                            onClicked: calendarPage.moveEntry(modelData.id, -1)
+                            onClicked: calendarPage.moveEntry(entryId, -1)
                         }
                         EntryActionButton {
                             id: downButton
                             glyph: "\uE70D"
-                            onClicked: calendarPage.moveEntry(modelData.id, 1)
+                            onClicked: calendarPage.moveEntry(entryId, 1)
                         }
                     }
                 }
