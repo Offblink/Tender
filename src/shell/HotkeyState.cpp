@@ -34,6 +34,7 @@ HotkeyState::Result HotkeyState::reset()
     m_winInjected = false;
     m_winTabEngaged = false;
     m_charmsKeyDown = false;
+    m_explorerKeyDown = false;
     m_settingsKeyDown = false;
     m_runKeyDown = false;
     m_notificationsKeyDown = false;
@@ -48,7 +49,7 @@ HotkeyState::Result HotkeyState::reset()
 
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
-                             bool mediaKeysEnabled)
+                             bool mediaKeysEnabled, bool explorerEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -59,6 +60,7 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_settingsEnabled = settingsEnabled;
     m_notificationsEnabled = notificationsEnabled;
     m_mediaKeysEnabled = mediaKeysEnabled;
+    m_explorerEnabled = explorerEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -86,7 +88,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     }
 
     const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled
-        || m_notificationsEnabled;
+        || m_notificationsEnabled || m_explorerEnabled;
 
     // Shift and Ctrl are passed through untouched; only tracked for modifiers.
     if (isShiftKey(vk)) {
@@ -114,6 +116,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_winInjected = false;
             m_winTabEngaged = false;
             m_charmsKeyDown = false;
+            m_explorerKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
@@ -135,6 +138,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_winInjected = false;
             m_winTabEngaged = false;
             m_charmsKeyDown = false;
+            m_explorerKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
@@ -182,6 +186,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         // still held never fires.
         if (vk == KeyC)
             m_charmsKeyDown = false;
+        else if (vk == KeyE)
+            m_explorerKeyDown = false;
         else if (vk == KeyS)
             m_settingsKeyDown = false;
         else if (vk == KeyR)
@@ -257,6 +263,23 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     // Win+Tab session: let Esc reach the focused switcher window.
     if (m_winDown && vk == KeyEscape && m_winTabEngaged) {
         r.swallow = false;
+        return r;
+    }
+
+    // Win+E -> Tender file window (handled, not forwarded).
+    if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk == KeyE
+        && m_explorerEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyE);
+            if (!m_explorerKeyDown) {
+                m_explorerKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("explorer");
+            }
+        } else {
+            m_explorerKeyDown = false;
+        }
         return r;
     }
 

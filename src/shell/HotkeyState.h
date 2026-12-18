@@ -15,6 +15,7 @@ public:
     static constexpr int KeyTab = 0x09;
     static constexpr int KeyEscape = 0x1B;
     static constexpr int KeyC = 0x43;
+    static constexpr int KeyE = 0x45;
     static constexpr int KeyS = 0x53;
     static constexpr int KeyR = 0x52;
     static constexpr int KeyT = 0x54;
@@ -47,7 +48,8 @@ public:
 
     void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false,
                     bool taskMgrEnabled = false, bool settingsEnabled = false,
-                    bool notificationsEnabled = false, bool mediaKeysEnabled = true);
+                    bool notificationsEnabled = false, bool mediaKeysEnabled = true,
+                    bool explorerEnabled = false);
     Result onKey(int vk, bool down, bool injected);
     /// Release every synthesized key still held and clear tracked state
     /// (hook uninstall, hotkey feature disabled).
@@ -72,12 +74,14 @@ private:
     bool m_settingsEnabled = false;
     bool m_notificationsEnabled = false;
     bool m_mediaKeysEnabled = true;
+    bool m_explorerEnabled = false;
 
     bool m_winDown = false;
     bool m_winCombo = false;
     bool m_winInjected = false;
     bool m_winTabEngaged = false;
     bool m_charmsKeyDown = false;
+    bool m_explorerKeyDown = false;
     bool m_settingsKeyDown = false;
     bool m_runKeyDown = false;
     bool m_notificationsKeyDown = false;

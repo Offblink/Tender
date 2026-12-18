@@ -295,6 +295,119 @@ void Settings::setHotkeyTaskMgr(const QString &value)
     emit hotkeyTaskMgrChanged();
 }
 
+QString Settings::hotkeyExplorer() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.explorer"),
+                                       QStringLiteral("win+e")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+e");
+}
+
+void Settings::setHotkeyExplorer(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+e");
+    if (hotkeyExplorer() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.explorer"), v);
+    emit hotkeyExplorerChanged();
+}
+
+QString Settings::fileManagerLastPath() const
+{
+    return m_settings.value(QStringLiteral("fileManager.lastPath"), QString()).toString();
+}
+
+void Settings::setFileManagerLastPath(const QString &value)
+{
+    if (fileManagerLastPath() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.lastPath"), value);
+    m_settings.sync();
+}
+
+QString Settings::fileManagerWindowGeometry() const
+{
+    return m_settings.value(QStringLiteral("fileManager.windowGeometry"), QString()).toString();
+}
+
+void Settings::setFileManagerWindowGeometry(const QString &value)
+{
+    if (fileManagerWindowGeometry() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.windowGeometry"), value);
+    m_settings.sync();
+}
+
+QStringList Settings::fileManagerQuickAccess() const
+{
+    return m_settings.value(QStringLiteral("fileManager.quickAccess")).toStringList();
+}
+
+void Settings::setFileManagerQuickAccess(const QStringList &paths)
+{
+    if (fileManagerQuickAccess() == paths)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.quickAccess"), paths);
+    m_settings.sync();
+}
+
+bool Settings::hasFileManagerQuickAccess() const
+{
+    return m_settings.contains(QStringLiteral("fileManager.quickAccess"));
+}
+
+QStringList Settings::fileManagerFrequent() const
+{
+    return m_settings.value(QStringLiteral("fileManager.frequent")).toStringList();
+}
+
+void Settings::setFileManagerFrequent(const QStringList &entries)
+{
+    if (fileManagerFrequent() == entries)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.frequent"), entries);
+    m_settings.sync();
+}
+
+QString Settings::fileManagerSortKey() const
+{
+    const QString key = m_settings.value(QStringLiteral("fileManager.sortKey"),
+                                         QStringLiteral("name")).toString();
+    static const QStringList allowed = {
+        QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
+        QStringLiteral("modified"), QStringLiteral("created")
+    };
+    return allowed.contains(key) ? key : QStringLiteral("name");
+}
+
+void Settings::setFileManagerSortKey(const QString &key)
+{
+    static const QStringList allowed = {
+        QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
+        QStringLiteral("modified"), QStringLiteral("created")
+    };
+    const QString normalized = allowed.contains(key) ? key : QStringLiteral("name");
+    if (m_settings.value(QStringLiteral("fileManager.sortKey"), QStringLiteral("name")).toString()
+        == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.sortKey"), normalized);
+    m_settings.sync();
+}
+
+bool Settings::fileManagerSortDescending() const
+{
+    return m_settings.value(QStringLiteral("fileManager.sortOrder"),
+                            QStringLiteral("asc")).toString() == QStringLiteral("desc");
+}
+
+void Settings::setFileManagerSortDescending(bool value)
+{
+    if (fileManagerSortDescending() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.sortOrder"),
+                        value ? QStringLiteral("desc") : QStringLiteral("asc"));
+    m_settings.sync();
+}
+
 bool Settings::mediaKeysEnabled() const
 {
     return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();

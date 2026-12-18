@@ -3,6 +3,9 @@
 #include "core/AttentionTracker.h"
 #include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
+#include "core/FileListModel.h"
+#include "core/FileManagerService.h"
+#include "core/IconProvider.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
 #include "core/StateService.h"
@@ -18,7 +21,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <objbase.h>
 #include <cstring>
 #include <QTemporaryDir>
 #include <QVariantMap>
@@ -78,6 +84,11 @@ private slots:
     void hotkeyWinUpBeforeKeyUpKeepsSwallow();
     void hotkeyDisabledPassThrough();
     void hotkeyMediaKeys();
+    void hotkeyWinE();
+    void fileListModelAndFormatting();
+    void fileManagerPathUtils();
+    void fileManagerRecycleProbe();
+    void fileManagerServiceSortingSidebarAndMenus();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -227,6 +238,14 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.hotkeySettings(), QStringLiteral("win+s"));
         QCOMPARE(s.hotkeyNotifications(), QStringLiteral("win+n"));
         QCOMPARE(s.hotkeyTaskMgr(), QStringLiteral("win+t"));
+        QCOMPARE(s.hotkeyExplorer(), QStringLiteral("win+e"));
+        QCOMPARE(s.fileManagerLastPath(), QString());
+        QCOMPARE(s.fileManagerWindowGeometry(), QString());
+        QCOMPARE(s.fileManagerQuickAccess(), QStringList());
+        QVERIFY(!s.hasFileManagerQuickAccess());
+        QCOMPARE(s.fileManagerFrequent(), QStringList());
+        QCOMPARE(s.fileManagerSortKey(), QStringLiteral("name"));
+        QCOMPARE(s.fileManagerSortDescending(), false);
         QCOMPARE(s.mediaKeysEnabled(), true);
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
@@ -256,6 +275,13 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setHotkeySettings(QStringLiteral("off"));
         s.setHotkeyNotifications(QStringLiteral("off"));
         s.setHotkeyTaskMgr(QStringLiteral("off"));
+        s.setHotkeyExplorer(QStringLiteral("off"));
+        s.setFileManagerLastPath(QStringLiteral("C:\\Users"));
+        s.setFileManagerWindowGeometry(QStringLiteral("10,20,1120,720"));
+        s.setFileManagerQuickAccess({QStringLiteral("C:\\Users"), QStringLiteral("C:\\Windows")});
+        s.setFileManagerFrequent({QStringLiteral("3\tC:\\Users")});
+        s.setFileManagerSortKey(QStringLiteral("created"));
+        s.setFileManagerSortDescending(true);
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
@@ -291,6 +317,13 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.hotkeySettings(), QStringLiteral("off"));
         QCOMPARE(s2.hotkeyNotifications(), QStringLiteral("off"));
         QCOMPARE(s2.hotkeyTaskMgr(), QStringLiteral("off"));
+        QCOMPARE(s2.hotkeyExplorer(), QStringLiteral("off"));
+        QCOMPARE(s2.fileManagerLastPath(), QStringLiteral("C:\\Users"));
+        QCOMPARE(s2.fileManagerWindowGeometry(), QStringLiteral("10,20,1120,720"));
+        QCOMPARE(s2.fileManagerQuickAccess(), (QStringList{QStringLiteral("C:\\Users"), QStringLiteral("C:\\Windows")}));
+        QCOMPARE(s2.fileManagerFrequent(), (QStringList{QStringLiteral("3\tC:\\Users")}));
+        QCOMPARE(s2.fileManagerSortKey(), QStringLiteral("created"));
+        QCOMPARE(s2.fileManagerSortDescending(), true);
         QCOMPARE(s2.switcherThumbnails(), false);
         QCOMPARE(s2.pinnedAppIds(), (QStringList{QStringLiteral("taskbar:1")}));
         QCOMPARE(s2.startPinnedAppIds(),
@@ -1085,6 +1118,296 @@ void TestCore::hotkeyMediaKeys()
     r = off.onKey(HotkeyState::KeyVolumeMute, true, false);
     QVERIFY(!r.swallow);
     QVERIFY(r.action.isEmpty());
+}
+
+void TestCore::hotkeyWinE()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, false, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("explorer"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat while Win is held must not fire again.
+    r = st.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyE, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Modified combo (Win+Shift+E) stays native (forwarded), never hijacked.
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+    st.onKey(HotkeyState::KeyE, false, false);
+    st.onKey(HotkeyState::KeyLShift, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Explorer hotkey disabled: Win+E is forwarded natively.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false, true, false);
+    QVERIFY(off.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = off.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+
+    // Explorer enabled even with every other Win feature off: Win is captured
+    // only to route Win+E, and Win+E fires.
+    HotkeyState only;
+    only.setEnabled(false, false, false, true, false, false, false, false, true, true);
+    QVERIFY(only.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = only.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("explorer"));
+    only.onKey(HotkeyState::KeyE, false, false);
+    only.onKey(HotkeyState::KeyLWin, false, false);
+}
+
+void TestCore::fileListModelAndFormatting()
+{
+    FileListModel model;
+    FileEntry a;
+    a.name = QStringLiteral("a.txt");
+    a.path = QStringLiteral("C:\\d\\a.txt");
+    a.size = 2048;
+    a.iconKey = QStringLiteral("file:ext:txt");
+    a.extension = QStringLiteral("txt");
+    a.typeName = QStringLiteral("TXT 文件");
+    FileEntry b;
+    b.name = QStringLiteral("b");
+    b.path = QStringLiteral("C:\\d\\b");
+    b.isDir = true;
+    b.iconKey = QStringLiteral("file:folder");
+    b.typeName = QStringLiteral("文件夹");
+    FileEntry c;
+    c.name = QStringLiteral("c.bin");
+    c.path = QStringLiteral("C:\\d\\c.bin");
+    c.size = 5;
+    c.modified = 1700000000000LL;
+    c.iconKey = QStringLiteral("file:ext:bin");
+    c.typeName = QStringLiteral("BIN 文件");
+    const QVector<FileEntry> entries{a, b, c};
+
+    model.setEntries(entries);
+    QCOMPARE(model.count(), 3);
+    QCOMPARE(model.index(0, 0).data(FileListModel::PathRole).toString(), QStringLiteral("C:\\d\\a.txt"));
+    QCOMPARE(model.index(1, 0).data(FileListModel::IsDirRole).toBool(), true);
+    QCOMPARE(model.index(0, 0).data(FileListModel::SizeTextRole).toString(), QStringLiteral("2 KB"));
+    QCOMPARE(FileListModel::formatSize(0), QStringLiteral("0 B"));
+    QCOMPARE(FileListModel::formatSize(1536), QStringLiteral("2 KB"));
+    QCOMPARE(FileListModel::formatSize(5 * 1024 * 1024), QStringLiteral("5.0 MB"));
+    QCOMPARE(FileListModel::formatModified(0), QString());
+    QVERIFY(!model.index(2, 0).data(FileListModel::ModifiedTextRole).toString().isEmpty());
+
+    model.selectOnly(0);
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(model.index(0, 0).data(FileListModel::SelectedRole).toBool());
+    model.toggleSelection(2);
+    QCOMPARE(model.selectedCount(), 2);
+    model.selectRange(0, 2, false);
+    QCOMPARE(model.selectedCount(), 3);
+    model.clearSelection();
+    QCOMPARE(model.selectedCount(), 0);
+    model.selectPaths({QStringLiteral("B")});
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(model.index(1, 0).data(FileListModel::SelectedRole).toBool());
+
+    // Refresh keeps selection by path, drops paths that disappeared.
+    model.setEntries(entries);
+    QVERIFY(model.index(1, 0).data(FileListModel::SelectedRole).toBool());
+    model.setEntries({a});
+    QCOMPARE(model.selectedCount(), 0);
+    QCOMPARE(model.count(), 1);
+
+    // Marquee application / snapshot restore.
+    model.setEntries(entries);
+    model.applyMarquee({0, 2}, false);
+    QCOMPARE(model.selectedCount(), 2);
+    QVERIFY(model.index(0, 0).data(FileListModel::SelectedRole).toBool());
+    QVERIFY(!model.index(1, 0).data(FileListModel::SelectedRole).toBool());
+    model.applyMarquee({1}, true);
+    QCOMPARE(model.selectedCount(), 3);
+    const QSet<QString> snapshot = model.selectedPaths();
+    model.clearSelection();
+    QCOMPARE(model.selectedCount(), 0);
+    model.restoreSelection(snapshot);
+    QCOMPARE(model.selectedCount(), 3);
+}
+
+void TestCore::fileManagerPathUtils()
+{
+    QCOMPARE(FileManagerService::normalizeInputPath(QStringLiteral("  \"C:\\Windows\"  ")),
+             QStringLiteral("C:\\Windows"));
+    QCOMPARE(FileManagerService::normalizeInputPath(QStringLiteral("C:/Windows/")),
+             QStringLiteral("C:\\Windows"));
+    QCOMPARE(FileManagerService::normalizeInputPath(QStringLiteral("C:\\")), QStringLiteral("C:\\"));
+    QCOMPARE(FileManagerService::normalizeInputPath(QString()), QString());
+    QCOMPARE(FileManagerService::normalizeInputPath(QStringLiteral("https://example.com")), QString());
+
+    QVERIFY(FileManagerService::isRecyclePath(QStringLiteral("shell:RecycleBinFolder")));
+    QVERIFY(FileManagerService::isRecyclePath(QStringLiteral("SHELL:recyclebinfolder")));
+    QVERIFY(FileManagerService::isRecyclePath(QStringLiteral("::{645FF040-5081-101B-9F08-00AA002F954E}")));
+    QVERIFY(!FileManagerService::isRecyclePath(QStringLiteral("C:\\")));
+    QVERIFY(FileManagerService::isShellPath(QStringLiteral("shell:MyComputerFolder")));
+    QVERIFY(!FileManagerService::isShellPath(QStringLiteral("C:\\Windows")));
+}
+
+void TestCore::fileManagerRecycleProbe()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString out = dir.filePath(QStringLiteral("recycle.json"));
+    QVERIFY(FileManagerService::probeToFile(QStringLiteral("shell:RecycleBinFolder"), out));
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("path")).toString(), QStringLiteral("shell:RecycleBinFolder"));
+    QVERIFY(root.value(QStringLiteral("recycleView")).toBool());
+    QVERIFY(root.value(QStringLiteral("ok")).toBool());
+    QVERIFY(root.value(QStringLiteral("entries")).isArray());
+}
+
+void TestCore::fileManagerServiceSortingSidebarAndMenus()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("zdir")));
+    QFile fileB(d.filePath(QStringLiteral("b.txt")));
+    QVERIFY(fileB.open(QIODevice::WriteOnly));
+    fileB.write(QByteArray(5, 'b'));
+    fileB.close();
+    QFile fileA(d.filePath(QStringLiteral("a.txt")));
+    QVERIFY(fileA.open(QIODevice::WriteOnly));
+    fileA.write(QByteArray(100, 'a'));
+    fileA.close();
+
+    {
+        Settings s;
+        IconStore icons;
+        FileManagerService svc(&icons, &s);
+        const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+        QVERIFY(svc.navigate(dir));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+        auto *model = qobject_cast<FileListModel *>(svc.model());
+        QVERIFY(model);
+        QCOMPARE(model->count(), 3);
+        // Directories first, then natural name order: a.txt, b.txt.
+        QCOMPARE(model->index(0, 0).data(FileListModel::NameRole).toString(), QStringLiteral("zdir"));
+        QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("a.txt"));
+        QCOMPARE(model->index(2, 0).data(FileListModel::NameRole).toString(), QStringLiteral("b.txt"));
+        QVERIFY(!model->index(0, 0).data(FileListModel::CreatedTextRole).toString().isEmpty());
+
+        // Sort by size ascending -> dir, b(5), a(100); click again -> descending.
+        svc.setSort(QStringLiteral("size"));
+        QCOMPARE(svc.sortKey(), QStringLiteral("size"));
+        QCOMPARE(svc.sortDescending(), false);
+        QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("b.txt"));
+        QCOMPARE(model->index(2, 0).data(FileListModel::NameRole).toString(), QStringLiteral("a.txt"));
+        svc.setSort(QStringLiteral("size"));
+        QCOMPARE(svc.sortDescending(), true);
+        QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("a.txt"));
+        svc.setSort(QStringLiteral("name"));
+        QCOMPARE(svc.sortKey(), QStringLiteral("name"));
+        QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("a.txt"));
+
+        // Quick access pin/unpin + sidebar sections.
+        QVERIFY(!svc.isQuickAccessPinned(dir));
+        svc.toggleQuickAccessPin(dir);
+        QVERIFY(svc.isQuickAccessPinned(dir));
+        QVERIFY(svc.sidebarModel().size() > 0);
+        bool sawQuickHeader = false;
+        bool sawFrequentHeader = false;
+        bool sawQuickItem = false;
+        bool sawFrequentItem = false;
+        for (const QVariant &v : svc.sidebarModel()) {
+            const QVariantMap m = v.toMap();
+            const QString kind = m.value(QStringLiteral("kind")).toString();
+            if (kind == QStringLiteral("header")
+                && m.value(QStringLiteral("name")).toString() == QStringLiteral("快速访问"))
+                sawQuickHeader = true;
+            if (kind == QStringLiteral("header")
+                && m.value(QStringLiteral("name")).toString() == QStringLiteral("经常访问"))
+                sawFrequentHeader = true;
+            if (kind == QStringLiteral("item")
+                && m.value(QStringLiteral("path")).toString() == dir) {
+                sawQuickItem = true;
+            }
+            if (kind == QStringLiteral("item")
+                && m.value(QStringLiteral("path")).toString() == dir
+                && m.contains(QStringLiteral("count")))
+                sawFrequentItem = true;
+        }
+        QVERIFY(sawQuickHeader);
+        QVERIFY(sawFrequentHeader);
+        QVERIFY(sawQuickItem);
+        QVERIFY(sawFrequentItem);
+        svc.toggleQuickAccessPin(dir);
+        QVERIFY(!svc.isQuickAccessPinned(dir));
+
+        // Context-menu item models: item vs backdrop.
+        const QStringList itemIds = [&]() {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(dir, false))
+                ids.append(v.toMap().value(QStringLiteral("id")).toString());
+            return ids;
+        }();
+        QVERIFY(itemIds.contains(QStringLiteral("open")));
+        QVERIFY(itemIds.contains(QStringLiteral("pinQuick")));
+        QVERIFY(itemIds.contains(QStringLiteral("copyPath")));
+        QVERIFY(itemIds.contains(QStringLiteral("compress")));
+        QVERIFY(itemIds.contains(QStringLiteral("unlock")));
+        QVERIFY(itemIds.contains(QStringLiteral("properties")));
+        QVERIFY(!itemIds.contains(QStringLiteral("runAsAdmin")));
+        const QStringList backdropIds = [&]() {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(QString(), true))
+                ids.append(v.toMap().value(QStringLiteral("id")).toString());
+            return ids;
+        }();
+        QVERIFY(backdropIds.contains(QStringLiteral("newFolder")));
+        QVERIFY(backdropIds.contains(QStringLiteral("openTerminal")));
+        QVERIFY(backdropIds.contains(QStringLiteral("unlock")));
+
+        // exe item exposes admin run / pin / location actions.
+        const QString exePath = d.filePath(QStringLiteral("tool.exe"));
+        QFile exe(exePath);
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("MZ");
+        exe.close();
+        const QStringList exeIds = [&]() {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(exePath, false))
+                ids.append(v.toMap().value(QStringLiteral("id")).toString());
+            return ids;
+        }();
+        QVERIFY(exeIds.contains(QStringLiteral("runAsAdmin")));
+        QVERIFY(exeIds.contains(QStringLiteral("pinStart")));
+        QVERIFY(exeIds.contains(QStringLiteral("pinTaskbar")));
+        QVERIFY(exeIds.contains(QStringLiteral("openLocation")));
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 void TestCore::weatherCityMapping()

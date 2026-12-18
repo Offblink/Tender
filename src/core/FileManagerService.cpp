@@ -1,0 +1,1414 @@
+#include "core/FileManagerService.h"
+
+#include "core/IconProvider.h"
+#include "core/Settings.h"
+#include "core/Win32Util.h"
+
+#include <objbase.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlguid.h>
+#include <shobjidl.h>
+#include <propkey.h>
+#include <propsys.h>
+#include <knownfolders.h>
+
+#include <QCollator>
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QMetaType>
+#include <QProcess>
+#include <QRunnable>
+#include <QStandardPaths>
+#include <QThreadPool>
+
+#include <algorithm>
+#include <string>
+
+namespace {
+
+qint64 fileTimeToMs(const FILETIME &ft)
+{
+    const quint64 raw = (quint64(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    if (raw == 0)
+        return 0;
+    const qint64 ms = qint64(raw / 10000ULL) - 11644473600000LL;
+    return ms > 0 ? ms : 0;
+}
+
+QImage shellTypeIcon(bool folder, const QString &ext)
+{
+    SHFILEINFOW sfi{};
+    const QString sample = folder ? QStringLiteral("folder")
+                                  : (QStringLiteral("file") + ext);
+    const DWORD attrs = folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+    const DWORD_PTR res = SHGetFileInfoW(
+        reinterpret_cast<LPCWSTR>(sample.utf16()), attrs, &sfi, sizeof(sfi),
+        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+    if (!res || !sfi.hIcon)
+        return {};
+    QImage image = winutil::imageFromHIcon(sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    return image;
+}
+
+QImage shellPathIcon(const QString &path)
+{
+    if (path.isEmpty())
+        return {};
+    SHFILEINFOW sfi{};
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    const DWORD_PTR res = SHGetFileInfoW(wpath.c_str(), 0, &sfi, sizeof(sfi),
+                                         SHGFI_ICON | SHGFI_LARGEICON);
+    if (!res || !sfi.hIcon)
+        return {};
+    QImage image = winutil::imageFromHIcon(sfi.hIcon);
+    DestroyIcon(sfi.hIcon);
+    return image;
+}
+
+QString fileExtension(const QString &name, bool isDir)
+{
+    if (isDir)
+        return {};
+    const int dot = name.lastIndexOf(QLatin1Char('.'));
+    if (dot <= 0 || dot >= name.size() - 1)
+        return {};
+    return name.mid(dot + 1).toLower();
+}
+
+QString iconKeyFor(bool isDir, const QString &ext)
+{
+    if (isDir)
+        return QStringLiteral("file:folder");
+    if (ext.isEmpty())
+        return QStringLiteral("file:file");
+    return QStringLiteral("file:ext:") + ext;
+}
+
+QString localizedKnownFolderName(const QString &path)
+{
+    if (path.isEmpty())
+        return {};
+    const struct {
+        const KNOWNFOLDERID *id;
+        const wchar_t *label;
+    } known[] = {
+        {&FOLDERID_Desktop, L"桌面"},
+        {&FOLDERID_Downloads, L"下载"},
+        {&FOLDERID_Documents, L"文档"},
+        {&FOLDERID_Pictures, L"图片"},
+        {&FOLDERID_Videos, L"视频"},
+        {&FOLDERID_Music, L"音乐"},
+    };
+    for (const auto &entry : known) {
+        PWSTR raw = nullptr;
+        if (FAILED(SHGetKnownFolderPath(*entry.id, 0, nullptr, &raw)) || !raw)
+            continue;
+        const QString knownPath = QDir::toNativeSeparators(QString::fromWCharArray(raw));
+        CoTaskMemFree(raw);
+        if (knownPath.compare(path, Qt::CaseInsensitive) == 0)
+            return QString::fromWCharArray(entry.label);
+    }
+    return {};
+}
+
+struct DirScanResult {
+    QVector<FileEntry> entries;
+    QHash<QString, QImage> icons;
+    QString error;
+};
+
+DirScanResult scanDirectory(const QString &path, QSet<QString> knownIcons, bool showHidden)
+{
+    DirScanResult result;
+
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool needUninit = SUCCEEDED(comHr);
+
+    const bool recycleMode = FileManagerService::isRecyclePath(path);
+    IShellItem *folder = nullptr;
+    HRESULT hr = E_FAIL;
+    if (recycleMode) {
+        hr = SHGetKnownFolderItem(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, nullptr,
+                                  IID_PPV_ARGS(&folder));
+    } else {
+        const std::wstring wpath = path.toStdWString();
+        hr = SHCreateItemFromParsingName(wpath.c_str(), nullptr, IID_PPV_ARGS(&folder));
+    }
+    if (FAILED(hr) || !folder) {
+        result.error = QStringLiteral("无法打开文件夹：") + path;
+        if (needUninit)
+            CoUninitialize();
+        return result;
+    }
+
+    PROPERTYKEY propDeletedFrom{};
+    PROPERTYKEY propDateDeleted{};
+    const bool hasDeletedFrom = recycleMode
+        && SUCCEEDED(PSGetPropertyKeyFromName(L"System.Recycle.DeletedFrom", &propDeletedFrom));
+    const bool hasDateDeleted = recycleMode
+        && SUCCEEDED(PSGetPropertyKeyFromName(L"System.Recycle.DateDeleted", &propDateDeleted));
+
+    IEnumShellItems *enumerator = nullptr;
+    hr = folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&enumerator));
+    if (FAILED(hr) || !enumerator) {
+        result.error = QStringLiteral("无法列出文件夹内容：") + path;
+        folder->Release();
+        if (needUninit)
+            CoUninitialize();
+        return result;
+    }
+
+    IShellItem *item = nullptr;
+    while (enumerator->Next(1, &item, nullptr) == S_OK) {
+        SFGAOF attrs = 0;
+        const bool attrsOk = SUCCEEDED(item->GetAttributes(SFGAO_FOLDER | SFGAO_HIDDEN | SFGAO_SYSTEM, &attrs));
+        const bool isDir = attrsOk && (attrs & SFGAO_FOLDER);
+        const bool hidden = attrsOk && (attrs & SFGAO_HIDDEN);
+        const bool system = attrsOk && (attrs & SFGAO_SYSTEM);
+        if (system || (hidden && !showHidden)) {
+            item->Release();
+            continue;
+        }
+
+        PWSTR rawPath = nullptr;
+        QString fullPath;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath) {
+            fullPath = QString::fromWCharArray(rawPath);
+        }
+        if (rawPath) {
+            CoTaskMemFree(rawPath);
+            rawPath = nullptr;
+        }
+        if (fullPath.isEmpty() && recycleMode) {
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &rawPath)) && rawPath)
+                fullPath = QString::fromWCharArray(rawPath);
+            if (rawPath) {
+                CoTaskMemFree(rawPath);
+                rawPath = nullptr;
+            }
+        }
+        if (fullPath.isEmpty()) {
+            item->Release();
+            continue;
+        }
+
+        QString name;
+        PWSTR rawName = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &rawName)) && rawName) {
+            name = QString::fromWCharArray(rawName);
+            CoTaskMemFree(rawName);
+        }
+        if (name.isEmpty())
+            name = QFileInfo(fullPath).fileName();
+        if (name.isEmpty())
+            name = fullPath;
+
+        FileEntry entry;
+        entry.name = name;
+        entry.path = fullPath;
+        entry.isDir = isDir;
+        entry.hidden = hidden;
+
+        qint64 modified = 0;
+        qint64 size = 0;
+        qint64 created = 0;
+        qint64 deletedAt = 0;
+        QString typeName;
+        QString originalPath;
+        IShellItem2 *item2 = nullptr;
+        if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&item2))) && item2) {
+            FILETIME ft{};
+            if (SUCCEEDED(item2->GetFileTime(PKEY_DateModified, &ft)))
+                modified = fileTimeToMs(ft);
+            FILETIME cft{};
+            if (SUCCEEDED(item2->GetFileTime(PKEY_DateCreated, &cft)))
+                created = fileTimeToMs(cft);
+            ULONGLONG itemSize = 0;
+            if (!isDir && SUCCEEDED(item2->GetUInt64(PKEY_Size, &itemSize)))
+                size = qint64(itemSize);
+            PWSTR typeRaw = nullptr;
+            if (SUCCEEDED(item2->GetString(PKEY_ItemTypeText, &typeRaw)) && typeRaw) {
+                typeName = QString::fromWCharArray(typeRaw);
+                CoTaskMemFree(typeRaw);
+            }
+            if (recycleMode && hasDeletedFrom) {
+                PWSTR fromRaw = nullptr;
+                if (SUCCEEDED(item2->GetString(propDeletedFrom, &fromRaw)) && fromRaw) {
+                    originalPath = QString::fromWCharArray(fromRaw);
+                    CoTaskMemFree(fromRaw);
+                }
+            }
+            if (recycleMode && hasDateDeleted) {
+                FILETIME delFt{};
+                if (SUCCEEDED(item2->GetFileTime(propDateDeleted, &delFt)))
+                    deletedAt = fileTimeToMs(delFt);
+            }
+            item2->Release();
+        }
+
+        // Fallback metadata when the property system gives us nothing useful.
+        if (modified == 0 || created == 0 || (!isDir && size == 0)) {
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            const std::wstring wfull = fullPath.toStdWString();
+            if (GetFileAttributesExW(wfull.c_str(), GetFileExInfoStandard, &fad)) {
+                if (modified == 0)
+                    modified = fileTimeToMs(fad.ftLastWriteTime);
+                if (created == 0)
+                    created = fileTimeToMs(fad.ftCreationTime);
+                if (!isDir && size == 0)
+                    size = (qint64(fad.nFileSizeHigh) << 32) | qint64(fad.nFileSizeLow);
+            }
+        }
+        entry.modified = modified;
+        entry.created = created;
+        entry.size = isDir ? 0 : size;
+        entry.deletedAt = deletedAt;
+        entry.originalPath = originalPath;
+        entry.extension = fileExtension(name, isDir);
+        if (typeName.isEmpty()) {
+            if (isDir)
+                typeName = QStringLiteral("文件夹");
+            else if (!entry.extension.isEmpty())
+                typeName = entry.extension.toUpper() + QStringLiteral(" 文件");
+            else
+                typeName = QStringLiteral("文件");
+        }
+        entry.typeName = typeName;
+
+        const QString iconKey = iconKeyFor(isDir, entry.extension);
+        entry.iconKey = iconKey;
+        if (!knownIcons.contains(iconKey)) {
+            const QImage image = isDir ? shellTypeIcon(true, QString())
+                                       : shellTypeIcon(false, entry.extension.isEmpty()
+                                                                ? QString()
+                                                                : QStringLiteral(".") + entry.extension);
+            if (!image.isNull())
+                result.icons.insert(iconKey, image);
+            knownIcons.insert(iconKey);
+        }
+
+        result.entries.push_back(std::move(entry));
+        item->Release();
+        item = nullptr;
+    }
+
+    enumerator->Release();
+    folder->Release();
+    if (needUninit)
+        CoUninitialize();
+
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(result.entries.begin(), result.entries.end(),
+              [&collator](const FileEntry &a, const FileEntry &b) {
+                  if (a.isDir != b.isDir)
+                      return a.isDir;
+                  const int c = collator.compare(a.name, b.name);
+                  if (c != 0)
+                      return c < 0;
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+    return result;
+}
+
+class FileScanTask : public QRunnable
+{
+public:
+    FileScanTask(FileManagerService *service, int requestId, QString path,
+                 QSet<QString> knownIcons, bool showHidden, QString selectName)
+        : m_service(service)
+        , m_requestId(requestId)
+        , m_path(std::move(path))
+        , m_knownIcons(std::move(knownIcons))
+        , m_showHidden(showHidden)
+        , m_selectName(std::move(selectName))
+    {
+    }
+
+    void run() override
+    {
+        DirScanResult result = scanDirectory(m_path, m_knownIcons, m_showHidden);
+        FileManagerService *service = m_service;
+        if (!service)
+            return;
+        QMetaObject::invokeMethod(
+            service,
+            [service, id = m_requestId, path = m_path, entries = std::move(result.entries),
+             icons = std::move(result.icons), error = std::move(result.error),
+             select = std::move(m_selectName)]() mutable {
+                service->applyScanResult(id, path, std::move(entries), std::move(icons), error,
+                                         select);
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    FileManagerService *m_service = nullptr;
+    int m_requestId = 0;
+    QString m_path;
+    QSet<QString> m_knownIcons;
+    bool m_showHidden = false;
+    QString m_selectName;
+};
+
+} // namespace
+
+FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QObject *parent)
+    : QObject(parent)
+    , m_icons(icons)
+    , m_settings(settings)
+{
+    m_pool.setMaxThreadCount(2);
+
+    if (m_settings) {
+        m_sortKey = m_settings->fileManagerSortKey();
+        m_sortDescending = m_settings->fileManagerSortDescending();
+    }
+
+    auto registerBaseIcon = [this](const QString &key, const QImage &image) {
+        m_knownIconKeys.insert(key);
+        if (m_icons && !image.isNull() && !m_icons->contains(key))
+            m_icons->setImage(key, image);
+    };
+    registerBaseIcon(QStringLiteral("file:folder"), shellTypeIcon(true, QString()));
+    registerBaseIcon(QStringLiteral("file:file"), shellTypeIcon(false, QString()));
+    registerBaseIcon(QStringLiteral("file:drive"), shellPathIcon(QStringLiteral("C:\\")));
+    registerBaseIcon(QStringLiteral("file:recycle"), shellTypeIcon(true, QString()));
+
+    connect(&m_model, &FileListModel::selectionChanged, this, [this]() {
+        emit selectionChanged();
+        emit statusChanged();
+    });
+    connect(&m_model, &FileListModel::countChanged, this, &FileManagerService::statusChanged);
+
+    // Seed the default quick-access folders once (Windows Quick Access defaults).
+    if (m_settings && !m_settings->hasFileManagerQuickAccess()) {
+        QStringList defaults;
+        auto addKnown = [&defaults](const KNOWNFOLDERID &id) {
+            PWSTR raw = nullptr;
+            if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) || !raw)
+                return;
+            const QString path = QDir::toNativeSeparators(QString::fromWCharArray(raw));
+            CoTaskMemFree(raw);
+            if (QFileInfo(path).isDir())
+                defaults.append(path);
+        };
+        addKnown(FOLDERID_Desktop);
+        addKnown(FOLDERID_Downloads);
+        addKnown(FOLDERID_Pictures);
+        addKnown(FOLDERID_Videos);
+        m_settings->setFileManagerQuickAccess(defaults);
+    }
+
+    buildLocations();
+}
+
+FileManagerService::~FileManagerService()
+{
+    m_requestId.fetch_add(1);
+    m_pool.waitForDone();
+}
+
+void FileManagerService::rebuildQuickAccess()
+{
+    m_quickAccess.clear();
+    if (!m_settings)
+        return;
+    for (const QString &raw : m_settings->fileManagerQuickAccess()) {
+        const QString path = normalizeInputPath(raw);
+        if (path.isEmpty() || isShellPath(path))
+            continue;
+        const QFileInfo info(path);
+        if (!info.isDir())
+            continue;
+        QVariantMap map;
+        map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+        const QString localized = localizedKnownFolderName(path);
+        map.insert(QStringLiteral("name"),
+                   !localized.isEmpty() ? localized
+                   : (info.fileName().isEmpty() ? path : info.fileName()));
+        map.insert(QStringLiteral("path"), path);
+        map.insert(QStringLiteral("iconKey"), QStringLiteral("file:folder"));
+        m_quickAccess.append(map);
+    }
+}
+
+void FileManagerService::rebuildFrequent()
+{
+    m_frequent.clear();
+    if (!m_settings)
+        return;
+    for (const QString &entry : m_settings->fileManagerFrequent()) {
+        const int tab = entry.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        const int count = entry.left(tab).toInt();
+        const QString path = normalizeInputPath(entry.mid(tab + 1));
+        if (path.isEmpty() || isShellPath(path) || !QFileInfo(path).isDir())
+            continue;
+        const QFileInfo info(path);
+        QVariantMap map;
+        map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+        const QString localized = localizedKnownFolderName(path);
+        map.insert(QStringLiteral("name"),
+                   !localized.isEmpty() ? localized
+                   : (info.fileName().isEmpty() ? path : info.fileName()));
+        map.insert(QStringLiteral("path"), path);
+        map.insert(QStringLiteral("iconKey"), QStringLiteral("file:folder"));
+        map.insert(QStringLiteral("count"), count);
+        m_frequent.append(map);
+    }
+}
+
+void FileManagerService::rebuildSidebar()
+{
+    m_sidebar.clear();
+    auto addHeader = [this](const QString &title) {
+        QVariantMap map;
+        map.insert(QStringLiteral("kind"), QStringLiteral("header"));
+        map.insert(QStringLiteral("name"), title);
+        m_sidebar.append(map);
+    };
+    auto addDivider = [this]() {
+        QVariantMap map;
+        map.insert(QStringLiteral("kind"), QStringLiteral("divider"));
+        m_sidebar.append(map);
+    };
+    auto addItems = [this](const QVariantList &items) {
+        for (const QVariant &v : items)
+            m_sidebar.append(v);
+    };
+
+    addHeader(QStringLiteral("快速访问"));
+    addItems(m_quickAccess);
+    addDivider();
+    addHeader(QStringLiteral("经常访问"));
+    addItems(m_frequent);
+    addDivider();
+    addHeader(QStringLiteral("此电脑"));
+    addItems(m_locations);
+}
+
+void FileManagerService::buildLocations()
+{
+    m_locations.clear();
+
+    wchar_t drives[512]{};
+    const DWORD len = GetLogicalDriveStringsW(static_cast<DWORD>(std::size(drives) - 1), drives);
+    if (len > 0) {
+        for (const wchar_t *p = drives; *p; p += wcslen(p) + 1) {
+            const QString root = QString::fromWCharArray(p);
+            const UINT type = GetDriveTypeW(p);
+            QString typeText;
+            if (type == DRIVE_FIXED)
+                typeText = QStringLiteral("本地磁盘");
+            else if (type == DRIVE_REMOVABLE)
+                typeText = QStringLiteral("可移动磁盘");
+            else if (type == DRIVE_REMOTE)
+                typeText = QStringLiteral("网络驱动器");
+            else
+                continue;
+
+            wchar_t volume[256]{};
+            const BOOL hasVolume = GetVolumeInformationW(
+                p, volume, static_cast<DWORD>(std::size(volume)), nullptr, nullptr, nullptr,
+                nullptr, 0);
+            const QString label = hasVolume ? QString::fromWCharArray(volume).trimmed() : QString();
+            const QString letter = root.left(2);
+            QVariantMap map;
+            map.insert(QStringLiteral("kind"), QStringLiteral("item"));
+            map.insert(QStringLiteral("name"),
+                       (label.isEmpty() ? typeText : label) + QStringLiteral(" (%1)").arg(letter));
+            map.insert(QStringLiteral("path"), QDir::toNativeSeparators(root));
+            map.insert(QStringLiteral("iconKey"), QStringLiteral("file:drive"));
+            m_locations.append(map);
+        }
+    }
+
+    QVariantMap recycle;
+    recycle.insert(QStringLiteral("kind"), QStringLiteral("item"));
+    recycle.insert(QStringLiteral("name"), QStringLiteral("回收站"));
+    recycle.insert(QStringLiteral("path"), QStringLiteral("shell:RecycleBinFolder"));
+    recycle.insert(QStringLiteral("iconKey"), QStringLiteral("file:recycle"));
+    m_locations.append(recycle);
+
+    rebuildQuickAccess();
+    rebuildFrequent();
+    rebuildSidebar();
+}
+
+void FileManagerService::recordVisit(const QString &path)
+{
+    if (!m_settings)
+        return;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty() || isShellPath(normalized))
+        return;
+    const QFileInfo info(normalized);
+    if (!info.isDir())
+        return;
+
+    struct Entry {
+        int count = 0;
+        QString path;
+    };
+    QList<Entry> entries;
+    for (const QString &raw : m_settings->fileManagerFrequent()) {
+        const int tab = raw.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        Entry e;
+        e.count = raw.left(tab).toInt();
+        e.path = raw.mid(tab + 1);
+        if (!e.path.isEmpty() && QFileInfo(e.path).isDir())
+            entries.append(e);
+    }
+    bool found = false;
+    for (Entry &e : entries) {
+        if (e.path.compare(normalized, Qt::CaseInsensitive) == 0) {
+            e.count += 1;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        Entry e;
+        e.count = 1;
+        e.path = normalized;
+        entries.append(e);
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+        return a.count > b.count;
+    });
+    while (entries.size() > 6)
+        entries.removeLast();
+    QStringList serialized;
+    for (const Entry &e : entries)
+        serialized.append(QStringLiteral("%1\t%2").arg(e.count).arg(e.path));
+    m_settings->setFileManagerFrequent(serialized);
+    rebuildFrequent();
+    rebuildSidebar();
+    emit locationsChanged();
+}
+
+QString FileManagerService::normalizeInputPath(const QString &input)
+{
+    QString p = input.trimmed();
+    if (p.size() >= 2 && p.startsWith(QLatin1Char('"')) && p.endsWith(QLatin1Char('"')))
+        p = p.mid(1, p.size() - 2).trimmed();
+    if (p.isEmpty())
+        return {};
+    if (p.startsWith(QStringLiteral("shell:"), Qt::CaseInsensitive))
+        return p;
+
+    const std::wstring wsrc = p.toStdWString();
+    wchar_t expanded[32768]{};
+    const DWORD n = ExpandEnvironmentStringsW(wsrc.c_str(), expanded,
+                                              static_cast<DWORD>(std::size(expanded)));
+    if (n > 0 && n <= std::size(expanded))
+        p = QString::fromWCharArray(expanded, int(n) - 1);
+    if (p.trimmed().isEmpty())
+        return {};
+
+    p = QDir::fromNativeSeparators(p);
+    // Reject URL-like inputs (file:// handled by callers; http etc. not paths).
+    if (p.contains(QStringLiteral("://")))
+        return {};
+    p = QFileInfo(p).absoluteFilePath();
+    p = QDir::cleanPath(p);
+    while (p.size() > 3 && p.endsWith(QLatin1Char('/')))
+        p.chop(1);
+    if (p.isEmpty())
+        return {};
+    return QDir::toNativeSeparators(p);
+}
+
+bool FileManagerService::isShellPath(const QString &path)
+{
+    return path.trimmed().startsWith(QStringLiteral("shell:"), Qt::CaseInsensitive);
+}
+
+bool FileManagerService::isRecyclePath(const QString &path)
+{
+    const QString p = path.trimmed();
+    if (p.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0)
+        return true;
+    static const QString clsid = QStringLiteral("::{645FF040-5081-101B-9F08-00AA002F954E}");
+    return p.compare(clsid, Qt::CaseInsensitive) == 0;
+}
+
+QVariantList FileManagerService::breadcrumb() const
+{
+    QVariantList out;
+    if (m_path.isEmpty())
+        return out;
+    if (isRecyclePath(m_path)) {
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), QStringLiteral("回收站"));
+        map.insert(QStringLiteral("path"), QStringLiteral("shell:RecycleBinFolder"));
+        out.append(map);
+        return out;
+    }
+    const QString native = QDir::fromNativeSeparators(m_path);
+    if (native.startsWith(QStringLiteral("//"))) {
+        const QStringList parts = native.mid(2).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.size() >= 2) {
+            const QString root = QStringLiteral("//%1/%2").arg(parts.at(0), parts.at(1));
+            QVariantMap rootMap;
+            rootMap.insert(QStringLiteral("name"),
+                           QStringLiteral("\\\\%1\\%2").arg(parts.at(0), parts.at(1)));
+            rootMap.insert(QStringLiteral("path"), QDir::toNativeSeparators(root));
+            out.append(rootMap);
+            QString acc = root;
+            for (int i = 2; i < parts.size(); ++i) {
+                acc += QLatin1Char('/') + parts.at(i);
+                QVariantMap map;
+                map.insert(QStringLiteral("name"), parts.at(i));
+                map.insert(QStringLiteral("path"), QDir::toNativeSeparators(acc));
+                out.append(map);
+            }
+        }
+        return out;
+    }
+    const QStringList parts = native.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return out;
+    QString acc = parts.at(0);
+    QVariantMap rootMap;
+    rootMap.insert(QStringLiteral("name"), parts.at(0));
+    rootMap.insert(QStringLiteral("path"), QDir::toNativeSeparators(acc + QLatin1Char('/')));
+    out.append(rootMap);
+    for (int i = 1; i < parts.size(); ++i) {
+        acc += QLatin1Char('/') + parts.at(i);
+        QVariantMap map;
+        map.insert(QStringLiteral("name"), parts.at(i));
+        map.insert(QStringLiteral("path"), QDir::toNativeSeparators(acc));
+        out.append(map);
+    }
+    return out;
+}
+
+bool FileManagerService::canUp() const
+{
+    if (m_path.isEmpty() || isRecyclePath(m_path))
+        return false;
+    QString p = QDir::fromNativeSeparators(m_path);
+    while (p.size() > 3 && p.endsWith(QLatin1Char('/')))
+        p.chop(1);
+    if (p.startsWith(QStringLiteral("//"))) {
+        const QStringList parts = p.mid(2).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        return parts.size() > 2;
+    }
+    if (p.size() <= 3 && p.endsWith(QLatin1Char('/')))
+        return false;
+    return p.size() > 3 && p.contains(QLatin1Char('/'));
+}
+
+QString FileManagerService::statusText() const
+{
+    if (m_loading)
+        return QStringLiteral("正在加载…");
+    QString text = QStringLiteral("%1 项").arg(m_model.count());
+    if (m_model.selectedCount() > 0)
+        text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
+    return text;
+}
+
+void FileManagerService::setError(const QString &error)
+{
+    if (m_error == error)
+        return;
+    m_error = error;
+    emit errorChanged();
+}
+
+void FileManagerService::setLoading(bool loading)
+{
+    if (m_loading == loading)
+        return;
+    m_loading = loading;
+    emit loadingChanged();
+    emit statusChanged();
+}
+
+void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
+                                       const QString &selectName)
+{
+    if (target.isEmpty())
+        return;
+
+    const QString previous = m_path;
+    if (mode == HistoryMode::NewEntry) {
+        if (!previous.isEmpty() && previous != target)
+            m_back.append(previous);
+        m_forward.clear();
+        emit historyChanged();
+    } else if (mode == HistoryMode::Back) {
+        if (!previous.isEmpty())
+            m_forward.prepend(previous);
+        emit historyChanged();
+    } else if (mode == HistoryMode::Forward) {
+        if (!previous.isEmpty())
+            m_back.append(previous);
+        emit historyChanged();
+    }
+
+    if (target != previous) {
+        m_path = target;
+        m_model.clear();
+        m_lastSelectedRow = -1;
+        m_countVisit = !isRecyclePath(target) && !isShellPath(target);
+        emit pathChanged();
+    } else {
+        m_countVisit = false;
+    }
+    setError(QString());
+    setLoading(true);
+
+    const int requestId = ++m_requestId;
+    m_pool.start(new FileScanTask(this, requestId, target, m_knownIconKeys, false, selectName));
+}
+
+bool FileManagerService::navigate(const QString &input)
+{
+    const QString normalized = normalizeInputPath(input);
+    if (normalized.isEmpty()) {
+        setError(QStringLiteral("路径无效：") + input);
+        return false;
+    }
+    if (isRecyclePath(normalized)) {
+        const QString canonical = QStringLiteral("shell:RecycleBinFolder");
+        if (canonical == m_path) {
+            refresh();
+            return true;
+        }
+        loadDirectory(canonical, HistoryMode::NewEntry);
+        return true;
+    }
+    if (isShellPath(normalized)) {
+        openInExplorer(normalized);
+        return true;
+    }
+    const QFileInfo info(normalized);
+    if (!info.exists()) {
+        setError(QStringLiteral("找不到该文件夹：") + normalized);
+        return false;
+    }
+    if (info.isFile()) {
+        const QString parent = normalizeInputPath(info.absolutePath());
+        if (parent.isEmpty()) {
+            setError(QStringLiteral("路径无效：") + input);
+            return false;
+        }
+        loadDirectory(parent, HistoryMode::NewEntry, info.fileName());
+        return true;
+    }
+    if (!info.isDir()) {
+        setError(QStringLiteral("不是文件夹：") + normalized);
+        return false;
+    }
+    if (normalized == m_path) {
+        refresh();
+        return true;
+    }
+    loadDirectory(normalized, HistoryMode::NewEntry);
+    return true;
+}
+
+void FileManagerService::back()
+{
+    if (m_back.isEmpty())
+        return;
+    const QString target = m_back.takeLast();
+    loadDirectory(target, HistoryMode::Back);
+}
+
+void FileManagerService::forward()
+{
+    if (m_forward.isEmpty())
+        return;
+    const QString target = m_forward.takeFirst();
+    loadDirectory(target, HistoryMode::Forward);
+}
+
+void FileManagerService::up()
+{
+    if (!canUp())
+        return;
+    QString p = QDir::fromNativeSeparators(m_path);
+    while (p.size() > 3 && p.endsWith(QLatin1Char('/')))
+        p.chop(1);
+    const int slash = p.lastIndexOf(QLatin1Char('/'));
+    if (slash <= 0)
+        return;
+    QString parent = p.left(slash);
+    if (parent.size() == 2 && parent.endsWith(QLatin1Char(':')))
+        parent += QLatin1Char('/');
+    const QString normalized = normalizeInputPath(parent);
+    if (normalized.isEmpty() || normalized == m_path)
+        return;
+    loadDirectory(normalized, HistoryMode::NewEntry);
+}
+
+void FileManagerService::refresh()
+{
+    if (m_path.isEmpty())
+        return;
+    loadDirectory(m_path, HistoryMode::Refresh);
+}
+
+void FileManagerService::applyScanResult(int requestId, const QString &path,
+                                         QVector<FileEntry> entries,
+                                         QHash<QString, QImage> icons, const QString &error,
+                                         const QString &selectName)
+{
+    if (requestId != m_requestId.load() || path != m_path)
+        return;
+
+    for (auto it = icons.cbegin(); it != icons.cend(); ++it) {
+        m_knownIconKeys.insert(it.key());
+        if (m_icons)
+            m_icons->setImage(it.key(), it.value());
+    }
+
+    if (!error.isEmpty()) {
+        m_model.clear();
+        setError(error);
+        setLoading(false);
+        return;
+    }
+
+    setError(QString());
+    sortEntries(entries);
+    m_model.setEntries(std::move(entries));
+    if (!selectName.isEmpty())
+        m_model.selectPaths({selectName});
+    setLoading(false);
+    if (m_countVisit) {
+        m_countVisit = false;
+        recordVisit(path);
+    }
+}
+
+void FileManagerService::selectRow(int row, bool ctrl, bool shift)
+{
+    if (row < 0 || row >= m_model.count())
+        return;
+    if (shift && m_lastSelectedRow >= 0) {
+        m_model.selectRange(m_lastSelectedRow, row, ctrl);
+        return;
+    }
+    if (ctrl) {
+        m_model.toggleSelection(row);
+        m_lastSelectedRow = row;
+        return;
+    }
+    m_model.selectOnly(row);
+    m_lastSelectedRow = row;
+}
+
+void FileManagerService::clearSelection()
+{
+    m_model.clearSelection();
+}
+
+void FileManagerService::selectAll()
+{
+    m_model.selectAll();
+}
+
+void FileManagerService::openInExplorer(const QString &target)
+{
+    if (isShellPath(target)) {
+        const std::wstring params = target.toStdWString();
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    const QString normalized = normalizeInputPath(target);
+    if (normalized.isEmpty())
+        return;
+    const QFileInfo info(normalized);
+    const std::wstring native = normalized.toStdWString();
+    if (info.isDir()) {
+        const std::wstring params = QStringLiteral("\"%1\"").arg(normalized).toStdWString();
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+    } else {
+        const std::wstring params = QStringLiteral("/select,\"%1\"").arg(normalized).toStdWString();
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+}
+
+void FileManagerService::activateRow(int row)
+{
+    const FileEntry *entry = m_model.entryAt(row);
+    if (!entry)
+        return;
+    const QString path = entry->path;
+    const bool isDir = entry->isDir;
+    if (isDir && !recycleView()) {
+        navigate(path);
+        return;
+    }
+    const std::wstring wpath = path.toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_INVOKEIDLIST;
+    sei.nShow = SW_SHOWNORMAL;
+    sei.lpVerb = L"open";
+    sei.lpFile = wpath.c_str();
+    if (!ShellExecuteExW(&sei))
+        setError(QStringLiteral("无法打开：") + entry->name);
+}
+
+void FileManagerService::openSelected()
+{
+    const QSet<QString> selected = m_model.selectedPaths();
+    if (selected.isEmpty())
+        return;
+    QString dirTarget;
+    for (const FileEntry &entry : m_model.entries()) {
+        if (!selected.contains(entry.path))
+            continue;
+        if (entry.isDir && !recycleView()) {
+            dirTarget = entry.path;
+            continue;
+        }
+        const std::wstring wpath = entry.path.toStdWString();
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST;
+        sei.nShow = SW_SHOWNORMAL;
+        sei.lpVerb = L"open";
+        sei.lpFile = wpath.c_str();
+        ShellExecuteExW(&sei);
+    }
+    if (!dirTarget.isEmpty())
+        navigate(dirTarget);
+}
+
+void FileManagerService::sortEntries(QVector<FileEntry> &entries) const
+{
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    const QString key = m_sortKey;
+    const bool desc = m_sortDescending;
+    std::sort(entries.begin(), entries.end(), [&](const FileEntry &a, const FileEntry &b) {
+        if (a.isDir != b.isDir)
+            return a.isDir;
+        int cmp = 0;
+        if (key == QStringLiteral("type")) {
+            cmp = collator.compare(a.typeName, b.typeName);
+            if (cmp == 0)
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("size")) {
+            if (a.size != b.size)
+                cmp = a.size < b.size ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("modified")) {
+            if (a.modified != b.modified)
+                cmp = a.modified < b.modified ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else if (key == QStringLiteral("created")) {
+            if (a.created != b.created)
+                cmp = a.created < b.created ? -1 : 1;
+            else
+                cmp = collator.compare(a.name, b.name);
+        } else {
+            cmp = collator.compare(a.name, b.name);
+            if (cmp == 0)
+                cmp = a.name.compare(b.name, Qt::CaseInsensitive);
+        }
+        return desc ? (cmp > 0) : (cmp < 0);
+    });
+}
+
+void FileManagerService::setSort(const QString &key)
+{
+    static const QStringList allowed = {
+        QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
+        QStringLiteral("modified"), QStringLiteral("created")
+    };
+    const QString k = allowed.contains(key) ? key : QStringLiteral("name");
+    if (m_sortKey == k)
+        m_sortDescending = !m_sortDescending;
+    else {
+        m_sortKey = k;
+        m_sortDescending = false;
+    }
+    if (m_settings) {
+        m_settings->setFileManagerSortKey(m_sortKey);
+        m_settings->setFileManagerSortDescending(m_sortDescending);
+    }
+    QVector<FileEntry> entries = m_model.entries();
+    sortEntries(entries);
+    m_model.setEntries(std::move(entries));
+    emit sortChanged();
+}
+
+QVariantList FileManagerService::contextMenuItems(const QString &path, bool backdrop)
+{
+    QVariantList items;
+    auto add = [&items](const QString &id, const QString &label,
+                        const QString &shortcut = QString(), bool enabled = true) {
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), id);
+        map.insert(QStringLiteral("label"), label);
+        map.insert(QStringLiteral("shortcut"), shortcut);
+        map.insert(QStringLiteral("enabled"), enabled);
+        map.insert(QStringLiteral("separator"), false);
+        items.append(map);
+    };
+    auto addSeparator = [&items]() {
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), QString());
+        map.insert(QStringLiteral("label"), QString());
+        map.insert(QStringLiteral("shortcut"), QString());
+        map.insert(QStringLiteral("enabled"), false);
+        map.insert(QStringLiteral("separator"), true);
+        items.append(map);
+    };
+
+    if (backdrop) {
+        if (recycleView()) {
+            add(QStringLiteral("emptyRecycle"), QStringLiteral("清空回收站…"));
+            addSeparator();
+            add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+            return items;
+        }
+        add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
+        add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
+        add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        addSeparator();
+        add(QStringLiteral("unlock"), QStringLiteral("解锁此文件夹…"));
+        add(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
+        return items;
+    }
+
+    if (recycleView() || isRecyclePath(path)) {
+        add(QStringLiteral("open"), QStringLiteral("打开"));
+        addSeparator();
+        add(QStringLiteral("properties"), QStringLiteral("属性"), QStringLiteral("Alt+Enter"));
+        add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        return items;
+    }
+
+    const QFileInfo info(path);
+    const bool exists = info.exists();
+    if (!exists) {
+        add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        return items;
+    }
+    const bool isDir = info.isDir();
+    const QString ext = info.suffix().toLower();
+    const bool isExe = !isDir && ext == QStringLiteral("exe");
+    const bool isLnk = !isDir && ext == QStringLiteral("lnk");
+
+    add(QStringLiteral("open"), QStringLiteral("打开"));
+    if (isExe || isLnk) {
+        add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员身份运行"));
+        add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
+        add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+        add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
+    }
+    if (isDir) {
+        add(QStringLiteral("pinQuick"),
+            isQuickAccessPinned(path) ? QStringLiteral("取消固定快速访问")
+                                      : QStringLiteral("固定到快速访问"));
+        add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
+    }
+    add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
+    add(QStringLiteral("compress"), QStringLiteral("压缩为 ZIP"));
+    addSeparator();
+    add(QStringLiteral("unlock"), QStringLiteral("解锁文件…"));
+    addSeparator();
+    add(QStringLiteral("properties"), QStringLiteral("属性"), QStringLiteral("Alt+Enter"));
+    add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
+    return items;
+}
+
+void FileManagerService::runAsAdmin(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_INVOKEIDLIST;
+    sei.lpVerb = L"runas";
+    sei.lpFile = wpath.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei))
+        setError(QStringLiteral("无法以管理员身份运行：") + QFileInfo(path).fileName());
+}
+
+void FileManagerService::showProperties(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_INVOKEIDLIST;
+    sei.lpVerb = L"properties";
+    sei.lpFile = wpath.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    ShellExecuteExW(&sei);
+}
+
+void FileManagerService::compressToZip(const QString &path)
+{
+    if (path.isEmpty() || isRecyclePath(path))
+        return;
+    const QFileInfo info(path);
+    if (!info.exists())
+        return;
+    const QString tar = QStandardPaths::findExecutable(QStringLiteral("tar"));
+    if (tar.isEmpty()) {
+        setError(QStringLiteral("未找到 tar.exe，无法压缩"));
+        return;
+    }
+    const QString parent = info.absolutePath();
+    const QString base = info.fileName();
+    QString zipName = base + QStringLiteral(".zip");
+    int n = 2;
+    while (QFileInfo::exists(QDir(parent).filePath(zipName)))
+        zipName = QStringLiteral("%1 (%2).zip").arg(base).arg(n++);
+    const QString zipPath = QDir(parent).filePath(zipName);
+    auto *process = new QProcess(this);
+    connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this, process, parent, zipName](int code, QProcess::ExitStatus) {
+                process->deleteLater();
+                if (code != 0) {
+                    setError(QStringLiteral("压缩失败"));
+                    return;
+                }
+                if (m_path.compare(parent, Qt::CaseInsensitive) == 0)
+                    loadDirectory(parent, HistoryMode::Refresh, zipName);
+                else
+                    refresh();
+            });
+    process->start(tar, {QStringLiteral("-a"), QStringLiteral("-c"), QStringLiteral("-f"),
+                         zipPath, QStringLiteral("-C"), parent, base});
+}
+
+void FileManagerService::createNewFolder()
+{
+    if (m_path.isEmpty() || recycleView() || isShellPath(m_path))
+        return;
+    QString name = QStringLiteral("新建文件夹");
+    int n = 2;
+    while (QFileInfo::exists(QDir(m_path).filePath(name)))
+        name = QStringLiteral("新建文件夹 (%1)").arg(n++);
+    if (!QDir(m_path).mkdir(name)) {
+        setError(QStringLiteral("无法新建文件夹"));
+        return;
+    }
+    loadDirectory(m_path, HistoryMode::Refresh, name);
+}
+
+void FileManagerService::openTerminalAt(const QString &path)
+{
+    if (path.isEmpty() || isRecyclePath(path) || isShellPath(path))
+        return;
+    const QFileInfo info(path);
+    const QString dir = QDir::toNativeSeparators(info.isDir() ? info.absoluteFilePath()
+                                                              : info.absolutePath());
+    if (QProcess::startDetached(QStringLiteral("wt.exe"),
+                                {QStringLiteral("-d"), dir}, dir))
+        return;
+    QString escaped = dir;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
+    QProcess::startDetached(QStringLiteral("powershell.exe"),
+                            {QStringLiteral("-NoExit"), QStringLiteral("-Command"),
+                             QStringLiteral("Set-Location -LiteralPath '%1'").arg(escaped)},
+                            dir);
+}
+
+void FileManagerService::invokeContextMenu(const QString &action, const QString &path)
+{
+    if (action == QStringLiteral("open")) {
+        if (path.isEmpty())
+            return;
+        const QFileInfo info(path);
+        if (info.isDir() && !recycleView()) {
+            navigate(path);
+            return;
+        }
+        const std::wstring wpath = path.toStdWString();
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST;
+        sei.lpVerb = L"open";
+        sei.lpFile = wpath.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        ShellExecuteExW(&sei);
+    } else if (action == QStringLiteral("runAsAdmin")) {
+        runAsAdmin(path);
+    } else if (action == QStringLiteral("pinStart")) {
+        emit pinRequested(path, QStringLiteral("start"));
+    } else if (action == QStringLiteral("pinTaskbar")) {
+        emit pinRequested(path, QStringLiteral("taskbar"));
+    } else if (action == QStringLiteral("pinQuick")) {
+        toggleQuickAccessPin(path);
+    } else if (action == QStringLiteral("openLocation")) {
+        if (!path.isEmpty())
+            navigate(path);
+    } else if (action == QStringLiteral("copyPath")) {
+        copyPath(path);
+    } else if (action == QStringLiteral("compress")) {
+        compressToZip(path);
+    } else if (action == QStringLiteral("properties")) {
+        showProperties(path);
+    } else if (action == QStringLiteral("unlock")) {
+        emit unlockRequested(path.isEmpty() ? m_path : path, QString());
+    } else if (action == QStringLiteral("newFolder")) {
+        createNewFolder();
+    } else if (action == QStringLiteral("refresh")) {
+        refresh();
+    } else if (action == QStringLiteral("emptyRecycle")) {
+        SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+        refresh();
+    } else if (action == QStringLiteral("openInExplorer")) {
+        openInExplorer(path.isEmpty() ? m_path : path);
+    } else if (action == QStringLiteral("openTerminal")) {
+        openTerminalAt(path.isEmpty() ? m_path : path);
+    }
+}
+
+bool FileManagerService::isQuickAccessPinned(const QString &path) const
+{
+    if (!m_settings)
+        return false;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty())
+        return false;
+    for (const QString &p : m_settings->fileManagerQuickAccess()) {
+        if (p.compare(normalized, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
+}
+
+void FileManagerService::toggleQuickAccessPin(const QString &path)
+{
+    if (!m_settings)
+        return;
+    const QString normalized = normalizeInputPath(path);
+    if (normalized.isEmpty() || isShellPath(normalized) || !QFileInfo(normalized).isDir())
+        return;
+    QStringList list = m_settings->fileManagerQuickAccess();
+    bool removed = false;
+    for (int i = list.size() - 1; i >= 0; --i) {
+        if (list.at(i).compare(normalized, Qt::CaseInsensitive) == 0) {
+            list.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed)
+        list.append(normalized);
+    m_settings->setFileManagerQuickAccess(list);
+    rebuildQuickAccess();
+    rebuildSidebar();
+    emit locationsChanged();
+}
+
+void FileManagerService::copyPath(const QString &path)
+{
+    QString target = path;
+    if (target.isEmpty())
+        target = firstSelectedPath();
+    if (target.isEmpty())
+        return;
+    QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(target));
+}
+
+QString FileManagerService::firstSelectedPath() const
+{
+    const QSet<QString> selected = m_model.selectedPaths();
+    if (selected.isEmpty())
+        return {};
+    return *selected.constBegin();
+}
+
+QString FileManagerService::rowPath(int row) const
+{
+    const FileEntry *entry = m_model.entryAt(row);
+    return entry ? entry->path : QString();
+}
+
+bool FileManagerService::probeToFile(const QString &dir, const QString &file)
+{
+    const QString normalized = normalizeInputPath(dir);
+    QJsonObject root;
+    root.insert(QStringLiteral("input"), dir);
+    root.insert(QStringLiteral("path"), normalized);
+
+    QVector<FileEntry> entries;
+    QString error;
+    bool ok = false;
+    const bool recycle = isRecyclePath(normalized);
+    root.insert(QStringLiteral("recycleView"), recycle);
+    if (normalized.isEmpty()) {
+        error = QStringLiteral("路径无效");
+    } else if (recycle) {
+        DirScanResult result = scanDirectory(QStringLiteral("shell:RecycleBinFolder"),
+                                             QSet<QString>(), false);
+        entries = std::move(result.entries);
+        error = result.error;
+        ok = error.isEmpty();
+    } else if (isShellPath(normalized)) {
+        error = QStringLiteral("shell 路径不在 probe 支持范围");
+    } else if (!QFileInfo(normalized).isDir()) {
+        error = QStringLiteral("不是文件夹");
+    } else {
+        DirScanResult result = scanDirectory(normalized, QSet<QString>(), false);
+        entries = std::move(result.entries);
+        error = result.error;
+        ok = error.isEmpty();
+    }
+
+    root.insert(QStringLiteral("ok"), ok);
+    root.insert(QStringLiteral("error"), error);
+    root.insert(QStringLiteral("count"), entries.size());
+    QJsonArray array;
+    for (const FileEntry &e : entries) {
+        QJsonObject row;
+        row.insert(QStringLiteral("name"), e.name);
+        row.insert(QStringLiteral("path"), e.path);
+        row.insert(QStringLiteral("isDir"), e.isDir);
+        row.insert(QStringLiteral("size"), e.size);
+        row.insert(QStringLiteral("sizeText"), e.isDir ? QString() : FileListModel::formatSize(e.size));
+        row.insert(QStringLiteral("modified"), e.modified);
+        row.insert(QStringLiteral("modifiedText"), FileListModel::formatModified(e.modified));
+        row.insert(QStringLiteral("created"), e.created);
+        row.insert(QStringLiteral("createdText"), FileListModel::formatModified(e.created));
+        row.insert(QStringLiteral("typeName"), e.typeName);
+        row.insert(QStringLiteral("iconKey"), e.iconKey);
+        row.insert(QStringLiteral("hidden"), e.hidden);
+        row.insert(QStringLiteral("originalPath"), e.originalPath);
+        row.insert(QStringLiteral("deletedAt"), e.deletedAt);
+        row.insert(QStringLiteral("deletedText"), FileListModel::formatModified(e.deletedAt));
+        array.append(row);
+    }
+    root.insert(QStringLiteral("entries"), array);
+
+    QFile out(file);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return false;
+    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return ok;
+}

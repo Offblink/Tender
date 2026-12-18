@@ -34,6 +34,8 @@ class LockService;
 class WallpaperService;
 class UnlockService;
 class UsageService;
+class FileManagerService;
+class IconStore;
 
 class ShellController : public QObject
 {
@@ -112,6 +114,8 @@ class ShellController : public QObject
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(qreal settingsScrollY READ settingsScrollY WRITE setSettingsScrollY NOTIFY settingsScrollYChanged)
     Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
+    Q_PROPERTY(QString fileWindowTitle READ fileWindowTitle NOTIFY fileWindowTitleChanged)
+    Q_PROPERTY(bool hotkeyExplorerEnabled READ hotkeyExplorerEnabled NOTIFY settingsChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -126,6 +130,12 @@ public:
     WallpaperService *wallpaperService() const { return m_wallpaper; }
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
+    FileManagerService *fileManagerService() const { return m_file; }
+    QString fileWindowTitle() const;
+    bool hotkeyExplorerEnabled() const;
+    Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
+    Q_INVOKABLE void closeFileWindow();
+    Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
 
     QString accentName() const;
     QString themeMode() const;
@@ -361,6 +371,7 @@ signals:
     void quitRequested();
     void settingsScrollYChanged();
     void lockTrayActionChanged();
+    void fileWindowTitleChanged();
 
 private slots:
     void onHotkeyStart();
@@ -384,12 +395,15 @@ private:
     void unregisterThumbnails();
     void performShare(HWND target);
     void seedPinnedDefaults();
+    QVariantMap pinnedAppInfo(const QString &appId) const;
+    void toggleFilePathPinned(const QString &path, const QString &where);
     void updateTaskbarVisibilityForFullscreen();
     void setTaskbarSuppressed(bool suppressed);
     void updateNotificationWindow();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
     void updateLockWindowState();
+    void updateFileWindowTitle();
     bool lockActive() const;
     void applyTheme();
     void createTray();
@@ -415,6 +429,8 @@ private:
     WallpaperService *m_wallpaper = nullptr;
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
+    FileManagerService *m_file = nullptr;
+    IconStore *m_icons = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;
     QQmlApplicationEngine *m_engine = nullptr;
@@ -431,6 +447,7 @@ private:
     QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
     QQuickWindow *m_unlockWindow = nullptr;
+    QQuickWindow *m_fileWindow = nullptr;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;

@@ -15,6 +15,7 @@ class Settings : public QObject
     Q_PROPERTY(QString hotkeyCharms READ hotkeyCharms WRITE setHotkeyCharms NOTIFY hotkeyCharmsChanged)
     Q_PROPERTY(QString hotkeySettings READ hotkeySettings WRITE setHotkeySettings NOTIFY hotkeySettingsChanged)
     Q_PROPERTY(QString hotkeyNotifications READ hotkeyNotifications WRITE setHotkeyNotifications NOTIFY hotkeyNotificationsChanged)
+    Q_PROPERTY(QString hotkeyExplorer READ hotkeyExplorer WRITE setHotkeyExplorer NOTIFY hotkeyExplorerChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled WRITE setMediaKeysEnabled NOTIFY mediaKeysEnabledChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode WRITE setTaskbarMode NOTIFY taskbarModeChanged)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
@@ -60,6 +61,21 @@ public:
     void setHotkeyRun(const QString &value);
     QString hotkeyTaskMgr() const;
     void setHotkeyTaskMgr(const QString &value);
+    QString hotkeyExplorer() const;
+    void setHotkeyExplorer(const QString &value);
+    QString fileManagerLastPath() const;
+    void setFileManagerLastPath(const QString &value);
+    QString fileManagerWindowGeometry() const;
+    void setFileManagerWindowGeometry(const QString &value);
+    QStringList fileManagerQuickAccess() const;
+    void setFileManagerQuickAccess(const QStringList &paths);
+    bool hasFileManagerQuickAccess() const;
+    QStringList fileManagerFrequent() const;
+    void setFileManagerFrequent(const QStringList &entries);
+    QString fileManagerSortKey() const;
+    void setFileManagerSortKey(const QString &key);
+    bool fileManagerSortDescending() const;
+    void setFileManagerSortDescending(bool value);
     bool mediaKeysEnabled() const;
     void setMediaKeysEnabled(bool value);
 
@@ -131,6 +147,7 @@ signals:
     void hotkeyNotificationsChanged();
     void hotkeyRunChanged();
     void hotkeyTaskMgrChanged();
+    void hotkeyExplorerChanged();
     void mediaKeysEnabledChanged();
     void taskbarModeChanged();
     void autostartChanged();

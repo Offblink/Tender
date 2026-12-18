@@ -27,6 +27,8 @@ public:
     Q_INVOKABLE void refreshNow();
     void setSuspended(bool suspended);
     void moveWindow(const QString &hwndStr, int toIndex);
+    void registerOwnWindow(HWND hwnd, const QString &title, const QString &iconKey);
+    void unregisterOwnWindow(HWND hwnd);
 
     static void activateWindow(HWND hwnd);
     static void minimizeWindow(HWND hwnd);
@@ -42,6 +44,10 @@ private:
         bool active = false;
         bool minimized = false;
     };
+    struct OwnWindow {
+        QString title;
+        QString iconKey;
+    };
 
     QList<Item> enumerate() const;
     QString iconKeyForExe(const QString &exe) const;
@@ -56,6 +62,7 @@ private:
     QVariantList m_windows;
     QList<Item> m_zOrder;
     QList<HWND> m_order; // stable taskbar order
+    QHash<HWND, OwnWindow> m_ownWindows;
     mutable QHash<QString, QString> m_iconKeys;
     QTimer m_timer;
     QTimer m_attentionTimer;

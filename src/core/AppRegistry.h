@@ -30,6 +30,7 @@ public:
     bool canOpenLocation(const QString &appId) const;
     Q_INVOKABLE bool openLocation(const QString &appId);
     Q_INVOKABLE QVariantMap lockTarget(const QString &appId) const;
+    Q_INVOKABLE QString appIdForPath(const QString &path) const;
 
 signals:
     void appsChanged();

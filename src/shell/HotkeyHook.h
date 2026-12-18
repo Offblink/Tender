@@ -35,6 +35,7 @@ signals:
     void volumeUpTapped();
     void volumeDownTapped();
     void muteTapped();
+    void explorerTapped();
     void winTabShow();
     void altTabShow(bool backward);
     void altTabStep(int delta);

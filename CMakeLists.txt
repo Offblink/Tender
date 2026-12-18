@@ -26,6 +26,10 @@ set(APP_SOURCES
     src/core/PinyinData.inc
     src/core/EverythingSearch.h
     src/core/EverythingSearch.cpp
+    src/core/FileListModel.h
+    src/core/FileListModel.cpp
+    src/core/FileManagerService.h
+    src/core/FileManagerService.cpp
     src/core/NotificationService.h
     src/core/NotificationService.cpp
     src/core/RunMatcher.h
@@ -81,6 +85,7 @@ set(QML_FILES
     qml/NotificationCenter.qml
     qml/RunWindow.qml
     qml/UnlockWindow.qml
+    qml/FileWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -98,6 +103,8 @@ set(QML_FILES
     qml/components/ReorderTileGrid.qml
     qml/components/CalendarMonth.qml
     qml/components/InputField.qml
+    qml/components/FileBreadcrumb.qml
+    qml/components/FileGlyph.qml
     qml/components/TenderGlyph.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
@@ -152,6 +159,8 @@ if(BUILD_TESTING)
         src/core/SearchService.h src/core/SearchService.cpp
         src/core/Pinyin.h src/core/Pinyin.cpp src/core/PinyinData.inc
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp
+        src/core/FileListModel.h src/core/FileListModel.cpp
+        src/core/FileManagerService.h src/core/FileManagerService.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/core/StateService.h src/core/StateService.cpp
@@ -166,7 +175,7 @@ if(BUILD_TESTING)
     target_include_directories(TenderTests PRIVATE src)
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Test
-        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32)
+        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")

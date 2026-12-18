@@ -1,5 +1,6 @@
 #include "core/AppRegistry.h"
 #include "core/EverythingSearch.h"
+#include "core/FileManagerService.h"
 #include "core/IconProvider.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
@@ -22,6 +23,8 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QDir>
+#include <QFileInfo>
 #include <QEventLoop>
 #include <QFile>
 #include <QImage>
@@ -91,6 +94,17 @@ int main(int argc, char **argv)
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
                                QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage)"),
                                QStringLiteral("page"));
+    QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
+                                     QStringLiteral("Open a folder in the Tender file window"),
+                                     QStringLiteral("path"));
+    QCommandLineOption showFileWindowOpt(QStringLiteral("show-file-window"),
+                                         QStringLiteral("Show the Tender file window on launch"));
+    QCommandLineOption filePathOpt(QStringLiteral("file-path"),
+                                   QStringLiteral("Initial path for --show-file-window / --file-probe"),
+                                   QStringLiteral("path"));
+    QCommandLineOption fileProbeOpt(QStringLiteral("file-probe"),
+                                    QStringLiteral("Write a directory listing JSON to a file and exit"),
+                                    QStringLiteral("file"));
     QCommandLineOption probeOpt(QStringLiteral("hook-probe"),
                                 QStringLiteral("Log hook decisions to a file"),
                                 QStringLiteral("file"));
@@ -192,6 +206,7 @@ int main(int argc, char **argv)
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
+                       openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, usageProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt,
@@ -212,6 +227,18 @@ int main(int argc, char **argv)
         NotificationService::restoreNativeBanners(&settings);
         settings.setNotifyTakeover(false);
         return 0;
+    }
+
+    auto fallbackExplorer = [](const QString &path) {
+        QString native = QDir::toNativeSeparators(path);
+        const QString params = QStringLiteral("/select,\"%1\"").arg(native);
+        const std::wstring wparams = params.toStdWString();
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", wparams.c_str(), nullptr, SW_SHOWNORMAL);
+    };
+
+    if (parser.isSet(fileProbeOpt)) {
+        const QString dir = parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QDir::homePath();
+        return FileManagerService::probeToFile(dir, parser.value(fileProbeOpt)) ? 0 : 1;
     }
 
     if (parser.isSet(notifyProbeOpt)) {
@@ -442,13 +469,29 @@ int main(int argc, char **argv)
     const bool galleryOnly = parser.isSet(galleryOpt);
     const bool allowMultiple = parser.isSet(allowMultiOpt);
 
+    QString openFolderPath;
+    const bool openFolderRequested = parser.isSet(openFolderOpt);
+    if (openFolderRequested) {
+        const QString rawInput = parser.value(openFolderOpt);
+        openFolderPath = FileManagerService::normalizeInputPath(rawInput);
+        const bool exists = !openFolderPath.isEmpty()
+            && (FileManagerService::isRecyclePath(openFolderPath) || QFileInfo::exists(openFolderPath));
+        if (!exists) {
+            fallbackExplorer(rawInput);
+            return 3;
+        }
+    }
+
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!allowMultiple && !galleryOnly) {
         QLocalSocket probe;
         probe.connectToServer(QStringLiteral("Tender.SingleInstance"));
         if (probe.waitForConnected(200)) {
-            if (parser.isSet(unlockContextOpt)) {
+            if (openFolderRequested) {
+                const QString msg = QStringLiteral("open-folder:") + openFolderPath + QLatin1Char('\n');
+                probe.write(msg.toUtf8());
+            } else if (parser.isSet(unlockContextOpt)) {
                 const QString msg = QStringLiteral("unlock:") + parser.value(unlockContextActionOpt)
                     + QLatin1Char('\n') + parser.value(unlockContextOpt) + QLatin1Char('\n');
                 probe.write(msg.toUtf8());
@@ -503,6 +546,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Wallpaper"), controller.wallpaperService());
     engine.rootContext()->setContextProperty(QStringLiteral("Unlock"), controller.unlockService());
     engine.rootContext()->setContextProperty(QStringLiteral("Usage"), controller.usageService());
+    engine.rootContext()->setContextProperty(QStringLiteral("File"), controller.fileManagerService());
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -518,7 +562,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -548,6 +592,10 @@ int main(int argc, char **argv)
             controller.showSwitcher(parser.value(switcherOpt), false);
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
+        if (parser.isSet(showFileWindowOpt))
+            controller.openFileWindow(parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QString());
+        if (openFolderRequested)
+            controller.openFileWindow(openFolderPath);
         if (parser.isSet(showFlyoutOpt))
             controller.toggleFlyout(parser.value(showFlyoutOpt));
         if (parser.isSet(showMenuOpt)) {

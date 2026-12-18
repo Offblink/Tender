@@ -115,8 +115,21 @@ QList<WindowTracker::Item> WindowTracker::enumerate() const
 
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);
-            if (pid == GetCurrentProcessId())
+            if (pid == GetCurrentProcessId()) {
+                const auto ownIt = c->self->m_ownWindows.constFind(hwnd);
+                if (ownIt == c->self->m_ownWindows.constEnd())
+                    return TRUE;
+                if (!IsWindowVisible(hwnd))
+                    return TRUE;
+                Item own;
+                own.hwnd = hwnd;
+                own.title = ownIt->title;
+                own.iconKey = ownIt->iconKey;
+                own.active = (GetAncestor(c->foreground, GA_ROOT) == hwnd);
+                own.minimized = IsIconic(hwnd) != FALSE;
+                c->items.push_back(own);
                 return TRUE;
+            }
 
             wchar_t titleBuf[512]{};
             GetWindowTextW(hwnd, titleBuf, static_cast<int>(std::size(titleBuf)));
@@ -273,6 +286,34 @@ void WindowTracker::refreshNow()
 void WindowTracker::setSuspended(bool suspended)
 {
     m_suspended = suspended;
+}
+
+void WindowTracker::registerOwnWindow(HWND hwnd, const QString &title, const QString &iconKey)
+{
+    if (!hwnd)
+        return;
+    OwnWindow info;
+    info.title = title;
+    info.iconKey = iconKey;
+    bool changed = false;
+    const auto it = m_ownWindows.find(hwnd);
+    if (it == m_ownWindows.end()) {
+        m_ownWindows.insert(hwnd, info);
+        changed = true;
+    } else if (it->title != title || it->iconKey != iconKey) {
+        *it = info;
+        changed = true;
+    }
+    if (changed && !m_suspended)
+        refresh();
+}
+
+void WindowTracker::unregisterOwnWindow(HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    if (m_ownWindows.remove(hwnd) > 0 && !m_suspended)
+        refresh();
 }
 
 void WindowTracker::moveWindow(const QString &hwndStr, int toIndex)

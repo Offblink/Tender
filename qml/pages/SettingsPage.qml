@@ -349,6 +349,11 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
             ToggleRow {
+                label: "Win+E 打开 Tender 文件窗口"
+                checked: App.hotkeyExplorerEnabled
+                onToggled: (c) => App.setHotkeyExplorerEnabled(c)
+            }
+            ToggleRow {
                 label: "接管音量 / 静音键（Tender 卡片，不弹系统原生框）"
                 checked: App.mediaKeysEnabled
                 onToggled: (c) => App.setMediaKeysEnabled(c)

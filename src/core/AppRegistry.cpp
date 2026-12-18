@@ -343,6 +343,25 @@ QVariantMap AppRegistry::lockTarget(const QString &appId) const
     return out;
 }
 
+QString AppRegistry::appIdForPath(const QString &path) const
+{
+    const QString absolute = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    if (absolute.isEmpty())
+        return {};
+    for (auto it = m_byId.cbegin(); it != m_byId.cend(); ++it) {
+        const Entry &entry = it.value();
+        if (entry.kind == QStringLiteral("lnk")) {
+            if (QDir::toNativeSeparators(entry.launchTarget).compare(absolute, Qt::CaseInsensitive) == 0)
+                return it.key();
+            if (absolute.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)
+                && !entry.exeTarget.isEmpty()
+                && QDir::toNativeSeparators(entry.exeTarget).compare(absolute, Qt::CaseInsensitive) == 0)
+                return it.key();
+        }
+    }
+    return QStringLiteral("path:") + absolute;
+}
+
 bool AppRegistry::launchUwp(const QString &aumid)
 {
     IApplicationActivationManager *manager = nullptr;
@@ -359,6 +378,18 @@ bool AppRegistry::launchUwp(const QString &aumid)
 
 bool AppRegistry::launch(const QString &appId)
 {
+    if (appId.startsWith(QStringLiteral("path:"))) {
+        const QString target = QDir::toNativeSeparators(appId.mid(5));
+        if (target.isEmpty())
+            return false;
+        const std::wstring wtarget = target.toStdWString();
+        const HINSTANCE res = ShellExecuteW(nullptr, nullptr, wtarget.c_str(), nullptr, nullptr,
+                                            SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) > 32)
+            return true;
+        emit launchFailed(QStringLiteral("无法启动：") + QFileInfo(target).fileName());
+        return false;
+    }
     const auto it = m_byId.constFind(appId);
     if (it == m_byId.constEnd())
         return false;
@@ -387,16 +418,24 @@ bool AppRegistry::launch(const QString &appId)
 
 bool AppRegistry::canOpenLocation(const QString &appId) const
 {
+    if (appId.startsWith(QStringLiteral("path:")))
+        return true;
     const auto it = m_byId.constFind(appId);
     return it != m_byId.constEnd() && it->kind == QStringLiteral("lnk");
 }
 
 bool AppRegistry::openLocation(const QString &appId)
 {
-    const auto it = m_byId.constFind(appId);
-    if (it == m_byId.constEnd() || it->kind != QStringLiteral("lnk"))
-        return false;
-    const QString native = QDir::toNativeSeparators(it->launchTarget);
+    QString target;
+    if (appId.startsWith(QStringLiteral("path:"))) {
+        target = appId.mid(5);
+    } else {
+        const auto it = m_byId.constFind(appId);
+        if (it == m_byId.constEnd() || it->kind != QStringLiteral("lnk"))
+            return false;
+        target = it->launchTarget;
+    }
+    const QString native = QDir::toNativeSeparators(target);
     const QString params = QStringLiteral("/select,\"%1\"").arg(native);
     const HINSTANCE res = ShellExecuteW(
         nullptr, L"open", L"explorer.exe",

@@ -13,6 +13,8 @@
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/FileManagerService.h"
+#include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
 #include "shell/AppBar.h"
@@ -232,8 +234,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     , m_registry(registry)
     , m_tracker(tracker)
     , m_hook(hook)
+    , m_icons(icons)
 {
     connect(m_settings, &Settings::accentChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::hotkeyExplorerChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::themeModeChanged, this, [this]() {
         applyTheme();
         emit themeChanged();
@@ -319,6 +323,23 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_unlock = new UnlockService(m_settings, this);
     m_usage = new UsageService(m_settings, icons, this);
 
+    if (m_icons && !m_icons->contains(QStringLiteral("file:tender"))) {
+        const QImage tenderIcon = winutil::exeIcon(QCoreApplication::applicationFilePath(), 32);
+        if (!tenderIcon.isNull())
+            m_icons->setImage(QStringLiteral("file:tender"), tenderIcon);
+    }
+    m_file = new FileManagerService(icons, m_settings, this);
+    connect(m_file, &FileManagerService::pathChanged, this, [this]() {
+        emit fileWindowTitleChanged();
+        if (m_file && !m_file->path().isEmpty() && !FileManagerService::isRecyclePath(m_file->path()))
+            m_settings->setFileManagerLastPath(m_file->path());
+        updateFileWindowTitle();
+    });
+    connect(m_file, &FileManagerService::unlockRequested, this,
+            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
+    connect(m_file, &FileManagerService::pinRequested, this,
+            [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
+
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
         seedPinnedDefaults();
@@ -340,6 +361,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         openPage(QStringLiteral("settings"));
     });
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
+    connect(m_hook, &HotkeyHook::explorerTapped, this, [this]() { openFileWindow(); });
     connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
         if (m_runWindow && m_runWindow->isVisible())
             hideRunWindow(false);
@@ -542,6 +564,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
+    m_fileWindow = findWindow(QStringLiteral("fileWindow"));
     if (m_lock)
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
     applyTheme();
@@ -1034,6 +1057,98 @@ void ShellController::closeUnlockWindow()
         return;
     m_unlockWindow->hide();
     restorePreviousForeground();
+}
+
+QString ShellController::fileWindowTitle() const
+{
+    if (!m_file || m_file->path().isEmpty())
+        return QStringLiteral("Tender 文件");
+    if (m_file->recycleView())
+        return QStringLiteral("回收站 — Tender");
+    const QFileInfo info(m_file->path());
+    QString name = info.fileName();
+    if (name.isEmpty())
+        name = m_file->path();
+    return name + QStringLiteral(" — Tender");
+}
+
+bool ShellController::hotkeyExplorerEnabled() const
+{
+    return m_settings->hotkeyExplorer() == QStringLiteral("win+e");
+}
+
+void ShellController::setHotkeyExplorerEnabled(bool value)
+{
+    m_settings->setHotkeyExplorer(value ? QStringLiteral("win+e") : QStringLiteral("off"));
+}
+
+void ShellController::updateFileWindowTitle()
+{
+    if (!m_fileWindow || !m_fileWindow->isVisible())
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+    m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("file:tender"));
+}
+
+void ShellController::openFileWindow(const QString &path, const QString &select)
+{
+    Q_UNUSED(select);
+    if (!m_fileWindow || !m_file || lockActive())
+        return;
+    if (!path.isEmpty()) {
+        m_file->navigate(path);
+    } else if (m_file->path().isEmpty()) {
+        QString initial = m_settings->fileManagerLastPath();
+        if (initial.isEmpty() || !QDir(initial).exists())
+            initial = QDir::homePath();
+        m_file->navigate(initial);
+    }
+    if (!m_fileWindow->isVisible()) {
+        const QRect avail = primaryGeometry();
+        QRect target;
+        const QString saved = m_settings->fileManagerWindowGeometry();
+        if (!saved.isEmpty()) {
+            const QStringList parts = saved.split(QLatin1Char(','), Qt::SkipEmptyParts);
+            if (parts.size() == 4) {
+                bool okX = false, okY = false, okW = false, okH = false;
+                const int x = parts.at(0).toInt(&okX);
+                const int y = parts.at(1).toInt(&okY);
+                const int w = parts.at(2).toInt(&okW);
+                const int h = parts.at(3).toInt(&okH);
+                if (okX && okY && okW && okH) {
+                    const QRect candidate(x, y, qMax(720, w), qMax(480, h));
+                    if (candidate.intersects(avail) && candidate.width() > 200
+                        && candidate.height() > 200)
+                        target = candidate;
+                }
+            }
+        }
+        if (!target.isValid()) {
+            const int w = qMin(1120, qMax(720, avail.width() - 80));
+            const int h = qMin(720, qMax(480, avail.height() - 80));
+            target = QRect(avail.x() + (avail.width() - w) / 2,
+                           avail.y() + (avail.height() - h) / 2, w, h);
+        }
+        m_fileWindow->setGeometry(target);
+        m_fileWindow->show();
+        const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+        m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("file:tender"));
+    }
+    forceForeground(m_fileWindow);
+}
+
+void ShellController::closeFileWindow()
+{
+    if (!m_fileWindow)
+        return;
+    if (m_fileWindow->isVisible() && m_fileWindow->visibility() != QWindow::Maximized) {
+        const QRect g = m_fileWindow->geometry();
+        m_settings->setFileManagerWindowGeometry(
+            QStringLiteral("%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
+    }
+    m_fileWindow->hide();
+    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+    m_tracker->unregisterOwnWindow(hwnd);
 }
 
 void ShellController::setSettingsScrollY(qreal value)
@@ -2153,18 +2268,72 @@ void ShellController::toggleTrayOverflow()
 
 // ---------------- Pinned apps ----------------
 
+QVariantMap ShellController::pinnedAppInfo(const QString &appId) const
+{
+    const QVariantList apps = m_registry->apps();
+    for (const QVariant &v : apps) {
+        const QVariantMap map = v.toMap();
+        if (map.value(QStringLiteral("appId")).toString() == appId)
+            return map;
+    }
+    if (!appId.startsWith(QStringLiteral("path:")))
+        return {};
+    const QString path = appId.mid(5);
+    const QFileInfo info(path);
+    if (!info.exists())
+        return {};
+    QVariantMap map;
+    map.insert(QStringLiteral("appId"), appId);
+    map.insert(QStringLiteral("name"),
+               info.completeBaseName().isEmpty() ? info.fileName() : info.completeBaseName());
+    map.insert(QStringLiteral("group"), QStringLiteral("应用"));
+    map.insert(QStringLiteral("kind"), QStringLiteral("path"));
+    QString iconKey;
+    if (m_icons) {
+        iconKey = QStringLiteral("fp%1").arg(qHash(path.toLower()), 0, 16);
+        if (!m_icons->contains(iconKey)) {
+            const QImage image = winutil::exeIcon(path, 32);
+            if (!image.isNull())
+                m_icons->setImage(iconKey, image);
+        }
+    }
+    map.insert(QStringLiteral("iconKey"), iconKey);
+    return map;
+}
+
+void ShellController::toggleFilePathPinned(const QString &path, const QString &where)
+{
+    if (path.isEmpty())
+        return;
+    const QString appId = m_registry->appIdForPath(path);
+    if (appId.isEmpty())
+        return;
+    const QString absolute = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    const QString pathId = QStringLiteral("path:") + absolute;
+    const bool start = where == QStringLiteral("start");
+    QStringList ids = start ? m_settings->startPinnedAppIds() : m_settings->pinnedAppIds();
+    const bool pinned = ids.contains(appId) || ids.contains(pathId);
+    if (pinned) {
+        ids.removeAll(appId);
+        ids.removeAll(pathId);
+    } else {
+        ids.append(appId);
+    }
+    if (start)
+        m_settings->setStartPinnedAppIds(ids);
+    else
+        m_settings->setPinnedAppIds(ids);
+    emit pinnedAppsChanged();
+    emit startPinnedAppsChanged();
+}
+
 QVariantList ShellController::pinnedApps() const
 {
     QVariantList out;
-    const QVariantList apps = m_registry->apps();
     for (const QString &id : m_settings->pinnedAppIds()) {
-        for (const QVariant &v : apps) {
-            const QVariantMap map = v.toMap();
-            if (map.value(QStringLiteral("appId")).toString() == id) {
-                out.push_back(map);
-                break;
-            }
-        }
+        const QVariantMap map = pinnedAppInfo(id);
+        if (!map.isEmpty())
+            out.push_back(map);
     }
     return out;
 }
@@ -2202,15 +2371,10 @@ void ShellController::setStartAppOrder(const QStringList &order)
 QVariantList ShellController::startPinnedApps() const
 {
     QVariantList out;
-    const QVariantList apps = m_registry->apps();
     for (const QString &id : m_settings->startPinnedAppIds()) {
-        for (const QVariant &v : apps) {
-            const QVariantMap map = v.toMap();
-            if (map.value(QStringLiteral("appId")).toString() == id) {
-                out.push_back(map);
-                break;
-            }
-        }
+        const QVariantMap map = pinnedAppInfo(id);
+        if (!map.isEmpty())
+            out.push_back(map);
     }
     return out;
 }
@@ -2883,6 +3047,11 @@ void ShellController::updateLockWindowState()
             hideRunWindow(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
             m_unlockWindow->hide();
+        if (m_fileWindow && m_fileWindow->isVisible()) {
+            m_fileWindow->hide();
+            if (m_tracker)
+                m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_fileWindow->winId()));
+        }
         if (m_notifyWindow && m_notifyWindow->isVisible())
             m_notifyWindow->hide();
         if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()) {
@@ -2925,6 +3094,8 @@ void ShellController::shutdown()
         m_runWindow->hide();
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
+    if (m_fileWindow && m_fileWindow->isVisible())
+        closeFileWindow();
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();
@@ -2936,7 +3107,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
         if (w && w->isVisible())
             w->hide();
     }
@@ -2947,6 +3118,11 @@ void ShellController::handleSecondInstance(const QString &command)
     if (lockActive()) {
         if (m_lock)
             m_lock->reassertOverlayFocus();
+        return;
+    }
+    if (command.startsWith(QStringLiteral("open-folder:"))) {
+        const QString path = command.mid(12).trimmed();
+        openFileWindow(path);
         return;
     }
     if (command.startsWith(QStringLiteral("unlock:"))) {
