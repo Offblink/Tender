@@ -50,7 +50,7 @@
 ## 3. 布局与视觉（M3 Expressive，卡片化）
 
 - 槽位网格：按主屏工作区（排除 Tender/原生任务栏高度）计算列数/行数；默认槽 `cellW=96, cellH=108`，内边距 `24`；超出视口时允许纵向分页/滚动（P1）或自动缩列（先按列数容纳，放不下时提示/滚动）。
-- 卡片：图标 48（`.exe/.lnk` 用真实图标；系统特殊项 此电脑/回收站 用 `FileGlyph` 或 Shell 图标），名称 12px 居中两行省略；悬停/按下/选中：`surfaceContainerHigh` + accent 描边；无阴影/无渐变（沿用 M3 当前主题与 `Expressive` token）。
+- 卡片：图标 48 **全部由 Tender 自绘 `FileGlyph`**（`.exe/.lnk` 用 `exe`/`lnk` 类型 glyph；系统特殊项 此电脑/回收站用 `drive`/`recycle` glyph；禁止真实 Shell 图标），名称 12px 居中两行省略；悬停/按下/选中：`surfaceContainerHigh` + accent 描边；无阴影/无渐变（沿用 M3 当前主题与 `Expressive` token）。
 - 位置持久化：`{col,row}` 网格坐标（支持自定义空格，允许拖动图标到任意空槽/占用槽按最近槽让位）；首次运行按名称自然序自动填充；`autoArrange=true` 时始终紧凑排列。
 - 系统特殊项：**回收站**（由 Tender 绘制 `FileGlyph` recycle，可被拖入文件触发回收，位置可移动）、可选「此电脑」（P1）；公共桌面与用户桌面合并去重（同名策略与 Explorer 一致：公共桌面为 base，用户桌面覆盖）。
 
@@ -138,7 +138,7 @@ CLI（对齐现有风格）：
 | DR1 | Win+D / 显示桌面 / Aero Peek 把 DefView 重新显示或抢焦点 | 实测后 guard 重新隐藏；我们的层在 WorkerW 内随桌面露出；必要时拦截/同步显示状态 |
 | DR2 | OLE 拖入/拖出复杂（CF_HDROP、Preferred DropEffect、右键拖菜单） | 复用文件管理器 M1/M3 同一 `IFileOperation` + `IDropTarget` 实现；先左键拖 + Ctrl/Shift 修饰 |
 | DR3 | 重排 vs 拖出文件到其它程序 共用左键 | 约定：页面内松手=重排；拖出桌面层边界切 OLE；文件夹图标落点=移入；统一 4–6px 阈值与 High-DPI 坐标 |
-| DR4 | 多显示器 / DPI 变化 / OneDrive 占位 / 公共桌面合并 | v1 仅主屏；监听 `screenChanged`/DPI 重算网格；占位文件用 Shell 图标不强制下载；公共与用户桌面合并去重 |
+| DR4 | 多显示器 / DPI 变化 / OneDrive 占位 / 公共桌面合并 | v1 仅主屏；监听 `screenChanged`/DPI 重算网格；占位文件用自绘类型 glyph（不取 Shell 图标、不强制下载）；公共与用户桌面合并去重 |
 | DR5 | 崩溃/更新导致桌面无图标 | 激活前探测 + 任何异常/退出/`--restore-desktop` 必 `SW_SHOW` 恢复；不用 HKLM/系统文件 |
 | DR6 | 动画性能（几十个图标逐帧重排） | 只对受影响图标做位置动画，更新属性不复建 delegate；与启动页同样以 60fps 为基线；reducedMotion 直降 |
 
