@@ -3543,6 +3543,7 @@ Window {
 
     onVisibleChanged: {
         if (visible) {
+            flick.contentY = 0
             win.query = ""
             win.selectedResultIndex = -1
             searchBox.clear()
