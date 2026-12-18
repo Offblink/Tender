@@ -12,6 +12,7 @@
 - 因此采用**整层替代**：隐藏 explorer 的桌面图标 listview（explorer 本体继续后台跑，桌面文件操作/COM/窗口最小化不受影响），Tender 在 `WorkerW` 的 DirectComposition 层里自绘桌面图标层，动效照 `StartScreen.qml` 的 `startCards` 卡片拖拽。
 - 与文件管理器共用：`IContextMenu` helper（M2）、marquee 状态机、`FileGlyph`、`IFileOperation`、Unlock 弹窗、`PropertyWindow`（文件管理器 M-P 接管属性窗口，桌面右键「属性」同样打开它）、M3 Expressive token。
 - 图标硬规则：**桌面层全部图标（文件/文件夹/快捷方式/驱动器/回收站/系统项）由 Tender 自绘**（`FileGlyph` 家族），禁止 Shell/Win 图标（无 `SHGetFileInfo`/exe 图标/文件类型 Shell 图标）。
+- 风格纪律：桌面层与文件窗口/StartScreen/Taskbar 同一套 Tender 语言（`Expressive.qml` token、既有组件、同款弹簧/渐显动效）；桌面层显示/隐藏、卡片动画不进系统默认观感，不做割裂的第二套 UI。
 - 非目标（v1）：多显示器（先主屏，沿用 Tender 现状）、桌面小组件、任务栏交互重复实现、Windows 原生右键菜单项新增（仍只用 Tender 自己窗口/桌面层菜单）。
 
 ---
