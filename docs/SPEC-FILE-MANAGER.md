@@ -21,6 +21,10 @@
 | 8 | 「排序作为单独的下拉列表显示在顶部」 | 工具栏放**独立排序下拉**（当前项 + 菜单）：名称 / 类型 / 大小 / 修改时间 / 创建时间 + 升序/降序切换（或下拉内两个方向项）；持久化 `fileManager.sortKey` / `sortOrder`。**不做列头排序，不做表格列头**。 |
 | 9 | 「真正在视图上，效仿启动页的应用卡片的」 | 主视图 = **卡片网格（Tile/Card Grid）**，视觉与交互对齐 `StartScreen.qml` 的应用卡片（可参考 Feel 资料库卡片墙但更简化）：自适应列宽网格、卡片圆角底色、自绘图标居中/上部、底部名称两行省略、悬停/按压/选中态、按 M3 Expressive 弹簧动效；**彻底废弃详细信息表格列**（不保留「名称/修改日期/创建时间/类型/大小」表头行）。排序只决定卡片顺序。 |
 | 10 | 「接管属性窗口」 | 新增下一步任务：**Tender 自绘属性窗口**替代 Shell 属性对话框（详见 §4.6 / M-P）。 |
+| 11 | 「窗口又没有渐显渐隐（资源管理器的）」 | FileWindow 的显示/隐藏必须有 **Tender 风格渐显渐隐**：打开淡入（+轻微 scale/位移，沿用 `Expressive` 弹簧/曲线），关闭先播退出动画再 hide（`ShellController::closeFileWindow` 不再瞬隐），`reducedMotion` → 1ms；与 StartScreen/PageWindow 过渡同一手感；Timing 见 §4.1。 |
+| 12 | 「快捷键复制、粘贴、剪切和删除必须做」 | **`Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Delete`（+ `Shift+Delete` 永久删除）为必做项，提升到 R0 与视觉返工同批交付**，不得推迟/省略；卡片选中态、菜单、剪贴板（`CF_HDROP` + `Preferred DropEffect`）、`IFileOperation`、回收站语义、占用失败弹 Unlock 全部打通；重命名/地址栏编辑/菜单打开时不误触发。 |
+| 13 | 「左边快速访问的排序（磁吸排序，老一套）」 | 侧栏**快速访问**支持按住拖动重排（磁吸让位/吸附，复用 Tender 任务栏·Start 卡片·托盘图标重排的同一套「老一套」动效与算法），顺序持久化到 `fileManager.quickAccess`，松手即写回并刷新；同步拖动中不触发点击；具体见 §4.1.1。 |
+| 14 | 「原则：tender 风格，不要割裂」 | **全局风格一致性 = 硬约束**：文件窗口/卡片/图标/菜单/排序下拉/对话框/属性窗口/桌面层必须长在 Tender 既有设计系统上（`Expressive.qml` token、既有 `Button/Toggle/Dialog/InputField/ScrollBar/TenderGlyph` 组件、StartScreen/Taskbar 同一动效曲线与弹簧），禁止系统/Qt 默认皮肤、禁止 Explorer/Windows 观感、禁止一次性临时样式。验收做「与 StartScreen/任务栏并排截图」检查同一应用感。见 §1.3。 |
 
 之前已拍板、继续有效的决定：
 
@@ -46,6 +50,16 @@
 5. 框选（marquee）、慢双击重命名、F2 重命名、删除/重命名/新建/复制/粘贴、拖放（OLE 拖出 + `IDropTarget` 拖入 + 文件夹卡片/侧栏/面包屑/回收站落点，移动/复制语义）。
 6. **属性窗口接管（M-P）**：Tender 自绘属性窗口，作为文件/文件夹/快捷方式（后续驱动器/回收站项）属性入口，不调用系统属性对话框。
 7. 更新免疫：零 HKLM/管理员/注入/系统文件改动；被重置自动修复；还原路径可靠。
+
+### 1.3 设计纪律：Tender 风格一致性（用户原则，不可协商）
+
+> 用户原话：「记住一点原则：tender 风格，不要给我割裂的感受」。
+
+- **唯一设计系统**：颜色/圆角/字体/排版/间距全部取 `qml/Expressive.qml`（及 `Metro.qml` 仍在用的 token）与 `App.accentColor/onAccentColor/darkTheme/reducedMotion`；不允许在 FileWindow/PropertyWindow/DesktopLayer 里写死颜色/圆角/阴影/渐变。
+- **复用组件**：按钮用 `components/Button.qml`、开关 `Toggle.qml`、对话框 `Dialog.qml`、输入 `InputField.qml`、搜索 `SearchBox.qml`、滚动条 `ScrollBar.qml`、图标 `TenderGlyph.qml`/`FileGlyph.qml`；新增 `FileMenu.qml`/`FileCard.qml`/`PropertyWindow.qml` 必须仿照 StartScreen/Taskbar/UnlockWindow 的结构、圆角、悬停/按压态和动效。
+- **动效同一套**：时长/曲线/弹簧取 `Expressive`（`motionExpressiveFastEffects 150`、`FastSpatial 350`、`DefaultSpatial 500`、`OutBack overshoot 1.04` 等，`reducedMotion → 1ms`）；窗口渐显渐隐、菜单渐显、卡片按压/拖动重排、侧栏磁吸排序、目录切换动画全部沿用 StartScreen/Taskbar 已确立的同一手感，不各写一套。
+- **反割裂**：不做「嵌在 Tender 里的 Windows Explorer」：不使用 Windows 图标、不模仿 Explorer 工具栏/表头/右键菜单、不弹系统属性/系统菜单默认皮肤；所有 Tender 自有窗口（FileWindow/PropertyWindow/Unlock/Start/Page）看起来是同一个产品或同一套组件库出来的。
+- **验收**：关键界面与 StartScreen/Taskbar 并排截图对照；出现两套字体/圆角/动效/配色即判不通过。
 
 ### 1.2 非目标
 
@@ -115,6 +129,23 @@
 - 状态栏：`N 项` · `已选 M 项`。
 - 外观硬线（用户已指出）：**不允许方角边框**；**不允许任何 Windows 图标**；**菜单必须有渐显**；**回收站顶部有清空**；**没有「原位置」、没有「压缩」**；视图是**启动页应用卡片式卡片网格**。
 - 最大化时圆角可归零；`reducedMotion` 下所有动效 → 1ms。
+- **窗口渐显渐隐（新增硬要求）**：
+  - 打开（Win+E / `--open-folder` / 二级实例转发 / 点击侧栏唤起）：先设 `opacity 0`、`scale 0.97`（或 y+8px），visible 后 250–350ms `Emphasized/Expressive` 曲线到 `opacity 1`、`scale 1`；从托盘/隐藏恢复同样走该入场（可缩短到 ~200ms）。
+  - 关闭（关闭按钮 / `Ctrl+W` / `ShellController::closeFileWindow` / 锁屏强制隐藏）：先播退出动画（`opacity 1→0`、`scale 1→0.97`，150–200ms）→ 动画结束才真正 `hide()`、保存几何、`unregisterOwnWindow`；期间忽略重复关闭；再次打开会取消未完成退场并从当前 opacity 反向淡入（Tender 页面过渡同款处理）。
+  - 锁屏应用锁覆盖时直接隐藏（不播动画，避免遮挡延迟）；`reducedMotion` → 1ms 直显/直隐。
+- **侧栏「快速访问」磁吸排序（新增硬要求，§4.1.1）**：与任务栏窗口按钮/托盘状态图标/Start 卡片使用**同一套**磁吸让位实现与参数，不另写一套。
+- 侧栏列表/卡片网格的滚动条统一使用 `components/ScrollBar.qml`，不出现系统滚动条。
+
+### 4.1.1 快速访问磁吸排序（老一套）
+
+- 范围：侧栏「快速访问」区（`fileManager.quickAccess` 列表）；「经常访问」按访问次数自动排序不参与拖拽；拖动只改快速访问顺序，不移动文件。
+- 交互（复刻 Tender 已踩定的重排语义，参考 `qml/StartScreen.qml` 顶部卡片拖动、`qml/Taskbar.qml` 托盘/窗口重排、`qml/components/ReorderTileGrid.qml`）：
+  - 按下：记录锚点与当前顺序快照，**不立即**改序；位移超过 4–6px 阈值才进入 dragging（避免误触点击导航）；按下时卡片/行轻微抬升（`scale 1.04` 或 tonal 提亮，无阴影）。
+  - 拖动：拖拽项跟随指针（或保持行 z 提升），邻位项按目标槽实时让位（`y` 位移动画 180–240ms `OutBack overshoot 1.04`，`reducedMotion` → 1ms）；磁吸目标槽（相邻行中线判定，等价任务栏/Start 的磁吸逻辑）。
+  - 松手：吸附到最终槽，写回 `fileManager.quickAccess` 新顺序 → `FileManagerService` rebuild `sidebarModel` 并 emit `locationsChanged`；再次重开应用顺序保持。
+  - 取消：Esc / 失焦 / 右键 → 动画回到按下前顺序，不写配置；拖动后松手不触发 `navigate` 点击。
+  - 拖动中不重建 model/delegate：按稳定 id（path）更新位置属性，复用老一套的 `ListModel.move`/`displaced` 思路，避免卡顿与丢项。
+- 验收：真实鼠标拖动（合成或注入）把第 1 项拖到第 3 项：中间帧采样可见让位动画、松手后 `config.ini` 顺序改变、重开窗口顺序保持；未拖动的单击仍导航；拖动中 Esc 回滚；与右键菜单/悬停不冲突。
 
 ### 4.2 卡片网格主视图（R0，替代原详细信息表格）
 
@@ -126,7 +157,22 @@
   - 回收站卡片：名称 + 小字删除日期（`deletedText`）；**不显示原位置**。
 - 排序：顶部**下拉列表**（名称/类型/大小/修改时间/创建时间 + 升序/降序方向切换）；选后即时重排并持久化；卡片顺序 = 目录优先（沿用现有规则，可按用户后续要求调整）→ 排序键 → 自然序名称兜底。
 - 框选：空白处按住拖动矩形，与卡片矩形相交即选中；Ctrl/Shift 追加；自动/边界滚动；Esc 取消恢复快照；与卡片拖拽分流（卡片上按下=选中/点击/双击/慢双击/拖拽；空白=框选）。
-- 键盘：方向键在网格内移动选中（列数由布局决定）、Enter 打开、Backspace/Alt+Up 上级、Alt+Left/Right 历史、F2 重命名、Delete 删除（/Shift+Delete 永久）、Ctrl+A 全选、Home/End/PgUp/PgDn、直接打字前缀跳转（P1）。
+- 键盘（**复制/剪切/粘贴/删除为必做，见下方快捷键表**）：方向键在网格内移动选中（列数由布局决定）、Enter 打开、Backspace/Alt+Up 上级、Alt+Left/Right 历史、F2 重命名、Ctrl+A 全选、Home/End/PgUp/PgDn、直接打字前缀跳转（P1）。
+
+**必做快捷键表（用户点名必须做，不得省略/延后）**
+
+| 快捷键 | 行为 | 说明 |
+|---|---|---|
+| `Ctrl+C` | 复制选中卡片到系统剪贴板 | `CF_HDROP` + `Preferred DropEffect=COPY`；选中为空时无操作 |
+| `Ctrl+X` | 剪切选中卡片 | `CF_HDROP` + `Preferred DropEffect=MOVE`；被剪切项显示剪切态（半透明/标记），粘贴/取消后清除 |
+| `Ctrl+V` | 粘贴到当前目录（或右键落点目录） | 读剪贴板 `CF_HDROP`；`IFileOperation::CopyItems/MoveItems`（系统进度/冲突 UI）；完成后刷新并选中新项；占用失败 → 弹 `UnlockWindow`（hint=move）；同盘剪切=移动、复制=复制；重名冲突由系统冲突 UI 处理 |
+| `Delete` | 删除选中到回收站 | `IFileOperation::DeleteItems` + `FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE`；按 `fileManager.confirmDelete` 显示 Tender `Dialog` 确认；回收站视图内=永久删除（同样确认）；占用失败 → 弹 `UnlockWindow`（hint=delete） |
+| `Shift+Delete` | 永久删除 | 不回收到站；Tender `Dialog` 二次确认（不可恢复提示）；占用失败 → 弹 `UnlockWindow`（hint=delete） |
+
+- 所有快捷键在**地址栏编辑、内联重命名、右键菜单/排序下拉打开、删除确认 Dialog 打开**时不触发（输入法/文本编辑优先；Esc 先关菜单/取消编辑再清选区）。
+- 右键菜单与快捷键共用同一套动作函数（`FileManagerService` 操作 API），不写两份逻辑。
+- 删除/复制/剪切/粘贴后状态栏与选区正确刷新（粘贴后选新项、剪切后保留源选区直到操作完成、删除后清失效选区）。
+- 单测：剪贴板读取/写入（`CF_HDROP` 解析）、快捷键守卫（编辑/菜单/Dialog 打开时禁用）、占用错误分类 → unlock 弹窗信号；真机测试：跨 Explorer 复制粘贴、剪切到另一目录、Delete 进回收站/还原、Shift+Delete、占用文件弹 UnlockWindow。
 
 ### 4.3 点击 / 双击 / 慢双击重命名
 
@@ -244,12 +290,16 @@
   - `FileGlyph.qml` 扩充全套 glyph（`folder/recycle/drive/tender/file/doc/text/image/video/audio/archive/code/pdf/exe/lnk`…），全部自绘、主题/DPR 适配；
   - 删除 Titlebar exe 图标、驱动器 Shell 图标、扩展名 Shell 图标路径；`FileIconTheme` 映射（纯函数+单测）；修复文件/文件夹卡片无图标 bug；
   - `FileWindow.qml` 重写为**真圆角窗口** + **卡片网格**（`FileCard`）+ 顶部工具栏**排序下拉**（五键+方向，渐显）+ 面包屑 + 刷新 + 回收站顶部「清空回收站」；去掉表头/列宽/列头排序、去掉「原位置」展示；
+  - **FileWindow 打开/关闭渐显渐隐**（Tender 动效；`closeFileWindow` 先播退出动画再 hide/保存几何/注销窗口登记；锁屏直隐；reducedMotion 1ms）；
+  - **侧栏快速访问磁吸排序**（复用任务栏/Start 卡片重排语义与参数；持久化 `fileManager.quickAccess` 顺序）；
+  - **必做快捷键 `Ctrl+C`/`Ctrl+X`/`Ctrl+V`/`Delete`/`Shift+Delete`**：系统剪贴板 `CF_HDROP`+`Preferred DropEffect` + `IFileOperation` 复制/移动/删除（回收站/永久）+ 确认 Dialog + 占用失败弹 `UnlockWindow` + 编辑/菜单打开时禁用守卫（与 §4.2 快捷键表一致）；
   - 右键菜单去掉「压缩为 ZIP」，加 **渐显/淡出动画**（复用给排序下拉/子菜单）；「属性」入口改为打开 `PropertyWindow` 占位仅限 M-P 未完成前暂不调用 Shell 对话框——R0 阶段可先保留 Tender 内部提示「属性窗口开发中」或直接等待 M-P，**不得调用 Shell 属性**；
   - 保留既有菜单项：exe/lnk 管理员运行/置顶启动页/固定任务栏/打开文件所在位置；文件夹固定快速访问/终端；复制路径；解锁文件常驻；属性；空白新建目录/终端/刷新/解锁/用资源管理器打开。
-- 验收：`ctest`（图标映射/排序/模型单测）；scratch `--show-file-window --file-path` 截图：圆角无方角边框、全自定义图标（无 Windows 图标）、文件与文件夹都有图标、卡片网格自适应、排序下拉可用、菜单渐显（帧或时长验证）、回收站顶部清空按钮、无「原位置」「压缩」；真实配置快速访问 桌面/下载/图片/视频 正确显示。
+  - 风格纪律：全部使用 `Expressive.qml` token 与既有组件/动效，不与 StartScreen/Taskbar 割裂。
+- 验收：`ctest`（图标映射/排序/模型/剪贴板解析/快捷键守卫/quickAccess 顺序单测）；scratch `--show-file-window --file-path` 截图：圆角无方角边框、全自定义图标（无 Windows 图标）、文件与文件夹都有图标、卡片网格自适应、排序下拉可用、**窗口开/关渐显渐隐（帧采样或时长验证）**、**侧栏快速访问拖动磁吸排序后 config 顺序持久化**、**Ctrl+C/X/V/Delete/Shift+Delete 真机通过（含跨 Explorer 剪贴板、占用文件弹 UnlockWindow）**、菜单渐显、回收站顶部清空按钮、无「原位置」「压缩」；真实配置快速访问 桌面/下载/图片/视频 正确显示且顺序可拖拽保持。
 
 ### M1 · 文件操作 + 慢双击重命名 + 拖放 + Unlock 联动
-- 落盘：系统剪贴板复制/剪切/粘贴、`IFileOperation` 删除/重命名/新建（含内联编辑）、慢双击重命名状态机（单击图标→停顿→单击底部名称）、F2、拖出/拖入 OLE + 卡片/侧栏/面包屑/回收站落点、自身子孙守卫、占用失败自动弹 `UnlockWindow`（delete/rename/move）、回收站还原/永久删除、`ReadDirectoryChangesW` 自动刷新、隐藏文件。
+- 落盘：系统剪贴板复制/剪切/粘贴与删除（**R0 已必做**，M1 补右键菜单/拖放入口复用同一动作）、`IFileOperation` 重命名/新建（含内联编辑）、慢双击重命名状态机（单击图标→停顿→单击底部名称）、F2、拖出/拖入 OLE + 卡片/侧栏/面包屑/回收站落点、自身子孙守卫、占用失败自动弹 `UnlockWindow`（delete/rename/move）、回收站还原/永久删除、`ReadDirectoryChangesW` 自动刷新、隐藏文件。
 - 验收：见 §4.3/§4.4 全部矩阵（慢双击时间矩阵、拖放移动/复制、占用弹窗、回收站操作）。
 
 ### M-P · 属性窗口接管（用户指定的下一步任务）
@@ -311,7 +361,7 @@
 
 ## 10. 完成定义（DoD）
 
-- 窗口真圆角无方角边框；主视图为 StartScreen 风格卡片网格；顶部独立排序下拉；回收站顶部清空按钮；无「原位置」、无「压缩」；菜单渐显。
+- 窗口真圆角无方角边框；主视图为 StartScreen 风格卡片网格；顶部独立排序下拉；**窗口开/关渐显渐隐**；**侧栏快速访问磁吸排序持久化**；回收站顶部清空按钮；无「原位置」、无「压缩」；菜单渐显；**`Ctrl+C/X/V/Delete/Shift+Delete` 全部可用**；整体与 Tender 既有 StartScreen/Taskbar 风格一致无割裂。
 - 文件/文件夹/驱动器/回收站/标题栏全部 Tender 自绘图标，零 Shell/Win 图标，卡片均有图标。
 - 双击打开、慢双击重命名、框选、拖放（移动/复制/回收站）、Unlock 常驻与占用自动弹窗、M2 系统菜单、M4 入口重定向、**M-P 属性窗口接管**全部按各里程碑验收通过。
 - `ctest` 全绿；更新免疫矩阵通过（零 HKLM/管理员/注入/系统文件改动）；README/spec 同步；无临时文件残留。
