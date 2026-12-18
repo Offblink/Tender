@@ -14,6 +14,71 @@ Window {
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     property real reveal: 0
 
+    ListModel { id: historyModel }
+
+    function keyOf(r) {
+        if (!r)
+            return ""
+        return r.key || ""
+    }
+
+    function rowOf(src) {
+        return {
+            key: keyOf(src),
+            kind: src.kind || "",
+            routineId: src.routineId || "",
+            notifId: src.id !== undefined ? src.id : 0,
+            appId: src.appId || "",
+            appName: src.appName || "",
+            title: src.title || "",
+            body: src.body || "",
+            timeText: src.timeText || "",
+            iconKey: src.iconKey || "",
+            timestamp: Number(src.timestamp || 0)
+        }
+    }
+
+    function syncHistory() {
+        var target = App.notificationHistory || []
+        var targetKeys = {}
+        for (var i = 0; i < target.length; ++i)
+            targetKeys[keyOf(target[i])] = true
+
+        // Drop stale rows first so the remaining cards slide up smoothly.
+        for (var j = historyModel.count - 1; j >= 0; --j) {
+            if (!targetKeys[historyModel.get(j).key])
+                historyModel.remove(j)
+        }
+
+        // Keep the target order: insert new rows, move reordered rows, and
+        // update changed fields in place without rebuilding delegates.
+        for (var t = 0; t < target.length; ++t) {
+            var row = rowOf(target[t])
+            var found = -1
+            for (var m = t; m < historyModel.count; ++m) {
+                if (historyModel.get(m).key === row.key) {
+                    found = m
+                    break
+                }
+            }
+            if (found < 0) {
+                historyModel.insert(t, row)
+                continue
+            }
+            if (found !== t)
+                historyModel.move(found, t, 1)
+            var current = historyModel.get(t)
+            for (var prop in row) {
+                if (current[prop] !== row[prop])
+                    historyModel.setProperty(t, prop, row[prop])
+            }
+        }
+        while (historyModel.count > target.length)
+            historyModel.remove(historyModel.count - 1)
+    }
+
+    Component.onCompleted: win.syncHistory()
+
     function playOpen(reset) {
         if (App.reducedMotion) {
             openGroup.stop()
@@ -41,14 +106,12 @@ Window {
         closeGroup.restart()
     }
 
-    function timeLabel(item) {
-        if (!item)
-            return ""
-        if (item.kind === "routine")
-            return item.timeText || ""
-        const ts = Number(item.timestamp || 0)
+    function timeLabel(itemKind, itemTimeText, itemTimestamp) {
+        if (itemKind === "routine")
+            return itemTimeText || ""
+        const ts = Number(itemTimestamp || 0)
         if (ts <= 0)
-            return item.timeText || ""
+            return itemTimeText || ""
         const d = new Date(ts * 1000)
         const now = new Date()
         const hh = ("0" + d.getHours()).slice(-2)
@@ -93,6 +156,9 @@ Window {
                 win.playClose()
             else if (win.visible)
                 win.playOpen(false)
+        }
+        function onNotificationsChanged() {
+            win.syncHistory()
         }
     }
 
@@ -197,14 +263,41 @@ Window {
                     height: parent.height - y - 12
                     clip: true
                     spacing: 8
-                    model: App.notificationHistory
+                    model: historyModel
                     boundsBehavior: Flickable.StopAtBounds
+
+                    populate: Transition {}
+                    add: Transition {
+                        NumberAnimation {
+                            property: "opacity"
+                            from: 0
+                            to: 1
+                            duration: App.reducedMotion ? 1 : 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    remove: Transition {
+                        NumberAnimation {
+                            property: "opacity"
+                            to: 0
+                            duration: App.reducedMotion ? 1 : 150
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    displaced: Transition {
+                        NumberAnimation {
+                            property: "y"
+                            duration: App.reducedMotion ? 1 : 180
+                            easing.type: Easing.OutBack
+                            easing.overshoot: 1.04
+                        }
+                    }
 
                     delegate: Rectangle {
                         id: card
-                        readonly property bool isRoutine: (modelData.kind || "") === "routine"
-                        readonly property string itemKey: modelData.key || ""
-                        readonly property string itemIconKey: modelData.iconKey || ""
+                        readonly property bool isRoutine: (kind || "") === "routine"
+                        readonly property string itemKey: key || ""
+                        readonly property string itemIconKey: iconKey || ""
                         width: list.width
                         height: 108
                         radius: Expressive.shapeLgInc
@@ -262,7 +355,7 @@ Window {
                             x: 68
                             y: 12
                             width: parent.width - x - (card.isRoutine ? 78 : 44) - 88
-                            text: modelData.appName || "通知"
+                            text: appName || "通知"
                             elide: Text.ElideRight
                             color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                             font.family: Expressive.fontFamily
@@ -276,7 +369,7 @@ Window {
                             y: 12
                             width: 80
                             horizontalAlignment: Text.AlignRight
-                            text: win.timeLabel(modelData)
+                            text: win.timeLabel(kind, timeText, timestamp)
                             elide: Text.ElideRight
                             color: Expressive.withAlpha(Expressive.contentVariant, 0.85)
                             font.family: Expressive.fontFamily
@@ -287,8 +380,8 @@ Window {
                             x: 68
                             y: 30
                             width: parent.width - x - 14
-                            visible: (modelData.title || "").length > 0
-                            text: modelData.title || ""
+                            visible: (title || "").length > 0
+                            text: title || ""
                             elide: Text.ElideRight
                             color: Expressive.content
                             font.family: Expressive.fontFamily
@@ -300,8 +393,8 @@ Window {
                             x: 68
                             y: 54
                             width: parent.width - x - 14
-                            visible: (modelData.body || "").length > 0
-                            text: modelData.body || ""
+                            visible: (body || "").length > 0
+                            text: body || ""
                             maximumLineCount: 2
                             elide: Text.ElideRight
                             wrapMode: Text.Wrap
@@ -372,7 +465,7 @@ Window {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: App.completeReminder(modelData.routineId || "")
+                                onClicked: App.completeReminder(routineId || "")
                             }
                         }
                     }
