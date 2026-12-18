@@ -33,6 +33,7 @@
 #include <shobjidl.h>
 #include <cstring>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QVariantMap>
 
 namespace {
@@ -1606,7 +1607,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(itemIds.contains(QStringLiteral("copyPath")));
         QVERIFY(!itemIds.contains(QStringLiteral("compress")));
         QVERIFY(itemIds.contains(QStringLiteral("unlock")));
-        QVERIFY(itemIds.contains(QStringLiteral("properties")));
+        QVERIFY(!itemIds.contains(QStringLiteral("properties")));
         QVERIFY(!itemIds.contains(QStringLiteral("runAsAdmin")));
         const QStringList backdropIds = [&]() {
             QStringList ids;
@@ -1623,7 +1624,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         }();
         QVERIFY(txtIds.contains(QStringLiteral("open")));
         QVERIFY(txtIds.contains(QStringLiteral("copyPath")));
-        QVERIFY(txtIds.contains(QStringLiteral("properties")));
+        QVERIFY(!txtIds.contains(QStringLiteral("properties")));
         QVERIFY(!txtIds.contains(QStringLiteral("compress")));
 
         QVERIFY(backdropIds.contains(QStringLiteral("newFolder")));
@@ -1643,7 +1644,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
             return ids;
         }();
         QVERIFY(lnkIds.contains(QStringLiteral("open")));
-        QVERIFY(lnkIds.contains(QStringLiteral("properties")));
+        QVERIFY(!lnkIds.contains(QStringLiteral("properties")));
         QVERIFY(!lnkIds.contains(QStringLiteral("compress")));
 
         // exe item exposes admin run / pin / location actions.
@@ -1782,8 +1783,10 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
 {
     QTemporaryDir configDir;
     QTemporaryDir dataDir;
+    QTemporaryDir iconDir;
     QVERIFY(configDir.isValid());
     QVERIFY(dataDir.isValid());
+    QVERIFY(iconDir.isValid());
     qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -1828,11 +1831,6 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
         QVERIFY(!menuItem(dir, QStringLiteral("hideFile")).isEmpty());
         QVERIFY(!menuItem(dir, QStringLiteral("changeIcon")).isEmpty());
 
-        QSignalSpy iconSpy(&svc, &FileManagerService::changeIconRequested);
-        svc.invokeContextMenu(QStringLiteral("changeIcon"), txtPath);
-        QCOMPARE(iconSpy.count(), 1);
-        QCOMPARE(iconSpy.at(0).at(0).toString(), txtPath);
-
         auto iconOf = [model](const QString &name) {
             for (int r = 0; r < model->count(); ++r) {
                 if (model->index(r, 0).data(FileListModel::NameRole).toString() == name)
@@ -1840,25 +1838,41 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
             }
             return QString();
         };
-        svc.setCustomIcon(txtPath, QStringLiteral("image"));
-        QCOMPARE(svc.customIconFor(txtPath), QStringLiteral("image"));
+        auto iconFileOf = [model](const QString &name) {
+            for (int r = 0; r < model->count(); ++r) {
+                if (model->index(r, 0).data(FileListModel::NameRole).toString() == name)
+                    return model->index(r, 0).data(FileListModel::IconFileRole).toString();
+            }
+            return QString();
+        };
+        const QString icoPath = QDir::toNativeSeparators(
+            QDir(iconDir.path()).filePath(QStringLiteral("custom.ico")));
+        QFile icoFile(icoPath);
+        QVERIFY(icoFile.open(QIODevice::WriteOnly));
+        icoFile.write("ICO");
+        icoFile.close();
+        svc.setCustomIcon(txtPath, icoPath);
+        QCOMPARE(svc.customIconFor(txtPath), icoPath);
         QCOMPARE(s.fileManagerCustomIcons().size(), 1);
-        QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("image"));
+        QCOMPARE(iconFileOf(QStringLiteral("note.txt")),
+                 QUrl::fromLocalFile(icoPath).toString());
+        QVERIFY(!menuItem(txtPath, QStringLiteral("resetIcon")).isEmpty());
         svc.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
-        QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("image"));
-        svc.setCustomIcon(txtPath, QString());
+        QCOMPARE(iconFileOf(QStringLiteral("note.txt")),
+                 QUrl::fromLocalFile(icoPath).toString());
+        svc.invokeContextMenu(QStringLiteral("resetIcon"), txtPath);
         QCOMPARE(svc.customIconFor(txtPath), QString());
+        QCOMPARE(iconFileOf(QStringLiteral("note.txt")), QString());
         QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("text"));
+        QVERIFY(menuItem(txtPath, QStringLiteral("resetIcon")).isEmpty());
 
-        // "以管理员方式运行" is now a persistent checkable attribute of the file.
+        // "以管理员方式运行" is now a persistent checkable attribute of the file;
+        // single-run is Ctrl+Shift+double-click (no menu item).
         QCOMPARE(menuItem(exePath, QStringLiteral("runAsAdmin"))
                      .value(QStringLiteral("checked")).toBool(), false);
-        const QVariantMap onceItem = menuItem(exePath, QStringLiteral("runAsAdminOnce"));
-        QCOMPARE(onceItem.value(QStringLiteral("label")).toString(),
-                 QStringLiteral("以管理员身份运行一次"));
-        QCOMPARE(onceItem.value(QStringLiteral("shortcut")).toString(),
-                 QStringLiteral("Ctrl+Shift+Enter"));
+        QVERIFY(menuItem(exePath, QStringLiteral("runAsAdminOnce")).isEmpty());
+        QVERIFY(!svc.runAsAdminOnce(txtPath));
         svc.invokeContextMenu(QStringLiteral("runAsAdmin"), exePath);
         QCOMPARE(svc.isAdminRun(exePath), true);
         QCOMPARE(s.fileManagerAdminRun().size(), 1);

@@ -12,6 +12,7 @@ struct FileEntry {
     QString typeName;
     QString iconKey;
     QString iconKind;
+    QString iconFile;
     QString extension;
     QString originalPath;
     bool isDir = false;
@@ -52,6 +53,7 @@ public:
         CreatedRole,
         CreatedTextRole,
         IconKindRole,
+        IconFileRole,
         CutRole,
     };
 

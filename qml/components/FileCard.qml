@@ -6,6 +6,7 @@ Item {
     id: root
     property string name: ""
     property string iconKind: "file"
+    property string iconFile: ""
     property bool selected: false
     property bool hidden: false
     property bool cut: false
@@ -13,7 +14,7 @@ Item {
     property string deletedText: ""
 
     signal clicked(bool ctrl, bool shift)
-    signal doubleClicked()
+    signal doubleClicked(bool ctrl, bool shift)
     signal rightClicked(real localX, real localY)
 
     readonly property bool hovered: hover.hovered
@@ -54,7 +55,22 @@ Item {
             }
         }
 
+        Image {
+            id: customIcon
+            visible: root.iconFile.length > 0 && status !== Image.Error
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 24
+            width: 52
+            height: 52
+            source: root.iconFile
+            sourceSize.width: 104
+            sourceSize.height: 104
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+        }
+
         FileGlyph {
+            visible: root.iconFile.length === 0 || customIcon.status === Image.Error
             anchors.horizontalCenter: parent.horizontalCenter
             y: 24
             width: 52
@@ -110,7 +126,8 @@ Item {
         }
         onDoubleClicked: (event) => {
             if (event.button === Qt.LeftButton)
-                root.doubleClicked()
+                root.doubleClicked((event.modifiers & Qt.ControlModifier) !== 0,
+                                   (event.modifiers & Qt.ShiftModifier) !== 0)
         }
     }
 }

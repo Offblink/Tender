@@ -18,6 +18,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -1474,7 +1475,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     if (recycleView() || isRecyclePath(path)) {
         add(QStringLiteral("open"), QStringLiteral("打开"));
         addSeparator();
-        add(QStringLiteral("properties"), QStringLiteral("属性"), QStringLiteral("Alt+Enter"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
         return items;
     }
@@ -1495,8 +1495,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     if (isExe || isLnk) {
         add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员方式运行"), QString(), true,
             QVariantList(), isAdminRun(path));
-        add(QStringLiteral("runAsAdminOnce"), QStringLiteral("以管理员身份运行一次"),
-            QStringLiteral("Ctrl+Shift+Enter"));
         add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
         add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
         add(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
@@ -1509,13 +1507,14 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
     }
     add(QStringLiteral("changeIcon"), QStringLiteral("更改图标"));
+    if (!customIconFor(path).isEmpty())
+        add(QStringLiteral("resetIcon"), QStringLiteral("恢复默认图标"));
     add(QStringLiteral("hideFile"), QStringLiteral("隐藏文件"), QString(), true, QVariantList(),
         (fileAttrs & FILE_ATTRIBUTE_HIDDEN) != 0);
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
     addSeparator();
     add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
     addSeparator();
-    add(QStringLiteral("properties"), QStringLiteral("属性"), QStringLiteral("Alt+Enter"));
     add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
     return items;
 }
@@ -1584,7 +1583,15 @@ void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
         QStringLiteral("audio"), QStringLiteral("archive"), QStringLiteral("code"),
         QStringLiteral("pdf"), QStringLiteral("exe"), QStringLiteral("lnk"),
     };
-    const QString chosen = allowed.contains(kind) ? kind : QString();
+    QString chosen;
+    const QString trimmed = kind.trimmed();
+    if (allowed.contains(trimmed)) {
+        chosen = trimmed;
+    } else if (!trimmed.isEmpty()
+               && QFileInfo(trimmed).suffix().compare(QStringLiteral("ico"), Qt::CaseInsensitive) == 0
+               && QFileInfo::exists(trimmed)) {
+        chosen = QDir::toNativeSeparators(QFileInfo(trimmed).absoluteFilePath());
+    }
 
     QStringList out;
     for (const QString &raw : m_settings->fileManagerCustomIcons()) {
@@ -1600,18 +1607,28 @@ void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
     m_settings->setFileManagerCustomIcons(out);
 
     // Apply immediately without waiting for the async rescan.
+    const bool chosenIsFile =
+        !chosen.isEmpty() && chosen.endsWith(QStringLiteral(".ico"), Qt::CaseInsensitive);
     QVector<FileEntry> entries = m_model.entries();
     bool changed = false;
     for (FileEntry &e : entries) {
         if (e.path.compare(normalized, Qt::CaseInsensitive) != 0)
             continue;
-        const QString next =
-            chosen.isEmpty()
-                ? FileIconTheme::kindFor(e.name, e.isDir, e.extension,
-                                         e.extension == QStringLiteral("lnk"))
-                : chosen;
-        if (e.iconKind != next) {
-            e.iconKind = next;
+        QString nextKind = e.iconKind;
+        QString nextFile;
+        if (chosenIsFile) {
+            nextFile = chosen;
+            nextKind = FileIconTheme::kindFor(e.name, e.isDir, e.extension,
+                                              e.extension == QStringLiteral("lnk"));
+        } else if (!chosen.isEmpty()) {
+            nextKind = chosen;
+        } else {
+            nextKind = FileIconTheme::kindFor(e.name, e.isDir, e.extension,
+                                              e.extension == QStringLiteral("lnk"));
+        }
+        if (e.iconKind != nextKind || e.iconFile != nextFile) {
+            e.iconKind = nextKind;
+            e.iconFile = nextFile;
             changed = true;
         }
     }
@@ -1619,6 +1636,18 @@ void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
         sortEntries(entries);
         m_model.setEntries(std::move(entries));
     }
+}
+
+void FileManagerService::chooseCustomIcon(const QString &path)
+{
+    if (path.isEmpty() || recycleView() || isRecyclePath(path) || isShellPath(path))
+        return;
+    const QString startDir = QFileInfo(path).absolutePath();
+    const QString picked = QFileDialog::getOpenFileName(
+        nullptr, QStringLiteral("选择图标"), startDir, QStringLiteral("图标文件 (*.ico)"));
+    if (picked.isEmpty())
+        return;
+    setCustomIcon(path, QDir::toNativeSeparators(picked));
 }
 
 void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
@@ -1642,9 +1671,28 @@ void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
         return;
     for (FileEntry &e : entries) {
         const auto it = overrides.constFind(e.path.toLower());
-        if (it != overrides.constEnd() && !it.value().isEmpty())
-            e.iconKind = it.value();
+        if (it == overrides.constEnd() || it.value().isEmpty())
+            continue;
+        const QString value = it.value();
+        if (value.endsWith(QStringLiteral(".ico"), Qt::CaseInsensitive))
+            e.iconFile = QDir::toNativeSeparators(value);
+        else
+            e.iconKind = value;
     }
+}
+
+bool FileManagerService::runAsAdminOnce(const QString &path)
+{
+    if (path.isEmpty() || recycleView() || isRecyclePath(path) || isShellPath(path))
+        return false;
+    const DWORD attrs = pathAttributes(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES || attributeIsDir(attrs))
+        return false;
+    const QString ext = QFileInfo(path).suffix().toLower();
+    if (ext != QStringLiteral("exe") && ext != QStringLiteral("lnk"))
+        return false;
+    runAsAdmin(path);
+    return true;
 }
 
 bool FileManagerService::isAdminRun(const QString &path) const
@@ -1702,13 +1750,6 @@ void FileManagerService::toggleHidden(const QString &path)
     refresh();
 }
 
-void FileManagerService::showProperties(const QString &path)
-{
-    if (path.isEmpty())
-        return;
-    emit propertyRequested(path);
-}
-
 void FileManagerService::createNewFolder()
 {
     if (m_path.isEmpty() || recycleView() || isShellPath(m_path))
@@ -1755,12 +1796,13 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
     } else if (action == QStringLiteral("runAsAdmin")) {
         toggleAdminRun(path);
     } else if (action == QStringLiteral("runAsAdminOnce")) {
-        runAsAdmin(path);
+        runAsAdminOnce(path);
     } else if (action == QStringLiteral("hideFile")) {
         toggleHidden(path);
     } else if (action == QStringLiteral("changeIcon")) {
-        if (!path.isEmpty())
-            emit changeIconRequested(path);
+        chooseCustomIcon(path);
+    } else if (action == QStringLiteral("resetIcon")) {
+        setCustomIcon(path, QString());
     } else if (action == QStringLiteral("pinStart")) {
         emit pinRequested(path, QStringLiteral("start"));
     } else if (action == QStringLiteral("pinTaskbar")) {
@@ -1801,8 +1843,6 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
         loadDirectory(parent, HistoryMode::NewEntry, {info.fileName()});
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
-    } else if (action == QStringLiteral("properties")) {
-        showProperties(path);
     } else if (action == QStringLiteral("unlockMove")) {
         emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("move"));
     } else if (action == QStringLiteral("unlockDelete")) {

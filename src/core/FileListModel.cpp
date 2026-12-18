@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QUrl>
 
 FileListModel::FileListModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -80,6 +81,8 @@ QVariant FileListModel::data(const QModelIndex &index, int role) const
         return formatModified(e.created);
     case IconKindRole:
         return e.iconKind;
+    case IconFileRole:
+        return e.iconFile.isEmpty() ? QString() : QUrl::fromLocalFile(e.iconFile).toString();
     case CutRole:
         return m_cutPaths.contains(e.path);
     default:
@@ -108,6 +111,7 @@ QHash<int, QByteArray> FileListModel::roleNames() const
         {CreatedRole, "created"},
         {CreatedTextRole, "createdText"},
         {IconKindRole, "iconKind"},
+        {IconFileRole, "iconFile"},
         {CutRole, "cut"},
     };
 }

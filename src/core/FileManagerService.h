@@ -116,8 +116,10 @@ public:
     Q_INVOKABLE void toggleQuickAccessPin(const QString &path);
     Q_INVOKABLE QString customIconFor(const QString &path) const;
     Q_INVOKABLE void setCustomIcon(const QString &path, const QString &kind);
+    Q_INVOKABLE void chooseCustomIcon(const QString &path);
     Q_INVOKABLE bool isAdminRun(const QString &path) const;
     Q_INVOKABLE void toggleAdminRun(const QString &path);
+    Q_INVOKABLE bool runAsAdminOnce(const QString &path);
     Q_INVOKABLE void toggleHidden(const QString &path);
     Q_INVOKABLE void copyPath(const QString &path);
     Q_INVOKABLE QString firstSelectedPath() const;
@@ -142,8 +144,6 @@ signals:
     void locationsChanged();
     void unlockRequested(const QString &path, const QString &hint);
     void pinRequested(const QString &path, const QString &target);
-    void propertyRequested(const QString &path);
-    void changeIconRequested(const QString &path);
     void lockAppRequested(const QString &path);
     void revealRequested(int row);
 
@@ -162,7 +162,6 @@ private:
     void openTerminalAt(const QString &path);
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
-    void showProperties(const QString &path);
     void applyCustomIcons(QVector<FileEntry> &entries) const;
     void startFileOp(const QString &kind, const QStringList &sources, const QString &destDir,
                      bool permanent, const QString &hint, const QStringList &selectNames,

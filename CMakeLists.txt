@@ -110,7 +110,6 @@ set(QML_FILES
     qml/components/FileCard.qml
     qml/components/FileMenu.qml
     qml/components/FileSubMenu.qml
-    qml/components/IconPickerDialog.qml
     qml/components/TenderGlyph.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
