@@ -577,6 +577,10 @@ void ShellController::showStart()
         return;
     if (!m_startWindow)
         return;
+    if (m_startClosing) {
+        m_startClosing = false;
+        emit startClosingChanged();
+    }
     closeFlyout();
     closeNotificationCenter();
     hideContextMenu();
@@ -603,15 +607,36 @@ void ShellController::showStart()
 
 void ShellController::hideStart()
 {
-    if (!m_startWindow || !m_startWindow->isVisible())
+    if (!m_startWindow || !m_startWindow->isVisible() || m_startClosing)
         return;
-    m_startWindow->hide();
-    restorePreviousForeground();
+    if (m_settings->reducedMotion()) {
+        m_startWindow->hide();
+        restorePreviousForeground();
+        return;
+    }
+    m_startClosing = true;
+    emit startClosingChanged();
+}
+
+void ShellController::finishHideStart()
+{
+    if (!m_startClosing)
+        return;
+    const HWND startHwnd = m_startWindow
+        ? reinterpret_cast<HWND>(m_startWindow->winId()) : nullptr;
+    const HWND fg = GetForegroundWindow();
+    const bool otherTenderForeground = fg && winutil::isWindowOurs(fg) && fg != startHwnd;
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    m_startClosing = false;
+    emit startClosingChanged();
+    if (!otherTenderForeground)
+        restorePreviousForeground();
 }
 
 void ShellController::toggleStart()
 {
-    if (m_startWindow && m_startWindow->isVisible())
+    if (m_startWindow && m_startWindow->isVisible() && !m_startClosing)
         hideStart();
     else
         showStart();

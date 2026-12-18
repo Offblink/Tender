@@ -64,6 +64,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeySettingsEnabled READ hotkeySettingsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool startClosing READ startClosing NOTIFY startClosingChanged)
     Q_PROPERTY(bool charmsClosing READ charmsClosing NOTIFY charmsClosingChanged)
     Q_PROPERTY(bool notificationCenterClosing READ notificationCenterClosing NOTIFY notificationCenterClosingChanged)
     Q_PROPERTY(bool switcherAltTabEnabled READ switcherAltTabEnabled NOTIFY settingsChanged)
@@ -150,6 +151,7 @@ public:
     bool hotkeySettingsEnabled() const;
     bool hotkeyNotificationsEnabled() const;
     bool mediaKeysEnabled() const;
+    bool startClosing() const { return m_startClosing; }
     bool charmsClosing() const { return m_charmsClosing; }
     bool notificationCenterClosing() const { return m_notificationCenterClosing; }
     bool switcherAltTabEnabled() const;
@@ -215,6 +217,7 @@ public:
 
     Q_INVOKABLE void hideStart();
     Q_INVOKABLE void toggleStart();
+    Q_INVOKABLE void finishHideStart();
     Q_INVOKABLE void launchApp(const QString &appId);
     Q_INVOKABLE QVariantList searchApps(const QString &query);
     Q_INVOKABLE void searchFiles(const QString &query);
@@ -345,6 +348,7 @@ signals:
     void pageCoverChanged();
     void flyoutClosingChanged();
     void trayMenuClosingChanged();
+    void startClosingChanged();
     void charmsClosingChanged();
     void notificationCenterClosingChanged();
     void focusSearchRequested();
@@ -433,6 +437,7 @@ private:
     QVariantAnimation *m_notifyAnim = nullptr;
     bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
+    bool m_startClosing = false;
     bool m_charmsClosing = false;
     bool m_charmsRestoreForeground = false;
     bool m_notificationCenterClosing = false;

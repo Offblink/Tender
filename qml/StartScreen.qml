@@ -8,12 +8,150 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visibility: Window.Hidden
+    opacity: win.shellOpacity
 
     readonly property int marginPx: 48
     readonly property int gap: Expressive.grid.gutter
     readonly property int tileSize: Expressive.grid.tile
     readonly property color startBg: Expressive.withAlpha(Expressive.surface, 0.84)
     readonly property color foregroundColor: Expressive.contrastColor(Expressive.surface)
+    readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
+
+    // Entrance choreography: the sheet springs up from the taskbar start
+    // button (bottom-left), then cards / app grid / chrome fade+lift in a
+    // short cascade. Reduced motion snaps every property to its final value.
+    property real shellOpacity: 0
+    property real shellScale: 0.9
+    property real cardsReveal: 0
+    property real gridReveal: 0
+    property real chromeReveal: 0
+
+    function stopOpenAnimations() {
+        openOpacity.stop()
+        openScale.stop()
+        openCards.stop()
+        openGrid.stop()
+        openChrome.stop()
+        closeGroup.stop()
+    }
+
+    function resetOpenState() {
+        win.shellOpacity = 0
+        win.shellScale = 0.9
+        win.cardsReveal = 0
+        win.gridReveal = 0
+        win.chromeReveal = 0
+    }
+
+    function playOpen(reset) {
+        stopOpenAnimations()
+        if (App.reducedMotion) {
+            win.shellOpacity = 1
+            win.shellScale = 1
+            win.cardsReveal = 1
+            win.gridReveal = 1
+            win.chromeReveal = 1
+            return
+        }
+        if (reset !== false)
+            resetOpenState()
+        openOpacity.restart()
+        openScale.restart()
+        openCards.restart()
+        openGrid.restart()
+        openChrome.restart()
+    }
+
+    function playClose() {
+        stopOpenAnimations()
+        if (App.reducedMotion) {
+            win.shellOpacity = 0
+            win.shellScale = 0.94
+            App.finishHideStart()
+            return
+        }
+        closeGroup.restart()
+    }
+
+    NumberAnimation {
+        id: openOpacity
+        target: win
+        property: "shellOpacity"
+        to: 1
+        duration: 170
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: win.bellEase
+    }
+
+    NumberAnimation {
+        id: openScale
+        target: win
+        property: "shellScale"
+        to: 1
+        duration: 260
+        easing.type: Easing.OutCubic
+    }
+
+    SequentialAnimation {
+        id: openCards
+        PauseAnimation { duration: 20 }
+        NumberAnimation {
+            target: win
+            property: "cardsReveal"
+            to: 1
+            duration: 200
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    SequentialAnimation {
+        id: openGrid
+        PauseAnimation { duration: 70 }
+        NumberAnimation {
+            target: win
+            property: "gridReveal"
+            to: 1
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    SequentialAnimation {
+        id: openChrome
+        PauseAnimation { duration: 90 }
+        NumberAnimation {
+            target: win
+            property: "chromeReveal"
+            to: 1
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    ParallelAnimation {
+        id: closeGroup
+        NumberAnimation {
+            target: win
+            property: "shellOpacity"
+            to: 0
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            target: win
+            property: "shellScale"
+            to: 0.94
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: if (App.startClosing)
+            App.finishHideStart()
+    }
 
     property string query: ""
     property string selectedAppId: ""
@@ -669,6 +807,9 @@ Window {
         anchors.fill: parent
         color: win.startBg
         focus: true
+        scale: win.shellScale
+        transformOrigin: Item.BottomLeft
+        radius: Expressive.shapeXlInc
 
         Keys.onPressed: (event) => {
             if (win.routineEditorOpen) {
@@ -766,6 +907,8 @@ Window {
             y: 32
             width: parent.width - 2 * win.marginPx
             height: 60
+            opacity: win.chromeReveal
+            transform: Translate { y: -(1 - win.chromeReveal) * 10 }
 
             PageHeader {
                 id: headerTitle
@@ -786,6 +929,8 @@ Window {
             y: win.height - win.marginPx - height
             placeholderText: "搜索应用、文件和文件夹"
             onAccent: true
+            opacity: win.chromeReveal
+            transform: Translate { y: (1 - win.chromeReveal) * 14 }
             hintMode: win.candidateHintMode
             hintText: win.candidateHintText
             onEdited: (value) => {
@@ -807,6 +952,8 @@ Window {
             height: 48
             x: searchBox.x - width - 8
             y: searchBox.y
+            opacity: win.chromeReveal
+            transform: Translate { y: (1 - win.chromeReveal) * 14 }
 
             Rectangle {
                 anchors.fill: parent
@@ -925,6 +1072,8 @@ Window {
                     id: startCards
                     width: flick.width
                     height: canvasHeight
+                    opacity: win.cardsReveal
+                    transform: Translate { y: (1 - win.cardsReveal) * 16 }
 
                     property string dragId: ""
                     property string settleId: ""
@@ -2459,6 +2608,8 @@ Window {
 
                 Item {
                     visible: App.startPinnedApps.length > 0
+                    opacity: win.gridReveal
+                    transform: Translate { y: (1 - win.gridReveal) * 18 }
                     width: flick.width
                     height: visible ? pinnedColumn.height : 0
 
@@ -2669,6 +2820,8 @@ Window {
                     delegate: Column {
                         id: groupColumn
                         property string groupName: modelData.group
+                        opacity: win.gridReveal
+                        transform: Translate { y: (1 - win.gridReveal) * 18 }
                         width: flick.width
                         spacing: 8
 
@@ -3539,6 +3692,12 @@ Window {
         function onFocusSearchRequested() {
             searchBox.forceFocus()
         }
+        function onStartClosingChanged() {
+            if (App.startClosing)
+                win.playClose()
+            else if (win.visible)
+                win.playOpen(false)
+        }
     }
 
     onVisibleChanged: {
@@ -3549,11 +3708,14 @@ Window {
             searchBox.clear()
             win.selectedAppId = ""
             win.powerMenuOpen = false
+            root.forceActiveFocus()
+            win.playOpen(true)
             App.searchFiles("")
             if (!Weather.hasData && !Weather.loading)
                 Weather.refresh()
-            root.forceActiveFocus()
         } else {
+            win.stopOpenAnimations()
+            win.resetOpenState()
             App.searchFiles("")
         }
     }
