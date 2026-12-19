@@ -498,3 +498,9 @@
 - FileWindow 最大化/还原改为快照 + 顶层透明覆盖窗 GPU 缩放动画（140ms OutCubic），不再逐帧改窗口几何。
 - 传输窗口 1.2s 延时弹出对 `waitingUnlock/waitingConflict/waitingError` 与 `kind=rename` 抑制，冲突全部由 UnlockWindow 接管（详见 `SPEC-FILE-DIALOGS.md` §10）。
 - 用户暂缓/自测项：左上角不明物、唤起 T 窗口不在顶层。
+
+## 18. 2026-12-19 凌晨第四轮用户反馈（仅记录，未改代码）
+
+- 拖拽：Qt 自带拖拽光标（带 +/快捷方式角标）仍与自绘提示浮标并存，需去掉原光标只留浮标（未改）。
+- 最大化/还原：快照覆盖层方案仍卡，需去掉 grabToImage 读回/临时窗口重做（未改）。
+- 用户自测：左上角不明物、唤起 T 窗口不在顶层。HEAD 保持 `ba8c5cf`。

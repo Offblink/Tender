@@ -215,3 +215,12 @@
 - **Unlock 冲突不再弹传输窗口**：`FileTransferService::pumpQueue` 的 1.2s 延时显示检查任务当前状态，`waitingUnlock/waitingConflict/waitingError` 一律不弹传输窗；`kind=="rename"` 永不弹传输窗。移动/删除/重命名的占用/冲突由 UnlockWindow 接管；只有真正的长耗时复制/移动/删除进度才出现传输窗。单测在 locked move 与 locked rename 场景等待 1.35s 断言 `windowRequested` 次数为 0。
 - **左上角不明物 / 唤起 T 窗口不在顶层**：用户本轮明确「这个老问题由我来测」，未改动 `forceForeground`。
 - 验证：core 65 passed + tokens；`qt.qpa.mime` 拖放三动作日志；桌面截图确认提示浮标与最大化中间帧/结束帧；QML 冒烟 fileWindow/transferWindow 无报错；已部署（见 handoff）。
+
+## 11. 2026-12-19 凌晨第四轮用户反馈（仅记录，未改代码）
+
+> 用户明确「我的意思本来是记进去就好的」；HEAD 仍为 `ba8c5cf`，未构建/未修改功能代码。
+
+- **【待改】拖拽时 Qt 原光标仍在**：上一轮加的 `＋ 复制到 <目标>` / `→ 移动到 <目标>` / `↗ 快捷方式到 <目标>` 提示浮标已显示，但 `Drag.Automatic` 自带的 Qt 拖拽光标（箭头 + `+`/快捷方式角标，`QWindowsDrag` 生成的 32px pixmap cursor）仍同时显示，与浮标重复。用户原话：「那你得去掉原来的光标呀」。待办方向：在拖拽期间替换/隐藏 Qt 的 drag cursor（QDrag::setDragCursor 透明 pixmap 或等价方案，注意拖拽结束恢复系统指针），只保留自绘提示浮标（可效仿原生：无旧角标、图标+动作文案）。
+- **【待返工】最大化/还原动画仍然很卡**：第三轮的 `surface.grabToImage` 快照 + 顶层透明覆盖窗（`fileSnapWindow`）140ms 方案在真机上仍不流畅（用户原话「最大化/还原现在的问题是很卡」）；快照读回 + 临时顶层窗口创建有启动卡顿。待办方向：去掉 readback/额外窗口，改纯 scene-graph transform/瞬时切换（例如几何一次到位 + 130ms 以内 surface scale/opacity 过渡），并在真机录屏验证帧率。
+- **用户自测项（未改）**：左上角不明物（暂缓）；唤起 T 窗口不在顶层（用户明确「这个老问题由我来测」）；`forceForeground` 保持现状。
+- **上一轮（§10）已交付仍待真机复测**：拖放提示浮标/Alt 快捷方式 .lnk、回收站拖出还原到目标文件夹、行内重命名框、Ctrl+X 取消剪切、失败/取消任务不留传输窗、Unlock 冲突不弹传输窗。
