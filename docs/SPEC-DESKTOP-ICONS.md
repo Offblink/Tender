@@ -514,3 +514,10 @@ CLI（对齐现有风格）：
 - `qml/pages/SettingsPage.qml:581` 删除整段长说明：`桌面快捷方式/程序显示真实图标，图片与视频显示缩略图，其余保持自绘 FileGlyph；拖动默认移动文件（Alt+拖动为排序），拖到底部垃圾桶直接移入回收站；悬停显示名称与大小，右键菜单收进「显示更多选项」。退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。`
 - 其它设置页括号文案清理（同属本轮用户截图）：`开机自启（写入 HKCU Run）` 去掉「（写入 HKCU Run）」；`Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）` 去掉括号；`使用替代任务栏（隐藏 Windows 原生任务栏）` 去掉括号；`接管文件夹打开（HKCU 文件夹动词）` 去掉括号；相关说明句一并简化（详见 `SPEC-FILE-MANAGER.md` §39.3）。
 - 桌面翻页功能本身保留，实验性开关语义不变（默认仍 false），仅改展示文案。
+
+## 19. 2026-12-19 第二十轮实现记录（桌面相关）
+
+- **§18.1 Win+滚轮消费 Win**：`DesktopLayer.qml` `pageWheel` 在命中 Win+滚轮并消费时调用 `App.markWinComboConsumed()` → `HotkeyHook::markWinComboConsumed()` → `HotkeyState::markWinCombo()`（若 Win 处于按下则置 `m_winCombo`）；Win-up 不再发 `start`；不按滚轮的 Win 单击仍打开启动屏。单测 `hotkeyWinComboConsumedByWheel`。
+- **§18.2 设置页文案**：`SettingsPage.qml` 翻页开关标签简化为「桌面翻页」、删除桌面长说明段，其余括号/长说明清理见 `SPEC-FILE-MANAGER.md` §40。
+- **开始按钮（§39.1-3）**：`TenderGlyph.qml` `drawWin` 重设计为 T/竹蜻蜓（静止 T 字横杆 + 竖柄，悬停/启动双叶旋转摆动 + 光环/影子，激活轴心强调色，`reducedMotion` 静帧）；`Taskbar.qml` 开始按钮补无障碍名称/角色，保留悬停胶囊与命中区。
+- **QQ 悬停左上角闪窗（§39.6）**：`Taskbar.qml` `tipWindow` 改为 C++ `showTooltipAt` 先 `setGeometry` 后 `show`（初始位置 `-10000`），增加 hover item 有效性/坐标范围守卫、窗口列表结构变化 `hideTip()`、`Qt.callLater(refreshTip)` 重锚、hover 移动更新锚点；`NotificationToast.qml` 初始位置移出屏外（详见 `SPEC-FILE-MANAGER.md` §40）。

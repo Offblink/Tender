@@ -1294,3 +1294,19 @@
 ### 39.7 本轮明确不做
 
 - 本轮只更新 spec/handoff/待办，**不实现**上述任何代码改动；不构建、不部署、不提交。
+
+## 40. 2026-12-19 第二十轮实现记录（小修、开始按钮、Snap 接管、QQ 闪窗、终端接管）
+
+- **§39.1 小修与 UI**：
+  - Win+滚轮：`HotkeyState::markWinCombo()` + `HotkeyHook::markWinComboConsumed()` + `ShellController::markWinComboConsumed()`；`DesktopLayer.qml` `pageWheel` 在消费 Win+滚轮时调用 `App.markWinComboConsumed()`（边界/动画中同样标记），Win-up 走 combo 不再弹启动屏；普通 Win 单击仍弹启动。
+  - 文件窗口右下角路径：`FileWindow.qml` `statusRight` 优先显示 `File.selectedFullName`（单选文件/目录完整路径），否则回退 `File.viewPathText`。
+  - 开始按钮：`TenderGlyph.qml` `drawWin` 重设计为「T + 竹蜻蜓」旋翼（静止为 T 字横杆 + 竖柄；悬停/启动时双叶绕轴摆动、光环/阴影上浮；激活态轴心强调色；`reducedMotion` 直接静帧）；`Taskbar.qml` 保留悬停胶囊与命中区并补 `Accessible.name/role/description`。
+  - 设置页文案清理：`SettingsPage.qml` 去掉「实验性：」与快捷键长括号、删除桌面长说明段、去掉「写入 HKCU Run / 保留系统 / 隐藏原生任务栏 / HKCU 文件夹动词」等括号与长说明，并精简通知/隐藏文件/终端/Unlock 说明。
+- **§39.2 Snap 接管**：新增 `qml/components/WindowSnapDrag.qml` 与 `qml/SnapPreview.qml`；`FileWindow`/`TerminalWindow` 标题栏去掉 `startSystemMove()` 改自绘拖动（最大化/贴靠态按指针比例还原、阈值 4px、双击切换最大化）；拖到屏幕边缘显示顶层无激活、输入透明、先定位后显示的 Tender 贴靠预览（左/右半屏、上最大化、左上/右上 1/4、下 1/2），松手调用现有 `applySnapGeometry` / `toggleMaximize`；`ShellController::showSnapPreview/hideSnapPreview` 通过 `setGeometry` 设置逻辑尺寸（不再用 Win32 `SetWindowPos` 传逻辑像素，避免高 DPI 下预览缩小），仅 TOPMOST 提升用 `SWP_NOMOVE|SWP_NOSIZE`。
+- **§39.6 QQ 悬停左上角闪窗（代码侧诊断 + 修复）**：`Taskbar.qml` `tipWindow` 原为 `visible` 绑定 + 声明式 `x/y`（首次显示/列表重建瞬间可能先以旧坐标显示一帧）；改为 `visible:false` 初始 `x/y=-10000`，所有显示经 `ShellController::showTooltipAt()` 先 `setGeometry` 再 `show()`；`showTip/showStatusTip` 增加 `item.visible && width>0` 与全局坐标落在任务栏附近的校验；`syncWindows` 结构性变化（增删/重排）先 `hideTip()`，非结构性变化后 `Qt.callLater(refreshTip)` 重锚并更新标题文本；hover 移动实时 `updateTipAnchor`；`NotificationToast.qml` 初始位置也移出屏外。按用户要求未对 QQ 真机自测。
+- **§37.1 终端接管**：
+  - 新增 `src/core/TerminalCommand.{h,cpp}`：纯解析 `cmd`/`powershell`/`pwsh`/`wsl`/`omp`/`wt`（含参数、`.cmd/.bat` shim 经 `cmd /d /s /c`、PATH+PATHEXT+常见安装目录解析、`wt -d/-p/new-tab` 映射），缺失命令返回明确中文错误；`RunService::executeLine` 在非管理员路径先经 `setTerminalLauncher` 路由到 Tender `TerminalWindow`（Win+R 回车与候选 Tab 均生效）；删除 `runRawInput` 旧特判。
+  - `TerminalService`：`startWithEnv(directory, command, env)`（合并环境块 `CREATE_UNICODE_ENVIRONMENT`）、`restart()` 记忆上次启动参数、`fail(message)`、`launchName` 属性；`TerminalWindow` 重启改调 `Terminal.restart()` 并在标题回退显示 launchName；设置页新增终端默认 shell（cmd/PowerShell/pwsh/WSL）选择（`terminal.shell`），文件管理器/桌面「在终端中打开」按配置 shell 启动。
+  - **Windows 11 默认终端 handoff（已实现并实测）**：新增 `src/core/DefaultTerminal.{h,cpp}`：定位已安装 Windows Terminal 包内 `OpenConsoleProxy.dll` 并复制到配置目录；写 HKCU `Console\%%Startup`（`DelegationConsole={2EACA947-...}` WT OpenConsole，`DelegationTerminal={D6E1F8E2-...}` Tender）及 HKCU 类/接口代理注册（`LocalServer32 = "<exe>" --defterm-handoff`）；进程内注册 COM 类工厂实现 `ITerminalHandoff3::EstablishPtyHandoff`（创建双向重叠命名管道，返回 client 端句柄，保留 server 端；复制 signal/reference/server/client 句柄并 queued 投递到 GUI 线程）；`TerminalService::attachHandoff` 接入已有 ConPTY（OVERLAPPED 读、输入写同一双向管道、resize 写 `(8, cols, rows)` 信号包、watcher 等 client 进程退出、关闭时先关闭 signal/ref 让 OpenConsole 发 CTRL_CLOSE，超时才终止 client）；设置页新增「接管系统默认终端」开关与状态文本；`--defterm-restore` CLI；启用前备份原值到 `defterm-backup.json`，正常退出/关闭开关恢复原值，崩溃残留由下次启动 `recoverStale()` 恢复；Tender 已有终端会话运行时拒绝 handoff（返回 E_FAIL，回退原生控制台）。
+  - 实测（scratch `dist-smoke` + `TENDER_CONFIG_DIR`）：`--terminal-probe --terminal-command "wt -d C:/tmp cmd /c echo TENDER_WT_OK"` 与 `"omp --version"` 输出正确；`--show-terminal --terminal-command "omp --version"` 截图确认窗口式终端显示 `omp/19.8.4`；启用默认终端后新开 `cmd /c echo DEFFTERM2_OK` 被 Tender `TerminalWindow` 接管显示输出，退出后 `HKCU\Console\%%Startup` 恢复为 `{00000000-...}`、备份文件删除。
+- **验证**：`ctest --preset windows-msvc-release` 全绿（core + tokens，新增 `terminalCommandResolution`、`hotkeyWinComboConsumedByWheel`）；scratch PostMessage 拖动 `fileWindow` 到左边缘：拖动中 `snapPreviewWindow` 与目标左半屏矩形一致，松手后 `fileWindow` 落位 `(0,0,746,885)`（左半屏）。
