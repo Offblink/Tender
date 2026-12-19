@@ -108,9 +108,10 @@ private:
 
 } // namespace
 
-FilePickerService::FilePickerService(Settings *settings, QObject *parent)
+FilePickerService::FilePickerService(Settings *settings, QObject *parent, IconStore *icons)
     : QObject(parent)
     , m_settings(settings)
+    , m_icons(icons)
 {
     m_pool.setMaxThreadCount(1);
     if (m_settings) {
@@ -1159,6 +1160,7 @@ void FilePickerService::applyScanResult(int requestId, const QString &path,
     }
     setError(QString());
     FileManagerService::applyCustomIconsToEntries(m_settings, entries);
+    FileManagerService::applyShellFileIcons(m_icons, entries);
     applyFilterAndSort(entries);
     m_model.setEntries(std::move(entries));
     m_model.clearSelection();

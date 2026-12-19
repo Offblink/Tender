@@ -5,6 +5,7 @@
 #include <dwmapi.h>
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QList>
 #include <QObject>
 #include <QPoint>
@@ -13,6 +14,8 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+
+#include <memory>
 
 class QQuickWindow;
 class QQuickCloseEvent;
@@ -39,6 +42,8 @@ class UsageService;
 class FileManagerService;
 class FilePickerService;
 class FileTransferService;
+class FolderAssociation;
+class FileShellWatcher;
 class IconStore;
 
 class ShellController : public QObject
@@ -122,6 +127,10 @@ class ShellController : public QObject
     Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
     Q_PROPERTY(QString fileWindowTitle READ fileWindowTitle NOTIFY fileWindowTitleChanged)
     Q_PROPERTY(bool hotkeyExplorerEnabled READ hotkeyExplorerEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool folderHandlerEnabled READ folderHandlerEnabled NOTIFY assocChanged)
+    Q_PROPERTY(bool redirectWindowsEnabled READ redirectWindowsEnabled NOTIFY assocChanged)
+    Q_PROPERTY(bool selfHealEnabled READ selfHealEnabled NOTIFY assocChanged)
+    Q_PROPERTY(QString assocStatus READ assocStatus NOTIFY assocChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -157,6 +166,17 @@ public:
     Q_INVOKABLE QString dragActionModifier() const;
     Q_INVOKABLE void startFileDrag(const QStringList &paths);
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
+    Q_INVOKABLE void setFolderHandlerEnabled(bool enabled);
+    Q_INVOKABLE void setRedirectWindowsEnabled(bool enabled);
+    Q_INVOKABLE void setSelfHealEnabled(bool enabled);
+    Q_INVOKABLE void reapplyFolderAssociation();
+    Q_INVOKABLE void restoreFolderAssociation();
+    bool folderHandlerEnabled() const;
+    bool redirectWindowsEnabled() const;
+    bool selfHealEnabled() const;
+    QString assocStatus() const;
+    void setNoFolderRedirect(bool disabled) { m_noFolderRedirect = disabled; }
+    void runRedirectProbe(const QString &target, const QString &outFile);
 
     QString accentName() const;
     QString themeMode() const;
@@ -396,6 +416,7 @@ signals:
     void settingsScrollYChanged();
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
+    void assocChanged();
     void pickerResult(const QString &requester, bool accepted, const QString &path);
 
 private slots:
@@ -432,6 +453,8 @@ private:
     void openPickerInternal(const QString &mode, const QString &filter, const QString &startDir,
                             const QString &requester, const QString &context);
     void handlePickerResult(bool accepted, const QString &path);
+    void updateShellWatcher();
+    void reconcileFolderAssociation();
     bool lockActive() const;
     void applyTheme();
     void createTray();
@@ -460,6 +483,12 @@ private:
     FileManagerService *m_file = nullptr;
     FilePickerService *m_picker = nullptr;
     FileTransferService *m_transfer = nullptr;
+    std::unique_ptr<FolderAssociation> m_folderAssoc;
+    FileShellWatcher *m_shellWatcher = nullptr;
+    QTimer m_assocTimer;
+    bool m_noFolderRedirect = false;
+    bool m_redirectProbeDone = false;
+    QElapsedTimer m_redirectProbeTimer;
     IconStore *m_icons = nullptr;
     WindowTracker *m_tracker = nullptr;
     HotkeyHook *m_hook = nullptr;

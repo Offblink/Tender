@@ -486,6 +486,76 @@ void Settings::setFileManagerOpenWithHistory(const QStringList &paths)
     m_settings.sync();
 }
 
+bool Settings::folderHandler() const
+{
+    return m_settings.value(QStringLiteral("fileManager.folderHandler"), false).toBool();
+}
+
+void Settings::setFolderHandler(bool value)
+{
+    if (folderHandler() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.folderHandler"), value);
+    m_settings.sync();
+    emit folderHandlerChanged();
+}
+
+bool Settings::redirectWindows() const
+{
+    return m_settings.value(QStringLiteral("fileManager.redirectWindows"), false).toBool();
+}
+
+void Settings::setRedirectWindows(bool value)
+{
+    if (redirectWindows() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.redirectWindows"), value);
+    m_settings.sync();
+    emit redirectWindowsChanged();
+}
+
+bool Settings::selfHeal() const
+{
+    return m_settings.value(QStringLiteral("fileManager.selfHeal"), true).toBool();
+}
+
+void Settings::setSelfHeal(bool value)
+{
+    if (selfHeal() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.selfHeal"), value);
+    m_settings.sync();
+    emit selfHealChanged();
+}
+
+QString Settings::assocStatus() const
+{
+    return m_settings.value(QStringLiteral("fileManager.assocStatus"),
+                            QStringLiteral("disabled")).toString();
+}
+
+void Settings::setAssocStatus(const QString &status)
+{
+    if (assocStatus() == status)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.assocStatus"), status);
+    m_settings.sync();
+    emit assocStatusChanged();
+}
+
+QString Settings::envLastBuild() const
+{
+    return m_settings.value(QStringLiteral("env.lastBuild")).toString();
+}
+
+void Settings::setEnvLastBuild(const QString &build)
+{
+    if (envLastBuild() == build)
+        return;
+    m_settings.setValue(QStringLiteral("env.lastBuild"), build);
+    m_settings.sync();
+}
+
 bool Settings::mediaKeysEnabled() const
 {
     return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();

@@ -16,6 +16,8 @@
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
+#include "core/FolderAssociation.h"
+#include "core/FileShellWatcher.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
@@ -38,8 +40,10 @@
 #include <QDrag>
 #include <QEasingCurve>
 #include <QMimeData>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QStyleHints>
 #include <QIcon>
 #include <QJsonArray>
@@ -47,6 +51,7 @@
 #include <QJsonValue>
 #include <QMenu>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
@@ -132,6 +137,43 @@ QString bstrText(BSTR value)
     const QString out = QString::fromWCharArray(value, SysStringLen(value));
     SysFreeString(value);
     return out;
+}
+
+// Tender renders its own move/copy/link action pill during an OLE drag, so
+// the native drag cursor must not carry Qt's +/-/link badge. Passing a fully
+// transparent pixmap to QDrag::setDragCursor hides the pointer itself (the
+// user loses the hotspot), so render the plain system arrow instead.
+QPixmap visibleArrowDragCursor()
+{
+    HICON arrow = reinterpret_cast<HICON>(LoadImageW(
+        nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW), IMAGE_CURSOR, 0, 0,
+        LR_DEFAULTSIZE | LR_SHARED));
+    if (arrow) {
+        const QImage image = winutil::imageFromHIcon(arrow);
+        if (!image.isNull()) {
+            const QPixmap pixmap = QPixmap::fromImage(image);
+            if (!pixmap.isNull())
+                return pixmap;
+        }
+    }
+    // Fallback: draw a classic arrow pointer with the tip at (0,0).
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath path;
+    path.moveTo(0, 0);
+    path.lineTo(0, 22);
+    path.lineTo(6, 16);
+    path.lineTo(11, 27);
+    path.lineTo(15, 25);
+    path.lineTo(10, 15);
+    path.lineTo(18, 15);
+    path.closeSubpath();
+    painter.fillPath(path, Qt::white);
+    painter.setPen(QPen(Qt::black, 1.6));
+    painter.drawPath(path);
+    return pixmap;
 }
 
 bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
@@ -367,7 +409,25 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             lockApp(appId);
     });
 
-    m_picker = new FilePickerService(m_settings, this);
+    m_folderAssoc = std::make_unique<FolderAssociation>(
+        nullptr, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
+        FolderAssociation::defaultBackupFile());
+    m_shellWatcher = new FileShellWatcher(this);
+    m_shellWatcher->setRedirectHandler([this](const QString &path) -> bool {
+        if (lockActive() || !m_file || !m_fileWindow)
+            return false;
+        openFileWindow(path);
+        return true;
+    });
+    connect(m_file, &FileManagerService::explorerLaunched, this,
+            [this](const QString &dir) {
+                if (m_shellWatcher)
+                    m_shellWatcher->suppressPath(dir, 8000);
+            });
+    m_assocTimer.setInterval(10 * 60 * 1000);
+    connect(&m_assocTimer, &QTimer::timeout, this, [this]() { reconcileFolderAssociation(); });
+
+    m_picker = new FilePickerService(m_settings, this, m_icons);
     m_transfer = new FileTransferService(m_settings, this);
     connect(m_picker, &FilePickerService::picked, this,
             [this](const QString &path) { handlePickerResult(true, path); });
@@ -447,6 +507,11 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     });
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::explorerTapped, this, [this]() { openFileWindow(); });
+    connect(m_hook, &HotkeyHook::windowSnapRequested, this, [this](const QString &direction) {
+        if (!m_fileWindow || !m_fileWindow->isVisible())
+            return;
+        QMetaObject::invokeMethod(m_fileWindow, "snapWindow", Q_ARG(QVariant, direction));
+    });
     connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
         if (m_runWindow && m_runWindow->isVisible())
             hideRunWindow(false);
@@ -660,6 +725,15 @@ void ShellController::initWindows(bool galleryOnly)
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
     m_fileWindow = findWindow(QStringLiteral("fileWindow"));
+    if (m_fileWindow) {
+        auto updateSnap = [this]() {
+            if (m_hook)
+                m_hook->setWindowSnapEnabled(m_fileWindow && m_fileWindow->isVisible()
+                                             && m_fileWindow->isActive());
+        };
+        connect(m_fileWindow, &QQuickWindow::activeChanged, this, updateSnap);
+        connect(m_fileWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+    }
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     if (m_transferWindow) {
@@ -1320,6 +1394,238 @@ void ShellController::setHotkeyExplorerEnabled(bool value)
     m_settings->setHotkeyExplorer(value ? QStringLiteral("win+e") : QStringLiteral("off"));
 }
 
+bool ShellController::folderHandlerEnabled() const
+{
+    return m_settings && m_settings->folderHandler();
+}
+
+bool ShellController::redirectWindowsEnabled() const
+{
+    return m_settings && m_settings->redirectWindows();
+}
+
+bool ShellController::selfHealEnabled() const
+{
+    return m_settings && m_settings->selfHeal();
+}
+
+QString ShellController::assocStatus() const
+{
+    return m_settings ? m_settings->assocStatus() : QStringLiteral("disabled");
+}
+
+void ShellController::setFolderHandlerEnabled(bool enabled)
+{
+    if (!m_settings || !m_folderAssoc)
+        return;
+    if (m_noFolderRedirect) {
+        m_settings->setFolderHandler(false);
+        m_settings->setAssocStatus(QStringLiteral("disabled"));
+        emit assocChanged();
+        return;
+    }
+    if (!enabled) {
+        m_folderAssoc->restore();
+        m_settings->setFolderHandler(false);
+        m_settings->setAssocStatus(QStringLiteral("disabled"));
+        m_assocTimer.stop();
+        emit assocChanged();
+        return;
+    }
+    const FolderAssociationResult result = m_folderAssoc->apply();
+    if (result.ok) {
+        m_settings->setFolderHandler(true);
+        m_settings->setAssocStatus(QStringLiteral("ok"));
+        const QString build = FolderAssociation::windowsBuildString();
+        if (!build.isEmpty())
+            m_settings->setEnvLastBuild(build);
+        if (m_settings->selfHeal())
+            m_assocTimer.start();
+    } else {
+        m_settings->setFolderHandler(false);
+        m_settings->setAssocStatus(m_settings->redirectWindows()
+                                       ? QStringLiteral("fallback")
+                                       : QStringLiteral("failed"));
+    }
+    emit assocChanged();
+}
+
+void ShellController::setRedirectWindowsEnabled(bool enabled)
+{
+    if (!m_settings)
+        return;
+    m_settings->setRedirectWindows(enabled);
+    updateShellWatcher();
+    emit assocChanged();
+}
+
+void ShellController::setSelfHealEnabled(bool enabled)
+{
+    if (!m_settings)
+        return;
+    m_settings->setSelfHeal(enabled);
+    if (enabled && !m_noFolderRedirect && m_settings->folderHandler())
+        m_assocTimer.start();
+    else
+        m_assocTimer.stop();
+    emit assocChanged();
+}
+
+void ShellController::reapplyFolderAssociation()
+{
+    if (!m_settings || !m_folderAssoc)
+        return;
+    if (m_noFolderRedirect) {
+        emit assocChanged();
+        return;
+    }
+    const FolderAssociationResult result = m_folderAssoc->apply();
+    if (result.ok) {
+        m_settings->setFolderHandler(true);
+        m_settings->setAssocStatus(QStringLiteral("ok"));
+        const QString build = FolderAssociation::windowsBuildString();
+        if (!build.isEmpty())
+            m_settings->setEnvLastBuild(build);
+        if (m_settings->selfHeal())
+            m_assocTimer.start();
+    } else {
+        m_settings->setAssocStatus(m_settings->redirectWindows()
+                                       ? QStringLiteral("fallback")
+                                       : QStringLiteral("failed"));
+    }
+    emit assocChanged();
+}
+
+void ShellController::restoreFolderAssociation()
+{
+    if (!m_settings || !m_folderAssoc)
+        return;
+    const FolderAssociationResult result = m_folderAssoc->restore();
+    m_settings->setFolderHandler(false);
+    m_assocTimer.stop();
+    m_settings->setAssocStatus(result.ok ? QStringLiteral("disabled")
+                                         : QStringLiteral("failed"));
+    emit assocChanged();
+}
+
+void ShellController::updateShellWatcher()
+{
+    if (!m_shellWatcher)
+        return;
+    if (!m_noFolderRedirect && m_settings && m_settings->redirectWindows())
+        m_shellWatcher->start();
+    else
+        m_shellWatcher->stop();
+}
+
+void ShellController::reconcileFolderAssociation()
+{
+    if (!m_settings || !m_folderAssoc)
+        return;
+    if (m_noFolderRedirect || !m_settings->folderHandler()) {
+        m_settings->setAssocStatus(QStringLiteral("disabled"));
+        emit assocChanged();
+        return;
+    }
+    const FolderAssociationResult result = m_folderAssoc->reconcile(m_settings->selfHeal());
+    QString status = result.status;
+    if (!result.ok && status == QStringLiteral("failed"))
+        status = m_settings->redirectWindows() ? QStringLiteral("fallback")
+                                               : QStringLiteral("failed");
+    m_settings->setAssocStatus(status);
+    emit assocChanged();
+}
+
+void ShellController::runRedirectProbe(const QString &target, const QString &outFile)
+{
+    if (!m_shellWatcher)
+        return;
+    m_redirectProbeDone = false;
+    // Restart so currently open Explorer windows count as pre-existing.
+    m_shellWatcher->stop();
+    m_shellWatcher->start();
+
+    auto writeAndQuit = [this, outFile](const QJsonObject &object) {
+        QFile out(outFile);
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+            out.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
+        if (m_shellWatcher)
+            m_shellWatcher->stop();
+        requestQuit();
+    };
+
+    connect(m_shellWatcher, &FileShellWatcher::redirected, this,
+            [this, target, writeAndQuit](const QString &path, quintptr hwnd) {
+                if (m_redirectProbeDone)
+                    return;
+                m_redirectProbeDone = true;
+                const qint64 elapsed = m_redirectProbeTimer.isValid()
+                    ? m_redirectProbeTimer.elapsed() : 0;
+                QTimer::singleShot(900, this, [this, target, path, hwnd, elapsed,
+                                               writeAndQuit]() {
+                    QJsonObject object;
+                    object.insert(QStringLiteral("ok"), true);
+                    object.insert(QStringLiteral("target"), target);
+                    object.insert(QStringLiteral("redirectedPath"), path);
+                    object.insert(QStringLiteral("elapsedMs"), elapsed);
+                    object.insert(QStringLiteral("explorerWindowClosed"),
+                                  !IsWindow(reinterpret_cast<HWND>(hwnd)));
+                    object.insert(QStringLiteral("fileWindowVisible"),
+                                  m_fileWindow && m_fileWindow->isVisible());
+                    object.insert(QStringLiteral("fileWindowPath"),
+                                  m_file ? m_file->path() : QString());
+                    writeAndQuit(object);
+                });
+            });
+    connect(m_shellWatcher, &FileShellWatcher::redirectFailed, this,
+            [this, target, writeAndQuit](quintptr, const QString &reason) {
+                if (m_redirectProbeDone)
+                    return;
+                m_redirectProbeDone = true;
+                if (m_shellWatcher)
+                    m_shellWatcher->closeNewExplorerWindows();
+                QJsonObject object;
+                object.insert(QStringLiteral("ok"), false);
+                object.insert(QStringLiteral("target"), target);
+                object.insert(QStringLiteral("error"), reason);
+                object.insert(QStringLiteral("elapsedMs"),
+                              m_redirectProbeTimer.isValid()
+                                  ? m_redirectProbeTimer.elapsed() : 0);
+                writeAndQuit(object);
+            });
+    QTimer::singleShot(7000, this, [this, target, writeAndQuit]() {
+        if (m_redirectProbeDone)
+            return;
+        m_redirectProbeDone = true;
+        if (m_shellWatcher)
+            m_shellWatcher->closeNewExplorerWindows();
+        QJsonObject object;
+        object.insert(QStringLiteral("ok"), false);
+        object.insert(QStringLiteral("target"), target);
+        object.insert(QStringLiteral("error"), QStringLiteral("timeout"));
+        object.insert(QStringLiteral("elapsedMs"),
+                      m_redirectProbeTimer.isValid() ? m_redirectProbeTimer.elapsed() : 0);
+        writeAndQuit(object);
+    });
+
+    m_redirectProbeTimer.restart();
+    const bool isShell = target.startsWith(QStringLiteral("shell:"), Qt::CaseInsensitive);
+    std::wstring params;
+    if (isShell) {
+        params = target.toStdWString();
+    } else if (!target.isEmpty()) {
+        params = (QLatin1Char('"') + QDir::toNativeSeparators(target) + QLatin1Char('"'))
+                     .toStdWString();
+    } else {
+        QJsonObject object;
+        object.insert(QStringLiteral("ok"), false);
+        object.insert(QStringLiteral("error"), QStringLiteral("missing target"));
+        writeAndQuit(object);
+        return;
+    }
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
 void ShellController::updateFileWindowTitle()
 {
     if (!m_fileWindow || !m_fileWindow->isVisible())
@@ -1372,6 +1678,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
         m_fileWindow->setGeometry(target);
         m_fileWindow->setProperty("maximized", false);
         m_fileWindow->setProperty("maxAnimating", false);
+        m_fileWindow->setProperty("snapped", false);
         m_fileWindow->show();
         const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
         // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
@@ -1454,10 +1761,10 @@ void ShellController::startFileDrag(const QStringList &paths)
     if (urls.isEmpty())
         return;
     // Qt/Windows' native drag cursor (arrow + copy/link badge) would sit on
-    // top of Tender's own action pill, so suppress it for every feedback
-    // action (including no-drop) by giving QWindowsDrag a transparent cursor
-    // pixmap. A 1x1 transparent drag pixmap also enables the IgnoreAction
-    // cursor slot in QWindowsDrag::createCursors.
+    // top of Tender's own action pill. Override every feedback action with a
+    // plain visible arrow (no badge) so the pointer and its hotspot stay
+    // visible; a 1x1 transparent drag pixmap enables the IgnoreAction cursor
+    // slot in QWindowsDrag::createCursors without painting a drag image.
     auto *mime = new QMimeData;
     mime->setUrls(urls);
     QDrag drag(m_fileWindow);
@@ -1466,10 +1773,11 @@ void ShellController::startFileDrag(const QStringList &paths)
     blank.fill(Qt::transparent);
     drag.setPixmap(blank);
     drag.setHotSpot(QPoint(0, 0));
-    drag.setDragCursor(blank, Qt::CopyAction);
-    drag.setDragCursor(blank, Qt::MoveAction);
-    drag.setDragCursor(blank, Qt::LinkAction);
-    drag.setDragCursor(blank, Qt::IgnoreAction);
+    const QPixmap pointer = visibleArrowDragCursor();
+    drag.setDragCursor(pointer, Qt::CopyAction);
+    drag.setDragCursor(pointer, Qt::MoveAction);
+    drag.setDragCursor(pointer, Qt::LinkAction);
+    drag.setDragCursor(pointer, Qt::IgnoreAction);
     drag.exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
     // Restore the system pointer after DoDragDrop leaves the invisible cursor.
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
@@ -1497,6 +1805,8 @@ void ShellController::finishCloseFileWindow()
         m_fileWindow->setProperty("maximized", false);
         m_fileWindow->setProperty("maxAnimating", false);
     }
+    if (m_fileWindow->property("snapped").toBool())
+        m_fileWindow->setProperty("snapped", false);
     const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
     m_tracker->unregisterOwnWindow(hwnd);
 }
@@ -3302,6 +3612,19 @@ void ShellController::start(bool enableHookAndTray)
         m_wallpaper->startFromSettings();
     if (m_usage)
         m_usage->start();
+    if (!m_noFolderRedirect && m_settings) {
+        const QString build = FolderAssociation::windowsBuildString();
+        if (m_settings->folderHandler()) {
+            reconcileFolderAssociation();
+            if (!build.isEmpty())
+                m_settings->setEnvLastBuild(build);
+            if (m_settings->selfHeal())
+                m_assocTimer.start();
+        } else {
+            m_settings->setAssocStatus(QStringLiteral("disabled"));
+        }
+        updateShellWatcher();
+    }
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -3454,6 +3777,9 @@ void ShellController::shutdown()
     m_shutdown = true;
     uninstallClickAwayHook();
     m_guardTimer.stop();
+    m_assocTimer.stop();
+    if (m_shellWatcher)
+        m_shellWatcher->stop();
     if (m_notifyService)
         m_notifyService->shutdown();
     if (m_routines)

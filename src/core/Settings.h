@@ -82,6 +82,16 @@ public:
     void setFileManagerConfirmDelete(bool value);
     bool fileManagerShowHidden() const;
     void setFileManagerShowHidden(bool value);
+    bool folderHandler() const;
+    void setFolderHandler(bool value);
+    bool redirectWindows() const;
+    void setRedirectWindows(bool value);
+    bool selfHeal() const;
+    void setSelfHeal(bool value);
+    QString assocStatus() const;
+    void setAssocStatus(const QString &status);
+    QString envLastBuild() const;
+    void setEnvLastBuild(const QString &build);
     QStringList fileManagerCustomIcons() const;
     void setFileManagerCustomIcons(const QStringList &entries);
     QStringList fileManagerAdminRun() const;
@@ -176,6 +186,10 @@ signals:
     void weatherCityChanged();
     void notifyTakeoverChanged();
     void usageEnabledChanged();
+    void folderHandlerChanged();
+    void redirectWindowsChanged();
+    void selfHealChanged();
+    void assocStatusChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

@@ -404,6 +404,12 @@ void HotkeyHook::logProbe(int vk, bool down, bool injected, const HotkeyState::R
     ts << '\n';
 }
 
+void HotkeyHook::setWindowSnapEnabled(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    m_state.setWindowSnapEnabled(enabled);
+}
+
 void HotkeyHook::dispatchAction(const QString &action)
 {
     if (action == QStringLiteral("start"))
@@ -426,6 +432,14 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit muteTapped();
     else if (action == QStringLiteral("explorer"))
         emit explorerTapped();
+    else if (action == QStringLiteral("winSnapLeft"))
+        emit windowSnapRequested(QStringLiteral("left"));
+    else if (action == QStringLiteral("winSnapRight"))
+        emit windowSnapRequested(QStringLiteral("right"));
+    else if (action == QStringLiteral("winSnapUp"))
+        emit windowSnapRequested(QStringLiteral("up"));
+    else if (action == QStringLiteral("winSnapDown"))
+        emit windowSnapRequested(QStringLiteral("down"));
     else if (action == QStringLiteral("winTabShow"))
         emit winTabShow();
     else if (action == QStringLiteral("altTabShowFwd"))

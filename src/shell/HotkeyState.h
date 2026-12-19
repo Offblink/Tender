@@ -14,6 +14,10 @@ class HotkeyState
 public:
     static constexpr int KeyTab = 0x09;
     static constexpr int KeyEscape = 0x1B;
+    static constexpr int KeyLeft = 0x25;
+    static constexpr int KeyUp = 0x26;
+    static constexpr int KeyRight = 0x27;
+    static constexpr int KeyDown = 0x28;
     static constexpr int KeyC = 0x43;
     static constexpr int KeyE = 0x45;
     static constexpr int KeyS = 0x53;
@@ -50,6 +54,10 @@ public:
                     bool taskMgrEnabled = false, bool settingsEnabled = false,
                     bool notificationsEnabled = false, bool mediaKeysEnabled = true,
                     bool explorerEnabled = false);
+    /// When true, Win+Arrow is handled as Tender file-window snap actions
+    /// (left/right half, maximize, restore/minimize) instead of being
+    /// forwarded to the OS.
+    void setWindowSnapEnabled(bool enabled) { m_windowSnapEnabled = enabled; }
     Result onKey(int vk, bool down, bool injected);
     /// Release every synthesized key still held and clear tracked state
     /// (hook uninstall, hotkey feature disabled).
@@ -81,6 +89,7 @@ private:
     bool m_notificationsEnabled = false;
     bool m_mediaKeysEnabled = true;
     bool m_explorerEnabled = false;
+    bool m_windowSnapEnabled = false;
 
     bool m_winDown = false;
     bool m_winCombo = false;

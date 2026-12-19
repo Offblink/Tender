@@ -10,6 +10,8 @@
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
+#include "core/FolderAssociation.h"
+#include "core/FileShellWatcher.h"
 #include "core/IconProvider.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
@@ -149,6 +151,7 @@ private slots:
     void hotkeyCtrlAlwaysPassThrough();
     void hotkeyResetClearsAllLatches();
     void hotkeyExtendedKeyClassification();
+    void hotkeyWinArrowSnapForFileWindow();
     void fileListModelAndFormatting();
     void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
@@ -168,6 +171,8 @@ private slots:
     void fileManagerF5Actions();
     void fileManagerAutoRefresh();
     void fileContextMenuClientParsingAndFallback();
+    void folderAssociationApplyReconcileRestore();
+    void fileShellWatcherHelpersAndSuppression();
     void transferCopySameDirAndRestoreTask();
     void recycleBinRestorePermanentDeleteAndDrop();
     void weatherCityMapping();
@@ -233,6 +238,87 @@ QByteArray makeList2Reply(const QVector<QPair<quint32, QPair<QString, QString>>>
     }
     return buffer;
 }
+
+class FakeFolderRegistry : public FolderRegistry
+{
+public:
+    struct Value {
+        QString data;
+        bool expand = false;
+    };
+    QHash<QString, QHash<QString, Value>> hkcu;
+    QHash<QString, QHash<QString, Value>> hklm;
+    bool failWrites = false;
+
+    bool keyExists(const QString &subKey) const override { return hkcu.contains(subKey); }
+
+    bool readString(const QString &subKey, const QString &name, QString *value,
+                    bool *isExpand = nullptr) const override
+    {
+        const auto keyIt = hkcu.constFind(subKey);
+        if (keyIt == hkcu.constEnd())
+            return false;
+        const auto valueIt = keyIt->constFind(name);
+        if (valueIt == keyIt->constEnd())
+            return false;
+        if (value)
+            *value = valueIt->data;
+        if (isExpand)
+            *isExpand = valueIt->expand;
+        return true;
+    }
+
+    bool writeString(const QString &subKey, const QString &name, const QString &value,
+                     bool expand = false) override
+    {
+        if (failWrites)
+            return false;
+        hkcu[subKey][name] = Value{value, expand};
+        return true;
+    }
+
+    bool deleteValue(const QString &subKey, const QString &name) override
+    {
+        if (failWrites)
+            return false;
+        auto it = hkcu.find(subKey);
+        if (it != hkcu.end())
+            it->remove(name);
+        return true;
+    }
+
+    bool deleteTree(const QString &subKey) override
+    {
+        if (failWrites)
+            return false;
+        const QString prefix = subKey + QLatin1Char('\\');
+        for (auto it = hkcu.begin(); it != hkcu.end();) {
+            if (it.key().compare(subKey, Qt::CaseInsensitive) == 0
+                || it.key().startsWith(prefix, Qt::CaseInsensitive))
+                it = hkcu.erase(it);
+            else
+                ++it;
+        }
+        return true;
+    }
+
+    bool readMergedString(const QString &subKey, const QString &name,
+                          QString *value) const override
+    {
+        auto read = [&](const QHash<QString, QHash<QString, Value>> &tree) -> bool {
+            const auto keyIt = tree.constFind(subKey);
+            if (keyIt == tree.constEnd())
+                return false;
+            const auto valueIt = keyIt->constFind(name);
+            if (valueIt == keyIt->constEnd())
+                return false;
+            if (value)
+                *value = valueIt->data;
+            return true;
+        };
+        return read(hkcu) || read(hklm);
+    }
+};
 
 } // namespace
 
@@ -1929,8 +2015,11 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
         QCOMPARE(iconOf(QStringLiteral("note.txt")), QStringLiteral("text"));
         QVERIFY(menuItem(txtPath, QStringLiteral("resetIcon")).isEmpty());
 
-        // "以管理员方式运行" is now a persistent checkable attribute of the file;
+        // "保持管理员方式运行" is now a persistent checkable attribute of the file;
         // single-run is Ctrl+Shift+double-click (no menu item).
+        QCOMPARE(menuItem(exePath, QStringLiteral("runAsAdmin"))
+                     .value(QStringLiteral("label")).toString(),
+                 QStringLiteral("保持管理员方式运行"));
         QCOMPARE(menuItem(exePath, QStringLiteral("runAsAdmin"))
                      .value(QStringLiteral("checked")).toBool(), false);
         QVERIFY(menuItem(exePath, QStringLiteral("runAsAdminOnce")).isEmpty());
@@ -1943,6 +2032,36 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
         svc.invokeContextMenu(QStringLiteral("runAsAdmin"), exePath);
         QCOMPARE(svc.isAdminRun(exePath), false);
         QCOMPARE(s.fileManagerAdminRun().size(), 0);
+
+        // Marquee/smudge snapshot selection API (replaces selection by paths).
+        svc.setSelectedPaths({txtPath});
+        QCOMPARE(svc.selectedCount(), 1);
+        QVERIFY(svc.isPathSelected(txtPath));
+        svc.setSelectedPaths({txtPath, QStringLiteral("C:\\does-not-exist")});
+        QCOMPARE(svc.selectedCount(), 1);
+        svc.setSelectedPaths({});
+        QCOMPARE(svc.selectedCount(), 0);
+
+        // File cards use the associated application icon (Shell file type
+        // icon) while folders keep their self-drawn glyph.
+        {
+            QVector<FileEntry> iconEntries;
+            FileEntry entry;
+            entry.name = QStringLiteral("note.txt");
+            entry.path = txtPath;
+            entry.extension = QStringLiteral("txt");
+            iconEntries.push_back(entry);
+            FileEntry folderEntry;
+            folderEntry.name = QStringLiteral("folder");
+            folderEntry.path = QDir(dataDir.path()).filePath(QStringLiteral("folder"));
+            folderEntry.isDir = true;
+            iconEntries.push_back(folderEntry);
+            IconStore typeIcons;
+            FileManagerService::applyShellFileIcons(&typeIcons, iconEntries);
+            QVERIFY(!iconEntries.at(0).iconKey.isEmpty());
+            QVERIFY(typeIcons.contains(iconEntries.at(0).iconKey));
+            QVERIFY(iconEntries.at(1).iconKey.isEmpty());
+        }
 
         // "隐藏文件" toggles FILE_ATTRIBUTE_HIDDEN; hidden entries are filtered by default.
         svc.invokeContextMenu(QStringLiteral("hideFile"), txtPath);
@@ -4228,6 +4347,181 @@ void TestCore::fileContextMenuClientParsingAndFallback()
     QVERIFY(needFallback);
     QVERIFY(!error.isEmpty());
     QVERIFY(fellBack.isEmpty());
+}
+
+void TestCore::hotkeyWinArrowSnapForFileWindow()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+    st.setWindowSnapEnabled(true);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyLeft, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("winSnapLeft"));
+    QVERIFY(r.inject.isEmpty());
+    // Auto-repeat must not fire the snap action again.
+    r = st.onKey(HotkeyState::KeyLeft, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyLeft, false, false);
+    QVERIFY(r.swallow);
+    r = st.onKey(HotkeyState::KeyRight, true, false);
+    QCOMPARE(r.action, QStringLiteral("winSnapRight"));
+    st.onKey(HotkeyState::KeyRight, false, false);
+    r = st.onKey(HotkeyState::KeyUp, true, false);
+    QCOMPARE(r.action, QStringLiteral("winSnapUp"));
+    st.onKey(HotkeyState::KeyUp, false, false);
+    r = st.onKey(HotkeyState::KeyDown, true, false);
+    QCOMPARE(r.action, QStringLiteral("winSnapDown"));
+    st.onKey(HotkeyState::KeyDown, false, false);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, false, false).swallow);
+
+    // While the file window is not active, Win+Arrow keeps native OS forwarding.
+    st.setWindowSnapEnabled(false);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyLeft, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QCOMPARE(r.inject.size(), 2);
+    QCOMPARE(r.inject[0].vk, HotkeyState::KeyLWin);
+    QCOMPARE(r.inject[1].vk, HotkeyState::KeyLeft);
+}
+
+void TestCore::folderAssociationApplyReconcileRestore()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    FakeFolderRegistry reg;
+    const QString commandKey = FolderAssociation::commandSubKey();
+    const QString openKey = FolderAssociation::openSubKey();
+    // Merged HKLM view on Windows 11: Explorer + DelegateExecute.
+    reg.hklm[commandKey][QString()] = {QStringLiteral("%SystemRoot%\\Explorer.exe"), true};
+    reg.hklm[commandKey][QStringLiteral("DelegateExecute")] = {
+        QStringLiteral("{11dbb47c-a525-400b-9e80-a54615a090c0}"), false};
+
+    const QString exe = QStringLiteral("C:\\Program Files\\Tender\\Tender.exe");
+    FolderAssociation assoc(&reg, exe,
+                            QDir(dir.path()).filePath(QStringLiteral("folder-association.json")));
+    QCOMPARE(FolderAssociation::expectedCommand(exe),
+             QStringLiteral("\"C:\\Program Files\\Tender\\Tender.exe\" --open-folder \"%1\""));
+
+    const FolderAssociationResult initial = assoc.probe(false);
+    QVERIFY(!initial.ok);
+    QCOMPARE(initial.status, QStringLiteral("disabled"));
+
+    const FolderAssociationResult applied = assoc.apply();
+    QVERIFY(applied.ok);
+    QVERIFY(applied.changed);
+    QCOMPARE(applied.status, QStringLiteral("ok"));
+    QString value;
+    bool expand = true;
+    QVERIFY(reg.readString(commandKey, QString(), &value, &expand));
+    QCOMPARE(value, FolderAssociation::expectedCommand(exe));
+    QVERIFY(!expand);
+    QVERIFY(reg.readString(commandKey, QStringLiteral("DelegateExecute"), &value, &expand));
+    QVERIFY(value.isEmpty());
+    QString merged;
+    QVERIFY(reg.readMergedString(commandKey, QString(), &merged));
+    QCOMPARE(merged, FolderAssociation::expectedCommand(exe));
+    QVERIFY(reg.readMergedString(commandKey, QStringLiteral("DelegateExecute"), &merged));
+    QVERIFY(merged.isEmpty());
+    QVERIFY(QFileInfo::exists(assoc.backupFile()));
+
+    const FolderAssociationResult healthy = assoc.reconcile(true);
+    QVERIFY(healthy.ok);
+    QCOMPARE(healthy.status, QStringLiteral("ok"));
+    QVERIFY(!healthy.changed);
+
+    // Tampered verb: read-only reconcile reports failure; repair rewrites it.
+    reg.writeString(commandKey, QString(), QStringLiteral("tampered"));
+    const FolderAssociationResult readonly = assoc.reconcile(false);
+    QVERIFY(!readonly.ok);
+    QCOMPARE(readonly.status, QStringLiteral("failed"));
+    const FolderAssociationResult repaired = assoc.reconcile(true);
+    QVERIFY(repaired.ok);
+    QCOMPARE(repaired.status, QStringLiteral("repaired"));
+    QVERIFY(repaired.changed);
+    QVERIFY(reg.readString(commandKey, QString(), &value));
+    QCOMPARE(value, FolderAssociation::expectedCommand(exe));
+
+    // Removing the empty DelegateExecute shadow re-exposes HKLM's delegate.
+    reg.deleteValue(commandKey, QStringLiteral("DelegateExecute"));
+    QVERIFY(!assoc.probe(false).ok);
+    QVERIFY(assoc.reconcile(true).ok);
+
+    // Restore returns HKCU to the pre-apply snapshot (no keys at all).
+    const FolderAssociationResult restored = assoc.restore();
+    QVERIFY(restored.ok);
+    QCOMPARE(restored.status, QStringLiteral("disabled"));
+    QVERIFY(!reg.keyExists(openKey));
+    QVERIFY(!QFileInfo::exists(assoc.backupFile()));
+    QVERIFY(reg.readMergedString(commandKey, QString(), &merged));
+    QCOMPARE(merged, QStringLiteral("%SystemRoot%\\Explorer.exe"));
+    QVERIFY(reg.readMergedString(commandKey, QStringLiteral("DelegateExecute"), &merged));
+    QCOMPARE(merged, QStringLiteral("{11dbb47c-a525-400b-9e80-a54615a090c0}"));
+
+    // A pre-existing HKCU customization is snapshotted and restored verbatim.
+    reg.hkcu[openKey];
+    reg.hkcu[commandKey][QString()] = {
+        QStringLiteral("\"C:\\Custom\\Handler.exe\" \"%1\""), false};
+    FolderAssociation assoc2(&reg, exe,
+                             QDir(dir.path()).filePath(QStringLiteral("folder-association-2.json")));
+    QVERIFY(assoc2.apply().ok);
+    QCOMPARE(reg.hkcu.value(commandKey).value(QString()).data,
+             FolderAssociation::expectedCommand(exe));
+    QVERIFY(assoc2.restore().ok);
+    QCOMPARE(reg.hkcu.value(commandKey).value(QString()).data,
+             QStringLiteral("\"C:\\Custom\\Handler.exe\" \"%1\""));
+    QVERIFY(!reg.hkcu.value(commandKey).contains(QStringLiteral("DelegateExecute")));
+
+    // Write failure yields failed status + error.
+    reg.failWrites = true;
+    FolderAssociation assoc3(&reg, exe,
+                             QDir(dir.path()).filePath(QStringLiteral("folder-association-3.json")));
+    const FolderAssociationResult failed = assoc3.apply();
+    QVERIFY(!failed.ok);
+    QCOMPARE(failed.status, QStringLiteral("failed"));
+    QVERIFY(!failed.error.isEmpty());
+}
+
+void TestCore::fileShellWatcherHelpersAndSuppression()
+{
+    QVERIFY(FileShellWatcher::isExplorerWindowClass(QStringLiteral("CabinetWClass")));
+    QVERIFY(FileShellWatcher::isExplorerWindowClass(QStringLiteral("ExploreWClass")));
+    QVERIFY(FileShellWatcher::isExplorerWindowClass(QStringLiteral("cabinetwclass")));
+    QVERIFY(!FileShellWatcher::isExplorerWindowClass(QStringLiteral("Notepad")));
+    QCOMPARE(FileShellWatcher::recycleBinPath(), QStringLiteral("shell:RecycleBinFolder"));
+    QCOMPARE(FileShellWatcher::normalizePathKey(QStringLiteral("C:\\Temp\\Dir\\")),
+             QStringLiteral("c:/temp/dir"));
+    QCOMPARE(FileShellWatcher::normalizePathKey(QStringLiteral("shell:RecycleBinFolder")),
+             QStringLiteral("shell:recyclebinfolder"));
+
+    FileShellWatcher watcher;
+    watcher.suppressPath(QStringLiteral("C:\\Temp\\Escape"), 200);
+    QVERIFY(watcher.isSuppressed(QStringLiteral("c:\\temp\\escape\\")));
+    QVERIFY(!watcher.isSuppressed(QStringLiteral("C:\\Temp\\Other")));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString filePath = QDir(dir.path()).filePath(QStringLiteral("a.txt"));
+    watcher.suppressPath(filePath, 200);
+    QVERIFY(watcher.isSuppressed(dir.path()));
+    watcher.suppressPath(QStringLiteral("C:\\Temp\\Short"), 10);
+    QTest::qWait(30);
+    QVERIFY(!watcher.isSuppressed(QStringLiteral("C:\\Temp\\Short")));
+
+    // The drag cursor is rendered from the system arrow HICON: it must keep
+    // visible (non-transparent) pixels, unlike the old all-blank pixmap.
+    HCURSOR arrow = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+    const QImage cursorImage = winutil::imageFromHIcon(arrow);
+    QVERIFY(!cursorImage.isNull());
+    int visiblePixels = 0;
+    for (int y = 0; y < cursorImage.height(); ++y) {
+        for (int x = 0; x < cursorImage.width(); ++x) {
+            if (qAlpha(cursorImage.pixel(x, y)) > 0)
+                ++visiblePixels;
+        }
+    }
+    QVERIFY(visiblePixels > 20);
 }
 
 QTEST_MAIN(TestCore)

@@ -681,6 +681,7 @@ Window {
                             required property string path
                             required property string iconKind
                             required property string iconFile
+                            required property string iconKey
                             required property bool selected
                             required property bool hidden
                             required property bool cut
@@ -698,6 +699,7 @@ Window {
                                 name: cardSlot.name
                                 iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
                                 iconFile: cardSlot.iconFile
+                                iconKey: cardSlot.iconKey
                                 selected: cardSlot.selected
                                 hidden: cardSlot.hidden
                                 cut: cardSlot.cut

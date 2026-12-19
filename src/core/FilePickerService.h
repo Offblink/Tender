@@ -11,6 +11,7 @@
 #include <atomic>
 
 class Settings;
+class IconStore;
 
 /// Tender's own file/folder picker backend (replaces every QFileDialog).
 /// Shares directory enumeration, icon overrides, sorting and path rules with
@@ -50,7 +51,8 @@ class FilePickerService : public QObject
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
 
 public:
-    explicit FilePickerService(Settings *settings = nullptr, QObject *parent = nullptr);
+    explicit FilePickerService(Settings *settings = nullptr, QObject *parent = nullptr,
+                               IconStore *icons = nullptr);
     ~FilePickerService() override;
 
     static QStringList validModes();
@@ -160,6 +162,7 @@ private:
     void setLoading(bool loading);
 
     Settings *m_settings = nullptr;
+    IconStore *m_icons = nullptr;
     FileListModel m_model;
     QVariantList m_locations;
     QVariantList m_quickAccess;

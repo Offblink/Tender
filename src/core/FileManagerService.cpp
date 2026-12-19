@@ -3,6 +3,7 @@
 #include "core/FileContextMenuClient.h"
 #include "core/FileIconTheme.h"
 #include "core/FileTransferService.h"
+#include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/UnlockService.h"
 #include "core/Win32Util.h"
@@ -19,6 +20,7 @@
 #include <QClipboard>
 #include <QCollator>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -478,8 +480,8 @@ private:
 FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QObject *parent)
     : QObject(parent)
     , m_settings(settings)
+    , m_icons(icons)
 {
-    Q_UNUSED(icons);
     m_pool.setMaxThreadCount(2);
 
     m_contextMenu = new FileContextMenuClient(this);
@@ -609,9 +611,12 @@ void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
         }
     }
     for (FileEntry &e : entries) {
+        e.customIcon = false;
+        e.iconKey.clear();
         const auto it = overrides.constFind(e.path.toLower());
         if (it != overrides.constEnd() && !it.value().isEmpty()) {
             const QString value = it.value();
+            e.customIcon = true;
             if (value.endsWith(QStringLiteral(".ico"), Qt::CaseInsensitive))
                 e.iconFile = QDir::toNativeSeparators(value);
             else
@@ -620,6 +625,65 @@ void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
         }
         if (thumbnailEligible(e))
             e.iconFile = e.path;
+    }
+}
+
+namespace {
+
+QImage shellFileTypeIcon(const QString &path, const QString &extension, bool useFileAttributes)
+{
+    SHFILEINFOW info{};
+    const QString target = useFileAttributes ? (QStringLiteral("x.") + extension) : path;
+    const std::wstring native = target.toStdWString();
+    UINT flags = SHGFI_ICON | SHGFI_LARGEICON;
+    if (useFileAttributes)
+        flags |= SHGFI_USEFILEATTRIBUTES;
+    const DWORD_PTR result = SHGetFileInfoW(
+        native.c_str(), useFileAttributes ? FILE_ATTRIBUTE_NORMAL : 0, &info, sizeof(info),
+        flags);
+    if (result == 0 || !info.hIcon)
+        return {};
+    QImage image = winutil::imageFromHIcon(info.hIcon);
+    DestroyIcon(info.hIcon);
+    if (!image.isNull() && (image.width() > 104 || image.height() > 104))
+        image = image.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
+}
+
+} // namespace
+
+void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries)
+{
+    if (!icons)
+        return;
+    for (FileEntry &e : entries)
+        e.iconKey.clear();
+    for (FileEntry &e : entries) {
+        if (e.isDir || e.customIcon || !e.iconFile.isEmpty())
+            continue;
+        const QString ext = e.extension.toLower();
+        if (ext.isEmpty() || ext == QStringLiteral("ico"))
+            continue;
+        // .exe/.lnk carry their own icon; other files use the icon of the
+        // application associated with their extension.
+        const bool perFile = (ext == QStringLiteral("exe") || ext == QStringLiteral("lnk"));
+        QString key;
+        if (perFile) {
+            key = QStringLiteral("fic:")
+                + QString::fromLatin1(QCryptographicHash::hash(e.path.toLower().toUtf8(),
+                                                               QCryptographicHash::Md5)
+                                          .toHex());
+        } else {
+            key = QStringLiteral("fext:")
+                + QString::fromLatin1(ext.toUtf8().toHex());
+        }
+        if (!icons->contains(key)) {
+            const QImage image = shellFileTypeIcon(e.path, ext, !perFile);
+            if (image.isNull())
+                continue;
+            icons->setImage(key, image);
+        }
+        e.iconKey = key;
     }
 }
 
@@ -1676,9 +1740,21 @@ void FileManagerService::selectAll()
     m_model.selectAll();
 }
 
+void FileManagerService::setSelectedPaths(const QStringList &paths)
+{
+    QSet<QString> selected;
+    selected.reserve(paths.size());
+    for (const QString &path : paths) {
+        if (!path.isEmpty())
+            selected.insert(path);
+    }
+    m_model.restoreSelection(selected);
+}
+
 void FileManagerService::openInExplorer(const QString &target)
 {
     if (isShellPath(target)) {
+        emit explorerLaunched(target);
         const std::wstring params = target.toStdWString();
         ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
         return;
@@ -1687,9 +1763,13 @@ void FileManagerService::openInExplorer(const QString &target)
     if (normalized.isEmpty())
         return;
     if (attributeIsDir(pathAttributes(normalized))) {
+        emit explorerLaunched(normalized);
         const std::wstring params = QStringLiteral("\"%1\"").arg(normalized).toStdWString();
         ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
     } else {
+        const QString parent = normalizeInputPath(QFileInfo(normalized).absolutePath());
+        if (!parent.isEmpty())
+            emit explorerLaunched(parent);
         const std::wstring params = QStringLiteral("/select,\"%1\"").arg(normalized).toStdWString();
         ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
     }
@@ -1904,7 +1984,7 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("openWith"), QStringLiteral("打开方式…"));
     add(QStringLiteral("rename"), QStringLiteral("重命名"), QStringLiteral("F2"));
     if (isExe || isLnk) {
-        add(QStringLiteral("runAsAdmin"), QStringLiteral("以管理员方式运行"), QString(), true,
+        add(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
             QVariantList(), isAdminRun(path));
         add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
         add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
@@ -2039,12 +2119,15 @@ void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
             if (thumbnailEligible(e))
                 nextFile = e.path;
         }
+        e.customIcon = !chosen.isEmpty();
+        e.iconKey.clear();
         if (e.iconKind != nextKind || e.iconFile != nextFile) {
             e.iconKind = nextKind;
             e.iconFile = nextFile;
             changed = true;
         }
     }
+    applyShellFileIcons(m_icons, entries);
     if (changed) {
         sortEntries(entries);
         m_model.setEntries(std::move(entries));
@@ -2063,6 +2146,7 @@ void FileManagerService::chooseCustomIcon(const QString &path)
 void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
 {
     applyCustomIconsToEntries(m_settings, entries);
+    applyShellFileIcons(m_icons, entries);
 }
 
 bool FileManagerService::runAsAdminOnce(const QString &path)

@@ -5,6 +5,7 @@
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
+#include "core/FolderAssociation.h"
 #include "core/IconProvider.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
@@ -43,6 +44,18 @@
 #include <QQmlContext>
 #include <QThread>
 #include <QTimer>
+
+namespace {
+
+bool writeJsonFile(const QString &path, const QJsonObject &object)
+{
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return false;
+    return out.write(QJsonDocument(object).toJson(QJsonDocument::Indented)) >= 0;
+}
+
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -119,6 +132,18 @@ int main(int argc, char **argv)
     QCommandLineOption fileContextProbeOpt(QStringLiteral("file-context-probe"),
                                            QStringLiteral("Enumerate shell context menu (single|multi|background|recycle) and write JSON; positional: <out.json> <paths...>"),
                                            QStringLiteral("mode"));
+    QCommandLineOption folderAssocProbeOpt(QStringLiteral("folder-association-probe"),
+                                           QStringLiteral("Write HKCU folder verb association state JSON to a file and exit"),
+                                           QStringLiteral("file"));
+    QCommandLineOption applyFolderAssocOpt(QStringLiteral("apply-folder-association"),
+                                           QStringLiteral("Apply the HKCU folder verb redirect and exit"));
+    QCommandLineOption restoreFolderAssocOpt(QStringLiteral("restore-folder-association"),
+                                             QStringLiteral("Restore the pre-Tender HKCU folder verb state and exit"));
+    QCommandLineOption redirectProbeOpt(QStringLiteral("redirect-probe"),
+                                        QStringLiteral("Open Explorer on --file-path, verify watcher redirect, write JSON and exit"),
+                                        QStringLiteral("file"));
+    QCommandLineOption noFolderRedirectOpt(QStringLiteral("no-folder-redirect"),
+                                           QStringLiteral("Do not apply the folder verb or install the Explorer window watcher this run"));
     QCommandLineOption pickerProbeOpt(QStringLiteral("picker-probe"),
                                       QStringLiteral("Write picker listing JSON to a file and exit (--picker-probe <mode> <filter> <json>)"),
                                       QStringLiteral("mode"));
@@ -247,7 +272,8 @@ int main(int argc, char **argv)
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
-                       fileContextProbeOpt,
+                       fileContextProbeOpt, folderAssocProbeOpt, applyFolderAssocOpt,
+                       restoreFolderAssocOpt, redirectProbeOpt, noFolderRedirectOpt,
                        pickerProbeOpt, showPickerOpt, pickerFilterOpt, pickerPathOpt,
                        pickerRequesterOpt,
                        showTransferOpt, transferProbeOpt, conflictProbeOpt, conflictProbeOutOpt,
@@ -338,6 +364,62 @@ int main(int argc, char **argv)
             return 1;
         out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
         return ok ? 0 : 1;
+    }
+
+    if (parser.isSet(folderAssocProbeOpt)) {
+        Settings settings;
+        FolderAssociation assoc(nullptr,
+                                QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
+                                FolderAssociation::defaultBackupFile());
+        const FolderAssociationResult result = assoc.probe(false);
+        QJsonObject root = assoc.stateJson();
+        root.insert(QStringLiteral("ok"), result.ok);
+        root.insert(QStringLiteral("status"), result.status);
+        root.insert(QStringLiteral("error"), result.error);
+        root.insert(QStringLiteral("applied"), result.ok);
+        root.insert(QStringLiteral("windowsBuild"), FolderAssociation::windowsBuildString());
+        root.insert(QStringLiteral("settingFolderHandler"), settings.folderHandler());
+        root.insert(QStringLiteral("settingRedirectWindows"), settings.redirectWindows());
+        root.insert(QStringLiteral("settingAssocStatus"), settings.assocStatus());
+        return writeJsonFile(parser.value(folderAssocProbeOpt), root) ? 0 : 1;
+    }
+
+    if (parser.isSet(applyFolderAssocOpt) || parser.isSet(restoreFolderAssocOpt)) {
+        Settings settings;
+        FolderAssociation assoc(nullptr,
+                                QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
+                                FolderAssociation::defaultBackupFile());
+        FolderAssociationResult result;
+        if (parser.isSet(applyFolderAssocOpt)) {
+            result = assoc.apply();
+            if (result.ok) {
+                settings.setFolderHandler(true);
+                settings.setAssocStatus(QStringLiteral("ok"));
+                const QString build = FolderAssociation::windowsBuildString();
+                if (!build.isEmpty())
+                    settings.setEnvLastBuild(build);
+            } else {
+                settings.setAssocStatus(settings.redirectWindows() ? QStringLiteral("fallback")
+                                                                   : QStringLiteral("failed"));
+            }
+        } else {
+            result = assoc.restore();
+            settings.setFolderHandler(false);
+            settings.setAssocStatus(result.ok ? QStringLiteral("disabled")
+                                              : QStringLiteral("failed"));
+        }
+        const QStringList pos = parser.positionalArguments();
+        if (!pos.isEmpty()) {
+            QJsonObject root = assoc.stateJson();
+            root.insert(QStringLiteral("ok"), result.ok);
+            root.insert(QStringLiteral("status"), result.status);
+            root.insert(QStringLiteral("error"), result.error);
+            if (!writeJsonFile(pos.first(), root))
+                return 1;
+        }
+        if (!result.ok)
+            qWarning("Tender folder-association: %s", qPrintable(result.error));
+        return result.ok ? 0 : 1;
     }
 
     if (parser.isSet(pickerProbeOpt)) {
@@ -701,6 +783,8 @@ int main(int argc, char **argv)
             return 1;
         }
         controller.initWindows(false);
+        controller.setNoFolderRedirect(parser.isSet(noFolderRedirectOpt)
+                                       || parser.isSet(redirectProbeOpt));
 
         QObject::connect(&server, &QLocalServer::newConnection, &controller, [&server, &controller]() {
             while (QLocalSocket *sock = server.nextPendingConnection()) {
@@ -738,6 +822,13 @@ int main(int argc, char **argv)
             controller.seedDemoTransfer();
         if (openFolderRequested)
             controller.openFileWindow(openFolderPath);
+        if (parser.isSet(redirectProbeOpt)) {
+            const QString target = parser.isSet(filePathOpt)
+                ? parser.value(filePathOpt)
+                : (parser.positionalArguments().isEmpty()
+                       ? QString() : parser.positionalArguments().first());
+            controller.runRedirectProbe(target, parser.value(redirectProbeOpt));
+        }
         if (parser.isSet(showFlyoutOpt))
             controller.toggleFlyout(parser.value(showFlyoutOpt));
         if (parser.isSet(showMenuOpt)) {

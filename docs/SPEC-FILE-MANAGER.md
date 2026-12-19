@@ -545,3 +545,33 @@
   （M-T 仍需先确认 Route A/B 范围；D3 依赖 D1/D2，并复用 M2 helper + M1 文件操作。）
 - **【复测口径】真机复测已完成**：用户已复测完毕；后续 handoff/回复**不再统计或列出「待用户真机复测」清单**。
 - 本轮只写 handoff/spec，未改代码、未构建、未部署。
+
+## 22. 2026-12-19 第七轮（P0 拖拽指针 + 文案 + M3 + M4 + Win+方向键 + 文件关联应用图标）
+
+- **【P0】拖拽指针恢复可见**：`ShellController::startFileDrag` 不再把 1×1 透明 pixmap 传给 `QDrag::setDragCursor`。新增 `visibleArrowDragCursor()`：用 `LoadImageW(IDC_ARROW)` + `winutil::imageFromHIcon` 取系统箭头（无 Qt 的 +/快捷方式角标），失败时自绘经典箭头；四个动作（Copy/Move/Link/Ignore）均设置该可见指针，热点 (0,0)；`setPixmap(blank)` 保留用于启用 IgnoreAction 槽。动作语义仍由自绘 `＋复制到/→移动到/↗快捷方式到` 浮标表达；`exec` 后 `SetCursor(IDC_ARROW)`。
+- **【文案】菜单去重**：`FileManagerService::contextMenuItems` 的 `runAsAdmin` 顶项文案改为「**保持管理员方式运行**」（与 M2 Shell 动词「以管理员方式运行」区分），Shell 动词不过滤。
+- **【M3】框选 marquee + Ctrl+拖动涂抹多选**：
+  - `FileWindow.qml` 空白处左键拖动：4px 阈值后进入框选，显示 accent 半透明选框（`marqueeLayer`）；与卡片矩形相交即选中；Shift 追加；Esc 取消并恢复拖动前快照（`File.setSelectedPaths` 写回选区）；松手未拖动 = 原空白单击清选；卡片上的按下仍穿透给 `FileCard`（选中/双击/重命名/卡片拖动），与框选分流。
+  - **Ctrl+拖动 = 涂抹多选**（参考 Feel shelf 涂抹语义）：起手锚点卡片决定整笔方向（锚点已选 = 取消笔，否则 = 加选笔）；拖动覆盖行按网格行序区间应用 `base ∪ range` / `base − range`，回拖收缩撤销本笔；实时更新选区。
+  - 自动滚动：指针靠近网格上/下边缘（34px）时 `marqueeScrollTimer` 每 30ms 滚动 16px 并重算选框/涂抹。
+  - `FileManagerService` 新增 `setSelectedPaths(QStringList)`（按路径整组替换选区，过滤已不存在项）。
+- **【M4】入口重定向（HKCU 文件夹动词 + watcher + 自愈 UI）**：
+  - `FolderAssociation.{h,cpp}`：仅写 `HKCU\Software\Classes\Folder\shell\open\command`（默认值 `"<exe>" --open-folder "%1"` + `DelegateExecute=""` 遮蔽 HKLM 的 `{11dbb47c-...}`）；首次应用前把原 HKCU 状态快照到 `%APPDATA%\Tender\folder-association.json`；`apply/reconcile(repair)/probe/restore`；还原按快照精确恢复（原来无键则删除，原有自定义值原样写回）；`readMergedString` 读 HKCR 合并视图校验；`SHChangeNotify(SHCNE_ASSOCCHANGED)`；`FolderRegistry` 可注入后端（单测用 fake）。**前置 spike S1 已在本机实测**：HKCU 覆盖 default + 空串 `DelegateExecute` 后 HKCR 合并视图显示我们的命令，ShellExecute 打开文件夹确实走自定义命令。
+  - `FileShellWatcher.{h,cpp}`：`SetWinEventHook(EVENT_OBJECT_CREATE..SHOW)` 监听新顶层 `CabinetWClass`/`ExploreWClass` 窗口；启动时记录已有窗口不处理；事件触发先 `ShowWindow(SW_HIDE)` 防止闪烁，经 `IShellWindows → IServiceProvider(SID_STopLevelBrowser) → IShellBrowser → IShellView → IFolderView::GetFolder(IPersistFolder2) → GetCurFolder` 解析路径；回收站 `::{645FF040-...}` 映射为 `shell:RecycleBinFolder`；解析失败重试 10×80ms 后恢复显示并发出 `redirectFailed`（1s 内回滚）；成功则通过回调让 Tender 打开文件窗后 `PostMessage(WM_CLOSE)` 关闭被隐藏的 Explorer 窗口；路径抑制表（`suppressPath`，默认 8s）保证「用资源管理器打开/在资源管理器中显示」不被拦截。
+  - `FileManagerService::openInExplorer` 发 `explorerLaunched(dir)` 信号 → `ShellController` 写入 watcher 抑制表。
+  - `Settings` 新增 `fileManager.folderHandler`（默认 false）、`fileManager.redirectWindows`（默认 false）、`fileManager.selfHeal`（默认 true）、`fileManager.assocStatus`（默认 disabled）、`env.lastBuild`。`ShellController::start()`：folderHandler 开启时启动 reconcile（selfHeal 决定是否修复）、记录 build、10 分钟定时 reconcile；redirectWindows 开启时启动 watcher；`shutdown()` 停止定时器与 watcher。
+  - 设置页「文件管理器」新区块：三开关（接管文件夹打开 / 重定向资源管理器窗口 / 自动修复入口关联）+ 状态卡（ok/repaired/failed/fallback/disabled）+「重新应用」「恢复原生」按钮。
+  - CLI：`--folder-association-probe <file>`、`--apply-folder-association`、`--restore-folder-association`、`--redirect-probe <file>`（打开 `--file-path` 指定的 Explorer 窗口，验证 watcher 重定向到 Tender 并写 JSON）、`--no-folder-redirect`；`--redirect-probe` 自动启用 `--no-folder-redirect` 防误改注册表，但显式启动 watcher 做探针。
+  - 说明：按 §5 默认两个接管开关为 **false**（需在设置页或 CLI 开启）；`--no-folder-redirect` 下不写注册表也不装 watcher。
+- **【追加】Win+方向键**：`HotkeyState` 新增 `KeyLeft/Up/Right/Down` 与 `setWindowSnapEnabled`（仅文件窗口可见且激活时开启）；文件窗激活时 Win+←/→/↑/↓ 不再注入给 OS，而是发出 `winSnapLeft/Right/Up/Down` 动作（防连发重复触发、key-up 吞掉），经 `HotkeyHook::windowSnapRequested` → `ShellController` → `FileWindow.snapWindow(direction)`：
+  - Win+←/→：贴当前屏可用区域左/右半屏（保留 `normalGeometry` 供还原）；
+  - Win+↑：最大化（从贴靠最大化时保留贴靠前 `normalGeometry`）；
+  - Win+↓：最大化→还原；贴靠→恢复 `normalGeometry`；普通→最小化；
+  - 文件窗未激活时 Win+方向键仍走原通用转发（注入 Win+方向键给系统，不破坏其他应用的原生贴靠）。
+- **【追加·覆盖 §3.1 扩展名图标禁令】文件卡片显示「打开它的应用」图标**：用户 2026-12-19 新要求（截图：多个文件全显示通用文档 glyph）。`FileManagerService::applyShellFileIcons(IconStore*, entries)` 为每个非目录、无自定义图标/缩略图的文件按扩展名取 Shell 文件类型图标（`SHGetFileInfoW("x.<ext>", FILE_ATTRIBUTE_NORMAL, SHGFI_ICON|SHGFI_LARGEICON|SHGFI_USEFILEATTRIBUTES)`，即关联应用的图标），缓存进 `IconStore`（键 `fext:<hex>`）；`.exe`/`.lnk` 用真实路径取自身图标（键 `fic:<path-md5>`）；失败回落 `FileGlyph`。`FileListModel` 已暴露 `iconKey` 角色；`FileCard` 渲染优先级：自定义 `.ico`/图片缩略图（`iconFile`）> `image://icon/<iconKey>` 应用图标 > `FileGlyph`；`FileWindow`/`FilePickerWindow` delegate 绑定 `iconKey`；`FilePickerService` 也接收 `IconStore` 并应用；自定义 glyph 覆盖（`customIcon` 标记）不应用图标。文件夹/驱动器/回收站/标题栏仍为自绘 `FileGlyph`。
+- **验证（2026-12-19）**：
+  - `ctest --preset windows-msvc-release` 全绿：core **69 passed**（新增 `folderAssociationApplyReconcileRestore`、`fileShellWatcherHelpersAndSuppression`、`hotkeyWinArrowSnapForFileWindow`、选区 `setSelectedPaths`、`保持管理员方式运行` 文案、Shell 应用图标与可见拖拽指针断言）+ tokens 绿。
+  - `--redirect-probe` 实测（dist-smoke + scratch config）：普通目录 `ok=true`、`redirectedPath=C:\tmp\scratch\m4\redirect-target`、`fileWindowPath` 同步、`fileWindowVisible=true`、`explorerWindowClosed=true`（elapsed 2480ms）；回收站 `shell:RecycleBinFolder` 同样 `ok=true`、`explorerWindowClosed=true`、`fileWindowPath=shell:RecycleBinFolder`（3304ms）。修复点：Win11 `IShellBrowser::GetWindow()` 返回的是 tab 内容子窗口，需 `GetAncestor(..., GA_ROOT)` 匹配顶层 `CabinetWClass`。
+  - `--apply-folder-association` → `HKCR\Folder\shell\open\command` 合并视图变为 `"<exe>" --open-folder "%1"` + 空 `DelegateExecute`；`--folder-association-probe` `ok=true/applied=true/backupPresent=true/settingFolderHandler=true`；`--restore-folder-association` 后 HKCR 回到 `%SystemRoot%\Explorer.exe` + `{11dbb47c-...}`、HKCU 键删除、probe `disabled`、备份文件移除（与 apply 前快照一致）。
+  - `fileWindow` QML 冒烟（dist-smoke，`--no-folder-redirect`）：stderr 无 QML 错误/警告；截图确认文件卡片显示关联应用图标（txt=Notepad、docx=Word、pdf=PDF 应用、xlsx=Excel、md 关联应用），文件夹仍为自绘 glyph。
+  - 已部署 `dist\Tender.exe`（SHA256 `4DF40DBC49CD8BFB13449872CFDCEB1393D0A25B530E1E0201AF8694A76AA19B`，pid 18692，Responding；metro 任务栏模式，`Shell_TrayWnd` exstyle `0x800A0`）。

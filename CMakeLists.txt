@@ -40,6 +40,10 @@ set(APP_SOURCES
     src/core/FilePickerService.cpp
     src/core/FileTransferService.h
     src/core/FileTransferService.cpp
+    src/core/FolderAssociation.h
+    src/core/FolderAssociation.cpp
+    src/core/FileShellWatcher.h
+    src/core/FileShellWatcher.cpp
     src/core/NotificationService.h
     src/core/NotificationService.cpp
     src/core/RunMatcher.h
@@ -183,6 +187,8 @@ if(BUILD_TESTING)
         src/core/FileContextMenuClient.h src/core/FileContextMenuClient.cpp
         src/core/FilePickerService.h src/core/FilePickerService.cpp
         src/core/FileTransferService.h src/core/FileTransferService.cpp
+        src/core/FolderAssociation.h src/core/FolderAssociation.cpp
+        src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/core/StateService.h src/core/StateService.cpp
@@ -198,7 +204,7 @@ if(BUILD_TESTING)
     target_include_directories(TenderTests PRIVATE src)
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Test
-        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys)
+        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys uuid)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")

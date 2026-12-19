@@ -8,6 +8,7 @@ Item {
     property string path: ""
     property string iconKind: "file"
     property string iconFile: ""
+    property string iconKey: ""
     property bool selected: false
     property bool hidden: false
     property bool cut: false
@@ -82,8 +83,27 @@ Item {
             cache: true
         }
 
+        // Associated application icon ("打开它的应用"): shown for files when
+        // no custom .ico / thumbnail is active. Falls back to FileGlyph.
+        Image {
+            id: appIcon
+            visible: root.iconFile.length === 0 && root.iconKey.length > 0
+                     && status !== Image.Error
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 24
+            width: 52
+            height: 52
+            source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
+            sourceSize.width: 104
+            sourceSize.height: 104
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            asynchronous: true
+            cache: true
+        }
+
         FileGlyph {
-            visible: root.iconFile.length === 0 || customIcon.status === Image.Error
+            visible: !customIcon.visible && !appIcon.visible
             anchors.horizontalCenter: parent.horizontalCenter
             y: 24
             width: 52

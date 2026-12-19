@@ -81,6 +81,9 @@ public:
                                                     QString *error = nullptr);
     static void applyCustomIconsToEntries(const Settings *settings,
                                           QVector<FileEntry> &entries);
+    /// Show each file with the icon of its associated application (the
+    /// "打开它的应用" icon), cached per extension/type in IconStore.
+    static void applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries);
     static void sortEntriesBy(QVector<FileEntry> &entries, const QString &key, bool desc);
 
     /// "打开方式…" argument quoting + execution with a chosen executable.
@@ -123,6 +126,7 @@ public:
     Q_INVOKABLE void selectRow(int row, bool ctrl, bool shift);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void setSelectedPaths(const QStringList &paths);
     Q_INVOKABLE void openInExplorer(const QString &target);
     Q_INVOKABLE void setSort(const QString &key);
     Q_INVOKABLE void setSortKey(const QString &key);
@@ -184,6 +188,7 @@ signals:
     void renameRequested(const QString &path, const QString &newName);
     void newFolderRequested(const QString &dir, const QString &name);
     void restoreRequested(const QStringList &sources);
+    void explorerLaunched(const QString &dir);
     void shellContextItemsReady(int requestId, const QVariantList &items);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
@@ -210,6 +215,7 @@ private:
                                  QStringList *paths) const;
 
     Settings *m_settings = nullptr;
+    IconStore *m_icons = nullptr;
     FileContextMenuClient *m_contextMenu = nullptr;
     int m_shellMenuRequestId = 0;
     FileListModel m_model;

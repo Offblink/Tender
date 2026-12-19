@@ -431,6 +431,86 @@ Rectangle {
                 font.pixelSize: Expressive.type.caption.size
             }
 
+            ToggleRow {
+                label: "接管文件夹打开（HKCU 文件夹动词）"
+                checked: App.folderHandlerEnabled
+                onToggled: (c) => App.setFolderHandlerEnabled(c)
+            }
+
+            ToggleRow {
+                label: "重定向资源管理器窗口到 Tender"
+                checked: App.redirectWindowsEnabled
+                onToggled: (c) => App.setRedirectWindowsEnabled(c)
+            }
+
+            ToggleRow {
+                label: "自动修复入口关联"
+                checked: App.selfHealEnabled
+                onToggled: (c) => App.setSelfHealEnabled(c)
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 80
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.right: parent.right
+                    anchors.rightMargin: 228
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    Text {
+                        text: "入口关联状态：" + (App.assocStatus === "ok" ? "已生效"
+                            : App.assocStatus === "repaired" ? "已自动修复"
+                            : App.assocStatus === "failed" ? "未生效 / 应用失败"
+                            : App.assocStatus === "fallback" ? "已回落（仅窗口重定向）"
+                            : "未启用")
+                        color: App.assocStatus === "failed" ? Expressive.error : Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "仅写入 HKCU（当前用户），不改 HKLM、不需要管理员；关闭开关或「恢复原生」即还原原状。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+                    Button {
+                        text: "重新应用"
+                        buttonRole: 2
+                        onClicked: App.reapplyFolderAssociation()
+                    }
+                    Button {
+                        text: "恢复原生"
+                        buttonRole: 2
+                        onClicked: App.restoreFolderAssociation()
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "HKCU 文件夹动词接管双击/其它程序打开文件夹；窗口重定向拦截新开的资源管理器窗口（含回收站）。「用资源管理器打开」不会被拦截。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
             Item { width: 1; height: 12 }
 
             Text {

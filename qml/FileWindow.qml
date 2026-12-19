@@ -19,6 +19,7 @@ Window {
     property bool wasMinimized: false
     property bool maximized: false
     property bool maxAnimating: false
+    property bool snapped: false
     property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
     property Item draggingCard: null
     property string dragTargetLabel: ""
@@ -35,6 +36,22 @@ Window {
     property string lastClickPath: ""
     property double lastClickAt: 0
     property bool pendingNewFolderRename: false
+    property bool marqueePressed: false
+    property bool marqueeActive: false
+    property string marqueeMode: ""
+    property real marqueePressX: 0
+    property real marqueePressY: 0
+    property real marqueeMouseX: 0
+    property real marqueeMouseY: 0
+    property real marqueeStartX: 0
+    property real marqueeStartY: 0
+    property real marqueeCurrentX: 0
+    property real marqueeCurrentY: 0
+    property var marqueeBase: []
+    property int marqueeModifiers: 0
+    property bool marqueeAdditive: false
+    property int smudgeAnchorRow: -1
+    property bool smudgeRemove: false
     property bool menuBackdrop: false
     property string menuPath: ""
     property var menuItems: []
@@ -47,7 +64,7 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
                                  || sortMenu.open || sortMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
-                                 || renamePath.length > 0
+                                 || renamePath.length > 0 || marqueePressed || marqueeActive
 
     function startRename(path) {
         if (win.recycleView || path.length === 0)
@@ -188,10 +205,65 @@ Window {
         if (newMax)
             win.normalGeometry = oldRect
         win.maximized = newMax
+        win.snapped = false
         win.x = target.x
         win.y = target.y
         win.width = target.width
         win.height = target.height
+    }
+
+    // Win+Left/Right snap to the left/right half of the current screen,
+    // Win+Up maximizes and Win+Down restores/un-snaps or minimizes —
+    // matching Explorer's Win+Arrow behavior for the Tender file window.
+    function applySnapGeometry(target) {
+        win.cancelMaxAnimation()
+        if (!win.snapped && !win.maximized)
+            win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
+        win.maximized = false
+        win.snapped = true
+        win.x = target.x
+        win.y = target.y
+        win.width = target.width
+        win.height = target.height
+    }
+
+    function snapWindow(direction) {
+        if (direction === "left" || direction === "right") {
+            if (win.maxAnimating)
+                return
+            const avail = App.screenAvailableGeometry(win.x + win.width / 2,
+                                                      win.y + win.height / 2)
+            const w = Math.max(win.minimumWidth, Math.floor(avail.width / 2))
+            const h = Math.max(win.minimumHeight, avail.height)
+            const target = Qt.rect(direction === "left" ? avail.x : avail.x + avail.width - w,
+                                   avail.y, w, h)
+            win.applySnapGeometry(target)
+        } else if (direction === "up") {
+            if (!win.maximized) {
+                const prevNormal = win.normalGeometry
+                const wasSnapped = win.snapped
+                win.toggleMaximize()
+                if (wasSnapped) {
+                    win.normalGeometry = prevNormal
+                    win.snapped = false
+                }
+            }
+        } else if (direction === "down") {
+            if (win.maximized) {
+                win.toggleMaximize()
+            } else if (win.snapped) {
+                const target = win.normalGeometry
+                win.cancelMaxAnimation()
+                win.snapped = false
+                win.maximized = false
+                win.x = target.x
+                win.y = target.y
+                win.width = target.width
+                win.height = target.height
+            } else {
+                win.playMinimize()
+            }
+        }
     }
 
     function toggleMaximize() {
@@ -415,6 +487,30 @@ Window {
         onTriggered: win.updateDragPointer()
     }
 
+    Timer {
+        id: marqueeScrollTimer
+        interval: 30
+        repeat: true
+        onTriggered: {
+            if (!win.marqueeActive || !win.marqueePressed) {
+                stop()
+                return
+            }
+            var edge = 34
+            var maxY = Math.max(0, grid.contentHeight - grid.height)
+            var ny = grid.contentY
+            if (win.marqueeMouseY < edge)
+                ny -= 16
+            else if (win.marqueeMouseY > grid.height - edge)
+                ny += 16
+            ny = Math.max(0, Math.min(maxY, ny))
+            if (ny !== grid.contentY) {
+                grid.contentY = ny
+                win.applyMarqueeSelection()
+            }
+        }
+    }
+
     // ---------------- menus / dialogs ----------------
     function showContextMenu(path, backdrop, x, y) {
         sortMenu.close()
@@ -577,6 +673,212 @@ Window {
             return -1
         var idx = row * grid.cols + col
         return idx < grid.count ? idx : -1
+    }
+
+    // ---------------- marquee / Ctrl+drag smudge selection ----------------
+    function copyPathList(list) {
+        var out = []
+        if (!list)
+            return out
+        for (var i = 0; i < list.length; ++i)
+            out.push(String(list[i]))
+        return out
+    }
+
+    function nearestRowAt(viewX, viewY) {
+        if (grid.count <= 0 || grid.cellWidth <= 0 || grid.cellHeight <= 0)
+            return -1
+        var px = viewX + grid.contentX
+        var py = viewY + grid.contentY
+        var col = Math.floor(px / grid.cellWidth)
+        var row = Math.floor(py / grid.cellHeight)
+        if (col < 0)
+            col = 0
+        if (col >= grid.cols)
+            col = grid.cols - 1
+        if (row < 0)
+            row = 0
+        var idx = row * grid.cols + col
+        if (idx >= grid.count)
+            idx = grid.count - 1
+        return idx < 0 ? 0 : idx
+    }
+
+    function rowsIntersectingMarquee(sx, sy, cx, cy) {
+        var rows = []
+        if (grid.count <= 0 || grid.cellWidth <= 0 || grid.cellHeight <= 0)
+            return rows
+        var x1 = Math.min(sx, cx)
+        var x2 = Math.max(sx, cx)
+        var y1 = Math.min(sy, cy)
+        var y2 = Math.max(sy, cy)
+        var cw = grid.cellWidth
+        var ch = grid.cellHeight
+        for (var i = 0; i < grid.count; ++i) {
+            var col = i % grid.cols
+            var row = Math.floor(i / grid.cols)
+            var rx = col * cw + 6
+            var ry = row * ch + 6
+            var rw = cw - 12
+            var rh = win.cardHeight
+            if (rx < x2 && rx + rw > x1 && ry < y2 && ry + rh > y1)
+                rows.push(i)
+        }
+        return rows
+    }
+
+    function beginMarqueePress(mouse) {
+        win.marqueePressed = true
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        win.marqueePressX = mouse.x
+        win.marqueePressY = mouse.y
+        win.marqueeMouseX = mouse.x
+        win.marqueeMouseY = mouse.y
+        win.marqueeStartX = mouse.x + grid.contentX
+        win.marqueeStartY = mouse.y + grid.contentY
+        win.marqueeCurrentX = win.marqueeStartX
+        win.marqueeCurrentY = win.marqueeStartY
+        win.marqueeBase = win.copyPathList(File.selectedPaths())
+        win.marqueeModifiers = mouse.modifiers
+        // Ctrl+拖动 = 涂抹多选（Feel shelf 语义），Shift = 追加框选。
+        win.marqueeAdditive = (mouse.modifiers & Qt.ShiftModifier) !== 0
+        win.smudgeAnchorRow = -1
+        win.smudgeRemove = false
+        marqueeScrollTimer.stop()
+    }
+
+    function updateMarquee(mouse) {
+        if (!win.marqueePressed)
+            return
+        win.marqueeMouseX = mouse.x
+        win.marqueeMouseY = mouse.y
+        if (!win.marqueeActive) {
+            if (Math.abs(mouse.x - win.marqueePressX) <= 4
+                    && Math.abs(mouse.y - win.marqueePressY) <= 4)
+                return
+            if ((win.marqueeModifiers & Qt.ControlModifier) !== 0) {
+                if (grid.count <= 0)
+                    return
+                win.marqueeMode = "smudge"
+                var anchor = win.nearestRowAt(win.marqueePressX, win.marqueePressY)
+                win.smudgeAnchorRow = anchor
+                var anchorPath = anchor >= 0 ? File.rowPath(anchor) : ""
+                win.smudgeRemove = anchorPath.length > 0
+                        && win.marqueeBase.indexOf(anchorPath) >= 0
+            } else {
+                win.marqueeMode = "rect"
+            }
+            win.marqueeActive = true
+        }
+        win.updateMarqueeAutoScroll()
+        win.applyMarqueeSelection()
+    }
+
+    function updateMarqueeAutoScroll() {
+        if (!win.marqueeActive) {
+            marqueeScrollTimer.stop()
+            return
+        }
+        var edge = 34
+        var near = win.marqueeMouseY < edge || win.marqueeMouseY > grid.height - edge
+        if (near && grid.contentHeight > grid.height + 1)
+            marqueeScrollTimer.restart()
+        else
+            marqueeScrollTimer.stop()
+    }
+
+    function applyMarqueeSelection() {
+        if (!win.marqueeActive)
+            return
+        var curX = win.marqueeMouseX + grid.contentX
+        var curY = win.marqueeMouseY + grid.contentY
+        win.marqueeCurrentX = curX
+        win.marqueeCurrentY = curY
+        var result = []
+        var seen = {}
+        if (win.marqueeMode === "smudge") {
+            var idx = win.nearestRowAt(win.marqueeMouseX, win.marqueeMouseY)
+            if (idx < 0 || win.smudgeAnchorRow < 0)
+                return
+            var lo = Math.min(win.smudgeAnchorRow, idx)
+            var hi = Math.max(win.smudgeAnchorRow, idx)
+            var rangePaths = {}
+            for (var r = lo; r <= hi; ++r) {
+                var rp = File.rowPath(r)
+                if (rp.length > 0)
+                    rangePaths[rp] = true
+            }
+            if (win.smudgeRemove) {
+                for (var i = 0; i < win.marqueeBase.length; ++i) {
+                    var bp = win.marqueeBase[i]
+                    if (!rangePaths[bp] && !seen[bp]) {
+                        seen[bp] = true
+                        result.push(bp)
+                    }
+                }
+            } else {
+                for (var j = 0; j < win.marqueeBase.length; ++j) {
+                    var basePath = win.marqueeBase[j]
+                    if (!seen[basePath]) {
+                        seen[basePath] = true
+                        result.push(basePath)
+                    }
+                }
+                for (var rr = lo; rr <= hi; ++rr) {
+                    var addPath = File.rowPath(rr)
+                    if (addPath.length > 0 && !seen[addPath]) {
+                        seen[addPath] = true
+                        result.push(addPath)
+                    }
+                }
+            }
+        } else {
+            var hits = win.rowsIntersectingMarquee(win.marqueeStartX, win.marqueeStartY,
+                                                   curX, curY)
+            if (win.marqueeAdditive) {
+                for (var b = 0; b < win.marqueeBase.length; ++b) {
+                    var p = win.marqueeBase[b]
+                    if (!seen[p]) {
+                        seen[p] = true
+                        result.push(p)
+                    }
+                }
+            }
+            for (var h = 0; h < hits.length; ++h) {
+                var hp = File.rowPath(hits[h])
+                if (hp.length > 0 && !seen[hp]) {
+                    seen[hp] = true
+                    result.push(hp)
+                }
+            }
+        }
+        File.setSelectedPaths(result)
+    }
+
+    function endMarquee() {
+        if (!win.marqueePressed)
+            return
+        var wasActive = win.marqueeActive
+        win.marqueePressed = false
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        marqueeScrollTimer.stop()
+        if (!wasActive) {
+            File.clearSelection()
+            win.lastClickPath = ""
+        }
+        grid.forceActiveFocus()
+    }
+
+    function cancelMarquee() {
+        if (!win.marqueePressed && !win.marqueeActive)
+            return
+        win.marqueePressed = false
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        marqueeScrollTimer.stop()
+        File.setSelectedPaths(win.marqueeBase)
     }
 
     // ---------------- shared small components ----------------
@@ -1304,6 +1606,7 @@ Window {
                             required property bool isDir
                             required property string iconKind
                             required property string iconFile
+                            required property string iconKey
                             required property bool selected
                             required property bool hidden
                             required property bool cut
@@ -1322,6 +1625,7 @@ Window {
                                 path: cardSlot.path
                                 iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
                                 iconFile: cardSlot.iconFile
+                                iconKey: cardSlot.iconKey
                                 selected: cardSlot.selected
                                 hidden: cardSlot.hidden
                                 cut: cardSlot.cut
@@ -1455,11 +1759,14 @@ Window {
                     }
 
                     // Right click: on a card selects + opens its menu, on blank opens the backdrop menu.
-                    // Left click on blank clears the selection; on a card it falls through to FileCard.
+                    // Left drag on blank: marquee (Shift = additive); Ctrl+drag = smudge paint
+                    // selection (Feel shelf semantics); plain left click clears selection.
+                    // Left press on a card falls through to FileCard (selection / drag / rename).
                     MouseArea {
                         id: gridRightClick
                         z: 5
                         anchors.fill: parent
+                        hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: (mouse) => {
                             var idx = win.rowIndexAt(mouse.x, mouse.y)
@@ -1470,8 +1777,7 @@ Window {
                                 }
                                 if (win.renamePath.length > 0)
                                     win.commitRename()
-                                File.clearSelection()
-                                win.lastClickPath = ""
+                                win.beginMarqueePress(mouse)
                                 mouse.accepted = true
                                 return
                             }
@@ -1492,6 +1798,34 @@ Window {
                                 win.showContextMenu("", true, p.x, p.y)
                             }
                             mouse.accepted = true
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (win.marqueePressed)
+                                win.updateMarquee(mouse)
+                        }
+                        onReleased: (mouse) => {
+                            if (mouse.button === Qt.LeftButton && win.marqueePressed)
+                                win.endMarquee()
+                        }
+                        onCanceled: win.cancelMarquee()
+                    }
+
+                    Item {
+                        id: marqueeLayer
+                        z: 7
+                        anchors.fill: parent
+                        clip: true
+                        visible: win.marqueeActive && win.marqueeMode === "rect"
+
+                        Rectangle {
+                            x: Math.min(win.marqueeStartX, win.marqueeCurrentX) - grid.contentX
+                            y: Math.min(win.marqueeStartY, win.marqueeCurrentY) - grid.contentY
+                            width: Math.abs(win.marqueeCurrentX - win.marqueeStartX)
+                            height: Math.abs(win.marqueeCurrentY - win.marqueeStartY)
+                            radius: 4
+                            color: Expressive.withAlpha(App.accentColor, 0.14)
+                            border.width: 1.5
+                            border.color: App.accentColor
                         }
                     }
 
@@ -1827,7 +2161,9 @@ Window {
         sequence: "Esc"
         enabled: !confirmDialog.open && win.renamePath.length === 0
         onActivated: {
-            if (contextMenu.open || contextMenu.closing)
+            if (win.marqueePressed || win.marqueeActive)
+                win.cancelMarquee()
+            else if (contextMenu.open || contextMenu.closing)
                 contextMenu.close()
             else if (sortMenu.open || sortMenu.closing)
                 sortMenu.close()

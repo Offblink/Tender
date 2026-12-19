@@ -303,6 +303,29 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
+    // Win+Arrow -> Tender file window snap (only while the file window is
+    // active; otherwise the generic forwarding below injects Win+Arrow so
+    // other applications keep their native snap behavior).
+    if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && m_windowSnapEnabled
+        && (vk == KeyLeft || vk == KeyRight || vk == KeyUp || vk == KeyDown)) {
+        r.swallow = true;
+        if (down) {
+            m_winCombo = true;
+            if (!m_swallowUps.contains(vk)) {
+                m_swallowUps.insert(vk);
+                if (vk == KeyLeft)
+                    r.action = QStringLiteral("winSnapLeft");
+                else if (vk == KeyRight)
+                    r.action = QStringLiteral("winSnapRight");
+                else if (vk == KeyUp)
+                    r.action = QStringLiteral("winSnapUp");
+                else
+                    r.action = QStringLiteral("winSnapDown");
+            }
+        }
+        return r;
+    }
+
     // Win+E -> Tender file window (handled, not forwarded).
     if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk == KeyE
         && m_explorerEnabled) {

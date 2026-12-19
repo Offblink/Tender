@@ -29,6 +29,9 @@ public:
     void uninstall();
     bool isInstalled() const { return m_hook != nullptr; }
     void setProbeFile(const QString &path);
+    /// Thread-safe: tells the hook whether the Tender file window owns the
+    /// foreground, so Win+Arrow snaps it instead of being forwarded to the OS.
+    void setWindowSnapEnabled(bool enabled);
 
 signals:
     void startTapped();
@@ -41,6 +44,7 @@ signals:
     void volumeDownTapped();
     void muteTapped();
     void explorerTapped();
+    void windowSnapRequested(const QString &direction);
     void winTabShow();
     void altTabShow(bool backward);
     void altTabStep(int delta);
