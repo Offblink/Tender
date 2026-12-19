@@ -21,6 +21,7 @@ Window {
     readonly property var items: Desktop.items
     readonly property var positions: Desktop.positions
     readonly property var selectedPaths: Desktop.selectedPaths
+    readonly property var cutPaths: Desktop.cutPaths
     readonly property bool autoArrangeValue: Desktop.autoArrange
 
     // interaction state
@@ -48,6 +49,18 @@ Window {
     property bool externalTrashActive: false
     property bool externalTrashHover: false
     property string dragHintText: ""
+    property string dragAction: "move"
+
+    // Ctrl+drag smudge selection (matches FileWindow Ctrl+drag semantics)
+    property bool smudgePressed: false
+    property bool smudgeActive: false
+    property string smudgeAnchorPath: ""
+    property var smudgeBase: []
+    property bool smudgeRemove: false
+    property real smudgePressX: 0
+    property real smudgePressY: 0
+    property var smudgeAnchorSlot: [0, 0]
+    property bool smudgeSuppressClick: false
 
     // hover tooltip
     property string hoverPath: ""
@@ -80,6 +93,8 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
     readonly property bool shortcutsBlocked: menuOpen || confirmDialog.open
                                                 || renamePath.length > 0 || marqueePressed || marqueeActive
+                                                || smudgePressed || smudgeActive
+                                                || dragMoved || dragPath.length > 0
     readonly property real dragDx: pointerX - dragPressX
     readonly property real dragDy: pointerY - dragPressY
     // Bottom trash can: Android-launcher style drop zone above the taskbar.
@@ -139,8 +154,11 @@ Window {
         var srcSlot = positions[dragP] || [0, 0]
         var src = Math.max(0, srcSlot[1]) * c + Math.max(0, Math.min(c - 1, srcSlot[0]))
         var tgt = Math.max(0, targetSlot[1]) * c + Math.max(0, Math.min(c - 1, targetSlot[0]))
-        if (tgt === src)
-            return {}
+        if (tgt === src) {
+            var same = {}
+            same[dragP] = [tgt % c, Math.floor(tgt / c)]
+            return same
+        }
         if (occ[tgt] === undefined) {
             var only = {}
             only[dragP] = [tgt % c, Math.floor(tgt / c)]
@@ -218,8 +236,12 @@ Window {
         }
         dc = Math.max(-minC, Math.min(c - 1 - maxC, dc))
         dr = Math.max(-minR, dr)
-        if (dc === 0 && dr === 0)
-            return {}
+        if (dc === 0 && dr === 0) {
+            var still = {}
+            for (var z = 0; z < list.length; ++z)
+                still[list[z]] = origSlot(list[z])
+            return still
+        }
         var targets = {}
         var tKeys = {}
         for (var t = 0; t < list.length; ++t) {
@@ -333,15 +355,107 @@ Window {
         return gx >= trashX && gx <= trashX + trashW && gy >= trashY && gy <= trashY + trashH
     }
 
-    function dragHintFor(folderPath, overTrash, count) {
+    function dragHintFor(folderPath, overTrash, count, action) {
         if (overTrash)
             return count > 1 ? ("移入回收站（" + count + " 项）") : "移入回收站"
+        var act = action || "move"
         if (folderPath.length > 0) {
             var it = itemFor(folderPath)
             var nm = it ? it.name : ""
+            if (act === "copy")
+                return count > 1 ? (count + " 个项目 → 复制到 " + nm) : ("复制到 " + nm)
+            if (act === "link")
+                return count > 1 ? (count + " 个项目 → 在 " + nm + " 创建快捷方式")
+                                   : ("在 " + nm + " 创建快捷方式")
             return count > 1 ? (count + " 个项目 → 移到 " + nm) : ("移到 " + nm)
         }
+        if (act === "copy")
+            return count > 1 ? (count + " 个项目 → 复制到桌面") : "复制到桌面"
+        if (act === "link")
+            return count > 1 ? (count + " 个项目 → 在桌面创建快捷方式") : "在桌面创建快捷方式"
         return ""
+    }
+
+    function nearestSlotForPoint(gx, gy) {
+        var c = Math.max(1, cols)
+        var col = Math.max(0, Math.min(c - 1, Math.floor((gx - pad) / cellW)))
+        var row = Math.max(0, Math.floor((gy - pad) / cellH))
+        return [col, row]
+    }
+
+    function refreshFileDrag(gx, gy) {
+        var act = App.desktopDragActionModifier()
+        dragAction = act
+        trashHover = inTrashZone(gx, gy)
+        fileDropTarget = trashHover ? "" : findFolderTarget(gx, gy)
+        dragHintText = dragHintFor(fileDropTarget, trashHover, dragPaths.length, act)
+        if (Object.keys(previewMap).length > 0)
+            previewMap = ({})
+    }
+
+    function applySmudgeSelection(gx, gy) {
+        var c = Math.max(1, cols)
+        var cur = nearestSlotForPoint(gx, gy)
+        var a = smudgeAnchorSlot
+        var aIdx = Math.max(0, a[1]) * c + Math.max(0, Math.min(c - 1, a[0]))
+        var cIdx = cur[1] * c + cur[0]
+        var lo = Math.min(aIdx, cIdx)
+        var hi = Math.max(aIdx, cIdx)
+        var range = {}
+        for (var i = 0; i < items.length; ++i) {
+            var p = items[i].path
+            var s = origSlot(p)
+            var idx = s[1] * c + s[0]
+            if (idx >= lo && idx <= hi)
+                range[p] = true
+        }
+        var out = []
+        var seen = {}
+        if (smudgeRemove) {
+            for (var b = 0; b < smudgeBase.length; ++b) {
+                var bp = smudgeBase[b]
+                if (!range[bp] && !seen[bp]) {
+                    seen[bp] = true
+                    out.push(bp)
+                }
+            }
+        } else {
+            for (var j = 0; j < smudgeBase.length; ++j) {
+                var basePath = smudgeBase[j]
+                if (!seen[basePath]) {
+                    seen[basePath] = true
+                    out.push(basePath)
+                }
+            }
+            for (var k = 0; k < items.length; ++k) {
+                var ip = items[k].path
+                if (range[ip] && !seen[ip]) {
+                    seen[ip] = true
+                    out.push(ip)
+                }
+            }
+        }
+        Desktop.setSelectedPaths(out)
+    }
+
+    function beginBlankSmudge(gx, gy) {
+        smudgePressed = true
+        smudgeActive = false
+        smudgeAnchorPath = ""
+        smudgeBase = Desktop.selectedPaths.slice()
+        smudgeRemove = false
+        smudgePressX = gx
+        smudgePressY = gy
+        smudgeAnchorSlot = nearestSlotForPoint(gx, gy)
+    }
+
+    function cancelSmudge() {
+        if (!smudgePressed && !smudgeActive)
+            return
+        Desktop.setSelectedPaths(smudgeBase.slice())
+        smudgePressed = false
+        smudgeActive = false
+        dragPath = ""
     }
 
     function formatSize(bytes) {
@@ -408,11 +522,13 @@ Window {
         fileDropTarget = ""
         trashHover = false
         dragHintText = ""
+        dragAction = "move"
     }
 
     function beginDrag(path, mods) {
         var alt = (mods & Qt.AltModifier) !== 0
         dragMode = alt ? "reorder" : "files"
+        dragAction = alt ? "move" : App.desktopDragActionModifier()
         var paths = []
         if (Desktop.isSelected(path) && Desktop.selectedPaths.length >= 2) {
             var sel = Desktop.selectedPaths
@@ -443,8 +559,19 @@ Window {
         hideTooltip()
     }
 
+    function startSmudgeOnCard(path, gx, gy) {
+        smudgePressed = true
+        smudgeActive = false
+        smudgeAnchorPath = path
+        smudgeBase = Desktop.selectedPaths.slice()
+        smudgeRemove = smudgeBase.indexOf(path) >= 0
+        smudgePressX = gx
+        smudgePressY = gy
+        smudgeAnchorSlot = origSlot(path)
+    }
+
     // ---------------- card interactions ----------------
-    function cardPressed(path, gx, gy) {
+    function cardPressed(path, gx, gy, mods) {
         pointerX = gx
         pointerY = gy
         var pos = positions[path] || [0, 0]
@@ -462,28 +589,65 @@ Window {
         fileDropTarget = ""
         trashHover = false
         dragHintText = ""
+        dragAction = "move"
+        smudgePressed = false
+        smudgeActive = false
+        smudgeSuppressClick = false
+        if ((mods & Qt.ControlModifier) !== 0)
+            startSmudgeOnCard(path, gx, gy)
         hideTooltip()
     }
 
     function cardMoved(path, gx, gy, mods) {
-        if (dragPath !== path)
+        if (dragPath !== path && !smudgePressed)
             return
         pointerX = gx
         pointerY = gy
+        if (smudgePressed) {
+            if (!smudgeActive) {
+                if (Math.abs(gx - smudgePressX) <= 4 && Math.abs(gy - smudgePressY) <= 4)
+                    return
+                smudgeActive = true
+            }
+            applySmudgeSelection(gx, gy)
+            return
+        }
         if (!dragMoved) {
-            if (Math.abs(gx - dragPressX) > 5 || Math.abs(gy - dragPressY) > 5)
-                beginDrag(path, mods)
-            else
+            if (Math.abs(gx - dragPressX) <= 5 && Math.abs(gy - dragPressY) <= 5)
                 return
+            // Ctrl held before the drag threshold = smudge selection instead
+            // of a file/reorder drag.
+            if ((mods & Qt.ControlModifier) !== 0) {
+                startSmudgeOnCard(path, dragPressX, dragPressY)
+                smudgeActive = true
+                applySmudgeSelection(gx, gy)
+                return
+            }
+            beginDrag(path, mods)
         }
         if (gx < 0 || gy < 0 || gx > win.width || gy > win.height) {
-            var paths = dragPaths.slice()
-            if (paths.length === 0)
-                paths = [path]
+            var outPaths = dragPaths.slice()
+            if (outPaths.length === 0)
+                outPaths = [path]
+            var outMode = dragMode
+            var outAction = outMode === "reorder" ? "move" : App.desktopDragActionModifier()
             endDrag()
-            if (paths.length > 0) {
+            if (outPaths.length > 0 && outMode !== "reorder") {
                 draggingExternal = true
-                App.startDesktopFileDrag(paths)
+                App.startDesktopFileDrag(outPaths, outAction)
+                draggingExternal = false
+            }
+            return
+        }
+        if (dragMode === "files" && App.desktopDragShouldStartNative()) {
+            var nativePaths = dragPaths.slice()
+            if (nativePaths.length === 0)
+                nativePaths = [path]
+            var nativeAction = App.desktopDragActionModifier()
+            endDrag()
+            if (nativePaths.length > 0) {
+                draggingExternal = true
+                App.startDesktopFileDrag(nativePaths, nativeAction)
                 draggingExternal = false
             }
             return
@@ -506,15 +670,19 @@ Window {
                 : computePreview(path, [col, row])
             setPreviewIfChanged(next)
         } else {
-            trashHover = inTrashZone(gx, gy)
-            fileDropTarget = trashHover ? "" : findFolderTarget(gx, gy)
-            dragHintText = dragHintFor(fileDropTarget, trashHover, dragPaths.length)
-            if (Object.keys(previewMap).length > 0)
-                previewMap = ({})
+            refreshFileDrag(gx, gy)
         }
     }
 
     function cardReleased(path, mods) {
+        if (smudgePressed) {
+            if (smudgeActive)
+                smudgeSuppressClick = true
+            smudgePressed = false
+            smudgeActive = false
+            dragPath = ""
+            return
+        }
         if (dragPath !== path)
             return
         if (!dragMoved) {
@@ -530,7 +698,6 @@ Window {
         var preview = previewMap
         var folder = fileDropTarget
         var trash = trashHover
-        var ctrl = (mods & Qt.ControlModifier) !== 0
         if (mode === "reorder") {
             var entries = []
             if (preview && !autoArrangeValue) {
@@ -545,15 +712,26 @@ Window {
             endDrag()
             return
         }
+        var action = App.desktopDragActionModifier()
+        if ((mods & Qt.ControlModifier) !== 0)
+            action = "copy"
+        else if ((mods & Qt.AltModifier) !== 0)
+            action = "link"
         endDrag()
         if (trash) {
             Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
         } else if (folder.length > 0) {
-            Desktop.dropPaths(paths, folder, ctrl ? "copy" : "move")
+            Desktop.dropPaths(paths, folder, action)
+        } else if (action === "copy" || action === "link") {
+            Desktop.dropPaths(paths, "", action)
         }
     }
 
     function cardClicked(path, ctrl, shift, onName) {
+        if (smudgeSuppressClick) {
+            smudgeSuppressClick = false
+            return
+        }
         if (menuOpen || renamePath.length > 0)
             return
         Desktop.selectPath(path, ctrl, shift)
@@ -795,7 +973,8 @@ Window {
             Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
             return
         }
-        Desktop.dropPaths(paths, targetPath || "", action === "copy" ? "copy" : "move")
+        Desktop.dropPaths(paths, targetPath || "",
+                          action === "copy" ? "copy" : (action === "link" ? "link" : "move"))
     }
 
     function requestDelete(permanent) {
@@ -844,6 +1023,10 @@ Window {
                 contextMenu.close()
                 return true
             }
+            if (smudgePressed || smudgeActive) {
+                cancelSmudge()
+                return true
+            }
             if (marqueePressed || marqueeActive) {
                 marqueePressed = false
                 marqueeActive = false
@@ -863,6 +1046,10 @@ Window {
         }
         if (renamePath.length > 0)
             return false
+        if (shortcutsBlocked)
+            return false
+        var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+        var shift = (event.modifiers & Qt.ShiftModifier) !== 0
         if (event.key === Qt.Key_F2) {
             if (Desktop.selectedPaths.length === 1) {
                 startRename(Desktop.selectedPaths[0])
@@ -871,20 +1058,46 @@ Window {
             return false
         }
         if (event.key === Qt.Key_Delete) {
-            requestDelete((event.modifiers & Qt.ShiftModifier) !== 0)
+            requestDelete(shift)
             return true
         }
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (ctrl && shift) {
+                var sel = Desktop.selectedPaths
+                if (sel.length === 1)
+                    Desktop.runAsAdminOnce(sel[0])
+                return true
+            }
             openSelected()
             return true
         }
-        if (event.key === Qt.Key_A && (event.modifiers & Qt.ControlModifier) !== 0) {
-            Desktop.selectAll()
+        if (ctrl && shift && event.key === Qt.Key_C) {
+            Desktop.copyPath("")
             return true
         }
-        if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier) !== 0
-                && (event.modifiers & Qt.ShiftModifier) !== 0) {
-            Desktop.copyPath("")
+        if (ctrl && event.key === Qt.Key_C) {
+            Desktop.copySelection()
+            return true
+        }
+        if (ctrl && event.key === Qt.Key_X) {
+            Desktop.cutSelection()
+            return true
+        }
+        if (ctrl && event.key === Qt.Key_V) {
+            Desktop.paste()
+            return true
+        }
+        if (ctrl && shift && event.key === Qt.Key_N) {
+            Desktop.invokeContextMenu("newFolder", "")
+            return true
+        }
+        if (ctrl && event.key === Qt.Key_Z) {
+            if (typeof File !== "undefined" && File.canUndo)
+                File.undoLastAction()
+            return true
+        }
+        if (ctrl && event.key === Qt.Key_A) {
+            Desktop.selectAll()
             return true
         }
         if (event.key === Qt.Key_F5) {
@@ -898,11 +1111,20 @@ Window {
     }
 
     Timer {
+        id: dragModifierTimer
+        interval: 40
+        repeat: true
+        running: win.dragMoved && win.dragMode === "files" && !win.draggingExternal
+        onTriggered: win.refreshFileDrag(win.pointerX, win.pointerY)
+    }
+
+    Timer {
         id: hoverTimer
         interval: 300
         repeat: false
         onTriggered: {
             if (win.hoverPath.length === 0 || win.dragMoved || win.dragPath.length > 0
+                    || win.smudgePressed || win.smudgeActive
                     || win.menuOpen || win.renamePath.length > 0)
                 return
             var it = win.itemFor(win.hoverPath)
@@ -977,18 +1199,40 @@ Window {
                 }
                 if (win.renamePath.length > 0)
                     win.cancelRename()
+                if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
+                    win.beginBlankSmudge(g.x, g.y)
+                    if (rootItem)
+                        rootItem.forceActiveFocus()
+                    return
+                }
+                win.smudgePressed = false
+                win.smudgeActive = false
                 win.marqueePressed = true
                 win.marqueeActive = false
                 win.marqueePressX = g.x
                 win.marqueePressY = g.y
                 win.marqueeMouseX = g.x
                 win.marqueeMouseY = g.y
-                win.marqueeAdditive = (mouse.modifiers & Qt.ControlModifier) !== 0
+                win.marqueeAdditive = (mouse.modifiers & Qt.ShiftModifier) !== 0
                 win.marqueeBase = win.marqueeAdditive ? Desktop.selectedPaths.slice() : []
                 if (rootItem)
                     rootItem.forceActiveFocus()
             }
             onPositionChanged: (mouse) => {
+                if (win.smudgePressed) {
+                    if (!pressed)
+                        return
+                    var sg = mapToItem(null, mouse.x, mouse.y)
+                    if (!win.smudgeActive) {
+                        if (Math.abs(sg.x - win.smudgePressX) > 4
+                                || Math.abs(sg.y - win.smudgePressY) > 4)
+                            win.smudgeActive = true
+                        else
+                            return
+                    }
+                    win.applySmudgeSelection(sg.x, sg.y)
+                    return
+                }
                 if (!win.marqueePressed || !pressed)
                     return
                 var g = mapToItem(null, mouse.x, mouse.y)
@@ -1004,6 +1248,13 @@ Window {
                 win.applyMarqueeSelection()
             }
             onReleased: {
+                if (win.smudgePressed) {
+                    if (!win.smudgeActive)
+                        Desktop.clearSelection()
+                    win.smudgePressed = false
+                    win.smudgeActive = false
+                    return
+                }
                 if (!win.marqueePressed)
                     return
                 if (!win.marqueeActive) {
@@ -1016,6 +1267,10 @@ Window {
                 win.marqueeActive = false
             }
             onCanceled: {
+                if (win.smudgePressed) {
+                    win.cancelSmudge()
+                    return
+                }
                 win.marqueePressed = false
                 win.marqueeActive = false
             }
@@ -1029,10 +1284,30 @@ Window {
                 var paths = win.collectDropPaths(drop)
                 if (paths.length === 0)
                     return
-                var action = drop.proposedAction === Qt.CopyAction ? "copy" : "move"
+                var action = drop.proposedAction === Qt.CopyAction
+                    ? "copy"
+                    : (drop.proposedAction === Qt.LinkAction ? "link" : "move")
                 drop.acceptProposedAction()
                 win.handleDroppedPaths(paths, "", action)
             }
+        }
+
+        // Alt reorder target slot indicator (magnetic snap preview).
+        Rectangle {
+            id: reorderIndicator
+            visible: win.dragMoved && win.dragMode === "reorder" && !win.autoArrangeValue
+                     && win.previewMap && win.previewMap[win.dragPath] !== undefined
+            z: 1
+            readonly property var targetSlot: (win.previewMap && win.previewMap[win.dragPath])
+                ? win.previewMap[win.dragPath] : [0, 0]
+            x: win.pad + targetSlot[0] * win.cellW + 2
+            y: win.pad + targetSlot[1] * win.cellH + 2
+            width: win.cellW - 4
+            height: win.cellH - 4
+            radius: Expressive.shapeLgInc
+            color: Expressive.withAlpha(App.accentColor, 0.10)
+            border.width: 1.5
+            border.color: App.accentColor
         }
 
         Repeater {
@@ -1043,14 +1318,21 @@ Window {
                 readonly property var slot: win.slotFor(itemPath)
                 readonly property bool isDragCard: win.dragMoved
                     && win.dragPaths.indexOf(itemPath) >= 0
+                readonly property bool isReorderDragged: win.dragMoved
+                    && win.dragMode === "reorder"
+                    && win.dragPaths.indexOf(itemPath) >= 0
                 readonly property var baseSlot: win.dragOrigins[itemPath]
                     ? win.dragOrigins[itemPath] : win.origSlot(itemPath)
-                x: isDragCard
-                    ? win.pad + baseSlot[0] * win.cellW + win.dragDx
-                    : win.pad + slot[0] * win.cellW
-                y: isDragCard
-                    ? win.pad + baseSlot[1] * win.cellH + win.dragDy
-                    : win.pad + slot[1] * win.cellH
+                x: isReorderDragged
+                    ? win.pad + slot[0] * win.cellW
+                    : (isDragCard
+                       ? win.pad + baseSlot[0] * win.cellW + win.dragDx
+                       : win.pad + slot[0] * win.cellW)
+                y: isReorderDragged
+                    ? win.pad + slot[1] * win.cellH
+                    : (isDragCard
+                       ? win.pad + baseSlot[1] * win.cellH + win.dragDy
+                       : win.pad + slot[1] * win.cellH)
                 z: isDragCard ? 30 : 1
 
                 name: modelData.name
@@ -1063,6 +1345,7 @@ Window {
                 isDir: modelData.isDir
                 isRecycle: modelData.isRecycle
                 selected: win.selectedPaths.indexOf(itemPath) >= 0
+                cut: win.cutPaths && win.cutPaths.indexOf(itemPath) >= 0
                 renaming: win.renamePath === itemPath
                 initialEditText: win.renameInitial
                 dragging: isDragCard
@@ -1088,7 +1371,7 @@ Window {
                     }
                 }
 
-                onPressedAt: (gx, gy, mods) => win.cardPressed(itemPath, gx, gy)
+                onPressedAt: (gx, gy, mods) => win.cardPressed(itemPath, gx, gy, mods)
                 onMovedTo: (gx, gy, mods) => win.cardMoved(itemPath, gx, gy, mods)
                 onReleasedAt: (mods) => win.cardReleased(itemPath, mods)
                 onHoverEntered: (gx, gy) => win.cardHoverEntered(itemPath, gx, gy)
@@ -1203,12 +1486,27 @@ Window {
         }
 
         // Hover tooltip: full name + size (directories compute asynchronously).
+        TextMetrics {
+            id: tipTitleMetrics
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.bodyMedium.size
+            font.weight: 500
+            text: win.hoverTitle
+        }
+        TextMetrics {
+            id: tipSizeMetrics
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.caption.size
+            text: win.hoverSizeLabel
+        }
+
         Rectangle {
             id: hoverTip
             visible: win.hoverActive && win.hoverTitle.length > 0
                      && !win.dragMoved && !win.menuOpen && win.renamePath.length === 0
             z: 800
-            width: 280
+            width: Math.ceil(Math.min(300, Math.max(112,
+                       Math.max(tipTitleMetrics.advanceWidth, tipSizeMetrics.advanceWidth) + 24)))
             height: tipCol.implicitHeight + 20
             radius: Expressive.shapeMd
             color: Expressive.surfaceContainerHigh

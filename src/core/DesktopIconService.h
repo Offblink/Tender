@@ -34,6 +34,7 @@ class DesktopIconService : public QObject
     Q_PROPERTY(QVariantMap iconKeys READ iconKeys NOTIFY iconsChanged)
     Q_PROPERTY(QVariantMap dirSizes READ dirSizes NOTIFY dirSizesChanged)
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
+    Q_PROPERTY(QStringList cutPaths READ cutPaths NOTIFY cutChanged)
     Q_PROPERTY(bool autoArrange READ autoArrange NOTIFY settingsChanged)
     Q_PROPERTY(bool showRecycleBin READ showRecycleBin NOTIFY settingsChanged)
     Q_PROPERTY(int columns READ columns NOTIFY layoutChanged)
@@ -74,6 +75,7 @@ public:
     QVariantMap iconKeys() const { return m_iconKeys; }
     QVariantMap dirSizes() const { return m_dirSizes; }
     QStringList selectedPaths() const;
+    QStringList cutPaths() const;
     bool autoArrange() const;
     bool showRecycleBin() const;
     int columns() const { return m_columns; }
@@ -101,6 +103,9 @@ public:
     Q_INVOKABLE void requestDirSize(const QString &path);
     Q_INVOKABLE void setAutoArrange(bool value);
     Q_INVOKABLE void copyPath(const QString &path);
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void cutSelection();
+    Q_INVOKABLE void paste();
     Q_INVOKABLE void openInExplorer(const QString &path);
     Q_INVOKABLE void runAsAdminOnce(const QString &path);
     Q_INVOKABLE bool isAdminRun(const QString &path) const;
@@ -119,17 +124,18 @@ signals:
     void dirSizesChanged();
     void dirSizeReady(const QString &path, qint64 bytes, bool truncated);
     void selectionChanged();
+    void cutChanged();
     void settingsChanged();
     void errorChanged();
     void openFolderRequested(const QString &path);
-    void revealRequested(const QString &path);
+    void revealRequested(const QString &path, const QString &select);
     void unlockRequested(const QString &path, const QString &hint);
     void pinRequested(const QString &path, const QString &target);
     void lockAppRequested(const QString &path);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
     void transferRequested(const QString &kind, const QStringList &sources,
-                           const QString &destDir, bool permanent);
+                           const QString &destDir, bool permanent, bool clearClipboardAfter);
     void renameRequested(const QString &path, const QString &newName);
     void newFolderRequested(const QString &dir);
     void hideLayerRequested();
@@ -165,7 +171,8 @@ private:
                                  QStringList *paths) const;
     static QString iconKeyForItem(const Item &it);
     void scheduleIcons();
-    void finishIconJob(const QString &path, const QString &key, const QImage &image);
+    void finishIconJob(const QString &path, const QString &requestedKey, const QString &finalKey,
+                       const QImage &image);
 
     Settings *m_settings = nullptr;
     IconStore *m_icons = nullptr;
@@ -188,6 +195,7 @@ private:
     QString m_dirSizePath;
     bool m_dirSizePending = false;
     QSet<QString> m_selected;
+    QSet<QString> m_cutPaths;
     QSet<QString> m_pendingKnownKeys;
     QStringList m_watchedDirs;
     QString m_desktopDir;

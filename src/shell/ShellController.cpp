@@ -133,43 +133,6 @@ bool enableShutdownPrivilege()
     return ok;
 }
 
-// Tender renders its own move/copy/link action pill during an OLE drag, so
-// the native drag cursor must not carry Qt's +/-/link badge. Passing a fully
-// transparent pixmap to QDrag::setDragCursor hides the pointer itself (the
-// user loses the hotspot), so render the plain system arrow instead.
-QPixmap visibleArrowDragCursor()
-{
-    HICON arrow = reinterpret_cast<HICON>(LoadImageW(
-        nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW), IMAGE_CURSOR, 0, 0,
-        LR_DEFAULTSIZE | LR_SHARED));
-    if (arrow) {
-        const QImage image = winutil::imageFromHIcon(arrow);
-        if (!image.isNull()) {
-            const QPixmap pixmap = QPixmap::fromImage(image);
-            if (!pixmap.isNull())
-                return pixmap;
-        }
-    }
-    // Fallback: draw a classic arrow pointer with the tip at (0,0).
-    QPixmap pixmap(32, 32);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.moveTo(0, 0);
-    path.lineTo(0, 22);
-    path.lineTo(6, 16);
-    path.lineTo(11, 27);
-    path.lineTo(15, 25);
-    path.lineTo(10, 15);
-    path.lineTo(18, 15);
-    path.closeSubpath();
-    painter.fillPath(path, Qt::white);
-    painter.setPen(QPen(Qt::black, 1.6));
-    painter.drawPath(path);
-    return pixmap;
-}
-
 bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
 {
     if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window))
@@ -426,7 +389,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_desktop, &DesktopIconService::openFolderRequested, this,
             [this](const QString &path) { openFileWindow(path); });
     connect(m_desktop, &DesktopIconService::revealRequested, this,
-            [this](const QString &path) { openFileWindow(path); });
+            [this](const QString &path, const QString &select) {
+                openFileWindow(path, select);
+            });
     connect(m_desktop, &DesktopIconService::unlockRequested, this,
             [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
     connect(m_desktop, &DesktopIconService::pinRequested, this,
@@ -453,10 +418,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             });
     connect(m_desktop, &DesktopIconService::transferRequested, this,
             [this](const QString &kind, const QStringList &sources, const QString &destDir,
-                   bool permanent) {
+                   bool permanent, bool clearClipboardAfter) {
                 if (m_transfer)
                     m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent, {},
-                                                       false);
+                                                       clearClipboardAfter);
             });
     connect(m_desktop, &DesktopIconService::renameRequested, this,
             [this](const QString &path, const QString &newName) {
@@ -1486,9 +1451,10 @@ bool ShellController::enableDesktopLayer(bool persistSetting)
         return true;
     const HWND prevFg = GetForegroundWindow();
     m_desktopWindow->setGeometry(primaryGeometry());
+    m_desktopHost->setLayerWindow(m_desktopWindow);
     if (!m_desktopWindow->isVisible())
         m_desktopWindow->show();
-    m_desktopHost->setLayerWindow(m_desktopWindow);
+    m_desktopHost->reapplyLayer();
     QString err;
     const bool ok = m_desktopHost->activate(&err);
     if (!ok) {
@@ -1760,11 +1726,14 @@ void ShellController::updateFileWindowTitle()
 
 void ShellController::openFileWindow(const QString &path, const QString &select)
 {
-    Q_UNUSED(select);
     if (!m_fileWindow || !m_file || lockActive())
         return;
     if (!path.isEmpty()) {
-        m_file->navigate(path);
+        const QString normalized = FileManagerService::normalizeInputPath(path);
+        if (!select.isEmpty() && !normalized.isEmpty() && QFileInfo(normalized).isDir())
+            m_file->navigateSelect(normalized, select);
+        else
+            m_file->navigate(path);
     } else if (m_file->path().isEmpty()) {
         QString initial = m_settings->fileManagerLastPath();
         if (initial.isEmpty() || !QDir(initial).exists())
@@ -1872,17 +1841,57 @@ QString ShellController::dragActionModifier() const
     return QStringLiteral("move");
 }
 
+QString ShellController::desktopDragActionModifier() const
+{
+    // During a desktop file drag: Ctrl after drag start = copy (takes priority
+    // over Alt), Alt = create shortcut; no modifier = move.
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    if (ctrl)
+        return QStringLiteral("copy");
+    if (alt)
+        return QStringLiteral("link");
+    return QStringLiteral("move");
+}
+
+bool ShellController::desktopDragShouldStartNative() const
+{
+    if (!m_desktopWindow || !m_desktopWindow->isVisible())
+        return false;
+    POINT pt{};
+    if (!GetCursorPos(&pt))
+        return false;
+    HWND hit = WindowFromPoint(pt);
+    if (!hit)
+        return false;
+    HWND root = GetAncestor(hit, GA_ROOT);
+    if (!root)
+        root = hit;
+    const HWND layer = reinterpret_cast<HWND>(m_desktopWindow->winId());
+    if (root == layer)
+        return false;
+    wchar_t cls[64] = {};
+    GetClassNameW(root, cls, 63);
+    if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0
+        || wcscmp(cls, L"SHELLDLL_DefView") == 0)
+        return false;
+    // Pointer is over Tender's file window or any other native window: hand
+    // the drag to OLE so DropAreas / external applications can receive it.
+    return true;
+}
+
 void ShellController::startFileDrag(const QStringList &paths)
 {
-    startFileDragFrom(m_fileWindow, paths);
+    startFileDragFrom(m_fileWindow, paths, QString());
 }
 
-void ShellController::startDesktopFileDrag(const QStringList &paths)
+void ShellController::startDesktopFileDrag(const QStringList &paths, const QString &action)
 {
-    startFileDragFrom(m_desktopWindow, paths);
+    startFileDragFrom(m_desktopWindow, paths, action);
 }
 
-void ShellController::startFileDragFrom(QObject *source, const QStringList &paths)
+void ShellController::startFileDragFrom(QObject *source, const QStringList &paths,
+                                        const QString &action)
 {
     if (paths.isEmpty() || !source)
         return;
@@ -1894,27 +1903,18 @@ void ShellController::startFileDragFrom(QObject *source, const QStringList &path
     }
     if (urls.isEmpty())
         return;
-    // Qt/Windows' native drag cursor (arrow + copy/link badge) would sit on
-    // top of Tender's own action pill. Override every feedback action with a
-    // plain visible arrow (no badge) so the pointer and its hotspot stay
-    // visible; a 1x1 transparent drag pixmap enables the IgnoreAction cursor
-    // slot in QWindowsDrag::createCursors without painting a drag image.
+    // Let the native OLE cursor carry copy/move/link feedback outside the
+    // source window (no 1x1 transparent pixmap / cursor override).
     auto *mime = new QMimeData;
     mime->setUrls(urls);
     QDrag drag(source);
     drag.setMimeData(mime);
-    QPixmap blank(1, 1);
-    blank.fill(Qt::transparent);
-    drag.setPixmap(blank);
-    drag.setHotSpot(QPoint(0, 0));
-    const QPixmap pointer = visibleArrowDragCursor();
-    drag.setDragCursor(pointer, Qt::CopyAction);
-    drag.setDragCursor(pointer, Qt::MoveAction);
-    drag.setDragCursor(pointer, Qt::LinkAction);
-    drag.setDragCursor(pointer, Qt::IgnoreAction);
-    drag.exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
-    // Restore the system pointer after DoDragDrop leaves the invisible cursor.
-    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    Qt::DropAction defaultAction = Qt::MoveAction;
+    if (action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0)
+        defaultAction = Qt::CopyAction;
+    else if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0)
+        defaultAction = Qt::LinkAction;
+    drag.exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, defaultAction);
 }
 
 void ShellController::finishCloseFileWindow()
@@ -3157,9 +3157,9 @@ QVariantMap ShellController::pinnedAppInfo(const QString &appId) const
     map.insert(QStringLiteral("kind"), QStringLiteral("path"));
     QString iconKey;
     if (m_icons) {
-        iconKey = QStringLiteral("fp%1").arg(qHash(path.toLower()), 0, 16);
+        iconKey = QStringLiteral("fp2_%1").arg(qHash(path.toLower()), 0, 16);
         if (!m_icons->contains(iconKey)) {
-            const QImage image = winutil::exeIcon(path, 32);
+            const QImage image = winutil::exeIcon(path, 256);
             if (!image.isNull())
                 m_icons->setImage(iconKey, image);
         }

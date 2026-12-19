@@ -387,22 +387,26 @@ QString DesktopIconService::iconKeyForItem(const Item &it)
     const QString ext = it.extension.trimmed().toLower();
     if (ext == QStringLiteral("lnk") || ext == QStringLiteral("exe")
         || ext == QStringLiteral("url")) {
-        return QStringLiteral("fic:")
+        return QStringLiteral("fic2:")
             + QString::fromLatin1(QCryptographicHash::hash(it.key.toLower().toUtf8(),
                                                            QCryptographicHash::Md5)
                                       .toHex());
     }
+    if (ext.isEmpty())
+        return {};
     if (FileManagerService::isImageExtension(ext)
         || FileManagerService::isVideoExtension(ext)) {
         const QByteArray payload = (it.key.toLower() + QLatin1Char('|')
                                     + QString::number(it.modified) + QLatin1Char('|')
                                     + QString::number(it.size))
                                        .toUtf8();
-        return QStringLiteral("dthumb:")
+        return QStringLiteral("dthumb2:")
             + QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Md5)
                                       .toHex());
     }
-    return {};
+    // Regular files (md/txt/pdf/zip/…) show the icon of their associated
+    // application ("打开它的应用"), matching the file window.
+    return QStringLiteral("fext2:") + QString::fromLatin1(ext.toUtf8().toHex());
 }
 
 void DesktopIconService::scheduleIcons()
@@ -424,14 +428,19 @@ void DesktopIconService::scheduleIcons()
         if (key.isEmpty())
             continue;
         liveKeys.insert(key);
+        const QString current = m_iconKeys.value(it.key).toString();
+        // A failed thumbnail may already have fallen back to its type icon;
+        // keep that fallback instead of retrying the failed primary key.
+        if (m_failedIconKeys.contains(key) && !current.isEmpty() && current != key)
+            continue;
         if (m_icons && m_icons->contains(key)) {
-            if (m_iconKeys.value(it.key).toString() != key) {
+            if (current != key) {
                 m_iconKeys.insert(it.key, key);
                 changed = true;
             }
             continue;
         }
-        if (m_iconKeys.contains(it.key) && m_iconKeys.value(it.key).toString() != key) {
+        if (!current.isEmpty() && current != key) {
             m_iconKeys.remove(it.key);
             changed = true;
         }
@@ -440,11 +449,17 @@ void DesktopIconService::scheduleIcons()
         if (m_pendingIconKeys.contains(key) || m_failedIconKeys.contains(key))
             continue;
         m_pendingIconKeys.insert(key);
+        const QString ext = it.extension.trimmed().toLower();
+        const bool thumb = key.startsWith(QStringLiteral("dthumb2:"));
         QVariantMap job;
         job.insert(QStringLiteral("path"), it.key);
         job.insert(QStringLiteral("key"), key);
-        job.insert(QStringLiteral("thumb"), !key.startsWith(QStringLiteral("fic:")));
-        job.insert(QStringLiteral("ext"), it.extension.trimmed().toLower());
+        job.insert(QStringLiteral("thumb"), thumb);
+        job.insert(QStringLiteral("ext"), ext);
+        job.insert(QStringLiteral("fallbackKey"),
+                   thumb && !ext.isEmpty()
+                       ? (QStringLiteral("fext2:") + QString::fromLatin1(ext.toUtf8().toHex()))
+                       : QString());
         jobs.append(job);
     }
     for (auto it = m_failedIconKeys.begin(); it != m_failedIconKeys.end();) {
@@ -463,45 +478,57 @@ void DesktopIconService::scheduleIcons()
             const QString path = job.value(QStringLiteral("path")).toString();
             const QString key = job.value(QStringLiteral("key")).toString();
             const QString ext = job.value(QStringLiteral("ext")).toString();
+            const QString fallbackKey = job.value(QStringLiteral("fallbackKey")).toString();
             const bool thumb = job.value(QStringLiteral("thumb")).toBool();
             QImage image;
+            QString finalKey = key;
             if (thumb) {
-                image = FileManagerService::shellThumbnail(path, 96);
+                image = FileManagerService::shellThumbnail(path, 256);
                 if (image.isNull() && FileManagerService::isImageExtension(ext)) {
                     QImageReader reader(path);
                     reader.setAutoTransform(true);
                     const QSize sz = reader.size();
                     if (sz.isValid())
-                        reader.setScaledSize(sz.scaled(96, 96, Qt::KeepAspectRatio));
+                        reader.setScaledSize(sz.scaled(256, 256, Qt::KeepAspectRatio));
                     image = reader.read();
                 }
-            } else {
+                if (image.isNull() && !fallbackKey.isEmpty()) {
+                    image = FileManagerService::shellFileTypeIcon(path, ext, true);
+                    finalKey = fallbackKey;
+                }
+            } else if (key.startsWith(QStringLiteral("fic2:"))) {
                 image = FileManagerService::shellFileTypeIcon(path, ext, false);
+            } else {
+                image = FileManagerService::shellFileTypeIcon(path, ext, true);
             }
             QMetaObject::invokeMethod(
                 this,
-                [this, path, key, image]() { finishIconJob(path, key, image); },
+                [this, path, key, finalKey, image]() {
+                    finishIconJob(path, key, finalKey, image);
+                },
                 Qt::QueuedConnection);
         }
     }));
 }
 
-void DesktopIconService::finishIconJob(const QString &path, const QString &key,
-                                       const QImage &image)
+void DesktopIconService::finishIconJob(const QString &path, const QString &requestedKey,
+                                       const QString &finalKey, const QImage &image)
 {
-    m_pendingIconKeys.remove(key);
+    m_pendingIconKeys.remove(requestedKey);
     if (image.isNull()) {
-        m_failedIconKeys.insert(key);
+        m_failedIconKeys.insert(requestedKey);
         return;
     }
-    if (m_icons && !m_icons->contains(key))
-        m_icons->setImage(key, image);
+    if (requestedKey != finalKey)
+        m_failedIconKeys.insert(requestedKey);
+    if (m_icons && !m_icons->contains(finalKey))
+        m_icons->setImage(finalKey, image);
     const Item *it = findItem(path);
-    if (!it || iconKeyForItem(*it) != key)
+    if (!it)
         return;
-    if (m_iconKeys.value(it->key).toString() == key)
+    if (m_iconKeys.value(it->key).toString() == finalKey)
         return;
-    m_iconKeys.insert(it->key, key);
+    m_iconKeys.insert(it->key, finalKey);
     emit iconsChanged();
 }
 
@@ -883,6 +910,17 @@ void DesktopIconService::onTaskCompleted(const QString &kind, const QStringList 
     Q_UNUSED(destDir);
     if (!ok)
         return;
+    if (!m_cutPaths.isEmpty()
+        && (kind == QStringLiteral("move") || kind == QStringLiteral("copy")
+            || kind == QStringLiteral("delete"))) {
+        bool cutChangedFlag = false;
+        for (const QString &s : sources) {
+            if (m_cutPaths.remove(normalizedKey(s)))
+                cutChangedFlag = true;
+        }
+        if (cutChangedFlag)
+            emit cutChanged();
+    }
     if (kind == QStringLiteral("rename") && !sources.isEmpty()) {
         const QString oldKey = normalizedKey(sources.first());
         QString newKey = producedPaths.isEmpty() ? QString() : normalizedKey(producedPaths.first());
@@ -1068,7 +1106,7 @@ void DesktopIconService::deleteSelection(bool permanent)
     }
     if (sources.isEmpty())
         return;
-    emit transferRequested(QStringLiteral("delete"), sources, QString(), permanent);
+    emit transferRequested(QStringLiteral("delete"), sources, QString(), permanent, false);
 }
 
 void DesktopIconService::activate(const QString &path)
@@ -1083,6 +1121,19 @@ void DesktopIconService::activate(const QString &path)
     if (it->isDir) {
         emit openFolderRequested(it->key);
         return;
+    }
+    const QString suffix = it->extension.trimmed().toLower();
+    if (suffix == QStringLiteral("lnk") || suffix == QStringLiteral("url")) {
+        const QString resolved = winutil::resolveShortcutTarget(it->key);
+        if (!resolved.isEmpty()) {
+            const std::wstring wt = QDir::toNativeSeparators(resolved).toStdWString();
+            const DWORD attrs = GetFileAttributesW(wt.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                // Folder shortcuts open in Tender's own file window, not Explorer.
+                emit openFolderRequested(QDir::toNativeSeparators(resolved));
+                return;
+            }
+        }
     }
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
@@ -1105,6 +1156,89 @@ void DesktopIconService::copyPath(const QString &path)
     if (target.isEmpty())
         return;
     QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(target));
+}
+
+QStringList DesktopIconService::cutPaths() const
+{
+    QStringList out;
+    for (const Item &it : m_items) {
+        if (m_cutPaths.contains(it.key))
+            out.append(it.key);
+    }
+    return out;
+}
+
+void DesktopIconService::copySelection()
+{
+    QStringList paths;
+    for (const Item &it : m_items) {
+        if (m_selected.contains(it.key) && !it.isRecycle)
+            paths.append(it.key);
+    }
+    if (paths.isEmpty())
+        return;
+    if (FileManagerService::writeClipboardPaths(paths, false)) {
+        if (!m_cutPaths.isEmpty()) {
+            m_cutPaths.clear();
+            emit cutChanged();
+        }
+    }
+}
+
+void DesktopIconService::cutSelection()
+{
+    QStringList paths;
+    for (const Item &it : m_items) {
+        if (m_selected.contains(it.key) && !it.isRecycle)
+            paths.append(it.key);
+    }
+    if (paths.isEmpty())
+        return;
+    bool allCut = !m_cutPaths.isEmpty();
+    for (const QString &p : paths) {
+        if (!m_cutPaths.contains(p)) {
+            allCut = false;
+            break;
+        }
+    }
+    if (allCut) {
+        for (const QString &p : paths)
+            m_cutPaths.remove(p);
+        if (m_cutPaths.isEmpty()) {
+            FileManagerService::clearClipboardPaths();
+        } else {
+            QStringList remaining;
+            for (const Item &it : m_items) {
+                if (m_cutPaths.contains(it.key))
+                    remaining.append(it.key);
+            }
+            FileManagerService::writeClipboardPaths(remaining, true);
+        }
+        emit cutChanged();
+        return;
+    }
+    if (FileManagerService::writeClipboardPaths(paths, true)) {
+        m_cutPaths = QSet<QString>(paths.begin(), paths.end());
+        emit cutChanged();
+    }
+}
+
+void DesktopIconService::paste()
+{
+    QStringList paths;
+    bool cut = false;
+    if (!FileManagerService::readClipboardPaths(&paths, &cut) || paths.isEmpty())
+        return;
+    QString dest = m_desktopDir;
+    if (m_selected.size() == 1) {
+        const Item *it = findItem(*m_selected.begin());
+        if (it && it->isDir)
+            dest = it->key;
+    }
+    if (dest.isEmpty())
+        return;
+    emit transferRequested(cut ? QStringLiteral("move") : QStringLiteral("copy"), paths, dest,
+                           false, cut);
 }
 
 void DesktopIconService::openInExplorer(const QString &path)
@@ -1225,7 +1359,7 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
     const bool recycleTarget =
         target.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0;
     if (recycleTarget) {
-        emit transferRequested(QStringLiteral("delete"), sources, QString(), false);
+        emit transferRequested(QStringLiteral("delete"), sources, QString(), false, false);
         return;
     }
 
@@ -1239,6 +1373,21 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
         dest = m_desktopDir;
     if (dest.isEmpty())
         return;
+
+    if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0) {
+        bool created = false;
+        for (const QString &src : sources) {
+            if (FileTransferService::isDescendantOrSelf(dest, src))
+                continue;
+            if (!FileManagerService::createShellShortcut(src, dest).isEmpty())
+                created = true;
+        }
+        if (created
+            && (dest.compare(m_desktopDir, Qt::CaseInsensitive) == 0
+                || dest.compare(m_publicDir, Qt::CaseInsensitive) == 0))
+            refresh();
+        return;
+    }
 
     const bool copy = action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0;
     QStringList filtered;
@@ -1255,7 +1404,7 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
     if (filtered.isEmpty())
         return;
     emit transferRequested(copy ? QStringLiteral("copy") : QStringLiteral("move"), filtered,
-                           dest, false);
+                           dest, false, false);
 }
 
 void DesktopIconService::commitLayout(const QVariantList &entries)
@@ -1488,7 +1637,8 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
             return;
         QString target = QDir::toNativeSeparators(path);
         const QFileInfo sourceInfo(target);
-        if (sourceInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0) {
+        if (sourceInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0
+            || sourceInfo.suffix().compare(QStringLiteral("url"), Qt::CaseInsensitive) == 0) {
             const QString resolved = winutil::resolveShortcutTarget(target);
             if (!resolved.isEmpty())
                 target = QDir::toNativeSeparators(resolved);
@@ -1498,11 +1648,16 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
             setError(QStringLiteral("找不到该项目：") + path);
             return;
         }
-        if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
-            emit openFolderRequested(target);
+        const QFileInfo targetInfo(target);
+        const QString parent = normalizedKey(targetInfo.absolutePath());
+        const QString name = targetInfo.fileName();
+        if (name.isEmpty() || parent.isEmpty()
+            || parent.compare(normalizedKey(target), Qt::CaseInsensitive) == 0) {
+            if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+                emit openFolderRequested(target);
             return;
         }
-        emit revealRequested(target);
+        emit revealRequested(parent, name);
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
     } else if (action == QStringLiteral("unlockMove")) {
@@ -1533,7 +1688,7 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
     } else if (action == QStringLiteral("openInExplorer")) {
         openInExplorer(path);
     } else if (action == QStringLiteral("emptyRecycle")) {
-        emit transferRequested(QStringLiteral("emptyRecycle"), QStringList(), QString(), false);
+        emit transferRequested(QStringLiteral("emptyRecycle"), QStringList(), QString(), false, false);
     }
 }
 

@@ -163,7 +163,9 @@ public:
     Q_INVOKABLE void setDesktopIconsAutoArrange(bool value);
     Q_INVOKABLE void setDesktopIconsShowRecycleBin(bool value);
     Q_INVOKABLE void restoreNativeDesktop();
-    Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths);
+    Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths, const QString &action = QString());
+    Q_INVOKABLE bool desktopDragShouldStartNative() const;
+    Q_INVOKABLE QString desktopDragActionModifier() const;
     Q_INVOKABLE void openDynForImage(const QString &path);
     void setNoDesktopLayer(bool disabled) { m_noDesktopLayer = disabled; }
     void showDesktopForCli();
@@ -572,7 +574,7 @@ private:
     bool enableDesktopLayer(bool persistSetting);
     void disableDesktopLayer(bool persistSetting);
     void applyDesktopLayerGeometry();
-    void startFileDragFrom(QObject *source, const QStringList &paths);
+    void startFileDragFrom(QObject *source, const QStringList &paths, const QString &action);
     bool m_noDesktopLayer = false;
     QString m_switcherMode;
     QString m_flyoutPage;

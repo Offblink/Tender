@@ -1,11 +1,15 @@
 #include "core/Win32Util.h"
 
+#include <commctrl.h>
+#include <commoncontrols.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QUrl>
 
 namespace winutil {
 
@@ -109,21 +113,92 @@ QImage imageFromHIcon(HICON icon)
     return image;
 }
 
-QImage exeIcon(const QString &exePath, int size)
+QImage shellIcon(const QString &path, const QString &extension, bool useFileAttributes,
+                 int size)
 {
-    if (exePath.isEmpty())
+    if (size <= 0)
+        size = 256;
+    if (useFileAttributes ? extension.trimmed().isEmpty() : path.isEmpty())
         return {};
-    SHFILEINFOW sfi{};
-    const QString nativePath = QDir::toNativeSeparators(exePath);
-    const DWORD_PTR res = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(nativePath.utf16()), 0, &sfi,
-                                         sizeof(sfi), SHGFI_ICON | SHGFI_LARGEICON);
-    if (res == 0 || !sfi.hIcon)
-        return {};
-    QImage image = imageFromHIcon(sfi.hIcon);
-    DestroyIcon(sfi.hIcon);
-    if (!image.isNull() && size > 0 && (image.width() != size || image.height() != size))
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QImage image;
+    if (useFileAttributes) {
+        QString ext = extension.trimmed();
+        while (ext.startsWith(QLatin1Char('.')))
+            ext.remove(0, 1);
+        const QString target = QStringLiteral("x.") + ext;
+        SHFILEINFOW sfi{};
+        const std::wstring native = target.toStdWString();
+        const DWORD_PTR res = SHGetFileInfoW(
+            native.c_str(), FILE_ATTRIBUTE_NORMAL, &sfi, sizeof(sfi),
+            SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES | SHGFI_LARGEICON);
+        if (res != 0) {
+            const int lists[] = {SHIL_JUMBO, SHIL_EXTRALARGE};
+            for (int listType : lists) {
+                IImageList *list = nullptr;
+                if (SUCCEEDED(SHGetImageList(listType, IID_IImageList,
+                                             reinterpret_cast<void **>(&list)))
+                    && list) {
+                    HICON icon = nullptr;
+                    if (SUCCEEDED(list->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &icon)) && icon) {
+                        image = imageFromHIcon(icon);
+                        DestroyIcon(icon);
+                    }
+                    list->Release();
+                    if (!image.isNull())
+                        break;
+                }
+            }
+        }
+        if (image.isNull()) {
+            SHFILEINFOW iconInfo{};
+            if (SHGetFileInfoW(native.c_str(), FILE_ATTRIBUTE_NORMAL, &iconInfo,
+                               sizeof(iconInfo),
+                               SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
+                    != 0
+                && iconInfo.hIcon) {
+                image = imageFromHIcon(iconInfo.hIcon);
+                DestroyIcon(iconInfo.hIcon);
+            }
+        }
+    } else {
+        const QString nativePath = QDir::toNativeSeparators(path);
+        const std::wstring native = nativePath.toStdWString();
+        IShellItemImageFactory *factory = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(native.c_str(), nullptr,
+                                                  IID_PPV_ARGS(&factory)))
+            && factory) {
+            HBITMAP bitmap = nullptr;
+            SIZE sz{size, size};
+            if (SUCCEEDED(factory->GetImage(
+                    sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &bitmap))
+                && bitmap) {
+                image = imageFromHBitmap(bitmap);
+                DeleteObject(bitmap);
+            }
+            factory->Release();
+        }
+        if (image.isNull()) {
+            SHFILEINFOW sfi{};
+            if (SHGetFileInfoW(native.c_str(), 0, &sfi, sizeof(sfi),
+                               SHGFI_ICON | SHGFI_LARGEICON)
+                    != 0
+                && sfi.hIcon) {
+                image = imageFromHIcon(sfi.hIcon);
+                DestroyIcon(sfi.hIcon);
+            }
+        }
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    if (!image.isNull() && (image.width() > size || image.height() > size))
         image = image.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
+}
+
+QImage exeIcon(const QString &exePath, int size)
+{
+    return shellIcon(exePath, QString(), false, size);
 }
 
 bool isWindowOurs(HWND hwnd)
@@ -146,6 +221,23 @@ QString resolveShortcutTarget(const QString &lnkPath)
 {
     if (lnkPath.trimmed().isEmpty())
         return {};
+    if (QFileInfo(lnkPath).suffix().compare(QStringLiteral("url"), Qt::CaseInsensitive) == 0) {
+        QFile f(lnkPath);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QString text = QString::fromUtf8(f.readAll());
+            const QStringList lines = text.split(QLatin1Char('\n'));
+            for (const QString &line : lines) {
+                const QString trimmed = line.trimmed();
+                if (!trimmed.startsWith(QStringLiteral("URL="), Qt::CaseInsensitive))
+                    continue;
+                const QUrl url(trimmed.mid(4).trimmed());
+                if (url.isLocalFile())
+                    return QDir::toNativeSeparators(url.toLocalFile());
+                return {};
+            }
+        }
+        return {};
+    }
     QString target;
     IShellLinkW *link = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
@@ -156,8 +248,14 @@ QString resolveShortcutTarget(const QString &lnkPath)
             if (SUCCEEDED(file->Load(reinterpret_cast<LPCOLESTR>(native.utf16()), STGM_READ))) {
                 wchar_t buf[MAX_PATH * 2]{};
                 if (SUCCEEDED(link->GetPath(buf, static_cast<int>(std::size(buf)), nullptr,
-                                            SLGP_RAWPATH)))
+                                            SLGP_RAWPATH))) {
                     target = QString::fromWCharArray(buf);
+                }
+                if (target.isEmpty()
+                    && SUCCEEDED(link->GetPath(buf, static_cast<int>(std::size(buf)), nullptr,
+                                               SLGP_UNCPRIORITY))) {
+                    target = QString::fromWCharArray(buf);
+                }
             }
             file->Release();
         }

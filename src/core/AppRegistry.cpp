@@ -80,7 +80,7 @@ AppRegistry::ScanResult AppRegistry::scan()
     QSet<QString> seenNames;
     int iconCounter = 0;
     auto nextIconKey = [&iconCounter]() {
-        return QStringLiteral("i%1").arg(++iconCounter);
+        return QStringLiteral("i2_%1").arg(++iconCounter);
     };
 
     struct IconTask {
@@ -231,7 +231,7 @@ AppRegistry::ScanResult AppRegistry::scan()
                     if (SUCCEEDED(SHCreateItemFromParsingName(
                             reinterpret_cast<LPCWSTR>(native.utf16()), nullptr,
                             IID_PPV_ARGS(&item)))) {
-                        images[i] = shellIconForItem(item, 32);
+                        images[i] = shellIconForItem(item, 256);
                         item->Release();
                     }
                 }

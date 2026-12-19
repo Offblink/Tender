@@ -4,6 +4,7 @@
 
 #include "core/DesktopShellHost.h"
 
+#include <QCoreApplication>
 #include <QWindow>
 
 #include <windows.h>
@@ -64,13 +65,56 @@ QString windowClassOf(HWND hwnd)
 DesktopShellHost::DesktopShellHost(QObject *parent)
     : QObject(parent)
 {
-    m_guardTimer.setInterval(1000);
+    m_guardTimer.setInterval(100);
     connect(&m_guardTimer, &QTimer::timeout, this, &DesktopShellHost::guardTick);
+    if (QCoreApplication *app = QCoreApplication::instance())
+        app->installNativeEventFilter(this);
 }
 
 DesktopShellHost::~DesktopShellHost()
 {
+    if (QCoreApplication *app = QCoreApplication::instance())
+        app->removeNativeEventFilter(this);
     deactivate();
+}
+
+bool DesktopShellHost::nativeEventFilter(const QByteArray &eventType, void *message,
+                                         qintptr *result)
+{
+    Q_UNUSED(result);
+    if (!m_layerHwnd)
+        return false;
+    if (eventType != "windows_generic_MSG" && eventType != "windows_dispatcher_MSG")
+        return false;
+    MSG *msg = static_cast<MSG *>(message);
+    if (!msg)
+        return false;
+    HWND hwnd = reinterpret_cast<HWND>(m_layerHwnd);
+    if (!hwnd || msg->hwnd != hwnd)
+        return false;
+    switch (msg->message) {
+    case WM_WINDOWPOSCHANGING: {
+        // Any attempt to raise/activate the icon layer is rewritten to
+        // HWND_BOTTOM before Windows applies it: the layer never spends a
+        // single composited frame above normal windows.
+        WINDOWPOS *wp = reinterpret_cast<WINDOWPOS *>(msg->lParam);
+        if (wp && !(wp->flags & SWP_NOZORDER) && wp->hwndInsertAfter != HWND_BOTTOM)
+            wp->hwndInsertAfter = HWND_BOTTOM;
+        break;
+    }
+    case WM_WINDOWPOSCHANGED:
+    case WM_ACTIVATE:
+    case WM_NCACTIVATE:
+        if (!m_reapplying) {
+            HWND progman = FindWindowW(L"Progman", nullptr);
+            if (progman && GetWindow(hwnd, GW_HWNDNEXT) != progman)
+                reapplyLayer();
+        }
+        break;
+    default:
+        break;
+    }
+    return false;
 }
 
 DesktopShellHost::DefViewInfo DesktopShellHost::findDefView()
@@ -135,6 +179,15 @@ void DesktopShellHost::setLayerWindow(QWindow *window)
     if (window) {
         // winId() creates the native window if needed.
         m_layerHwnd = reinterpret_cast<void *>(window->winId());
+        HWND hwnd = reinterpret_cast<HWND>(m_layerHwnd);
+        HWND progman = FindWindowW(L"Progman", nullptr);
+        if (hwnd && progman) {
+            if (GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != reinterpret_cast<LONG_PTR>(progman))
+                SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(progman));
+            const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (!(ex & WS_EX_TOOLWINDOW))
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW);
+        }
     }
 }
 
@@ -200,9 +253,12 @@ void DesktopShellHost::reapplyLayer()
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     // Owned windows always stay above their owner (Progman), so HWND_BOTTOM
     // parks the layer right above the wallpaper and below every normal window.
-    if (GetWindow(hwnd, GW_HWNDNEXT) != progman)
+    if (GetWindow(hwnd, GW_HWNDNEXT) != progman) {
+        m_reapplying = true;
         SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        m_reapplying = false;
+    }
 }
 
 void DesktopShellHost::guardTick()

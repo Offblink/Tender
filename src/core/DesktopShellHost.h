@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractNativeEventFilter>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -13,7 +14,7 @@ class QWindow;
 /// explorer restarts / Win+D never leave the desktop without icons.
 ///
 /// Update immunity: no injection, no HKLM, no admin, no system file changes.
-class DesktopShellHost : public QObject
+class DesktopShellHost : public QObject, public QAbstractNativeEventFilter
 {
     Q_OBJECT
 
@@ -40,6 +41,8 @@ public:
     bool active() const { return m_active; }
     void reapplyLayer();
     void detachLayer();
+    bool nativeEventFilter(const QByteArray &eventType, void *message,
+                           qintptr *result) override;
 
 private:
     void guardTick();
@@ -48,4 +51,5 @@ private:
     QWindow *m_layerWindow = nullptr;
     void *m_layerHwnd = nullptr;
     bool m_active = false;
+    bool m_reapplying = false;
 };

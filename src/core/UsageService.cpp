@@ -781,9 +781,9 @@ void UsageService::decorateIcons(QVariantList &rows)
                 key = m_iconKeys.value(path);
             } else if (!m_iconRequested.contains(path)) {
                 m_iconRequested.insert(path);
-                const QImage img = winutil::exeIcon(path, 32);
+                const QImage img = winutil::exeIcon(path, 256);
                 if (!img.isNull()) {
-                    key = QStringLiteral("usage-") + QString::number(qHash(path), 16);
+                    key = QStringLiteral("usage2-") + QString::number(qHash(path), 16);
                     m_icons->setImage(key, img);
                     m_iconKeys.insert(path, key);
                 }

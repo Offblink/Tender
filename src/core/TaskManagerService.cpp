@@ -110,8 +110,8 @@ QString TaskManagerService::iconKeyForExe(const QString &exe)
     const auto it = m_iconKeys.constFind(cacheKey);
     if (it != m_iconKeys.constEnd())
         return it.value();
-    const QString key = QStringLiteral("tm%1").arg(qHash(cacheKey), 0, 16);
-    const QImage image = winutil::exeIcon(exe, 24);
+    const QString key = QStringLiteral("tm2_%1").arg(qHash(cacheKey), 0, 16);
+    const QImage image = winutil::exeIcon(exe, 256);
     if (image.isNull()) {
         m_iconKeys.insert(cacheKey, QString());
         return {};

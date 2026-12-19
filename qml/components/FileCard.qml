@@ -83,8 +83,8 @@ Item {
             width: 52
             height: 52
             source: root.iconFile
-            sourceSize.width: 104
-            sourceSize.height: 104
+            sourceSize.width: 256
+            sourceSize.height: 256
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true
@@ -102,8 +102,8 @@ Item {
             width: 52
             height: 52
             source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
-            sourceSize.width: 104
-            sourceSize.height: 104
+            sourceSize.width: 256
+            sourceSize.height: 256
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true
@@ -155,7 +155,7 @@ Item {
     MouseArea {
         id: mouse
         anchors.fill: parent
-        hoverEnabled: true
+        hoverEnabled: false
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
         onPressed: (event) => {

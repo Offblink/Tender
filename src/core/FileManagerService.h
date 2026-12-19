@@ -99,7 +99,9 @@ public:
     static bool isImageExtension(const QString &ext);
     static bool supportsDynWallpaper(const QString &ext);
     static QString videoThumbnailKey(const QString &path, qint64 modified, qint64 size);
-    static QImage shellThumbnail(const QString &path, int size = 96);
+    static QImage shellThumbnail(const QString &path, int size = 256);
+    /// Create a .lnk shortcut to sourcePath inside destDir (duplicate-name safe).
+    static QString createShellShortcut(const QString &sourcePath, const QString &destDir);
 
     /// §23.3 Ctrl+Z planning (pure, unit-testable). Each op is a map with
     /// kind/sources/destDir/newName/permanent.
@@ -145,6 +147,7 @@ public:
     bool sortDescending() const { return m_sortDescending; }
 
     Q_INVOKABLE bool navigate(const QString &input);
+    bool navigateSelect(const QString &input, const QString &select);
     Q_INVOKABLE void back();
     Q_INVOKABLE void forward();
     Q_INVOKABLE void up();

@@ -182,9 +182,11 @@ private:
     std::function<void()> m_fn;
 };
 
+} // namespace
+
 // Create a .lnk shortcut in destDir pointing at sourcePath (Alt+drag / link
 // drop). Returns the created path, or an empty string on failure.
-QString createShellShortcut(const QString &sourcePath, const QString &destDir)
+QString FileManagerService::createShellShortcut(const QString &sourcePath, const QString &destDir)
 {
     const QFileInfo src(sourcePath);
     const std::wstring wsrc = QDir::toNativeSeparators(src.absoluteFilePath()).toStdWString();
@@ -226,6 +228,8 @@ QString createShellShortcut(const QString &sourcePath, const QString &destDir)
         CoUninitialize();
     return created;
 }
+
+namespace {
 
 // Qt's QFileInfo::exists()/isFile() report false for regular .lnk files on
 // Windows, so every existence/type decision goes through Win32 attributes.
@@ -464,9 +468,10 @@ DirScanResult scanDirectory(const QString &path, bool showHidden)
         entry.size = isDir ? 0 : size;
         entry.deletedAt = deletedAt;
         entry.originalPath = originalPath;
-        entry.extension = fileExtension(name, isDir);
+        entry.extension = isDir ? QString()
+                                : fileExtension(QFileInfo(fullPath).fileName(), false);
         if (entry.extension.isEmpty() && !isDir)
-            entry.extension = fileExtension(QFileInfo(fullPath).fileName(), false);
+            entry.extension = fileExtension(name, false);
         if (typeName.isEmpty()) {
             if (isDir)
                 typeName = QStringLiteral("文件夹");
@@ -710,22 +715,22 @@ void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
 QImage FileManagerService::shellFileTypeIcon(const QString &path, const QString &extension,
                                              bool useFileAttributes)
 {
-    SHFILEINFOW info{};
-    const QString target = useFileAttributes ? (QStringLiteral("x.") + extension) : path;
-    const std::wstring native = target.toStdWString();
-    UINT flags = SHGFI_ICON | SHGFI_LARGEICON;
-    if (useFileAttributes)
-        flags |= SHGFI_USEFILEATTRIBUTES;
-    const DWORD_PTR result = SHGetFileInfoW(
-        native.c_str(), useFileAttributes ? FILE_ATTRIBUTE_NORMAL : 0, &info, sizeof(info),
-        flags);
-    if (result == 0 || !info.hIcon)
-        return {};
-    QImage image = winutil::imageFromHIcon(info.hIcon);
-    DestroyIcon(info.hIcon);
-    if (!image.isNull() && (image.width() > 104 || image.height() > 104))
-        image = image.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    return image;
+    QString ext = extension.trimmed().toLower();
+    while (ext.startsWith(QLatin1Char('.')))
+        ext.remove(0, 1);
+    // Even for a type-keyed cache entry, prefer the real file's Shell image
+    // factory when the path exists: it returns a proper full-canvas HD icon
+    // for the associated application, whereas the system image list can hand
+    // back a tiny glyph placed in the corner of a 256px canvas.
+    if (useFileAttributes && !path.isEmpty()) {
+        const DWORD attrs = pathAttributes(path);
+        if (attrs != INVALID_FILE_ATTRIBUTES && !attributeIsDir(attrs)) {
+            const QImage perFile = winutil::shellIcon(path, ext, false, 256);
+            if (!perFile.isNull())
+                return perFile;
+        }
+    }
+    return winutil::shellIcon(path, ext, useFileAttributes, 256);
 }
 
 void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries)
@@ -745,12 +750,12 @@ void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry
         const bool perFile = (ext == QStringLiteral("exe") || ext == QStringLiteral("lnk"));
         QString key;
         if (perFile) {
-            key = QStringLiteral("fic:")
+            key = QStringLiteral("fic2:")
                 + QString::fromLatin1(QCryptographicHash::hash(e.path.toLower().toUtf8(),
                                                                QCryptographicHash::Md5)
                                           .toHex());
         } else {
-            key = QStringLiteral("fext:")
+            key = QStringLiteral("fext2:")
                 + QString::fromLatin1(ext.toUtf8().toHex());
         }
         if (!icons->contains(key)) {
@@ -833,7 +838,7 @@ QString FileManagerService::videoThumbnailKey(const QString &path, qint64 modifi
                                 + QLatin1Char('|') + QString::number(modified)
                                 + QLatin1Char('|') + QString::number(size))
                                    .toUtf8();
-    return QStringLiteral("vthumb:")
+    return QStringLiteral("vthumb2:")
         + QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Md5).toHex());
 }
 
@@ -907,7 +912,7 @@ void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
             const qint64 size = job.value(QStringLiteral("size")).toLongLong();
             if (QThread::currentThread()->isInterruptionRequested())
                 break;
-            const QImage image = shellThumbnail(path, 96);
+            const QImage image = shellThumbnail(path, 256);
             QMetaObject::invokeMethod(
                 this,
                 [this, key, image, path, modified, size]() {
@@ -1756,6 +1761,30 @@ bool FileManagerService::navigate(const QString &input)
     return true;
 }
 
+bool FileManagerService::navigateSelect(const QString &input, const QString &select)
+{
+    const QString normalized = normalizeInputPath(input);
+    if (normalized.isEmpty())
+        return navigate(input);
+    const DWORD attrs = pathAttributes(normalized);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !attributeIsDir(attrs))
+        return navigate(input);
+    if (select.trimmed().isEmpty()) {
+        if (normalized == m_path) {
+            refresh();
+            return true;
+        }
+        loadDirectory(normalized, HistoryMode::NewEntry);
+        return true;
+    }
+    if (normalized == m_path) {
+        loadDirectory(normalized, HistoryMode::Refresh, {select});
+        return true;
+    }
+    loadDirectory(normalized, HistoryMode::NewEntry, {select});
+    return true;
+}
+
 void FileManagerService::back()
 {
     if (m_back.isEmpty())
@@ -2398,6 +2427,18 @@ void FileManagerService::openItem(const QString &path, const QString &name)
 {
     if (path.isEmpty())
         return;
+    const QString suffix = QFileInfo(path).suffix();
+    if (suffix.compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0
+        || suffix.compare(QStringLiteral("url"), Qt::CaseInsensitive) == 0) {
+        const QString resolved = winutil::resolveShortcutTarget(path);
+        if (!resolved.isEmpty()) {
+            const DWORD targetAttrs = pathAttributes(resolved);
+            if (attributeIsDir(targetAttrs)) {
+                navigate(resolved);
+                return;
+            }
+        }
+    }
     const bool admin = isAdminRun(path);
     const std::wstring wpath = path.toStdWString();
     SHELLEXECUTEINFOW sei{};
@@ -2674,7 +2715,8 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             return;
         QString target = QDir::toNativeSeparators(path);
         const QFileInfo sourceInfo(target);
-        if (sourceInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0) {
+        if (sourceInfo.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0
+            || sourceInfo.suffix().compare(QStringLiteral("url"), Qt::CaseInsensitive) == 0) {
             // Explorer semantics: a shortcut's "打开文件所在的位置" opens the
             // folder containing the shortcut's TARGET, not the .lnk itself.
             const QString resolved = winutil::resolveShortcutTarget(target);
@@ -2686,18 +2728,21 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             setError(QStringLiteral("找不到该项目：") + path);
             return;
         }
-        if (attributeIsDir(attrs)) {
-            navigate(target);
-            return;
-        }
-        // Jump to the parent folder and select + reveal the item (exe/lnk).
+        // "打开文件所在的位置": jump to the parent folder and select + reveal
+        // the target (both files and folders).
         const QFileInfo info(target);
+        const QString name = info.fileName();
         const QString parent = normalizeInputPath(info.absolutePath());
-        if (parent.isEmpty()) {
-            setError(QStringLiteral("路径无效：") + path);
+        if (name.isEmpty() || parent.isEmpty()
+            || parent.compare(normalizeInputPath(target), Qt::CaseInsensitive) == 0) {
+            if (attributeIsDir(attrs))
+                navigate(target);
             return;
         }
-        loadDirectory(parent, HistoryMode::NewEntry, {info.fileName()});
+        if (parent == m_path)
+            loadDirectory(parent, HistoryMode::Refresh, {name});
+        else
+            loadDirectory(parent, HistoryMode::NewEntry, {name});
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
     } else if (action == QStringLiteral("unlockMove")) {

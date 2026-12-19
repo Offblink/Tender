@@ -91,8 +91,8 @@ QString WindowTracker::iconKeyForExe(const QString &exe) const
     const auto it = m_iconKeys.constFind(cacheKey);
     if (it != m_iconKeys.constEnd())
         return it.value();
-    const QString key = QStringLiteral("w%1").arg(qHash(cacheKey), 0, 16);
-    const QImage image = winutil::exeIcon(exe, 32);
+    const QString key = QStringLiteral("w2_%1").arg(qHash(cacheKey), 0, 16);
+    const QImage image = winutil::exeIcon(exe, 256);
     if (!image.isNull())
         m_icons->setImage(key, image);
     m_iconKeys.insert(cacheKey, key);

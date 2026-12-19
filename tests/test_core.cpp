@@ -4708,7 +4708,7 @@ void TestCore::fileManagerStatusSidebarAndVideo()
     QVERIFY(!FileManagerService::isVideoExtension(QStringLiteral("txt")));
     const QString keyA = FileManagerService::videoThumbnailKey(QStringLiteral("C:\\v\\a.mp4"), 10, 20);
     QCOMPARE(keyA, FileManagerService::videoThumbnailKey(QStringLiteral("c:/V/A.mp4"), 10, 20));
-    QVERIFY(keyA.startsWith(QStringLiteral("vthumb:")));
+    QVERIFY(keyA.startsWith(QStringLiteral("vthumb2:")));
     QVERIFY(keyA != FileManagerService::videoThumbnailKey(QStringLiteral("C:\\v\\a.mp4"), 11, 20));
     QVERIFY(FileManagerService::shellThumbnail(QStringLiteral("C:\\does\\not\\exist.mp4"), 64).isNull());
     // A real image gets a Shell thumbnail via IShellItemImageFactory.

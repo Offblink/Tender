@@ -12,6 +12,7 @@ Item {
     property string iconKind: "file"
     property string iconKey: ""
     property bool selected: false
+    property bool cut: false
     property bool isDir: false
     property bool isRecycle: false
     property bool renaming: false
@@ -41,6 +42,13 @@ Item {
     height: 108
     scale: dragging ? 1.0 : (mouse.pressed ? 0.96 : (hovered ? 1.025 : 1.0))
     z: dragging ? 20 : 0
+    opacity: cut ? 0.55 : 1.0
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+        }
+    }
 
     HoverHandler {
         id: hover
@@ -127,8 +135,8 @@ Item {
             width: 48
             height: 48
             source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
-            sourceSize.width: 96
-            sourceSize.height: 96
+            sourceSize.width: 256
+            sourceSize.height: 256
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true
@@ -278,7 +286,9 @@ Item {
             }
             if (paths.length === 0)
                 return
-            var action = drop.proposedAction === Qt.CopyAction ? "copy" : "move"
+            var action = drop.proposedAction === Qt.CopyAction
+                ? "copy"
+                : (drop.proposedAction === Qt.LinkAction ? "link" : "move")
             drop.acceptProposedAction()
             root.droppedPaths(paths, action)
         }

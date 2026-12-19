@@ -36,6 +36,7 @@ Window {
     property string lastClickPath: ""
     property double lastClickAt: 0
     property bool pendingNewFolderRename: false
+    property int pendingRevealRow: -1
     property bool marqueePressed: false
     property bool marqueeActive: false
     property string marqueeMode: ""
@@ -109,6 +110,18 @@ Window {
         win.renameOriginal = ""
         File.setWatching(true)
         File.requestRename(path, name)
+    }
+
+    function applyRevealRow(row) {
+        if (row < 0)
+            return
+        if (row >= grid.count) {
+            win.pendingRevealRow = row
+            return
+        }
+        win.pendingRevealRow = -1
+        grid.currentIndex = row
+        grid.positionViewAtIndex(row, GridView.PositionAtCenter)
     }
 
     function handleNameClick(path) {
@@ -1689,6 +1702,15 @@ Window {
                         cellHeight: win.cardHeight + 12
                         boundsBehavior: Flickable.StopAtBounds
                         cacheBuffer: 300
+                        onCountChanged: {
+                            if (win.pendingRevealRow >= 0) {
+                                var r = win.pendingRevealRow
+                                Qt.callLater(function() {
+                                    if (win.pendingRevealRow === r)
+                                        win.applyRevealRow(r)
+                                })
+                            }
+                        }
 
                         delegate: Item {
                             id: cardSlot
@@ -1837,6 +1859,7 @@ Window {
                                     anchors.fill: parent
                                     anchors.leftMargin: 8
                                     anchors.rightMargin: 8
+                                    horizontalAlignment: TextInput.AlignHCenter
                                     verticalAlignment: TextInput.AlignVCenter
                                     color: Expressive.content
                                     selectionColor: App.accentColor
@@ -1866,7 +1889,7 @@ Window {
                         id: gridRightClick
                         z: 5
                         anchors.fill: parent
-                        hoverEnabled: true
+                        hoverEnabled: false
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: (mouse) => {
                             var idx = win.rowIndexAt(mouse.x, mouse.y)
@@ -2214,14 +2237,12 @@ Window {
         function onPathChanged() {
             win.lastClickPath = ""
             win.pendingNewFolderRename = false
+            win.pendingRevealRow = -1
             if (win.renamePath.length > 0)
                 win.cancelRename()
         }
         function onRevealRequested(row) {
-            if (row >= 0 && row < grid.count) {
-                grid.currentIndex = row
-                grid.positionViewAtIndex(row, GridView.PositionAtCenter)
-            }
+            win.applyRevealRow(row)
         }
         function onSelectionChanged() {
             if (win.pendingNewFolderRename && File.selectedCount === 1
