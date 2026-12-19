@@ -71,6 +71,7 @@ Window {
     property bool tipVisible: false
     property string tipMode: "title"      // "title" | "status"
     property string statusTipKind: ""
+    property int tipSlotIndex: -1
 
     readonly property string statusTipText: {
         var k = win.statusTipKind
@@ -120,19 +121,54 @@ Window {
     Timer {
         id: tipTimer
         interval: 320
-        onTriggered: {
-            if (win.displayTipText.length > 0)
-                win.tipVisible = true
-        }
+        onTriggered: win.presentTip()
     }
 
     Timer {
         id: statusTipTimer
         interval: 120
-        onTriggered: {
-            if (win.displayTipText.length > 0)
-                win.tipVisible = true
+        onTriggered: win.presentTip()
+    }
+
+    function validTipAnchor(p) {
+        return !!p && p.x > -100000 && p.x < 100000
+            && p.y >= win.y - 120 && p.y <= win.y + win.height + 120
+    }
+
+    function computeTipGeometry() {
+        var text = win.displayTipText
+        if (!text || text.length <= 0)
+            return null
+        var maxW = Math.max(48, win.width - 16)
+        var w = Math.max(48, Math.min(Math.ceil(tipMetrics.width) + 32, maxW))
+        var h = 32
+        var x = Math.round(Math.max(win.x + 8,
+            Math.min(win.x + win.width - w - 8, win.tipCenterX - w / 2)))
+        var y = Math.round(win.tipTopY - h - 8)
+        return { x: x, y: y, w: w, h: h }
+    }
+
+    function presentTip() {
+        if (win.displayTipText.length <= 0) {
+            win.hideTip()
+            return
         }
+        var g = win.computeTipGeometry()
+        if (!g) {
+            win.hideTip()
+            return
+        }
+        // C++ sets geometry BEFORE show(), so the first frame is already in
+        // place and can never flash at the top-left corner.
+        App.showTooltipAt(tipWindow, g.x, g.y, g.w, g.h)
+        win.tipVisible = true
+    }
+
+    function tipAnchorFor(item) {
+        if (!item || !item.visible || item.width <= 0)
+            return null
+        var p = item.mapToGlobal(item.width / 2, 0)
+        return win.validTipAnchor(p) ? p : null
     }
 
     function showTip(text, item) {
@@ -140,15 +176,21 @@ Window {
             hideTip()
             return
         }
-        var p = item.mapToGlobal(item.width / 2, 0)
+        var p = win.tipAnchorFor(item)
+        if (!p) {
+            hideTip()
+            return
+        }
         statusTipTimer.stop()
         win.tipMode = "title"
         win.statusTipKind = ""
         win.tipText = text
         win.tipCenterX = p.x
         win.tipTopY = p.y
-        if (win.tipVisible)
+        if (win.tipVisible) {
+            win.presentTip()
             return
+        }
         tipTimer.restart()
     }
     function showStatusTip(kind, item) {
@@ -156,19 +198,51 @@ Window {
                 || statusRow.dragIndex >= 0) {
             return
         }
-        var p = item.mapToGlobal(item.width / 2, 0)
+        var p = win.tipAnchorFor(item)
+        if (!p)
+            return
         tipTimer.stop()
         win.tipMode = "status"
         win.statusTipKind = kind
         win.tipText = ""
         win.tipCenterX = p.x
         win.tipTopY = p.y
+        win.tipSlotIndex = -1
         if (win.tipVisible) {
             if (win.displayTipText.length <= 0)
-                win.tipVisible = false
+                win.hideTip()
+            else
+                win.presentTip()
             return
         }
         statusTipTimer.restart()
+    }
+    function updateTipAnchor(item) {
+        var p = win.tipAnchorFor(item)
+        if (!p)
+            return false
+        win.tipCenterX = p.x
+        win.tipTopY = p.y
+        if (win.tipVisible)
+            win.presentTip()
+        return true
+    }
+    function refreshTip() {
+        if (win.tipSlotIndex >= 0) {
+            var item = windowList.itemAtIndex(win.tipSlotIndex)
+            if (!item || !item.visible || item.width <= 0) {
+                win.hideTip()
+                return
+            }
+            if (win.tipMode === "title" && win.tipSlotIndex < windowModel.count) {
+                var t = windowModel.get(win.tipSlotIndex).title || ""
+                if (t.length > 0)
+                    win.tipText = t
+            }
+            win.updateTipAnchor(item)
+        } else if (win.tipVisible && win.tipMode === "status") {
+            win.presentTip()
+        }
     }
     function hideTip() {
         tipTimer.stop()
@@ -177,6 +251,8 @@ Window {
         win.tipText = ""
         win.tipMode = "title"
         win.statusTipKind = ""
+        win.tipSlotIndex = -1
+        App.hideTooltipWindow(tipWindow)
     }
     function scrollBy(dx) {
         hideTip()
@@ -210,6 +286,20 @@ Window {
         var desired = App.windows || []
         var wanted = {}
         var i, j
+        // Window added/removed/reordered: a delegate may be destroyed or
+        // recreated; drop any visible/pending tip so it cannot flash using a
+        // stale mapToGlobal().
+        var structural = desired.length !== windowModel.count
+        if (!structural) {
+            for (i = 0; i < desired.length; ++i) {
+                if (windowModel.get(i).hwnd !== desired[i].hwnd) {
+                    structural = true
+                    break
+                }
+            }
+        }
+        if (structural)
+            win.hideTip()
         for (i = 0; i < desired.length; ++i)
             wanted[desired[i].hwnd] = true
         for (i = windowModel.count - 1; i >= 0; --i) {
@@ -252,6 +342,8 @@ Window {
         }
         while (windowModel.count > desired.length)
             windowModel.remove(windowModel.count - 1)
+        if (win.tipVisible || tipTimer.running || statusTipTimer.running)
+            Qt.callLater(win.refreshTip)
     }
 
     Connections {
@@ -315,13 +407,16 @@ Window {
             opacity: 0.6
         }
 
-        // Start button: four rounded squares, expressive hover pill.
+        // Start button: Tender "T" + bamboo-copter glyph, expressive hover pill.
         Item {
             id: startButton
             width: 44
             height: parent.height
             anchors.left: parent.left
             anchors.top: parent.top
+            Accessible.role: Accessible.Button
+            Accessible.name: "开始"
+            Accessible.description: "打开开始屏幕 (Win)"
 
             Rectangle {
                 anchors.centerIn: parent
@@ -777,10 +872,15 @@ Window {
                         property bool didDrag: false
 
                         onEntered: {
-                            if (windowButtons.dragIndex < 0 && pinnedRow.dragIndex < 0)
+                            if (windowButtons.dragIndex < 0 && pinnedRow.dragIndex < 0) {
+                                win.tipSlotIndex = index
                                 win.showTip(model.title, winSlot)
+                            }
                         }
-                        onExited: win.hideTip()
+                        onExited: {
+                            if (win.tipSlotIndex === index)
+                                win.hideTip()
+                        }
                         onPressed: (ev) => {
                             win.hideTip()
                             App.setTaskbarDrag(true)
@@ -795,6 +895,11 @@ Window {
                             windowButtons.dragIndex = index
                         }
                         onPositionChanged: (ev) => {
+                            if (windowButtons.dragIndex < 0
+                                    && win.tipSlotIndex === index
+                                    && (win.tipVisible || tipTimer.running)) {
+                                win.updateTipAnchor(winSlot)
+                            }
                             if (windowButtons.dragIndex !== index)
                                 return
                             var p = mapToItem(windowButtons, ev.x, ev.y)
@@ -1345,15 +1450,15 @@ Window {
     // Full window title shown above the taskbar on hover.
     Window {
         id: tipWindow
+        objectName: "taskbarTipWindow"
         flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
         color: "transparent"
-        visible: win.tipVisible && win.displayTipText.length > 0
-        width: tipBox.width
-        height: tipBox.height
-        x: Math.round(Math.max(win.x + 8,
-            Math.min(win.x + win.width - width - 8, win.tipCenterX - width / 2)))
-        y: Math.round(win.tipTopY - height - 8)
+        visible: false
+        x: -10000
+        y: -10000
+        width: 48
+        height: 32
 
         TextMetrics {
             id: tipMetrics
@@ -1365,8 +1470,7 @@ Window {
 
         Rectangle {
             id: tipBox
-            width: Math.max(48, Math.min(Math.ceil(tipMetrics.width) + 32, win.width - 16))
-            height: 32
+            anchors.fill: parent
             radius: win.tipMode === "status" ? Expressive.shapeFull : Expressive.shapeSm
             color: Expressive.surfaceContainerHigh
             border.width: 1

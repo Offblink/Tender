@@ -19,6 +19,8 @@
 #include "core/FileShellWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
+#include "core/DefaultTerminal.h"
+#include "core/TerminalCommand.h"
 #include "core/TerminalService.h"
 #include "core/WindowRaise.h"
 #include "core/TrayProbe.h"
@@ -255,6 +257,20 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::notificationsChanged);
 
     m_runService = new RunService(m_settings, this);
+    m_runService->setTerminalLauncher(
+        [this](const QString &commandLine, const QString &workingDirectory,
+               const QString &displayName, QString *errorOut) -> bool {
+            Q_UNUSED(displayName);
+            if (lockActive() || !m_terminal) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("终端不可用");
+                return false;
+            }
+            const QString dir = (workingDirectory.isEmpty() || !QDir(workingDirectory).exists())
+                ? QDir::homePath() : workingDirectory;
+            openTerminal(dir, commandLine);
+            return true;
+        });
     connect(m_runService, &RunService::candidatesChanged, this, [this]() {
         emit runStateChanged();
         if (m_runWindow && m_runWindow->isVisible())
@@ -775,6 +791,7 @@ void ShellController::initWindows(bool galleryOnly)
         connect(m_desktopWindow, &QQuickWindow::visibleChanged, this, updateSnap);
     }
     m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
+    m_snapPreviewWindow = findWindow(QStringLiteral("snapPreviewWindow"));
     if (m_transferWindow) {
         connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
             if (!m_transferWindow || !m_transferWindow->isVisible())
@@ -1516,6 +1533,12 @@ bool ShellController::winKeyDown() const
     return m_hook ? m_hook->winDown() : false;
 }
 
+void ShellController::markWinComboConsumed()
+{
+    if (m_hook)
+        m_hook->markWinComboConsumed();
+}
+
 QString ShellController::desktopIconsStatus() const
 {
     return m_settings ? m_settings->desktopIconsStatus() : QStringLiteral("disabled");
@@ -2014,7 +2037,23 @@ void ShellController::openTerminal(const QString &directory, const QString &comm
 {
     if (lockActive() || !m_terminal)
         return;
-    m_terminal->start(directory, command);
+    QString dir = directory;
+    if (dir.isEmpty() || !QDir(dir).exists())
+        dir = QDir::homePath();
+    const QString cmdLine = command.trimmed();
+    if (cmdLine.isEmpty()) {
+        const QString shell = m_settings ? m_settings->terminalShell() : QStringLiteral("cmd");
+        const TerminalCommandPlan plan = TerminalCommand::shellPlan(shell, dir);
+        if (!plan.error.isEmpty()) {
+            m_terminal->fail(plan.error);
+        } else {
+            if (!plan.workingDirectory.isEmpty())
+                dir = plan.workingDirectory;
+            m_terminal->start(dir, plan.commandLine);
+        }
+    } else {
+        m_terminal->start(dir, cmdLine);
+    }
     if (!m_terminalWindow)
         return;
     if (!m_terminalPlaced) {
@@ -2145,6 +2184,54 @@ void ShellController::positionDragOverlayWindow()
     if (y < avail.top() + 8)
         y = avail.top() + 8;
     m_dragOverlayWindow->setPosition(x, y);
+}
+
+void ShellController::showSnapPreview(int x, int y, int w, int h)
+{
+    if (!m_snapPreviewWindow || w <= 0 || h <= 0)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(m_snapPreviewWindow->winId());
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    const LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        | WS_EX_TRANSPARENT;
+    if (want != ex)
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+    // Position before showing: no first-frame flash at the old location.
+    // Keep sizing to Qt (logical units); never pass logical w/h to Win32
+    // SetWindowPos, which expects physical pixels and would shrink the
+    // preview on high-DPI displays.
+    m_snapPreviewWindow->setGeometry(x, y, w, h);
+    if (!m_snapPreviewWindow->isVisible()) {
+        m_snapPreviewWindow->show();
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+void ShellController::hideSnapPreview()
+{
+    if (m_snapPreviewWindow && m_snapPreviewWindow->isVisible())
+        m_snapPreviewWindow->hide();
+}
+
+void ShellController::showTooltipAt(QObject *windowObj, int x, int y, int w, int h)
+{
+    auto *window = qobject_cast<QWindow *>(windowObj);
+    if (!window || w <= 0 || h <= 0)
+        return;
+    window->setGeometry(x, y, w, h);
+    if (!window->isVisible())
+        window->show();
+}
+
+void ShellController::hideTooltipWindow(QObject *windowObj)
+{
+    auto *window = qobject_cast<QWindow *>(windowObj);
+    if (window && window->isVisible())
+        window->hide();
 }
 
 void ShellController::finishDragOverlay()
@@ -2579,6 +2666,121 @@ void ShellController::setFileManagerShowHidden(bool value)
     emit settingsChanged();
 }
 
+void ShellController::setTerminalShell(const QString &value)
+{
+    if (!m_settings || m_settings->terminalShell() == value.trimmed().toLower())
+        return;
+    m_settings->setTerminalShell(value);
+    emit settingsChanged();
+}
+
+QString ShellController::terminalShell() const
+{
+    return m_settings ? m_settings->terminalShell() : QStringLiteral("cmd");
+}
+
+bool ShellController::defaultTerminalEnabled() const
+{
+    return m_settings && m_settings->terminalDefaultEnabled();
+}
+
+void ShellController::initDefaultTerminal(bool handoffMode)
+{
+    DefaultTerminal::recoverStale();
+    if (!m_settings)
+        return;
+    if (m_settings->terminalDefaultEnabled()) {
+        DefaultTerminal::registerServer(this);
+        QString err;
+        if (!DefaultTerminal::applyEnabled(true, &err)) {
+            DefaultTerminal::unregisterServer();
+            m_settings->setTerminalDefaultEnabled(false);
+            m_defaultTerminalStatus = err;
+        } else {
+            m_defaultTerminalStatus = QStringLiteral("已接管系统默认终端（退出 Tender 自动恢复）");
+        }
+    } else if (handoffMode) {
+        DefaultTerminal::registerServer(this);
+    }
+    emit settingsChanged();
+}
+
+void ShellController::setDefaultTerminalEnabled(bool enabled)
+{
+    if (!m_settings)
+        return;
+    if (enabled == m_settings->terminalDefaultEnabled())
+        return;
+    if (enabled) {
+        DefaultTerminal::registerServer(this);
+        QString err;
+        if (!DefaultTerminal::applyEnabled(true, &err)) {
+            DefaultTerminal::unregisterServer();
+            m_settings->setTerminalDefaultEnabled(false);
+            m_defaultTerminalStatus = err;
+            emit settingsChanged();
+            return;
+        }
+        m_settings->setTerminalDefaultEnabled(true);
+        m_defaultTerminalStatus = QStringLiteral("已接管系统默认终端（退出 Tender 自动恢复）");
+    } else {
+        m_settings->setTerminalDefaultEnabled(false);
+        DefaultTerminal::restoreNative(nullptr);
+        DefaultTerminal::unregisterServer();
+        m_defaultTerminalStatus = QStringLiteral("未启用");
+    }
+    emit settingsChanged();
+}
+
+bool ShellController::canAcceptHandoff() const
+{
+    return m_terminal && !m_terminal->running();
+}
+
+void ShellController::openHandoffTerminal(quintptr pipeHandle, quintptr signalHandle,
+                                         quintptr refHandle, quintptr serverProcess,
+                                         quintptr clientProcess, const QString &title)
+{
+    if (!m_terminal || !m_terminalWindow) {
+        auto closeIf = [](quintptr v) {
+            if (v)
+                CloseHandle(reinterpret_cast<HANDLE>(v));
+        };
+        closeIf(pipeHandle);
+        closeIf(signalHandle);
+        closeIf(refHandle);
+        closeIf(serverProcess);
+        closeIf(clientProcess);
+        return;
+    }
+    m_terminal->attachHandoff(pipeHandle, signalHandle, refHandle, serverProcess,
+                              clientProcess, title);
+    if (!m_terminalPlaced) {
+        const QRect avail = primaryGeometry();
+        const int w = qMin(1040, qMax(640, avail.width() - 200));
+        const int h = qMin(660, qMax(400, avail.height() - 180));
+        m_terminalWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
+                                      avail.y() + (avail.height() - h) / 2, w, h);
+        m_terminalPlaced = true;
+    }
+    if (m_terminalWindow->visibility() == QWindow::Minimized)
+        m_terminalWindow->showNormal();
+    if (m_terminalWindow->property("closingRequested").toBool())
+        m_terminalWindow->setProperty("closingRequested", false);
+    if (!m_terminalWindow->isVisible()) {
+        m_terminalWindow->show();
+        const HWND hwnd = reinterpret_cast<HWND>(m_terminalWindow->winId());
+        const DWORD cornerPref = 1;
+        DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
+        const DWORD borderColor = 0xFFFFFFFE;
+        DwmSetWindowAttribute(hwnd, 34, &borderColor, sizeof(borderColor));
+        if (m_tracker)
+            m_tracker->registerOwnWindow(hwnd, QStringLiteral("终端"),
+                                         QStringLiteral("glyph:tender"));
+    }
+    forceForeground(m_terminalWindow);
+}
+
 void ShellController::setAutostart(bool value)
 {
     m_settings->setAutostart(value);
@@ -2889,23 +3091,8 @@ bool ShellController::runRawInput(const QString &text, bool asAdmin)
         return false;
     if (m_runService->query() != text)
         m_runService->setQuery(text);
-    // Embedded ConPTY terminal: cmd / powershell typed into Win+R never opens
-    // an external console window (whose z-order/focus Tender cannot manage).
-    const QString lower = text.trimmed().toLower();
-    if (!asAdmin && (lower == QStringLiteral("cmd") || lower == QStringLiteral("cmd.exe")
-                     || lower == QStringLiteral("powershell")
-                     || lower == QStringLiteral("powershell.exe")
-                     || lower == QStringLiteral("pwsh") || lower == QStringLiteral("pwsh.exe"))) {
-        if (m_runWindow->isVisible())
-            m_runWindow->hide();
-        QString shellCmd;
-        if (lower.startsWith(QStringLiteral("powershell")))
-            shellCmd = QStringLiteral("powershell.exe -NoLogo");
-        else if (lower.startsWith(QStringLiteral("pwsh")))
-            shellCmd = QStringLiteral("pwsh.exe -NoLogo");
-        openTerminal(QDir::homePath(), shellCmd);
-        return true;
-    }
+    // Terminal-class commands (cmd / powershell / pwsh / wsl / omp / wt) are
+    // routed inside RunService::executeLine through the terminal launcher.
     m_runHiding = true;
     const bool ok = m_runService->executeRaw(asAdmin);
     if (ok) {
@@ -4386,6 +4573,9 @@ void ShellController::shutdown()
     if (m_appBar)
         m_appBar->unregister();
     NativeTaskbar::restore();
+    DefaultTerminal::unregisterServer();
+    if (m_settings && m_settings->terminalDefaultEnabled())
+        DefaultTerminal::restoreNative(nullptr);
     if (m_hook)
         m_hook->uninstall();
     if (m_tray) {
@@ -4395,7 +4585,7 @@ void ShellController::shutdown()
     }
     if (m_terminal)
         m_terminal->stop();
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow, m_dragOverlayWindow, m_terminalWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow, m_terminalWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

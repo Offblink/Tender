@@ -428,6 +428,12 @@ bool HotkeyHook::winDown() const
     return m_state.winDown();
 }
 
+void HotkeyHook::markWinComboConsumed()
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    m_state.markWinCombo();
+}
+
 void HotkeyHook::dispatchAction(const QString &action)
 {
     if (action.startsWith(QStringLiteral("desktopPage"))) {

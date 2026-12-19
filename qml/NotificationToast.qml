@@ -8,6 +8,8 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
     color: "transparent"
     visibility: Window.Hidden
+    x: -10000
+    y: -10000
     width: 392
     height: 172
 

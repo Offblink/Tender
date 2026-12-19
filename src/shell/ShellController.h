@@ -73,6 +73,9 @@ class ShellController : public QObject
     Q_PROPERTY(bool pageCoverOut READ pageCoverOut NOTIFY pageCoverChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
     Q_PROPERTY(bool fileManagerShowHidden READ fileManagerShowHidden NOTIFY settingsChanged)
+    Q_PROPERTY(QString terminalShell READ terminalShell NOTIFY settingsChanged)
+    Q_PROPERTY(bool defaultTerminalEnabled READ defaultTerminalEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultTerminalStatus READ defaultTerminalStatus NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
@@ -175,6 +178,7 @@ public:
     Q_INVOKABLE void desktopPagePrev();
     Q_INVOKABLE void desktopPageGo(int page);
     Q_INVOKABLE bool winKeyDown() const;
+    Q_INVOKABLE void markWinComboConsumed();
     Q_INVOKABLE void restoreNativeDesktop();
     Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths, const QString &action = QString());
     Q_INVOKABLE void openTerminal(const QString &directory = QString(), const QString &command = QString());
@@ -184,6 +188,12 @@ public:
     Q_INVOKABLE void updateExternalDragHint(const QString &label, const QString &action);
     Q_INVOKABLE void endExternalDragHint();
     Q_INVOKABLE void setDragOverlayTarget(const QString &target);
+    Q_INVOKABLE void showSnapPreview(int x, int y, int w, int h);
+    Q_INVOKABLE void hideSnapPreview();
+    /// Show a top-level helper window at an exact geometry (position set
+    /// BEFORE show() so the first frame never flashes at the stale origin).
+    Q_INVOKABLE void showTooltipAt(QObject *window, int x, int y, int w, int h);
+    Q_INVOKABLE void hideTooltipWindow(QObject *window);
     Q_INVOKABLE bool dragOverlayVisible() const { return !m_dragOverlayMode.isEmpty(); }
     QString dragOverlayText() const;
     QString dragOverlayAction() const { return m_dragOverlayAction; }
@@ -343,6 +353,18 @@ public:
     Q_INVOKABLE void setReducedMotion(bool value);
     Q_INVOKABLE void setCloseOnLaunch(bool value);
     Q_INVOKABLE void setFileManagerShowHidden(bool value);
+    Q_INVOKABLE void setTerminalShell(const QString &value);
+    QString terminalShell() const;
+    Q_INVOKABLE void setDefaultTerminalEnabled(bool enabled);
+    bool defaultTerminalEnabled() const;
+    QString defaultTerminalStatus() const { return m_defaultTerminalStatus; }
+    /// Recover stale default-terminal registration, apply it if enabled, and
+    /// register the in-process COM handoff factory.
+    void initDefaultTerminal(bool handoffMode);
+    bool canAcceptHandoff() const;
+    void openHandoffTerminal(quintptr pipeHandle, quintptr signalHandle,
+                             quintptr refHandle, quintptr serverProcess,
+                             quintptr clientProcess, const QString &title);
     Q_INVOKABLE void setAutostart(bool value);
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
@@ -566,10 +588,12 @@ private:
     QQuickWindow *m_transferWindow = nullptr;
     QQuickWindow *m_desktopWindow = nullptr;
     QQuickWindow *m_dragOverlayWindow = nullptr;
+    QQuickWindow *m_snapPreviewWindow = nullptr;
     QQuickWindow *m_terminalWindow = nullptr;
     bool m_terminalPlaced = false;
     QString m_pickerRequester;
     QString m_pickerContext;
+    QString m_defaultTerminalStatus;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;

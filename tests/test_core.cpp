@@ -27,6 +27,7 @@
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "core/Win32Util.h"
+#include "core/TerminalCommand.h"
 #include "core/TerminalEmulator.h"
 #include "core/TerminalService.h"
 #include "shell/HotkeyState.h"
@@ -202,6 +203,8 @@ private slots:
     void terminalEmulatorParsing();
     void terminalEmulatorScreenScrollAndUnicode();
     void terminalConPtySession();
+    void terminalCommandResolution();
+    void hotkeyWinComboConsumedByWheel();
 };
 
 namespace {
@@ -5244,6 +5247,85 @@ void TestCore::terminalConPtySession()
     const QString text = service.screenText();
     QVERIFY2(text.contains(QStringLiteral("TENDER_CONPTY_OK")), qPrintable(text));
     service.stop();
+}
+
+void TestCore::terminalCommandResolution()
+{
+    const TerminalCommandPlan plain = TerminalCommand::resolve(QStringLiteral("notepad"));
+    QVERIFY(!plain.terminal);
+
+    const TerminalCommandPlan cmd = TerminalCommand::resolve(QStringLiteral("cmd"));
+    QVERIFY(cmd.terminal);
+    QCOMPARE(cmd.shell, QStringLiteral("cmd"));
+    QVERIFY(cmd.error.isEmpty());
+    QVERIFY(cmd.commandLine.contains(QStringLiteral("cmd.exe"), Qt::CaseInsensitive));
+    QVERIFY(cmd.commandLine.contains(QStringLiteral("/K")));
+
+    const TerminalCommandPlan cmdArgs = TerminalCommand::resolve(QStringLiteral("cmd.exe /c echo hi"));
+    QVERIFY(cmdArgs.terminal);
+    QVERIFY(cmdArgs.commandLine.contains(QStringLiteral("/c echo hi")));
+
+    const TerminalCommandPlan ps = TerminalCommand::resolve(QStringLiteral("powershell -Command Get-Date"));
+    QVERIFY(ps.terminal);
+    QCOMPARE(ps.shell, QStringLiteral("powershell"));
+    QVERIFY(ps.commandLine.contains(QStringLiteral("-Command Get-Date")));
+
+    const TerminalCommandPlan wsl = TerminalCommand::resolve(QStringLiteral("wsl -l -q"));
+    QVERIFY(wsl.terminal);
+    QCOMPARE(wsl.shell, QStringLiteral("wsl"));
+    if (TerminalCommand::resolveExecutable(QStringLiteral("wsl.exe")).isEmpty()) {
+        QVERIFY(!wsl.error.isEmpty());
+    } else {
+        QVERIFY(wsl.error.isEmpty());
+        QVERIFY(wsl.commandLine.contains(QStringLiteral("wsl.exe"), Qt::CaseInsensitive));
+        QVERIFY(wsl.commandLine.contains(QStringLiteral("-l -q")));
+    }
+
+    const TerminalCommandPlan omp = TerminalCommand::resolve(QStringLiteral("omp --version"));
+    QVERIFY(omp.terminal);
+    QCOMPARE(omp.shell, QStringLiteral("omp"));
+    if (TerminalCommand::resolveExecutable(QStringLiteral("omp")).isEmpty()) {
+        QVERIFY(!omp.error.isEmpty());
+    } else {
+        QVERIFY(omp.error.isEmpty());
+        QVERIFY(omp.commandLine.contains(QStringLiteral("omp"), Qt::CaseInsensitive));
+        QVERIFY(omp.commandLine.endsWith(QStringLiteral(" --version")));
+    }
+
+    const TerminalCommandPlan wt = TerminalCommand::resolve(
+        QStringLiteral("wt -d C:\\tmp cmd /c echo hi"));
+    QVERIFY(wt.terminal);
+    QCOMPARE(wt.shell, QStringLiteral("wt"));
+    QVERIFY(wt.error.isEmpty());
+    QVERIFY(wt.workingDirectory.endsWith(QStringLiteral("tmp"), Qt::CaseInsensitive));
+    QVERIFY(wt.commandLine.contains(QStringLiteral("/c echo hi")));
+
+    QCOMPARE(TerminalCommand::splitArgs(QStringLiteral("a \"b c\" d")),
+             QStringList({QStringLiteral("a"), QStringLiteral("b c"), QStringLiteral("d")}));
+    QCOMPARE(TerminalCommand::quoteArg(QStringLiteral("a b")), QStringLiteral("\"a b\""));
+
+    const TerminalCommandPlan wslPlan = TerminalCommand::shellPlan(QStringLiteral("wsl"), QStringLiteral("C:/tmp"));
+    QVERIFY(wslPlan.terminal);
+    QCOMPARE(wslPlan.workingDirectory, QStringLiteral("C:/tmp"));
+}
+
+void TestCore::hotkeyWinComboConsumedByWheel()
+{
+    HotkeyState state;
+    state.setEnabled(true, true, true, true, true, true, true, true, true, true);
+    HotkeyState::Result r = state.onKey(HotkeyState::KeyLWin, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(state.winDown());
+    state.markWinCombo();
+    r = state.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!state.winDown());
+
+    // Plain Win tap still opens Start.
+    state.onKey(HotkeyState::KeyLWin, true, false);
+    r = state.onKey(HotkeyState::KeyLWin, false, false);
+    QCOMPARE(r.action, QStringLiteral("start"));
 }
 
 QTEST_MAIN(TestCore)

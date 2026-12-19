@@ -82,6 +82,10 @@ public:
     void setFileManagerConfirmDelete(bool value);
     bool fileManagerShowHidden() const;
     void setFileManagerShowHidden(bool value);
+    QString terminalShell() const;
+    void setTerminalShell(const QString &value);
+    bool terminalDefaultEnabled() const;
+    void setTerminalDefaultEnabled(bool value);
     bool folderHandler() const;
     void setFolderHandler(bool value);
     bool redirectWindows() const;

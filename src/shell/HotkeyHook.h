@@ -37,6 +37,8 @@ public:
     void setDesktopActive(bool active);
     /// Thread-safe: true while the hook holds Win down (for Win+wheel).
     bool winDown() const;
+    /// Thread-safe: mark the current Win hold as a consumed combo.
+    void markWinComboConsumed();
 
 signals:
     void startTapped();

@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QQuickImageProvider>
 #include <QString>
+#include <QVariantMap>
 
 #include <atomic>
 #include <thread>
@@ -25,6 +26,7 @@ class TerminalService : public QObject
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool exited READ exited NOTIFY runningChanged)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+    Q_PROPERTY(QString launchName READ launchName NOTIFY titleChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollChanged)
     Q_PROPERTY(int scrollbackCount READ scrollbackCount NOTIFY scrollChanged)
@@ -42,6 +44,7 @@ public:
     bool running() const { return m_running; }
     bool exited() const { return m_exited; }
     QString title() const;
+    QString launchName() const { return m_launchName; }
     QString error() const { return m_error; }
     int scrollOffset() const;
     int scrollbackCount() const;
@@ -50,6 +53,15 @@ public:
 
     Q_INVOKABLE void start(const QString &directory = QString(),
                            const QString &command = QString());
+    Q_INVOKABLE void startWithEnv(const QString &directory, const QString &command,
+                                  const QVariantMap &env);
+    Q_INVOKABLE void restart();
+    Q_INVOKABLE void fail(const QString &message);
+    /// Attach to an inbound Windows default-terminal PTY handoff (duplex pipe
+    /// server end + signal pipe + reference/server/client handles).
+    Q_INVOKABLE void attachHandoff(quintptr pipeHandle, quintptr signalHandle,
+                                   quintptr referenceHandle, quintptr serverProcess,
+                                   quintptr clientProcess, const QString &startupTitle);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void resize(int cols, int rows);
     Q_INVOKABLE bool handleKey(int key, int modifiers, const QString &text);
@@ -79,6 +91,7 @@ signals:
     void scrollChanged();
 
 private:
+    void startInternal(const QString &directory, const QString &command, const QVariantMap &env);
     void setError(const QString &message);
     void onPtyData(int sessionId, const QByteArray &data);
     void onReaderEnded(int sessionId);
@@ -101,6 +114,15 @@ private:
     void *m_process = nullptr;
     void *m_hInWrite = nullptr;
     void *m_hOutRead = nullptr;
+    bool m_handoff = false;
+    void *m_handoffPipe = nullptr;
+    void *m_signalPipe = nullptr;
+    void *m_refHandle = nullptr;
+    void *m_serverProcess = nullptr;
+    QString m_launchName;
+    QString m_lastDirectory;
+    QString m_lastCommand;
+    QVariantMap m_lastEnv;
     std::thread m_readerThread;
     std::thread m_watcherThread;
     std::atomic<bool> m_running{false};

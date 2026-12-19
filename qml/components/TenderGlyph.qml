@@ -102,6 +102,8 @@ Item {
             return charging
         if (kind === "wifi")
             return busy
+        if (kind === "win")
+            return hovered || (launch > 0 && launch < 1)
         return false
     }
 
@@ -158,7 +160,7 @@ Item {
         property: "phase"
         from: 0
         to: 1
-        duration: root.kind === "wifi" ? 1200 : 1600
+        duration: root.kind === "wifi" ? 1200 : (root.kind === "win" ? 680 : 1600)
         loops: Animation.Infinite
         easing.type: Easing.Linear
         running: root.phaseNeeded
@@ -344,35 +346,91 @@ Item {
     }
 
     function drawWin(ctx) {
+        // "T" with a bamboo-copter rotor as its crossbar: at rest it reads as
+        // a clean letter T; on hover/launch the two blades spin around the
+        // hub with alternating tip bobbing, then settle flat when Start opens.
         var spin = clamp(root.winSpinAmt, 0, 1)
-        var merge = clamp(root.winMergeAmt, 0, 1)
+        var active = clamp(root.winMergeAmt, 0, 1)
         var h = clamp(root.hoverAmt, 0, 1)
-        var tileBase = 7 + 0.8 * merge
-        var gap = 2 + 0.4 * spin - 2.2 * merge
-        var rBase = 2 + 1.4 * spin
-        var rOuter = rBase + (4.5 - rBase) * merge + 0.4 * h * merge
-        var rInner = rBase * (1 - merge)
-        var offset = (tileBase + gap) / 2
-        var centers = [[-offset, -offset], [offset, -offset], [-offset, offset], [offset, offset]]
+        var fly = (root.launch > 0 && root.launch < 1)
+            ? Math.sin(Math.PI * clamp(root.launch, 0, 1)) : 0
+        var amp = Math.max(spin, fly)
+        var ang = root.phase * Math.PI * 2
+        var lift = -0.8 * active - 0.7 * h - 2.4 * fly
+        var scaleUp = 1 + 0.05 * active + 0.04 * h + 0.05 * fly
+
         ctx.save()
-        if (merge > 0.01)
-            ctx.scale(1 + 0.04 * h * merge, 1 + 0.04 * h * merge)
-        ctx.rotate(spin * Math.PI / 4)
+        ctx.translate(0, lift)
+        ctx.scale(scaleUp, scaleUp)
+
+        // Expanding halo on hover / lift ring on launch.
+        if (!root.reduced && root.ripple > 0 && root.ripple < 1) {
+            var rr = 5.0 + 4.6 * root.ripple
+            ctx.save()
+            ctx.translate(0, -5.9)
+            ctx.scale(1, 0.42)
+            ctx.strokeStyle = paintColor(root.accentColor, 0.42 * (1 - root.ripple))
+            ctx.lineWidth = 1.3
+            ctx.beginPath()
+            ctx.arc(0, 0, rr, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.restore()
+        }
+        if (fly > 0.01) {
+            ctx.save()
+            ctx.translate(0, 5.4)
+            ctx.scale(1, 0.38)
+            ctx.fillStyle = paintColor(root.accentColor, 0.22 * (1 - fly))
+            ctx.beginPath()
+            ctx.arc(0, 0, 5.0 + 3.4 * fly, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.restore()
+        }
+
+        // Stem: letter T's vertical stroke, slightly tapered to the bottom.
         ctx.fillStyle = paintColor(root.color, 1)
-        for (var i = 0; i < 4; ++i) {
-            var local = clamp(spin * 1.3 - i * 0.08, 0, 1)
-            var wave = Math.sin(Math.PI * local)
-            var sz = tileBase * (1 + 0.08 * wave)
-            var rTL = rInner, rTR = rInner, rBR = rInner, rBL = rInner
-            if (i === 0)
-                rTL = rOuter
-            else if (i === 1)
-                rTR = rOuter
-            else if (i === 2)
-                rBL = rOuter
-            else
-                rBR = rOuter
-            tilePath(ctx, centers[i][0], centers[i][1], sz, rTL, rTR, rBR, rBL)
+        ctx.beginPath()
+        ctx.moveTo(-1.95, -5.6)
+        ctx.lineTo(1.95, -5.6)
+        ctx.lineTo(1.45, 8.2)
+        ctx.quadraticCurveTo(1.38, 9.7, 0, 9.7)
+        ctx.quadraticCurveTo(-1.38, 9.7, -1.45, 8.2)
+        ctx.closePath()
+        ctx.fill()
+
+        // Rotor blades: two tapered blades meeting at the hub. At rest they
+        // lie flat as the T crossbar; spinning bobs the tips in opposition.
+        var tipDy = Math.sin(ang) * 1.5 * amp
+        var thick = 3.1 - 0.45 * amp
+        for (var side = -1; side <= 1; side += 2) {
+            var tx = side * 8.35
+            var ty = -5.9 + side * tipDy
+            ctx.save()
+            ctx.beginPath()
+            ctx.moveTo(0, -5.9 - thick * 0.42)
+            ctx.quadraticCurveTo(tx * 0.55, -5.9 - thick * 0.74 + side * tipDy * 0.4,
+                                 tx, ty - 1.35)
+            ctx.quadraticCurveTo(tx + side * 0.95, ty, tx, ty + 1.35)
+            ctx.quadraticCurveTo(tx * 0.55, -5.9 + thick * 0.74 + side * tipDy * 0.4,
+                                 0, -5.9 + thick * 0.42)
+            ctx.closePath()
+            ctx.fillStyle = paintColor(root.color, 1)
+            ctx.fill()
+            ctx.restore()
+        }
+
+        // Hub: accent glow when active/launching, plain dot at rest.
+        var glow = Math.max(active, fly, h * 0.55)
+        ctx.fillStyle = glow > 0.02
+            ? paintColor(root.accentColor, 0.55 + 0.45 * glow)
+            : paintColor(root.color, 1)
+        ctx.beginPath()
+        ctx.arc(0, -5.9, 1.75 + 0.25 * glow, 0, Math.PI * 2)
+        ctx.fill()
+        if (glow > 0.02) {
+            ctx.fillStyle = paintColor(root.color, 0.95)
+            ctx.beginPath()
+            ctx.arc(0, -5.9, 0.62, 0, Math.PI * 2)
             ctx.fill()
         }
         ctx.restore()

@@ -4,6 +4,8 @@
 #include <QString>
 #include <QVariantList>
 
+#include <functional>
+
 class Settings;
 
 /// Win+R command source: PATH/App Paths/RunMRU candidates + ShellExecute execution.
@@ -25,6 +27,14 @@ public:
     void browseHistory(int delta);
     bool executeSelected();
     bool executeRaw(bool asAdmin = false);
+
+    using TerminalLauncher = std::function<bool(const QString &commandLine,
+                                                const QString &workingDirectory,
+                                                const QString &displayName,
+                                                QString *errorOut)>;
+    /// Routes terminal-class commands (cmd/powershell/pwsh/wsl/omp/wt) to
+    /// Tender's embedded ConPTY terminal instead of ShellExecute.
+    void setTerminalLauncher(TerminalLauncher launcher) { m_terminalLauncher = std::move(launcher); }
 
     static bool probeToFile(const QString &file, const QString &query);
 
@@ -55,4 +65,5 @@ private:
     QString m_historyDraft;
     QString m_query;
     QString m_error;
+    TerminalLauncher m_terminalLauncher;
 };

@@ -1120,14 +1120,9 @@ Window {
             height: 44
             color: "transparent"
 
-            MouseArea {
+            WindowSnapDrag {
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                onPressed: (mouse) => {
-                    if (mouse.button === Qt.LeftButton && !win.maximized && !win.maxAnimating)
-                        win.startSystemMove()
-                }
-                onDoubleClicked: win.toggleMaximize()
+                targetWindow: win
             }
 
             Row {
@@ -2045,7 +2040,7 @@ Window {
                 anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
-                text: File.viewPathText
+                text: File.selectedFullName.length > 0 ? File.selectedFullName : File.viewPathText
                 elide: Text.ElideMiddle
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily

@@ -142,7 +142,7 @@ Rectangle {
 
             Text {
                 width: parent.width
-                text: "当前：" + (App.darkTheme ? "深色" : "浅色") + "（跟随系统时随 Windows 应用主题切换）"
+                text: "当前：" + (App.darkTheme ? "深色" : "浅色")
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
@@ -263,7 +263,7 @@ Rectangle {
                 onToggled: (c) => App.setCloseOnLaunch(c)
             }
             ToggleRow {
-                label: "开机自启（写入 HKCU Run）"
+                label: "开机自启"
                 checked: App.autostart
                 onToggled: (c) => App.setAutostart(c)
             }
@@ -297,7 +297,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后会关闭 Windows 原生通知横幅，由 Tender 弹出通知卡片；Win+N 可打开通知历史。点击卡片打开来源应用，Get It 收起该通知。"
+                text: "由 Tender 显示通知卡片，Win+N 可打开通知历史。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -344,7 +344,7 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
             ToggleRow {
-                label: "Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）"
+                label: "Win+T 打开 Tender 任务管理器"
                 checked: App.hotkeyTaskMgrEnabled
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
@@ -394,7 +394,7 @@ Rectangle {
             }
 
             ToggleRow {
-                label: "使用替代任务栏（隐藏 Windows 原生任务栏）"
+                label: "使用替代任务栏"
                 checked: App.taskbarMode === "metro"
                 onToggled: (c) => {
                     if (c)
@@ -425,14 +425,14 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后文件窗口会列出隐藏文件（以半透明卡片显示），默认关闭。"
+                text: "文件窗口会列出隐藏文件。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
             }
 
             ToggleRow {
-                label: "接管文件夹打开（HKCU 文件夹动词）"
+                label: "接管文件夹打开"
                 checked: App.folderHandlerEnabled
                 onToggled: (c) => App.setFolderHandlerEnabled(c)
             }
@@ -477,7 +477,7 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "仅写入 HKCU（当前用户），不改 HKLM、不需要管理员；关闭开关或「恢复原生」即还原原状。"
+                        text: "仅影响当前用户；关闭开关或「恢复原生」即还原。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
@@ -505,7 +505,60 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "HKCU 文件夹动词接管双击/其它程序打开文件夹；窗口重定向拦截新开的资源管理器窗口（含回收站）。「用资源管理器打开」不会被拦截。"
+                text: "由 Tender 接管文件夹打开；窗口重定向会拦截新开的资源管理器窗口。「用资源管理器打开」不会被拦截。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "终端"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            Row {
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { label: "cmd", shell: "cmd" },
+                        { label: "PowerShell", shell: "powershell" },
+                        { label: "pwsh", shell: "pwsh" },
+                        { label: "WSL", shell: "wsl" }
+                    ]
+                    delegate: Button {
+                        text: modelData.label
+                        buttonRole: App.terminalShell === modelData.shell ? 1 : 2
+                        onClicked: App.setTerminalShell(modelData.shell)
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "「在终端中打开」使用的默认终端。Win+R 输入 cmd / powershell / pwsh / wsl / omp 也会在 Tender 终端中运行。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            ToggleRow {
+                label: "接管系统默认终端"
+                checked: App.defaultTerminalEnabled
+                onToggled: (c) => App.setDefaultTerminalEnabled(c)
+            }
+
+            Text {
+                visible: App.defaultTerminalStatus.length > 0
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: App.defaultTerminalStatus
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -534,7 +587,7 @@ Rectangle {
             }
 
             ToggleRow {
-                label: "实验性：桌面翻页（Win+PgUp/PgDn、Win+1..9、Win+滚轮、边缘按钮与跨页拖动）"
+                label: "桌面翻页"
                 checked: App.desktopIconsPagingEnabled
                 onToggled: (c) => App.setDesktopIconsPagingEnabled(c)
             }
@@ -573,15 +626,6 @@ Rectangle {
                     onClicked: desktopConfirmDialog.show("恢复 Windows 桌面",
                         "将停止 Tender 桌面图标层并恢复 Windows 原生桌面图标。", "恢复", "取消")
                 }
-            }
-
-            Text {
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "桌面快捷方式/程序显示真实图标，图片与视频显示缩略图，其余保持自绘 FileGlyph；拖动默认移动文件（Alt+拖动为排序），拖到底部垃圾桶直接移入回收站；悬停显示名称与大小，右键菜单收进「显示更多选项」。退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。"
-                color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
@@ -844,7 +888,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "开启后，在资源管理器中右键任意文件或文件夹（Win11 位于「显示更多选项」）会出现 Unlock 菜单；点击后打开文件解锁窗口。关闭后移除该菜单。"
+                text: "在资源管理器右键菜单中添加 Unlock 入口。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

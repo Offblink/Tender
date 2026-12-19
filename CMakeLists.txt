@@ -50,6 +50,10 @@ set(APP_SOURCES
     src/core/DesktopIconService.cpp
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
+    src/core/DefaultTerminal.h
+    src/core/DefaultTerminal.cpp
+    src/core/TerminalCommand.h
+    src/core/TerminalCommand.cpp
     src/core/TerminalService.h
     src/core/TerminalService.cpp
     src/core/WindowRaise.h
@@ -116,6 +120,7 @@ set(QML_FILES
     qml/FilePickerWindow.qml
     qml/TransferWindow.qml
     qml/DragOverlay.qml
+    qml/SnapPreview.qml
     qml/TerminalWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
@@ -143,6 +148,7 @@ set(QML_FILES
     qml/components/TransferConflictDialog.qml
     qml/components/TransferErrorDialog.qml
     qml/components/TenderGlyph.qml
+    qml/components/WindowSnapDrag.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
     qml/pages/LockPage.qml
@@ -207,6 +213,7 @@ if(BUILD_TESTING)
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/DesktopShellHost.h src/core/DesktopShellHost.cpp
         src/core/DesktopIconService.h src/core/DesktopIconService.cpp
+        src/core/TerminalCommand.h src/core/TerminalCommand.cpp
         src/core/TerminalEmulator.h src/core/TerminalEmulator.cpp
         src/core/TerminalService.h src/core/TerminalService.cpp
         src/core/WindowRaise.h src/core/WindowRaise.cpp

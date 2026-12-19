@@ -21,6 +21,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPainter>
+#include <QProcessEnvironment>
 #include <QTimer>
 
 #include <algorithm>
@@ -76,6 +77,30 @@ QString quoteArg(QString value)
 {
     value.replace(QLatin1Char('"'), QStringLiteral("\\\""));
     return QLatin1Char('"') + value + QLatin1Char('"');
+}
+
+QString launchNameFromCommand(const QString &command)
+{
+    QString t = command.trimmed();
+    if (t.isEmpty())
+        return QStringLiteral("cmd");
+    if (t.startsWith(QLatin1Char('"'))) {
+        const int end = t.indexOf(QLatin1Char('"'), 1);
+        if (end > 0)
+            t = t.mid(1, end - 1);
+    } else {
+        int i = 0;
+        while (i < t.size() && !t.at(i).isSpace())
+            ++i;
+        t = t.left(i);
+    }
+    QString base = QFileInfo(t).fileName();
+    if (base.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
+        base.chop(4);
+    if (base.endsWith(QStringLiteral(".cmd"), Qt::CaseInsensitive)
+        || base.endsWith(QStringLiteral(".bat"), Qt::CaseInsensitive))
+        base.chop(4);
+    return base.isEmpty() ? QStringLiteral("终端") : base;
 }
 
 } // namespace
@@ -145,10 +170,11 @@ void TerminalService::setError(const QString &message)
 
 void TerminalService::writeInput(const QByteArray &bytes)
 {
-    if (bytes.isEmpty() || !m_hInWrite)
+    void *target = m_handoff ? m_handoffPipe : m_hInWrite;
+    if (bytes.isEmpty() || !target)
         return;
     DWORD written = 0;
-    WriteFile(static_cast<HANDLE>(m_hInWrite), bytes.constData(),
+    WriteFile(static_cast<HANDLE>(target), bytes.constData(),
               static_cast<DWORD>(bytes.size()), &written, nullptr);
 }
 
@@ -223,6 +249,41 @@ void TerminalService::scrollToBottom()
 
 void TerminalService::start(const QString &directory, const QString &command)
 {
+    startInternal(directory, command, {});
+}
+
+void TerminalService::startWithEnv(const QString &directory, const QString &command,
+                                   const QVariantMap &env)
+{
+    startInternal(directory, command, env);
+}
+
+void TerminalService::restart()
+{
+    startInternal(m_lastDirectory, m_lastCommand, m_lastEnv);
+}
+
+void TerminalService::fail(const QString &message)
+{
+    stop();
+    {
+        QMutexLocker lock(&m_mutex);
+        m_emulator.reset();
+        m_title.clear();
+    }
+    m_launchName.clear();
+    setError(message);
+    emit titleChanged();
+    emit scrollChanged();
+    emit screenChanged();
+}
+
+void TerminalService::startInternal(const QString &directory, const QString &command,
+                                    const QVariantMap &env)
+{
+    m_lastDirectory = directory;
+    m_lastCommand = command;
+    m_lastEnv = env;
     stop();
     {
         QMutexLocker lock(&m_mutex);
@@ -230,6 +291,7 @@ void TerminalService::start(const QString &directory, const QString &command)
         m_title.clear();
     }
     setError(QString());
+    m_launchName.clear();
     emit titleChanged();
     emit scrollChanged();
 
@@ -281,9 +343,39 @@ void TerminalService::start(const QString &directory, const QString &command)
             cmd += QStringLiteral(" cd /d ") + quoteArg(dir);
         }
     }
+    m_launchName = launchNameFromCommand(cmd);
+    emit titleChanged();
+
     std::wstring wcmd = cmd.toStdWString();
     std::vector<wchar_t> cmdBuf(wcmd.begin(), wcmd.end());
     cmdBuf.push_back(L'\0');
+
+    // Optional environment overrides for this session (merged over the
+    // inherited environment block, CREATE_UNICODE_ENVIRONMENT).
+    std::vector<wchar_t> envBlock;
+    LPVOID envPtr = nullptr;
+    DWORD procFlags = EXTENDED_STARTUPINFO_PRESENT;
+    if (!env.isEmpty()) {
+        QProcessEnvironment pe = QProcessEnvironment::systemEnvironment();
+        for (auto it = env.constBegin(); it != env.constEnd(); ++it) {
+            const QString key = it.key();
+            const QStringList existing = pe.keys();
+            for (const QString &e : existing) {
+                if (e.compare(key, Qt::CaseInsensitive) == 0)
+                    pe.remove(e);
+            }
+            pe.insert(key, it.value().toString());
+        }
+        const QStringList vars = pe.toStringList();
+        for (const QString &kv : vars) {
+            const std::wstring w = kv.toStdWString();
+            envBlock.insert(envBlock.end(), w.begin(), w.end());
+            envBlock.push_back(L'\0');
+        }
+        envBlock.push_back(L'\0');
+        envPtr = envBlock.data();
+        procFlags |= CREATE_UNICODE_ENVIRONMENT;
+    }
 
     QString workDir = directory;
     if (workDir.isEmpty() || !QDir(workDir).exists()) {
@@ -313,7 +405,7 @@ void TerminalService::start(const QString &directory, const QString &command)
     BOOL created = FALSE;
     if (attrOk) {
         created = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE,
-                                 EXTENDED_STARTUPINFO_PRESENT, nullptr, wdir.c_str(),
+                                 procFlags, envPtr, wdir.c_str(),
                                  &si.StartupInfo, &pi);
     }
     DeleteProcThreadAttributeList(attrList);
@@ -373,6 +465,46 @@ void TerminalService::start(const QString &directory, const QString &command)
 
 void TerminalService::closeSessionHandles(bool terminate)
 {
+    if (m_handoff) {
+        HANDLE pipe = static_cast<HANDLE>(m_handoffPipe);
+        HANDLE signal = static_cast<HANDLE>(m_signalPipe);
+        HANDLE ref = static_cast<HANDLE>(m_refHandle);
+        HANDLE server = static_cast<HANDLE>(m_serverProcess);
+        HANDLE client = static_cast<HANDLE>(m_process);
+        m_handoff = false;
+        m_handoffPipe = nullptr;
+        m_signalPipe = nullptr;
+        m_refHandle = nullptr;
+        m_serverProcess = nullptr;
+        m_process = nullptr;
+
+        if (pipe) {
+            CancelIoEx(pipe, nullptr);
+            CloseHandle(pipe);
+        }
+        if (signal)
+            CloseHandle(signal);
+        if (ref)
+            CloseHandle(ref);
+        // Closing the signal/reference handles asks OpenConsole to close the
+        // console and send CTRL_CLOSE_EVENT to the client; only force-kill the
+        // client if it ignores the close request.
+        if (server)
+            CloseHandle(server);
+        if (client && terminate && m_running) {
+            if (WaitForSingleObject(client, 700) == WAIT_TIMEOUT) {
+                TerminateProcess(client, 0);
+                WaitForSingleObject(client, 1500);
+            }
+        }
+        if (m_readerThread.joinable())
+            m_readerThread.join();
+        if (m_watcherThread.joinable())
+            m_watcherThread.join();
+        if (client)
+            CloseHandle(client);
+        return;
+    }
     HANDLE hpc = static_cast<HANDLE>(m_hpc);
     HANDLE process = static_cast<HANDLE>(m_process);
     HANDLE inWrite = static_cast<HANDLE>(m_hInWrite);
@@ -409,8 +541,9 @@ void TerminalService::stop()
     const bool wasRunning = m_running;
     const int sessionId = ++m_sessionId; // invalidate queued callbacks
     Q_UNUSED(sessionId);
-    if (m_hpc || m_process || m_hInWrite || m_hOutRead || m_readerThread.joinable()
-        || m_watcherThread.joinable()) {
+    if (m_hpc || m_process || m_hInWrite || m_hOutRead || m_handoff
+        || m_handoffPipe || m_signalPipe || m_refHandle || m_serverProcess
+        || m_readerThread.joinable() || m_watcherThread.joinable()) {
         closeSessionHandles(true);
     }
     m_running = false;
@@ -498,8 +631,9 @@ void TerminalService::maybeFinish()
     QTimer::singleShot(120, this, [this]() {
         if (!m_processExited)
             return;
-        if (m_hpc || m_hInWrite || m_hOutRead || m_readerThread.joinable()
-            || m_watcherThread.joinable()) {
+        if (m_hpc || m_hInWrite || m_hOutRead || m_handoff || m_handoffPipe
+            || m_signalPipe || m_refHandle || m_serverProcess
+            || m_readerThread.joinable() || m_watcherThread.joinable()) {
             closeSessionHandles(false);
             m_readerEnded = true;
             m_dirty = true;
@@ -510,6 +644,110 @@ void TerminalService::maybeFinish()
             emit runningChanged();
         }
     });
+}
+
+void TerminalService::attachHandoff(quintptr pipeHandle, quintptr signalHandle,
+                                    quintptr referenceHandle, quintptr serverProcess,
+                                    quintptr clientProcess, const QString &startupTitle)
+{
+    stop();
+    {
+        QMutexLocker lock(&m_mutex);
+        m_emulator.reset();
+        m_title.clear();
+    }
+    setError(QString());
+    m_handoff = true;
+    m_handoffPipe = reinterpret_cast<void *>(pipeHandle);
+    m_signalPipe = reinterpret_cast<void *>(signalHandle);
+    m_refHandle = reinterpret_cast<void *>(referenceHandle);
+    m_serverProcess = reinterpret_cast<void *>(serverProcess);
+    m_process = reinterpret_cast<void *>(clientProcess);
+    m_lastDirectory.clear();
+    m_lastCommand.clear();
+    m_lastEnv.clear();
+    m_launchName = startupTitle.trimmed();
+    HANDLE client = static_cast<HANDLE>(m_process);
+    if (client) {
+        wchar_t path[MAX_PATH] = {};
+        DWORD sz = MAX_PATH;
+        if (QueryFullProcessImageNameW(client, 0, path, &sz)) {
+            QString name = QFileInfo(QString::fromWCharArray(path)).fileName();
+            if (name.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
+                name.chop(4);
+            if (!name.isEmpty())
+                m_launchName = name;
+        }
+    }
+    if (m_launchName.isEmpty())
+        m_launchName = QStringLiteral("终端");
+    emit titleChanged();
+    emit scrollChanged();
+
+    const int cols = columns();
+    const int rowCount = rows();
+    if (m_handoff && m_signalPipe) {
+        const unsigned short packet[3] = {8u, static_cast<unsigned short>(qMax(2, cols)),
+                                          static_cast<unsigned short>(qMax(1, rowCount))};
+        DWORD written = 0;
+        WriteFile(static_cast<HANDLE>(m_signalPipe), packet, sizeof(packet), &written, nullptr);
+    }
+
+    const int sessionId = ++m_sessionId;
+    m_readerEnded = false;
+    m_processExited = false;
+    m_exited = false;
+    m_running = true;
+    m_dirty = false;
+
+    // The handoff pipe is a duplex byte pipe created with FILE_FLAG_OVERLAPPED
+    // on the OpenConsole side, so use OVERLAPPED reads here as well.
+    HANDLE readHandle = static_cast<HANDLE>(m_handoffPipe);
+    m_readerThread = std::thread([this, readHandle, sessionId]() {
+        HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        OVERLAPPED ov{};
+        ov.hEvent = ev;
+        char buffer[16384];
+        for (;;) {
+            DWORD read = 0;
+            ResetEvent(ev);
+            const BOOL ok = ReadFile(readHandle, buffer, sizeof(buffer), &read, &ov);
+            if (!ok) {
+                const DWORD err = GetLastError();
+                if (err == ERROR_IO_PENDING) {
+                    const DWORD waited = WaitForSingleObject(ev, INFINITE);
+                    if (waited != WAIT_OBJECT_0)
+                        break;
+                    if (!GetOverlappedResult(readHandle, &ov, &read, FALSE))
+                        break;
+                } else {
+                    break;
+                }
+            }
+            if (read == 0)
+                break;
+            QByteArray chunk(buffer, static_cast<int>(read));
+            QMetaObject::invokeMethod(
+                this, [this, sessionId, chunk]() { onPtyData(sessionId, chunk); },
+                Qt::QueuedConnection);
+        }
+        if (ev)
+            CloseHandle(ev);
+        QMetaObject::invokeMethod(this, [this, sessionId]() { onReaderEnded(sessionId); },
+                                  Qt::QueuedConnection);
+    });
+
+    HANDLE process = static_cast<HANDLE>(m_process);
+    m_watcherThread = std::thread([this, process, sessionId]() {
+        if (process)
+            WaitForSingleObject(process, INFINITE);
+        QMetaObject::invokeMethod(
+            this, [this, sessionId]() { onProcessExited(sessionId, 0); },
+            Qt::QueuedConnection);
+    });
+
+    emit runningChanged();
+    emit screenChanged();
 }
 
 void TerminalService::resize(int cols, int rows)
@@ -524,7 +762,14 @@ void TerminalService::resize(int cols, int rows)
             changed = true;
         }
     }
-    if (m_hpc && m_running) {
+    if (m_handoff && m_signalPipe && m_running) {
+        // winconpty wire format: (PTY_SIGNAL_RESIZE_WINDOW=8, cols, rows) in
+        // three unsigned shorts written to the signal pipe.
+        const unsigned short packet[3] = {8u, static_cast<unsigned short>(cols),
+                                          static_cast<unsigned short>(rows)};
+        DWORD written = 0;
+        WriteFile(static_cast<HANDLE>(m_signalPipe), packet, sizeof(packet), &written, nullptr);
+    } else if (m_hpc && m_running) {
         const COORD size{static_cast<SHORT>(cols), static_cast<SHORT>(rows)};
         ResizePseudoConsole(static_cast<HPCON>(m_hpc), size);
     }

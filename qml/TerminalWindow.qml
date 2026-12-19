@@ -336,7 +336,7 @@ Window {
     }
 
     function restart() {
-        Terminal.start("", "")
+        Terminal.restart()
         if (termFocus)
             termFocus.forceActiveFocus()
         syncMetrics()
@@ -422,18 +422,9 @@ Window {
                 height: 44
                 color: "transparent"
 
-                MouseArea {
+                WindowSnapDrag {
                     anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton
-                    onPressed: (mouse) => {
-                        if (mouse.button === Qt.LeftButton && !win.maximized
-                                && !win.maxAnimating)
-                            win.startSystemMove()
-                    }
-                    onDoubleClicked: {
-                        if (!win.maxAnimating)
-                            win.toggleMaximize()
-                    }
+                    targetWindow: win
                 }
 
                 Row {
@@ -461,7 +452,8 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(0, parent.width - 90)
-                        text: (Terminal.title.length > 0 ? Terminal.title : "cmd.exe")
+                        text: (Terminal.title.length > 0 ? Terminal.title
+                               : (Terminal.launchName.length > 0 ? Terminal.launchName : "cmd.exe"))
                               + " · " + Terminal.columns + "×" + Terminal.rows
                               + (Terminal.running ? "" : " · 已退出")
                         elide: Text.ElideMiddle

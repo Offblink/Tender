@@ -65,6 +65,9 @@ public:
     /// When true, Win+1..9 jump to desktop pages (only while the desktop is active).
     void setDesktopActive(bool active) { m_desktopActive = active; }
     Result onKey(int vk, bool down, bool injected);
+    /// Note that a non-key input (e.g. Win+wheel) consumed the Win combo,
+    /// so releasing Win must not count as a plain Win tap (open Start).
+    void markWinCombo() { if (m_winDown) m_winCombo = true; }
     /// Release every synthesized key still held and clear tracked state
     /// (hook uninstall, hotkey feature disabled).
     Result reset();

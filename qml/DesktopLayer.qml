@@ -1705,6 +1705,7 @@ Window {
                 if (dy === 0)
                     return
                 event.accepted = true
+                App.markWinComboConsumed()
                 win.flipPage(dy < 0 ? 1 : -1)
             }
         }
