@@ -106,7 +106,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 
 | 开始屏幕 | 搜索 |
 |---|---|
-| ![开始](docs/shots/start.png) | ![搜索](docs/shots/search.png) |
+| ![开始屏幕](docs/shots/start.png) | ![搜索](docs/shots/search.png) |
 
 ![替代任务栏](docs/shots/taskbar.png)
 
@@ -114,9 +114,21 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 |---|---|---|
 | ![Charms](docs/shots/charms.png) | ![Alt+Tab](docs/shots/switcher_alt.png) | ![Win+Tab](docs/shots/switcher_win.png) |
 
-| 设置 | 组件画廊 |
+| 文件窗口 | 设置 |
 |---|---|
-| ![设置](docs/shots/settings.png) | ![组件画廊](docs/shots/gallery.png) |
+| ![文件窗口](docs/shots/file_window.png) | ![设置](docs/shots/settings.png) |
+
+| 任务管理器 | 组件画廊 |
+|---|---|
+| ![任务管理器](docs/shots/task_manager.png) | ![组件画廊](docs/shots/gallery.png) |
+
+| 铜雀 · 应用锁 | 凤辣子 · 使用时长 | 状态统计 |
+|---|---|---|
+| ![铜雀 · 应用锁](docs/shots/lock.png) | ![凤辣子 · 使用时长](docs/shots/usage.png) | ![状态统计](docs/shots/states.png) |
+
+| 通知卡片 | Win+R 运行框 | 通知中心 |
+|---|---|---|
+| ![通知卡片](docs/shots/notification.png) | ![Win+R 运行框](docs/shots/run.png) | <img src="docs/shots/notification_center.png" width="200" alt="通知中心"> |
 
 ## 参考项目
 
