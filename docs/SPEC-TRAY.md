@@ -48,3 +48,9 @@
 - 用户指示「托盘还是恢复原生的吧」：**自绘溢出面板（M-T2 的 Tender 面板）已移除**（删除 `qml/TrayOverflowPanel.qml` 与 ShellController/Settings 中的面板接线与能力缓存），`toggleTrayOverflow()` 改回通过 `TrayProbe::toggleNativeOverflow()` 打开/关闭 Windows 原生溢出岛（UIA Invoke 常驻区箭头；隐藏直接 `ShowWindow(SW_HIDE)`；失败时对已存在隐藏岛 `ShowWindow(SW_SHOW)` 兜底）。
 - `src/core/TrayProbe.{h,cpp}` 与 CLI `--tray-probe` / `--tray-action-probe` 保留为只读诊断与探针工具，不再承载 Tender 托盘界面。
 - 详见 `docs/SPEC-FILE-MANAGER.md` §26。
+
+## 7. 下轮灵感（2026-12-19，仅记录：托盘收回动效）
+
+- 用户反馈：「现在的托盘，弹出有动效，但是收回没有；如果收回能有动效，遗憾会少一点」。
+- 现状：原生溢出岛 `TopLevelWindowForOverflowXamlIsland` 弹出由系统动画，收回为 `ShowWindow(SW_HIDE)` 瞬时隐藏；Tender 无法给 explorer 原生窗的隐藏过程加动画。
+- 若要收回动效需回到自绘面板路线（方案 A：恢复第八轮 `TrayOverflowPanel.qml` 思路并做弹出/收回双向 M3 动画，保留原生回退与右键；`reducedMotion` → 1ms）；或维持原生无收回动效（方案 B）。需用户拍板，本轮不改代码。详见 `docs/SPEC-FILE-MANAGER.md` §27.2。

@@ -678,3 +678,19 @@
   - 视频目录（`sample.mp4` 154 KB）：3.5s 截图卡片显示首帧缩略图（原地更新路径生效），左下 `1 项 · 大小 154 KB`，右下目录路径。
 - 托盘原生恢复真机：`--show-tray-overflow`（dist-smoke）期间 EnumWindows 轮询到 `TopLevelWindowForOverflowXamlIsland` 可见（t≈3.7s），进程退出后隐藏；`--tray-probe` 仍 `capability=ok`、resident 9、overflow 7（诊断入口未受影响）。
 - 已部署 `dist\Tender.exe`（SHA256 `72A46950C8765B6B8130DAFB14C6500E3677175B3939D76BD58E83B059FA9C4F`，与 build 一致；pid 25728，Responding）。
+
+## 27. 2026-12-19 下轮追加灵感（仅记录，不改代码/不构建/不部署）
+
+1. **【右键菜单 dyn 入口】「在右键菜单设置 dyn 选项，点击跳转页面」**：
+   - 入口：Tender 任务栏「开始」按钮右键菜单（`TrayMenu` kind `start`，现有「设置」项）新增「动态壁纸」（dyn）项；点击后走现有 `App.openPage("dyn")` 跳到 `PageWindow` 的 `DynSettingsPage`（`qml/pages/DynSettingsPage.qml`；设置页现有入口 `SettingsPage.qml:598` 的 `App.openPage("dyn")`）。
+   - 可选同步：应用托盘右键原生 QMenu（`ShellController::createTray` 现有「打开开始屏幕 / 设置 / 退出」）也可加同项；是否两处都加、以及项名文案（「动态壁纸」/「Dyn」）待确认。落点优先任务栏开始右键菜单。
+   - 约束：仅新增菜单项与跳转，不改 `openPage`/dyn 页逻辑；右键菜单（`TrayMenu.qml`/`ShellController::showContextMenu` 高度计算按项数 `items`）需同步高度。
+2. **【托盘收回动效】「现在托盘弹出有动效，收回没有；如果收回能有动效，遗憾会少一点」**：
+   - 现状（2026-12-19 第九轮已恢复原生托盘）：`ShellController::toggleTrayOverflow()` → `TrayProbe::toggleNativeOverflow()` 打开/隐藏 Windows 原生溢出岛 `TopLevelWindowForOverflowXamlIsland`；弹出由系统动画，**收回（再点箭头/点外部/Esc/失焦/锁屏）是 `ShowWindow(SW_HIDE)` 瞬时隐藏，无动效**。
+   - 技术事实：原生溢出岛由 explorer 绘制，Tender 无 API 给它的隐藏过程加动画（窗口句柄隐藏即消失）。
+   - 方案 A（若必须收回动效，推荐）：恢复/重建 Tender 自绘溢出面板（第八轮 commit `a0386f6` 的 `qml/TrayOverflowPanel.qml` + `ShellController` 面板接线可回溯；`TrayProbe` 已实测 UIA 读项、Invoke、坐标左键、原生右键均可用），弹出/收回都做 M3 Expressive 动画（弹出 opacity 0→1 + y 10→0 + scale 0.96→1，约 150ms；收回反向 opacity 1→0 + y 0→10，120–150ms；`reducedMotion` → 1ms），保留「更多选项（原生托盘）」与失败回退原生岛。取舍：用户刚要求「托盘还是恢复原生的吧」，且自绘项只能用首字符占位 glyph（或无原生图标位图），需用户拍板是否接受。
+   - 方案 B（保持原生）：接受原生托盘收回无动效，不做修改。
+   - 方案 C（不推荐）：关闭时抓原生岛画面在 Tender 侧做淡出覆盖——依赖抓屏时序、易闪、不跟手，不建议。
+   - 结论：需求仅记录；落地前需用户在 A/B 间确认（若选 A 即重新引入自绘面板的双向动画）。
+
+> 本轮用户明确「以上两个，都不涉及代码编写」：仅更新 SPEC/Handoff，未改源码、未构建、未部署。
