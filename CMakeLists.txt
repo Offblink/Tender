@@ -48,14 +48,6 @@ set(APP_SOURCES
     src/core/DesktopShellHost.cpp
     src/core/DesktopIconService.h
     src/core/DesktopIconService.cpp
-    src/core/TerminalEmulator.h
-    src/core/TerminalEmulator.cpp
-    src/core/DefaultTerminal.h
-    src/core/DefaultTerminal.cpp
-    src/core/TerminalCommand.h
-    src/core/TerminalCommand.cpp
-    src/core/TerminalService.h
-    src/core/TerminalService.cpp
     src/core/WindowRaise.h
     src/core/WindowRaise.cpp
     src/core/TrayProbe.h
@@ -121,7 +113,6 @@ set(QML_FILES
     qml/TransferWindow.qml
     qml/DragOverlay.qml
     qml/SnapPreview.qml
-    qml/TerminalWindow.qml
     qml/PageWindow.qml
     qml/Gallery.qml
     qml/components/Button.qml
@@ -213,9 +204,6 @@ if(BUILD_TESTING)
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/DesktopShellHost.h src/core/DesktopShellHost.cpp
         src/core/DesktopIconService.h src/core/DesktopIconService.cpp
-        src/core/TerminalCommand.h src/core/TerminalCommand.cpp
-        src/core/TerminalEmulator.h src/core/TerminalEmulator.cpp
-        src/core/TerminalService.h src/core/TerminalService.cpp
         src/core/WindowRaise.h src/core/WindowRaise.cpp
         src/core/TrayProbe.h src/core/TrayProbe.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp

@@ -46,7 +46,6 @@ class FolderAssociation;
 class FileShellWatcher;
 class DesktopIconService;
 class DesktopShellHost;
-class TerminalService;
 class IconStore;
 
 class ShellController : public QObject
@@ -73,9 +72,6 @@ class ShellController : public QObject
     Q_PROPERTY(bool pageCoverOut READ pageCoverOut NOTIFY pageCoverChanged)
     Q_PROPERTY(bool closeOnLaunch READ closeOnLaunch NOTIFY settingsChanged)
     Q_PROPERTY(bool fileManagerShowHidden READ fileManagerShowHidden NOTIFY settingsChanged)
-    Q_PROPERTY(QString terminalShell READ terminalShell NOTIFY settingsChanged)
-    Q_PROPERTY(bool defaultTerminalEnabled READ defaultTerminalEnabled NOTIFY settingsChanged)
-    Q_PROPERTY(QString defaultTerminalStatus READ defaultTerminalStatus NOTIFY settingsChanged)
     Q_PROPERTY(bool autostart READ autostart NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyStartEnabled READ hotkeyStartEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyCharmsEnabled READ hotkeyCharmsEnabled NOTIFY settingsChanged)
@@ -163,7 +159,6 @@ public:
     UsageService *usageService() const { return m_usage; }
     FileManagerService *fileManagerService() const { return m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
-    TerminalService *terminalService() const { return m_terminal; }
     bool desktopIconsEnabled() const;
     bool desktopIconsAutoArrange() const;
     bool desktopIconsShowRecycleBin() const;
@@ -181,9 +176,6 @@ public:
     Q_INVOKABLE void markWinComboConsumed();
     Q_INVOKABLE void restoreNativeDesktop();
     Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths, const QString &action = QString());
-    Q_INVOKABLE void openTerminal(const QString &directory = QString(), const QString &command = QString());
-    Q_INVOKABLE void closeTerminal();
-    Q_INVOKABLE void finishCloseTerminal();
     Q_INVOKABLE void beginExternalDragHint(const QString &label, const QString &action);
     Q_INVOKABLE void updateExternalDragHint(const QString &label, const QString &action);
     Q_INVOKABLE void endExternalDragHint();
@@ -353,18 +345,6 @@ public:
     Q_INVOKABLE void setReducedMotion(bool value);
     Q_INVOKABLE void setCloseOnLaunch(bool value);
     Q_INVOKABLE void setFileManagerShowHidden(bool value);
-    Q_INVOKABLE void setTerminalShell(const QString &value);
-    QString terminalShell() const;
-    Q_INVOKABLE void setDefaultTerminalEnabled(bool enabled);
-    bool defaultTerminalEnabled() const;
-    QString defaultTerminalStatus() const { return m_defaultTerminalStatus; }
-    /// Recover stale default-terminal registration, apply it if enabled, and
-    /// register the in-process COM handoff factory.
-    void initDefaultTerminal(bool handoffMode);
-    bool canAcceptHandoff() const;
-    void openHandoffTerminal(quintptr pipeHandle, quintptr signalHandle,
-                             quintptr refHandle, quintptr serverProcess,
-                             quintptr clientProcess, const QString &title);
     Q_INVOKABLE void setAutostart(bool value);
     Q_INVOKABLE void setHotkeyStartEnabled(bool value);
     Q_INVOKABLE void setHotkeyCharmsEnabled(bool value);
@@ -559,7 +539,6 @@ private:
     FileTransferService *m_transfer = nullptr;
     DesktopIconService *m_desktop = nullptr;
     DesktopShellHost *m_desktopHost = nullptr;
-    TerminalService *m_terminal = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
     QTimer m_assocTimer;
@@ -589,11 +568,8 @@ private:
     QQuickWindow *m_desktopWindow = nullptr;
     QQuickWindow *m_dragOverlayWindow = nullptr;
     QQuickWindow *m_snapPreviewWindow = nullptr;
-    QQuickWindow *m_terminalWindow = nullptr;
-    bool m_terminalPlaced = false;
     QString m_pickerRequester;
     QString m_pickerContext;
-    QString m_defaultTerminalStatus;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;

@@ -3,7 +3,6 @@
 
 #include "core/RunMatcher.h"
 #include "core/Settings.h"
-#include "core/TerminalCommand.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -458,27 +457,6 @@ bool RunService::executeLine(const QString &line, bool asAdmin)
     if (expanded.isEmpty()) {
         setError(QStringLiteral("请输入要运行的命令"));
         return false;
-    }
-
-    // Tender entry takeover: cmd / powershell / pwsh / wsl / omp / wt run
-    // inside Tender's embedded ConPTY terminal, never an external console.
-    if (!asAdmin && m_terminalLauncher) {
-        const TerminalCommandPlan plan = TerminalCommand::resolve(expanded);
-        if (plan.terminal) {
-            if (!plan.error.isEmpty()) {
-                setError(plan.error);
-                return false;
-            }
-            QString launchError;
-            if (!m_terminalLauncher(plan.commandLine, plan.workingDirectory,
-                                    plan.displayName, &launchError)) {
-                setError(launchError.isEmpty() ? QStringLiteral("无法打开 Tender 终端")
-                                               : launchError);
-                return false;
-            }
-            setError(QString());
-            return true;
-        }
     }
 
     QString file;

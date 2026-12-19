@@ -447,41 +447,6 @@ void Settings::setFileManagerShowHidden(bool value)
     m_settings.sync();
 }
 
-QString Settings::terminalShell() const
-{
-    QString shell = m_settings.value(QStringLiteral("terminal.shell"), QStringLiteral("cmd"))
-                        .toString()
-                        .trimmed()
-                        .toLower();
-    if (shell != QStringLiteral("cmd") && shell != QStringLiteral("powershell")
-        && shell != QStringLiteral("pwsh") && shell != QStringLiteral("wsl")) {
-        shell = QStringLiteral("cmd");
-    }
-    return shell;
-}
-
-void Settings::setTerminalShell(const QString &value)
-{
-    const QString normalized = value.trimmed().toLower();
-    if (terminalShell() == normalized)
-        return;
-    m_settings.setValue(QStringLiteral("terminal.shell"), normalized);
-    m_settings.sync();
-}
-
-bool Settings::terminalDefaultEnabled() const
-{
-    return m_settings.value(QStringLiteral("terminal.defaultTerminalEnabled"), false).toBool();
-}
-
-void Settings::setTerminalDefaultEnabled(bool value)
-{
-    if (terminalDefaultEnabled() == value)
-        return;
-    m_settings.setValue(QStringLiteral("terminal.defaultTerminalEnabled"), value);
-    m_settings.sync();
-}
-
 QStringList Settings::fileManagerCustomIcons() const
 {
     return m_settings.value(QStringLiteral("fileManager.customIcons")).toStringList();

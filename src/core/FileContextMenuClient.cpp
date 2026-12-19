@@ -172,10 +172,6 @@ bool FileContextMenuClient::isDuplicateShellItem(const QVariantMap &item, bool b
         if (verb == QStringLiteral("refresh") || verb == QStringLiteral("refreshmenu")
             || label == QStringLiteral("刷新") || lower == QStringLiteral("refresh"))
             return true;
-        if (label.startsWith(QStringLiteral("在终端中打开"))
-            || lower == QStringLiteral("open in terminal")
-            || lower.startsWith(QStringLiteral("open in windows terminal")))
-            return true;
         return false;
     }
     if (verb == QStringLiteral("open") || label == QStringLiteral("打开") || lower == QStringLiteral("open"))

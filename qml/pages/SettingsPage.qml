@@ -514,59 +514,6 @@ Rectangle {
             Item { width: 1; height: 12 }
 
             Text {
-                text: "终端"
-                color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
-            }
-
-            Row {
-                spacing: 8
-
-                Repeater {
-                    model: [
-                        { label: "cmd", shell: "cmd" },
-                        { label: "PowerShell", shell: "powershell" },
-                        { label: "pwsh", shell: "pwsh" },
-                        { label: "WSL", shell: "wsl" }
-                    ]
-                    delegate: Button {
-                        text: modelData.label
-                        buttonRole: App.terminalShell === modelData.shell ? 1 : 2
-                        onClicked: App.setTerminalShell(modelData.shell)
-                    }
-                }
-            }
-
-            Text {
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "「在终端中打开」使用的默认终端。Win+R 输入 cmd / powershell / pwsh / wsl / omp 也会在 Tender 终端中运行。"
-                color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
-            }
-
-            ToggleRow {
-                label: "接管系统默认终端"
-                checked: App.defaultTerminalEnabled
-                onToggled: (c) => App.setDefaultTerminalEnabled(c)
-            }
-
-            Text {
-                visible: App.defaultTerminalStatus.length > 0
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: App.defaultTerminalStatus
-                color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
-            }
-
-            Item { width: 1; height: 12 }
-
-            Text {
                 text: "桌面图标"
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily

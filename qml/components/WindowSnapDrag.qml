@@ -10,7 +10,7 @@ import Tender
 //
 // The target window must expose: x, y, width, height, maximized, snapped,
 // normalGeometry, maxAnimating, toggleMaximize(), applySnapGeometry(rect) and
-// cancelMaxAnimation() (FileWindow and TerminalWindow both do).
+// cancelMaxAnimation() (FileWindow does).
 MouseArea {
     id: root
     property var targetWindow: null

@@ -232,7 +232,6 @@ signals:
                              const QString &destDir, const QString &newName, bool permanent);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
-    void terminalRequested(const QString &directory);
 
 private:
     void loadDirectory(const QString &target, HistoryMode mode,
@@ -248,7 +247,6 @@ private:
     void createNewFolder();
     void updateWatch(const QString &path);
     void updateSelectionSize();
-    void openTerminalAt(const QString &path);
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
     void applyCustomIcons(QVector<FileEntry> &entries);

@@ -18,9 +18,6 @@
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
 #include "core/TaskManagerService.h"
-#include "core/DefaultTerminal.h"
-#include "core/TerminalCommand.h"
-#include "core/TerminalService.h"
 #include "core/WindowRaise.h"
 #include "core/TrayProbe.h"
 #include "core/WeatherService.h"
@@ -70,17 +67,6 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (qstrcmp(argv[i], "--context-menu-host") == 0)
             return ContextMenuHost::runCli();
-    }
-
-    // COM LocalServer32 activation appends "-Embedding"; Qt's parser would
-    // reject it as an unknown option.
-    for (int i = 1; i < argc; ++i) {
-        if (qstrcmp(argv[i], "-Embedding") == 0 || qstrcmp(argv[i], "/Embedding") == 0) {
-            for (int j = i; j < argc; ++j)
-                argv[j] = argv[j + 1];
-            --argc;
-            --i;
-        }
     }
 
     QApplication app(argc, argv);
@@ -300,21 +286,6 @@ int main(int argc, char **argv)
     QCommandLineOption dynSecondsOpt(QStringLiteral("dyn-seconds"),
                                      QStringLiteral("Wait milliseconds before stopping --dyn-apply"),
                                      QStringLiteral("ms"));
-    QCommandLineOption showTerminalOpt(QStringLiteral("show-terminal"),
-                                       QStringLiteral("Show the embedded terminal page on launch"));
-    QCommandLineOption terminalCommandOpt(QStringLiteral("terminal-command"),
-                                          QStringLiteral("Command line for the embedded terminal (--show-terminal / --terminal-probe)"),
-                                          QStringLiteral("command"));
-    QCommandLineOption terminalInputOpt(QStringLiteral("terminal-input"),
-                                        QStringLiteral("Input typed into --terminal-probe terminal"),
-                                        QStringLiteral("text"));
-    QCommandLineOption terminalProbeOpt(QStringLiteral("terminal-probe"),
-                                        QStringLiteral("Run a ConPTY terminal probe and write JSON to a file, then exit"),
-                                        QStringLiteral("file"));
-    QCommandLineOption deftermHandoffOpt(QStringLiteral("defterm-handoff"),
-                                         QStringLiteral("Internal: COM-activated default terminal handoff server"));
-    QCommandLineOption deftermRestoreOpt(QStringLiteral("defterm-restore"),
-                                         QStringLiteral("Restore the native Windows default terminal and exit"));
     QCommandLineOption dragOverlayProbeOpt(QStringLiteral("drag-overlay-probe"),
                                            QStringLiteral("Show the global drag action pill (copy|move|link|delete) on launch"),
                                            QStringLiteral("action"));
@@ -345,19 +316,11 @@ int main(int argc, char **argv)
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
-                       showTerminalOpt, terminalCommandOpt, terminalInputOpt, terminalProbeOpt,
-                       deftermHandoffOpt, deftermRestoreOpt,
                        dragOverlayProbeOpt, launchProbeOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
         NativeTaskbar::restore();
-        return 0;
-    }
-
-    if (parser.isSet(deftermRestoreOpt)) {
-        QString err;
-        DefaultTerminal::restoreNative(&err);
         return 0;
     }
 
@@ -657,30 +620,6 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
 
-    if (parser.isSet(terminalProbeOpt)) {
-        QString err;
-        QString probeCommand = parser.value(terminalCommandOpt);
-        if (!probeCommand.trimmed().isEmpty()) {
-            const TerminalCommandPlan plan = TerminalCommand::resolve(probeCommand);
-            if (plan.terminal) {
-                if (!plan.error.isEmpty()) {
-                    qWarning("Tender terminal: %s", qPrintable(plan.error));
-                    return 1;
-                }
-                probeCommand = plan.commandLine;
-            }
-        }
-        const bool ok = TerminalService::probeToFile(
-            parser.value(terminalProbeOpt),
-            probeCommand,
-            parser.value(terminalInputOpt),
-            parser.isSet(quitAfterOpt) ? parser.value(quitAfterOpt).toInt() : 6000,
-            &err);
-        if (!err.isEmpty())
-            qWarning("Tender terminal: %s", qPrintable(err));
-        return ok ? 0 : 1;
-    }
-
     if (parser.isSet(runProbeOpt)) {
         return RunService::probeToFile(parser.value(runProbeOpt), parser.value(runQueryOpt)) ? 0 : 1;
     }
@@ -975,10 +914,7 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
-    engine.addImageProvider(QStringLiteral("terminal"),
-                            new TerminalImageProvider(controller.terminalService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
-    engine.rootContext()->setContextProperty(QStringLiteral("Terminal"), controller.terminalService());
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);
     engine.rootContext()->setContextProperty(QStringLiteral("Lock"), controller.lockService());
@@ -1004,7 +940,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "TerminalWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1025,13 +961,6 @@ int main(int argc, char **argv)
         });
 
         controller.start(!parser.isSet(noHookOpt));
-        controller.initDefaultTerminal(parser.isSet(deftermHandoffOpt));
-        QObject::connect(&app, &QCoreApplication::aboutToQuit, &controller,
-                         [&controller, &settings]() {
-                             DefaultTerminal::unregisterServer();
-                             if (settings.terminalDefaultEnabled())
-                                 DefaultTerminal::restoreNative(nullptr);
-                         });
         systemStatus.start();
         weatherService.start();
         registry.reloadAsync();
@@ -1047,24 +976,6 @@ int main(int argc, char **argv)
         if (parser.isSet(dragOverlayProbeOpt)) {
             const QString act = parser.value(dragOverlayProbeOpt).trimmed().toLower();
             controller.beginExternalDragHint(QStringLiteral("桌面"), act.isEmpty() ? QStringLiteral("copy") : act);
-        }
-        if (parser.isSet(showTerminalOpt)) {
-            QString termDir = parser.isSet(filePathOpt) ? parser.value(filePathOpt)
-                                                        : QDir::currentPath();
-            QString termCmd = parser.value(terminalCommandOpt);
-            if (!termCmd.trimmed().isEmpty()) {
-                const TerminalCommandPlan plan = TerminalCommand::resolve(termCmd);
-                if (plan.terminal) {
-                    if (!plan.error.isEmpty())
-                        qWarning("Tender terminal: %s", qPrintable(plan.error));
-                    else {
-                        termCmd = plan.commandLine;
-                        if (!plan.workingDirectory.isEmpty())
-                            termDir = plan.workingDirectory;
-                    }
-                }
-            }
-            controller.openTerminal(termDir, termCmd);
         }
         if (parser.isSet(showFileWindowOpt))
             controller.openFileWindow(parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QString());

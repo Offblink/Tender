@@ -2386,7 +2386,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         }
         add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
-        addMore(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
         addMore(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
         addMore(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
         addMoreContainer();
@@ -2435,7 +2434,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         addMore(QStringLiteral("pinQuick"),
                 isQuickAccessPinned(path) ? QStringLiteral("取消固定快速访问")
                                           : QStringLiteral("固定到快速访问"));
-        addMore(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
     }
     addMore(QStringLiteral("changeIcon"), QStringLiteral("更改图标"));
     if (!customIconFor(path).isEmpty())
@@ -2689,18 +2687,6 @@ void FileManagerService::createNewFolder()
     emit newFolderRequested(m_path, QString());
 }
 
-void FileManagerService::openTerminalAt(const QString &path)
-{
-    if (path.isEmpty() || isRecyclePath(path) || isShellPath(path))
-        return;
-    const QFileInfo info(path);
-    const QString dir = QDir::toNativeSeparators(info.isDir() ? info.absoluteFilePath()
-                                                              : info.absolutePath());
-    // Embedded ConPTY terminal (Tender terminal page), never an external
-    // wt.exe/powershell window.
-    emit terminalRequested(dir);
-}
-
 void FileManagerService::invokeContextMenu(const QString &action, const QString &path)
 {
     if (action == QStringLiteral("open")) {
@@ -2811,8 +2797,6 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
                                QStringList(), false);
     } else if (action == QStringLiteral("openInExplorer")) {
         openInExplorer(path.isEmpty() ? m_path : path);
-    } else if (action == QStringLiteral("openTerminal")) {
-        openTerminalAt(path.isEmpty() ? m_path : path);
     }
 }
 
