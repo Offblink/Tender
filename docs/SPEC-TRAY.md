@@ -58,3 +58,8 @@
 ## 8. 决定（2026-12-19 晚）：托盘收回动效选方案 B
 
 - 用户确认「好，那接受 B」：保持原生托盘溢出岛，不做收回动效（§7 关闭）；不重新引入自绘托盘面板。详见 `docs/SPEC-FILE-MANAGER.md` §28。
+
+## 9. 2026-12-19 用户反馈（仅记录，不实现）：QQ 来信悬停左上角闪现窗口
+
+- 现象：QQ 来信后鼠标悬停 QQ 图标，左上角先闪现一个窗口，随后在正确位置显示 QQ 浮层；详见 `docs/SPEC-FILE-MANAGER.md` §39.6 诊断（候选：Tender `Taskbar.qml` `tipWindow` 在窗口列表因 attention 刷新/重建时先显示后定位；或 QQ/原生溢出岛自身的悬停浮层）。
+- 待实现：先用 WinEvent/EnumWindows 探针确认闪现 HWND 归属（Tender vs QQ/explorer）；若为 Tender `tipWindow`，改为先定位后显示 + delegate 重建时 `hideTip()` + 取消 timer + hover 项有效性守卫；同时检查 `NotificationToast` 预定位。本轮不实现。

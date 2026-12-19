@@ -491,3 +491,26 @@ CLI（对齐现有风格）：
 - **§15**：桌面 files 拖动统一接入顶层 `DragOverlay`（`refreshFileDrag` → `App.updateExternalDragHint`，`endDrag` 清理；移除层内 `dragHint`）；删除 `reorderIndicator` 预选框；Alt 排序弹簧 k=520/c=42，收尾 90ms。
 - **§16**：`ShellController::desktopSafeBottom()` 计算任务栏上沿，`FileMenu`/`FileSubMenu` 增加 `bottomInset` 并夹紧主/子菜单（下方不足自动上翻）；`DesktopIconCard`/`FileCard` 增加 `.lnk` 左下角箭头角标（`FileWindow` delegate 补 `extension` 角色与 `path` 判定）。
 - 验证：ctest 78 passed + tokens（新增 paging 布局/持久化断言）；dist-smoke scratch 截图（普通桌面、page 2、快捷方式角标、文件窗口）、底部右键菜单夹紧在任务栏上方、`--desktop-probe` pageCount=2/currentPage=0 且 page1 项正确。
+
+## 18. 2026-12-19 第十六轮用户反馈（仅记录，不实现；待办）
+
+> 用户原话：「翻页的win+滚轮策略，在滚轮滚动后win应被消费，现在是松开win弹出启动」。本轮只写文档，不改代码、不构建、不部署、不提交。
+
+### 18.1 Win+滚轮后松开 Win 弹出启动（bug，根因已定位）
+
+- **现象**：开启桌面翻页后，`Win+滚轮` 翻页成功，但随后松开 Win 键会弹出 Tender 启动屏（等同单击 Win）。
+- **根因**：
+  - `Win+滚轮` 当前在 `DesktopLayer.qml` 的 `WheelHandler`（`pageWheel`）里用 `event.modifiers & Qt.MetaModifier` / `App.winKeyDown()` 判断并调用 `win.flipPage()`，**没有通知键盘钩子的状态机**「这次 Win 被组合键用掉了」。
+  - `HotkeyState::onKey` 仅在键盘组合命中时设置 `m_winCombo = true`（如 Win+PgUp/PgDn、Win+1..9、Win+Tab 等）；QML 消费滚轮不会改它。
+  - Win 键抬起时 `HotkeyState.cpp:148-168` 判断 `if (!m_winCombo)` → 若 `m_startEnabled` 则发出 action `"start"`（`HotkeyHook` → `startTapped` → 打开启动屏）；且 Win key-up 已被吞，系统不会收到，只弹 Tender 启动屏。
+- **修复方向（待实现，二选一，优先 1）**：
+  1. 把 `Win+滚轮` 迁入低级鼠标钩子 `WH_MOUSE_LL`（与 `WH_KEYBOARD_LL` 同线程/同状态机或共享 atomic 状态）：在 `m_winDown` 且光标命中桌面层/桌面激活时吞 `WM_MOUSEWHEEL`，**同时置 `m_winCombo = true`** 并发出 `desktopPageNext/Prev`（动画中合并/忽略）；Win-up 因 `m_winCombo` 被吞且不触发 `start`。需覆盖桌面层窗口可滚动区域与边缘，非桌面/非激活时放行普通滚轮；注意 `m_winDown` 的线程安全与 `injected` 过滤。
+  2. 保留 QML `WheelHandler`，但消费到 Win+wheel 时调用 `ShellController`/`HotkeyHook` 新增的 `markWinComboConsumed()`（线程安全置 `HotkeyState::m_winCombo=true`），确保早于 Win key-up；并在翻页被消费（即使已在边界/动画中）也标记，面板不弹启动屏。
+- **验收**：开启翻页，桌面激活时 `Win+滚轮上/下` 翻页后松开 Win 不弹启动屏；连续多档/翻到边界/动画中滚轮也不弹启动屏；不按滚轮单击 Win 仍正常弹启动屏；`Win+PgDn/PgUp`、`Win+1..9` 不回归；普通滚轮（无 Win）在其它窗口正常滚动；`--hook-probe`/真机实测。
+
+### 18.2 设置页文案清理（桌面相关，用户截图）
+
+- `qml/pages/SettingsPage.qml:537` 去掉「实验性：」前缀并简化翻页开关标签：现为 `实验性：桌面翻页（Win+PgUp/PgDn、Win+1..9、Win+滚轮、边缘按钮与跨页拖动）` → 去掉「实验性：」以及括号内长串快捷键/说明（如仅留「桌面翻页」/简短说明；具体文案待实现时统一）。
+- `qml/pages/SettingsPage.qml:581` 删除整段长说明：`桌面快捷方式/程序显示真实图标，图片与视频显示缩略图，其余保持自绘 FileGlyph；拖动默认移动文件（Alt+拖动为排序），拖到底部垃圾桶直接移入回收站；悬停显示名称与大小，右键菜单收进「显示更多选项」。退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。`
+- 其它设置页括号文案清理（同属本轮用户截图）：`开机自启（写入 HKCU Run）` 去掉「（写入 HKCU Run）」；`Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）` 去掉括号；`使用替代任务栏（隐藏 Windows 原生任务栏）` 去掉括号；`接管文件夹打开（HKCU 文件夹动词）` 去掉括号；相关说明句一并简化（详见 `SPEC-FILE-MANAGER.md` §39.3）。
+- 桌面翻页功能本身保留，实验性开关语义不变（默认仍 false），仅改展示文案。

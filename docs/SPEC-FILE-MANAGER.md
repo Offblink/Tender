@@ -1175,6 +1175,16 @@
   - `TerminalService` 重启/关闭/8 向缩放/Win+方向键不回归；`ctest` 加新命令解析单测；系统默认终端注册表未被修改。
   - 注：**不继承 omp TUI 外观**，见 §36 开放问题；「继承当前终端外观」属另一项设计。
 
+### 37.1 2026-12-19 用户补充确认：需要接管 PS / WSL / 终端 / 控制台
+
+- 用户原话：「需要接管 PS / WSL / 终端 / 控制台」（接在上一条「另外，你没有接管 ps、wsl、终端和控制台吧？」之后）。**确认这是要做的任务，不再只是可选待办**；目前仍未实现（现状见 §39.5）。
+- 范围建议（实现前与用户确认细节，但默认按「全量接管」设计）：
+  1. **Tender 入口全接管**：Win+R `RunWindow`/`ShellController::runRawInput` 解析 `cmd`、`powershell`、`pwsh`、`wsl`/`wsl.exe`（含 `-d <distro>`、`-e` 等参数）、`omp`（含参数/路径、`.cmd` shim 解析）及 `wt` 等终端类命令，全部打开 Tender 内嵌 ConPTY `TerminalWindow` 并透传 argv/cwd；不弹外部 Windows Terminal/conhost；找不到命令给出错误提示不静默。
+  2. **Tender 文件管理器/桌面入口**：右键/工具栏/文件窗口「在终端中打开」支持选择默认 shell（cmd/powershell/pwsh/wsl）并在 `TerminalWindow` 启动；`TerminalService` 扩展可配置 shell/argv/startDir/env，`wsl` 作为可执行入口（`wsl.exe` + 参数），退出/重启/缩放/复制粘贴/Win+方向键保持。
+  3. **Windows 控制台默认终端接管（关键/难度最高，需评估实现）**：利用 Windows 11 的「默认终端应用」机制（per-user `HKCU\Console\%%Startup` 的 `DelegationConsole`/`DelegationTerminal` + 实现 COM `ITerminalHandoff`/`ITerminalHandoff2` 握手），让其它程序新开的控制台进程交给 Tender 的终端窗口承载；**不写 HKLM、不需要管理员、不注入 explorer/其它进程**；需在 Tender 退出/崩溃时恢复原默认终端，并保留「恢复原生终端」设置/CLI，build 变化失败自动回退原生。该机制未文档化/随 Windows build 变化，需先做可行性探针与更新免疫评估；不把 Windows Terminal 应用本体替换掉（`wt.exe` 仍可被 Tender 入口改走），只接管控制台宿主默认目标与 Tender 入口。
+  4. **边界**：不做 DLL 注入/杀改第三方进程；不删除/破坏系统 PowerShell/WSL/Windows Terminal；所有改动可在设置页一键关闭并恢复。
+- 验收（待实现）：从 Explorer/快捷方式/其它程序新开的 cmd/PS/WSL 控制台进入 Tender 终端（若默认终端方案落地）；Win+R 输入 `cmd`/`powershell`/`pwsh`/`wsl`/`omp` 及其参数均进 Tender 窗口终端；退出 Tender 后默认终端恢复；`ctest` 命令解析单测 + `--terminal-command` 探针；零 HKLM/零管理员/零注入、无系统文件改动。
+
 ## 38. 2026-12-19 用户追加待办：桌面移动浮层 + Alt 排序去预选框/提速（仅记录，未实现）
 
 > 用户原话：「桌面目前还缺少移动的浮层，小补一下」「Alt 排序：不要预选框（即吸附位置），且移动速度加快（我指的是被拖动的图标）」。本轮只写文档，不改代码、不构建、不部署。
@@ -1190,3 +1200,97 @@
 - **去掉预选框**：删除 `DesktopLayer.qml` 的 `reorderIndicator` 吸附目标槽高亮框（`qml/DesktopLayer.qml:1523-1543`，绑定 `previewMap[dragPath]` 的圆角矩形/描边），Alt 排序过程中不再绘制任何「吸附位置」预览框；网格目标槽计算、`previewMap` 让位/交换与松手落盘保持。
 - **加快被拖动图标**：当前 `reorderTimer` 弹簧参数 `k = 260, c = 28`（`qml/DesktopLayer.qml:1284-1320`），视觉跟随/跨格响应约 120–160ms，用户反馈被拖动图标偏慢；提高跟随速度（如 `k ≈ 520–650`、`c ≈ 34–42`，或降低阻尼/提高步长，令跨格视觉到位约 60–90ms 且无明显过冲）；多选块保持同一视觉位移增量同步提速；松手收尾 `reorderSettleAnim` 115ms 可缩短至约 80–100ms（OutCubic/OutBack 1.02）；`reducedMotion` 仍立即到位；仅 Alt 排序生效，普通文件拖动维持 1:1 跟手；滞回 40ms dwell 与 smoothstep 磁吸仍保留，仅调整响应速度与移除预选框。
 - **验收**：Alt 拖动全程无目标槽矩形/描边/预选框；被拖动图标跟手明显更紧、跨格响应 ≤约 90ms、无瞬移/抖动/松手回弹；松手落点与 `desktop-icons.json` 一致；多选块、占用让位、边界夹紧、`autoArrange` / `reducedMotion` 回归通过。
+
+## 39. 2026-12-19 第十九轮用户反馈与下一步大任务（仅记录，不实现；待办）
+
+> 用户本轮要求「请回答我的问题，并将以上内容记入待办和spec，别实现」。本轮只写文档，不改代码、不构建、不部署、不提交。仓库基线 `083dbcf`（dist SHA256 `9dd8a125993b4ced976273a7d6876da3e87ab4d03f5f84dfcf92d2d0d1f650e5`）。
+
+### 39.1 已知 bug 与 UI 调整（待实现）
+
+1. **Win+滚轮后松开 Win 弹出启动屏**：根因与修复方向见 `SPEC-DESKTOP-ICONS.md` §18.1（`DesktopLayer.qml` 的 `pageWheel` 消费滚轮未置 `HotkeyState::m_winCombo`，Win-up 走 `start` action）。位置：`qml/DesktopLayer.qml` `pageWheel`、`src/shell/HotkeyState.cpp:139-168`、`src/shell/HotkeyHook.cpp`。
+2. **文件窗口右下角路径不随选中文件变化（应为文件优先）**：
+   - 现象（截图 `屏幕截图 2026-12-19 210422.png`）：顶部面包屑已进入目录 `...\Big3-A-Review\信息系统`，选中了其中某文件，但右下角仍显示目录路径 `C:\Users\37549\Desktop\Big3-A-Review\信息系统`。
+   - 根因：`qml/FileWindow.qml:2041-2048` `statusRight.text` 绑定 `File.viewPathText`；`FileManagerService::viewPathText()`（`FileManagerService.cpp:1569-1575`）恒返回当前目录 `m_path`，通知仅 `pathChanged`；单选中完整路径已有 `FileManagerService::selectedFullName()`（`FileManagerService.cpp:1591`，`Q_PROPERTY` NOTIFY `selectionChanged`，`FileManagerService.h:45`）但未使用。
+   - 规格：右下角路径显示优先级 = **单选中的文件/目录完整路径（selectedFullName） > 当前目录路径（viewPathText）**；多选时可显示首个选中项或保持目录路径（实现时定并一致）；绑定需同时响应 `selectionChanged` 与 `pathChanged`（如新增 `statusPathText` 属性或 QML 绑定 `selectedFullName` 非空时优先）。底部左侧 `statusText`（项数/已选/大小）不变。
+3. **开始按钮（Win 徽标）重设计为「T / 竹蜻蜓」并自设计动效**：
+   - 范围：`qml/Taskbar.qml:318-380` 左下角开始按钮（当前四个圆角方块）；重设计为字母 **T** 造型、意象类似竹蜻蜓（旋翼/柄），并设计悬停/按下/激活/launch 动效（M3 Expressive、`reducedMotion` 退化；保留现有无障碍名称/命中区/悬停胶囊与激活态）。
+   - 用户原话：「重新设计为T，类似于竹蜻蜓，你自己设计动效（左下角win徽标）」。
+4. **设置页文案清理（用户截图 IMG6–IMG12）**：删除/简化下列展示文本（功能不改）：
+   - `qml/pages/SettingsPage.qml:537`：`实验性：桌面翻页（Win+PgUp/PgDn、Win+1..9、Win+滚轮、边缘按钮与跨页拖动）` → 去掉「实验性：」并简化（不再括号罗列快捷键/功能）。
+   - `qml/pages/SettingsPage.qml:581`：删除整段长说明（`桌面快捷方式/程序显示真实图标，图片与视频显示缩略图，其余保持自绘 FileGlyph；拖动默认移动文件（Alt+拖动为排序），拖到底部垃圾桶直接移入回收站；悬停显示名称与大小，右键菜单收进「显示更多选项」。退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。`）。
+   - `qml/pages/SettingsPage.qml:266`：`开机自启（写入 HKCU Run）` → 去掉 `（写入 HKCU Run）`。
+   - `qml/pages/SettingsPage.qml:347`：`Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）` → 去掉括号（保留 `Win+T 打开 Tender 任务管理器`）。
+   - `qml/pages/SettingsPage.qml:397`：`使用替代任务栏（隐藏 Windows 原生任务栏）` → 去掉括号（或按用户「去掉」只留前句）。
+   - `qml/pages/SettingsPage.qml:435`：`接管文件夹打开（HKCU 文件夹动词）` → 去掉括号；相关说明 `qml/pages/SettingsPage.qml:508` 也一并精简（删除或缩短 HKCU/重定向说明；实现时确认对应用户截图）。
+   - 实施时统一检查其它设置页长说明与括号注解，避免同类文案残留；保留必要风险/状态文字。
+
+### 39.2 下一步大任务 1：屏蔽原生窗口贴靠浮层并自行接管（评估：Tender 自窗口可行；全局不可行/不做）
+
+- **用户需求**：拖动窗口到屏幕**上/左/右**边缘时，屏蔽 Windows 11 出现的贴靠布局/Snap Assist 浮层（截图 IMG13/IMG14），由 Tender 自己实现并接管贴靠布局与预览。
+- **现状与触发机制**：
+  - `qml/FileWindow.qml:1128`、`qml/TerminalWindow.qml:431` 标题栏拖动调用 `win.startSystemMove()`（Qt 进入系统移动循环，由 Windows shell/DefWindowProc 负责边缘吸附、最大化预览和 Snap Layouts/Snap Assist 浮层）。已有 `applySnapGeometry()`/`snapWindow(direction)` 与 `ShellController` Win+方向键路由（`HotkeyState.cpp:333-348`），可复用几何逻辑。
+  - 原生贴靠 UI 在 explorer/DWM/shell 侧，不提供公开拦截 API；Tender 原则禁止注入 explorer/系统进程、禁止改系统文件/HKLM。
+- **可行性结论**：
+  1. **Tender 自己的窗口（FileWindow/TerminalWindow/任何自绘标题栏窗口）→ 可行**：去掉 `startSystemMove()` 系统移动循环，改为自实现标题栏拖动（鼠标捕获 + `setPosition/setGeometry`，处理 DPI/多屏/最大化还原比例）；因为不进入 OS 移动循环，Windows 不再触发边缘 Snap Layouts 浮层。Tender 自绘贴靠：边缘热区判定（上=最大化/网格、左/右=半屏、角=1/4）、顶层无激活非抢焦点预览浮层（复用 `DragOverlay` 模式，`WindowStaysOnTopHint|Tool|WindowDoesNotAcceptFocus|TransparentForInput`）、多种布局模板（2/3 列、1/2+1/2、1/4 等）、松手动画落到目标几何；与现有 `snapWindow()`/Win+方向键/最大化状态/多显示器/DPI/`reducedMotion` 统一。
+  2. **其它进程窗口（Explorer/第三方应用）→ 不可行（在零注入、零系统改动前提下）**：无法阻止其原生边缘吸附/浮层；只能靠全局策略（`SystemParametersInfo`/注册表关闭 Snap）影响全系统，违反更新免疫与用户原则，不做。结论：只接管 Tender 窗口；若未来用户要「全系统屏蔽」需重新评估并明确例外。
+- **风险/验收要点**：自绘拖动需保证跟手无抖动、窗口最大化/还原/贴靠状态机一致、多显示器与 DPI、不遮挡输入法/菜单、TerminalWindow 8 向缩放不回归；真机验证拖动到上/左/右边缘不出现原生浮层、仅出现 Tender 预览并正确落位；外部应用仍使用系统原生贴靠（不干预）。
+- **工作量**：中等（主要在自绘窗口拖动抽象 + 贴靠服务/预览浮层 + 各窗口接线）；待用户点名排期。
+
+### 39.3 下一步大任务 2：铜雀主 PIN 与应用 PIN 增加人脸识别（OpenCV 特征提取；评估：技术可行，作为便捷解锁、PIN 兜底）
+
+- **现状（代码事实）**：`src/core/LockService.h` 已有全局主 PIN `m_pin`（`LockPinRecord`，PBKDF2 哈希）与每条应用规则的 `LockRule::pin`（`std::optional<LockPinRecord>`，`setRulePin/verifyRulePin`），锁定时 `LockOverlay.qml` 输入 PIN 后解锁；`LockService` 不包含人脸/摄像头逻辑。
+- **可行性结论**：**可行**，但定位应为「**便捷解锁因子**」，不能替代 PIN 的安全语义（PIN/密保/恢复码保留；失败或不可用时回退 PIN；守卫/锁定计数沿用 `PinGuard`）。
+  - **特征提取方案**：
+    - 推荐：OpenCV `FaceDetectorYN`（YuNet ONNX，轻量人脸检测对齐）+ `cv::FaceRecognizerSF`（SFace 128 维 embedding，余弦相似度，阈值可调；OpenCV ≥4.5.4 的 objdetect/face 模块，需附带 ONNX 模型文件）。
+    - 轻量备选：OpenCV contrib `cv::face::LBPHFaceRecognizer`（无需大模型、CPU 快），但对光照/姿态/遮挡脆弱、抗照片欺骗弱，仅建议实验/低安全档。
+    - 不建议用 ORB/SIFT 关键点对整脸做「特征提取」匹配（人脸非刚体、纹理弱，稳定性差）。
+  - **工程依赖与成本**：当前 `CMakeLists.txt` 未链接 OpenCV 与 Qt Multimedia；需引入 C++ OpenCV（core/imgproc/objdetect/face 或 dnn）与摄像头采集（Qt6 Multimedia 或 Media Foundation），并把模型/运行库打入 dist（体积/打包/许可要评估）；或独立子进程（增加进程与 IPC，不优先）。摄像头 640×480@10–15fps 下 YuNet+SFace CPU 实时足够（本机 13 代 i5/新机均可行）。
+  - **存储与安全**：只保存加密的人脸模板（embedding）而非原图：使用 DPAPI（`CryptProtectData`）或与 `lock.json` 同级的本地加密字段，绑定当前 Windows 用户；`lock.json` 结构扩展需版本兼容与迁移；主 PIN 模板与每规则应用 PIN 模板分别对应（可配置规则继承主模板或独立录入）；录入需多角度多帧样本取平均/多模板；阈值需控制 FAR/FRR；**照片/屏幕欺骗**无法仅靠 LBPH/SFace 防住，可选活体检测（眨眼/轻微转头/纹理反光）或明确告知安全等级低于 Windows Hello；绝不上传、不存原图、无摄像头时隐藏/禁用入口。
+  - **UX 集成**：`LockOverlay` 锁定主 PIN/应用 PIN 时先尝试人脸（显示摄像头预览/检测状态，匹配成功自动走现有解锁路径并清 guard；失败 N 次/超时/无摄像头回退 PIN 输入）；`LockPage` 设置页增加人脸录入/删除/开关与状态；锁屏/全屏/暂停规则保持现状；相机资源在解锁/隐藏时立即释放（指示灯熄灭）。
+  - **验收**：主 PIN 与人脸解锁/应用规则人脸解锁分别通过；无摄像头/拒绝/模糊/错误人脸回退 PIN 且不绕过 guard；模板加密不落明文原图；`lock.json` 旧版本兼容；`ctest` 新增特征匹配/阈值/记录序列化单测；部署后 dist 摄像头工作。
+- **待确认（实现前）**：人脸是「替代 PIN（OR）」还是「PIN 后二次验证（AND）」；每应用规则独立模板还是共享主模板；是否做活体检测与可接受误识率；是否允许引入 OpenCV 依赖体积。
+
+#### 39.3.1 2026-12-19 用户追加问题答复：歪脸 / 轻度侧脸 / 遮一半
+
+- **歪脸（平面内旋转/roll）→ 可以较好克服**：检测到人脸后用 5 点关键点（双眼/鼻尖/嘴角）做相似变换对齐（旋转/缩放/平移）到标准正脸裁剪，再提取 embedding；一般 ±30–45° roll 可归一化。录入时也包含少量歪头样本更稳。
+- **不太严重的侧脸（yaw）→ 有条件可以**：SFace 等模型对轻度 yaw 有一定容忍，但正面检测器（YuNet/Haar）在 yaw 超过约 20–30° 时容易丢失关键点或检测失败。措施：多角度录入（正脸 + 左右约 15–25° 各 2–3 张）形成多模板取最大相似度；检测阈值放宽/使用更强检测器（SCRFD/RetinaFace ONNX，OpenCV DNN 可跑）改善大角度检测；对齐后再提取。**不保证**大角度（>35–45°）或只露半侧脸的识别；不达标时提示转正/重试或回退 PIN。
+- **遮一半（脸部大面积遮挡）→ 不保证，默认不依赖**：普通 OpenCV 人脸识别（SFace/LBPH/Haar/YuNet）在眼/鼻/嘴被遮住约半脸时，检测可能直接失败或 embedding 严重漂移；阈值放宽会显著提高误识（把别人认成本人）。建议做质量/遮挡判定（关键点置信度、可见区域比例、embedding 质量）→ 判定不可用并回退 PIN；如确实需要口罩/半脸识别需专用遮挡鲁棒模型或局部可见区域匹配，属于额外研究项，不作为首版承诺/安全依据。
+- **实现口径**：人脸识别是便捷因子（OR，匹配成功即解锁；PIN/密保/恢复码始终保底）；录入多角度多帧模板、阈值按本机 FAR/FRR 校准；低质量/遮挡/大角度直接判失败不硬凑；可选活体检测（眨眼/轻微转头）降低照片/屏幕欺骗。
+
+#### 39.3.2 2026-12-19 用户确认交互：锁屏触发后立即自动人脸识别并直接解锁
+
+- **用户原话/需求**：「具体的设计我想是触发锁屏界面后立刻人脸识别，通过直接解锁」。
+- **设计规格（待实现）**：
+  1. **触发即识别**：主 PIN 锁屏（`LockOverlay` / 铜雀主锁）或应用规则锁屏（`LockService` 命中规则显示锁屏）触发并显示后，**立即**启动人脸采集与识别循环（不等用户点按钮）：显示轻量状态/预览（如「正在识别人脸…」/小预览窗，不遮挡 PIN 键盘），后台 10–15fps 检测+对齐+embedding 匹配；匹配成功（连续 2–3 帧稳定高于阈值且通过活体/质量检查）**直接走现有解锁成功路径**（主 PIN：解锁/关闭遮罩；应用规则：记录该规则解锁会话并隐藏遮罩），无需再按 PIN/回车。
+  2. **失败/回退**：无人脸、摄像头不存在/被占用、超时（如 3–5s）、低质量/遮挡/多人/陌生脸时保持锁屏并正常显示 PIN/密保入口；人脸失败可给简短提示并允许重试，但不能绕过 `PinGuard`/锁定规则；多次失败或「切换到 PIN」后暂停人脸直到下次锁定/重新触发，避免反复弹相机。
+  3. **隐私/资源**：相机仅在锁屏遮罩可见且人脸开关开启时打开，解锁成功/取消/关闭/隐藏时立即停止并释放（系统相机指示灯熄灭）；不保存原图/视频，只存加密 embedding；无摄像头时设置页禁用入口并回退 PIN；锁屏触发前不常驻预览（若为了「立刻」延迟可评估仅预热的方案，默认不预热）。
+  4. **主 PIN 与应用 PIN 独立**：主 PIN 锁屏用主人脸模板；应用规则锁屏优先使用该规则 `LockRule::pin` 对应的人脸模板，未单独录制的规则可按设置决定是否继承主模板或禁用（实现前确认）；两个入口都支持自动人脸直接解锁。
+  5. **验收**：触发锁屏后无需点击即可自动识别并解锁（正确人脸）；歪脸可解锁；轻度侧脸多模板下可解锁；遮挡半脸/陌生人/无摄像头不误放行并回退 PIN；解锁后相机指示灯立即灭；`ctest` 覆盖匹配阈值/模板迁移/状态机，真机验证主 PIN 与应用规则两类锁屏。
+
+### 39.4 启动屏帮助卡片（最后做）
+
+- 在 StartScreen 增加「帮助」卡片 = 本系统使用说明书，**简洁、面向小白**（Tender 是什么、常用 Win 键/翻页/任务栏/开始屏/文件窗口/桌面/锁屏/托盘/设置等最短上手路径，配图或键帽；不写开发内幕）。
+- 用户明确：**放在所有任务完成之后最后开启/实现**（避免功能变动后说明书过期）。
+
+### 39.5 当前 PS / WSL / 终端 / 控制台接管状态（回答用户）
+
+- **没有系统级接管**：未修改系统默认终端/终端委托（无 `HKCU\Console\%%Startup`）、未劫持外部 Windows Terminal/conhost/PowerShell/WSL，未注入或替换外部终端进程；其它应用及 Explorer 启动的 PS/WSL/终端/控制台保持原样。
+- **已有的仅 Tender 自身入口**：
+  - Win+R（Tender 自己的 `RunWindow` / `ShellController::runRawInput`）输入单独 `cmd`/`cmd.exe`/`powershell`/`powershell.exe`/`pwsh`/`pwsh.exe`（非管理员）→ 打开 Tender 内嵌 ConPTY `TerminalWindow`（`ShellController.cpp:2892-2910`）；带参数/`wsl`/`omp` 目前不走该分支（未拦截）。
+  - 文件管理器/桌面「在终端中打开」→ Tender `TerminalWindow`；`--terminal-command` 可跑指定命令。
+  - `SPEC-FILE-MANAGER.md` §37 的「Win+R omp / wsl / pwsh 等扩展接管」仍是**未实现待办**（只记录）。
+- 结论：用户问「没有接管 ps、wsl、终端和控制台吧？」→ **对，目前没有接管系统级 PS/WSL/终端/控制台**；只做了 Tender 自己 RunWindow 的 cmd/powershell/pwsh 到内嵌终端。**用户随后确认「需要接管 PS / WSL / 终端 / 控制台」**，已按 §37.1 记录为待实现任务（含 Tender 入口全接管 + Windows 默认终端 handoff 评估，零注入/零 HKLM/可恢复；当前仍未实现）。
+
+### 39.6 QQ 来信悬停时左上角闪现窗口随后正常显示（诊断，待复现取证）
+
+- **现象（截图 IMG15）**：QQ 来信后鼠标悬停 QQ 图标（任务栏/托盘溢出区域），屏幕左上角一闪出现一个窗口，随后在正确位置显示 QQ 浮层/预览。
+- **可能根因（按代码证据排序，需真机取证确认）**：
+  1. **Tender 辅助窗口先 `visible=true` 后定位**：`qml/Taskbar.qml:1346-1365` 的 `tipWindow` 是独立顶层 `Window`（`Qt.Tool | StaysOnTop | DoesNotAcceptFocus | TransparentForInput`），`visible: win.tipVisible && displayTipText.length>0`，`x/y` 依赖 `win.tipCenterX/tipTopY`；`showTip()` 里 `item.mapToGlobal(...)` 计算坐标。QQ 来信触发窗口列表/注意态刷新（`Taskbar.qml` `syncWindows`/Repeater 重建）时若 `mapToGlobal` 在 delegate 未布局/重建瞬间返回接近 (0,0)，或 `tipVisible` 先置真而绑定坐标未更新，窗口会先出现在左上角一帧，随后移动/重算到正确位置。`NotificationToast.qml` 若在设置 geometry 前先 show 也有同样风险（需查其 show 流程）。
+  2. **QQ/原生托盘溢出自身窗口**：如果闪现在左上角的 HWND 属于 `QQ.exe` 或 Windows 原生溢出岛/QQ 浮层（Tender 通过 `TrayProbe` 打开原生托盘溢出岛，QQ 悬停浮层由 QQ 自己创建），则是第三方窗口先显示后定位，与 Tender 无关。
+- **诊断/复现步骤（实现前先做）**：写 scratch 探针用 `SetWinEventHook(EVENT_OBJECT_SHOW)` 或 16ms `EnumWindows` 记录闪现窗口的 `pid/类名/标题/rect/visible`，在 QQ 来信后悬停复现：若 HWND 属于 Tender 且类为 `Qt683QWindowToolSaveBits`/tipWindow → 按 1 修；若属于 QQ/explorer → 确认是第三方/原生行为并记录（不改系统）。
+  - 若为 1：所有顶层辅助窗口在 `visible=true` 前先设置最终 `x/y`（或 `setPosition` 后再 `show`），`tipWindow` 增加 hover 项有效性/已布局守卫（`width>0` 且 item 可见时才显示），仓库窗口列表重建时 `hideTip()` 并取消 `tipTimer`，hover 移动时同步更新坐标；`NotificationToast` 同理预定位。验收：重复 QQ 来信悬停 20 次截图/录屏无左上角闪现，正常位置提示不受影响。
+- 归类：UI 闪烁 bug（P1，待真机取证后修）；不影响桌面/文件窗口功能。
+
+### 39.7 本轮明确不做
+
+- 本轮只更新 spec/handoff/待办，**不实现**上述任何代码改动；不构建、不部署、不提交。
