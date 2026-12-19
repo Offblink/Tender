@@ -472,6 +472,16 @@ DirScanResult scanDirectory(const QString &path, bool showHidden)
                                 : fileExtension(QFileInfo(fullPath).fileName(), false);
         if (entry.extension.isEmpty() && !isDir)
             entry.extension = fileExtension(name, false);
+        if (!isDir && (isLnkAttr || entry.extension == QStringLiteral("lnk")
+                       || entry.extension == QStringLiteral("url"))) {
+            const QString resolved = winutil::resolveShortcutTarget(fullPath);
+            if (!resolved.isEmpty()) {
+                const DWORD targetAttrs = pathAttributes(resolved);
+                if (targetAttrs != INVALID_FILE_ATTRIBUTES
+                    && (targetAttrs & FILE_ATTRIBUTE_DIRECTORY))
+                    entry.isDirShortcut = true;
+            }
+        }
         if (typeName.isEmpty()) {
             if (isDir)
                 typeName = QStringLiteral("文件夹");
@@ -481,8 +491,10 @@ DirScanResult scanDirectory(const QString &path, bool showHidden)
                 typeName = QStringLiteral("文件");
         }
         entry.typeName = typeName;
-        entry.iconKind = FileIconTheme::kindFor(name, isDir, entry.extension,
-                                                isLnkAttr || entry.extension == QStringLiteral("lnk"));
+        entry.iconKind = entry.isDirShortcut
+            ? QStringLiteral("folder")
+            : FileIconTheme::kindFor(name, isDir, entry.extension,
+                                     isLnkAttr || entry.extension == QStringLiteral("lnk"));
 
         result.entries.push_back(std::move(entry));
         item->Release();
@@ -740,7 +752,7 @@ void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry
     for (FileEntry &e : entries)
         e.iconKey.clear();
     for (FileEntry &e : entries) {
-        if (e.isDir || e.customIcon || !e.iconFile.isEmpty())
+        if (e.isDir || e.isDirShortcut || e.customIcon || !e.iconFile.isEmpty())
             continue;
         const QString ext = e.extension.toLower();
         if (ext.isEmpty() || ext == QStringLiteral("ico"))

@@ -151,6 +151,7 @@ private:
         QString iconKind;
         QString extension;
         bool isDir = false;
+        bool isDirShortcut = false;
         bool isLnk = false;
         bool isRecycle = false;
         bool isPublic = false;

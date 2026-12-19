@@ -36,7 +36,8 @@ QImage IconStore::requestImage(const QString &id, QSize *size,
             *size = placeholder.size();
         return placeholder;
     }
-    if (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0) {
+    if (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0
+        && (requestedSize.width() < img.width() || requestedSize.height() < img.height())) {
         img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     if (size)

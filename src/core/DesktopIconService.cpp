@@ -382,7 +382,7 @@ bool DesktopIconService::probeToFile(const QString &file)
 
 QString DesktopIconService::iconKeyForItem(const Item &it)
 {
-    if (it.isDir || it.isRecycle)
+    if (it.isDir || it.isRecycle || it.isDirShortcut)
         return {};
     const QString ext = it.extension.trimmed().toLower();
     if (ext == QStringLiteral("lnk") || ext == QStringLiteral("exe")
@@ -681,12 +681,15 @@ void DesktopIconService::refresh()
             it.name = e.name.isEmpty() ? it.fileName : e.name;
             it.dirPath = dir;
             it.isDir = e.isDir;
+            it.isDirShortcut = e.isDirShortcut;
             it.extension = e.extension;
             it.isLnk = !e.isDir && e.extension.compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0;
             it.isPublic = isPublic;
             it.size = e.size;
             it.modified = e.modified;
-            it.iconKind = FileIconTheme::kindFor(it.name, e.isDir, e.extension, it.isLnk);
+            it.iconKind = e.isDirShortcut
+                ? QStringLiteral("folder")
+                : FileIconTheme::kindFor(it.name, e.isDir, e.extension, it.isLnk);
             merged.insert(it.fileName.toLower(), it);
         }
     };

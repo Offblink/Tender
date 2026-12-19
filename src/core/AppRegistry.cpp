@@ -36,7 +36,7 @@ QImage shellIconForItem(IShellItem *item, int size)
     HBITMAP hbmp = nullptr;
     QImage result;
     if (SUCCEEDED(factory->GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbmp)) && hbmp) {
-        result = winutil::imageFromHBitmap(hbmp);
+        result = winutil::trimIconPadding(winutil::imageFromHBitmap(hbmp));
         DeleteObject(hbmp);
     }
     factory->Release();

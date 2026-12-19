@@ -16,6 +16,7 @@ struct FileEntry {
     QString extension;
     QString originalPath;
     bool isDir = false;
+    bool isDirShortcut = false;
     bool hidden = false;
     bool customIcon = false;
     qint64 size = 0;

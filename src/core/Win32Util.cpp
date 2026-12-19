@@ -113,6 +113,44 @@ QImage imageFromHIcon(HICON icon)
     return image;
 }
 
+QImage trimIconPadding(const QImage &image)
+{
+    if (image.isNull())
+        return image;
+    const QImage img = image.convertToFormat(QImage::Format_ARGB32);
+    const int w = img.width();
+    const int h = img.height();
+    if (w <= 1 || h <= 1)
+        return image;
+    int minX = w, minY = h, maxX = -1, maxY = -1;
+    for (int y = 0; y < h; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (qAlpha(line[x]) > 192) {
+                if (x < minX)
+                    minX = x;
+                if (x > maxX)
+                    maxX = x;
+                if (y < minY)
+                    minY = y;
+                if (y > maxY)
+                    maxY = y;
+            }
+        }
+    }
+    if (maxX < minX || maxY < minY)
+        return image;
+    if (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1)
+        return image;
+    const int cw = maxX - minX + 1;
+    const int ch = maxY - minY + 1;
+    // Only trim when the actual glyph is noticeably smaller than the canvas;
+    // a 1–2px transparent border is intentional padding.
+    if (cw > w * 0.85 && ch > h * 0.85)
+        return image;
+    return img.copy(minX, minY, cw, ch);
+}
+
 QImage shellIcon(const QString &path, const QString &extension, bool useFileAttributes,
                  int size)
 {
@@ -191,6 +229,7 @@ QImage shellIcon(const QString &path, const QString &extension, bool useFileAttr
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();
+    image = trimIconPadding(image);
     if (!image.isNull() && (image.width() > size || image.height() > size))
         image = image.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
