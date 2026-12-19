@@ -1,9 +1,13 @@
 #pragma once
 
+#include "core/FaceTemplates.h"
+
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
+#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -22,6 +26,7 @@
 #include <windows.h>
 
 class QQuickWindow;
+class FaceService;
 
 struct LockPinRecord
 {
@@ -52,6 +57,7 @@ struct LockRule
     QString name;
     bool enabled = true;
     std::optional<LockPinRecord> pin;
+    std::optional<FaceTemplateSet> face;
 };
 
 /// Tender "铜雀" app lock: foreground watcher, per-monitor overlay, PIN/security-question/recovery unlock.
@@ -83,6 +89,20 @@ class LockService : public QObject
     Q_PROPERTY(int shakeTick READ shakeTick NOTIFY overlayChanged)
     Q_PROPERTY(int overlayCenterX READ overlayCenterX NOTIFY overlayChanged)
     Q_PROPERTY(int overlayCenterY READ overlayCenterY NOTIFY overlayChanged)
+
+    Q_PROPERTY(bool faceCameraAvailable READ faceCameraAvailable NOTIFY faceChanged)
+    Q_PROPERTY(bool faceEnabled READ faceEnabled NOTIFY faceChanged)
+    Q_PROPERTY(bool faceInheritMain READ faceInheritMain NOTIFY faceChanged)
+    Q_PROPERTY(bool faceMainEnrolled READ faceMainEnrolled NOTIFY faceChanged)
+    Q_PROPERTY(bool faceMainUsable READ faceMainUsable NOTIFY faceChanged)
+    Q_PROPERTY(bool overlayFaceUsable READ overlayFaceUsable NOTIFY faceChanged)
+    Q_PROPERTY(QString faceState READ faceState NOTIFY faceChanged)
+    Q_PROPERTY(QString faceStatusText READ faceStatusText NOTIFY faceChanged)
+    Q_PROPERTY(bool faceVerifyActive READ faceVerifyActive NOTIFY faceChanged)
+    Q_PROPERTY(int faceFrameTick READ faceFrameTick NOTIFY facePreviewChanged)
+    Q_PROPERTY(int faceEnrollStage READ faceEnrollStage NOTIFY faceChanged)
+    Q_PROPERTY(QString faceEnrollTarget READ faceEnrollTarget NOTIFY faceChanged)
+    Q_PROPERTY(int faceEnrollCaptured READ faceEnrollCaptured NOTIFY faceChanged)
 
 public:
     struct PinGuard
@@ -124,6 +144,21 @@ public:
     int overlayCenterX() const { return m_overlayCenterX; }
     int overlayCenterY() const { return m_overlayCenterY; }
 
+    bool faceCameraAvailable() const { return m_faceCameraAvailable; }
+    bool faceEnabled() const { return m_faceEnabled; }
+    bool faceInheritMain() const { return m_faceInheritMain; }
+    bool faceMainEnrolled() const { return m_face.isValid(); }
+    bool faceMainUsable() const;
+    bool overlayFaceUsable() const;
+    QString faceState() const { return m_faceState; }
+    QString faceStatusText() const { return m_faceStatusText; }
+    bool faceVerifyActive() const { return m_faceVerifyActive; }
+    int faceFrameTick() const { return m_faceFrameTick; }
+    int faceEnrollStage() const { return m_faceEnrollStage; }
+    QString faceEnrollTarget() const { return m_faceEnrollTarget; }
+    int faceEnrollCaptured() const { return m_faceEnrollCaptured; }
+    QImage facePreviewImage() const;
+
     Q_INVOKABLE void clearActionError() { setActionError(QString()); }
     Q_INVOKABLE bool completeSetup(const QString &pin, const QString &confirm,
                                    const QString &question, const QString &answer);
@@ -150,6 +185,17 @@ public:
     Q_INVOKABLE void exitLockedApp();
     Q_INVOKABLE void reassertOverlayFocus();
 
+    Q_INVOKABLE void beginFaceVerify(const QString &targetId = QString());
+    Q_INVOKABLE void retryFaceVerify();
+    Q_INVOKABLE void cancelFaceVerify();
+    Q_INVOKABLE void clearFaceGrant();
+    Q_INVOKABLE void beginFaceEnroll(const QString &targetId = QString());
+    Q_INVOKABLE void cancelFaceEnroll();
+    Q_INVOKABLE void deleteFace(const QString &targetId = QString());
+    Q_INVOKABLE void setFaceEnabled(bool enabled);
+    Q_INVOKABLE void setFaceInheritMain(bool inherit);
+    bool setFaceTemplates(const QString &targetId, const QVector<QVector<float>> &templates);
+
     // Test / CLI helpers.
     void simulateTarget(const QString &target, int pid = 0);
     void previewOverlay(const QString &appName);
@@ -171,6 +217,9 @@ signals:
     void overlayChanged();
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester);
+    void faceChanged();
+    void facePreviewChanged();
+    void faceGranted();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -226,6 +275,16 @@ private:
     bool verifyRecoveryCode(const QString &code, QString *error);
     void resetPinForRule(const LockRule &rule, const QString &newPin);
     bool closingActive();
+    FaceTemplateSet templatesForRule(const LockRule &rule) const;
+    bool faceUsableForRule(const LockRule &rule) const;
+    void startFaceVerify(const QString &targetId, bool overlayMode, const FaceTemplateSet &templates);
+    void stopFaceVerifyWorker();
+    void clearFacePreview();
+    void onFaceState(const QString &state, const QString &text);
+    void onFacePreview(const QImage &image);
+    void onFaceVerified(float similarity);
+    void onFaceEnrollStage(int stage, const QString &message, int captured);
+    void onFaceEnrollDone(const QVector<QVector<float>> &templates);
     static void closeProcessWindows(int pid);
     static QString aumidForPid(DWORD pid);
 
@@ -271,6 +330,25 @@ private:
 
     QString m_actionError;
     QString m_lastRecoveryCode;
+
+    FaceService *m_faceService = nullptr;
+    FaceTemplateSet m_face;
+    bool m_faceEnabled = true;
+    bool m_faceInheritMain = true;
+    bool m_faceCameraAvailable = false;
+    QString m_faceState = QStringLiteral("idle");
+    QString m_faceStatusText;
+    bool m_faceVerifyActive = false;
+    QString m_faceVerifyTarget;
+    bool m_faceOverlayMode = false;
+    int m_faceFrameTick = 0;
+    int m_faceEnrollStage = -1;
+    QString m_faceEnrollTarget;
+    int m_faceEnrollCaptured = 0;
+    bool m_enrolling = false;
+    QDateTime m_mainFaceGrantUntil;
+    mutable QMutex m_facePreviewMutex;
+    QImage m_facePreview;
 
     QTimer m_tick;
 };

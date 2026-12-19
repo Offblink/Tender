@@ -1,5 +1,6 @@
 #include "core/LockService.h"
 
+#include "core/FaceService.h"
 #include "core/Settings.h"
 #include "core/Win32Util.h"
 
@@ -89,6 +90,14 @@ LockService::LockService(QObject *parent)
     ensureDefaultRules();
     m_tick.setInterval(400);
     connect(&m_tick, &QTimer::timeout, this, &LockService::onTick);
+
+    m_faceService = new FaceService(this);
+    connect(m_faceService, &FaceService::stateChanged, this, &LockService::onFaceState);
+    connect(m_faceService, &FaceService::previewReady, this, &LockService::onFacePreview);
+    connect(m_faceService, &FaceService::verified, this, &LockService::onFaceVerified);
+    connect(m_faceService, &FaceService::enrollStage, this, &LockService::onFaceEnrollStage);
+    connect(m_faceService, &FaceService::enrollDone, this, &LockService::onFaceEnrollDone);
+    m_faceCameraAvailable = FaceService::cameraPresent();
 }
 
 LockService::~LockService()
@@ -291,6 +300,9 @@ void LockService::loadSettings()
     m_pinLength = 6;
     m_pausedUntil = QDateTime();
     m_pausedUntilRestart = false;
+    m_face = FaceTemplateSet();
+    m_faceEnabled = true;
+    m_faceInheritMain = true;
 
     const QString path = QDir(Settings::configDir()).filePath(QStringLiteral("lock.json"));
     const bool usingOverride = !qEnvironmentVariable("TENDER_CONFIG_DIR").isEmpty()
@@ -335,6 +347,16 @@ void LockService::loadSettings()
         m_recovery = recovery;
         m_hasRecovery = true;
     }
+    const QJsonValue faceValue = root.value(QStringLiteral("face"));
+    if (faceValue.isObject()) {
+        const QJsonObject fo = faceValue.toObject();
+        m_faceEnabled = fo.value(QStringLiteral("enabled")).toBool(true);
+        m_faceInheritMain = fo.value(QStringLiteral("inherit")).toBool(true);
+        const FaceTemplateSet decrypted = FaceTemplates::decryptFromBase64(
+            fo.value(QStringLiteral("blob")).toString());
+        if (decrypted.isValid())
+            m_face = decrypted;
+    }
     const QJsonArray rules = root.value(QStringLiteral("rules")).toArray();
     for (const QJsonValue &rv : rules) {
         if (!rv.isObject())
@@ -351,6 +373,10 @@ void LockService::loadSettings()
         LockPinRecord rulePin;
         if (parseRecord(ro.value(QStringLiteral("pin")), &rulePin))
             rule.pin = rulePin;
+        const FaceTemplateSet ruleFace = FaceTemplates::decryptFromBase64(
+            ro.value(QStringLiteral("face")).toString());
+        if (ruleFace.isValid())
+            rule.face = ruleFace;
         if (!rule.match.isEmpty())
             m_rules.append(rule);
     }
@@ -382,6 +408,19 @@ void LockService::saveSettings() const
     }
     if (m_hasRecovery)
         root.insert(QStringLiteral("recovery"), recordJson(m_recovery));
+    {
+        QJsonObject fo;
+        fo.insert(QStringLiteral("version"), 1);
+        fo.insert(QStringLiteral("algo"), QStringLiteral("SFace"));
+        fo.insert(QStringLiteral("enabled"), m_faceEnabled);
+        fo.insert(QStringLiteral("inherit"), m_faceInheritMain);
+        if (m_face.isValid()) {
+            const QString blob = FaceTemplates::encryptToBase64(m_face);
+            if (!blob.isEmpty())
+                fo.insert(QStringLiteral("blob"), blob);
+        }
+        root.insert(QStringLiteral("face"), fo);
+    }
     QJsonArray rules;
     for (const LockRule &rule : m_rules) {
         QJsonObject ro;
@@ -392,6 +431,11 @@ void LockService::saveSettings() const
         ro.insert(QStringLiteral("enabled"), rule.enabled);
         if (rule.pin)
             ro.insert(QStringLiteral("pin"), recordJson(*rule.pin));
+        if (rule.face && rule.face->isValid()) {
+            const QString blob = FaceTemplates::encryptToBase64(*rule.face);
+            if (!blob.isEmpty())
+                ro.insert(QStringLiteral("face"), blob);
+        }
         rules.append(ro);
     }
     root.insert(QStringLiteral("rules"), rules);
@@ -478,6 +522,8 @@ void LockService::stop()
         UnhookWinEvent(s_hook);
         s_hook = nullptr;
     }
+    if (m_faceService)
+        m_faceService->stop();
     hideOverlay();
 }
 
@@ -526,6 +572,10 @@ QVariantList LockService::rules() const
         map.insert(QStringLiteral("name"), rule.name);
         map.insert(QStringLiteral("enabled"), rule.enabled);
         map.insert(QStringLiteral("hasOwnPin"), rule.pin.has_value());
+        const bool hasFace = rule.face.has_value() && rule.face->isValid();
+        map.insert(QStringLiteral("hasFace"), hasFace);
+        map.insert(QStringLiteral("faceInherited"), !hasFace && m_face.isValid() && m_faceInheritMain);
+        map.insert(QStringLiteral("faceUsable"), faceUsableForRule(rule));
         out.append(map);
     }
     return out;
@@ -641,6 +691,13 @@ bool LockService::verifyPin(const QString &pin)
     if (!m_hasPin) {
         setActionError(QStringLiteral("尚未设置 PIN"));
         return false;
+    }
+    if (pin.isEmpty() && m_mainFaceGrantUntil.isValid()
+        && QDateTime::currentDateTime() <= m_mainFaceGrantUntil) {
+        m_mainFaceGrantUntil = QDateTime();
+        m_guards[QStringLiteral("global")] = PinGuard();
+        clearActionError();
+        return true;
     }
     PinGuard &guard = m_guards[QStringLiteral("global")];
     if (guard.cooldownUntil > QDateTime::currentDateTime()) {
@@ -1213,6 +1270,17 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
     emit overlayVisibleChanged();
     emit overlayChanged();
     emit changed();
+
+    m_faceVerifyTarget.clear();
+    m_faceOverlayMode = false;
+    if (faceUsableForRule(rule)) {
+        startFaceVerify(rule.id, true, templatesForRule(rule));
+    } else {
+        m_faceVerifyActive = false;
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+    }
+    emit faceChanged();
 }
 
 void LockService::hideOverlay()
@@ -1228,6 +1296,14 @@ void LockService::hideOverlay()
     m_lockedRule.reset();
     m_lockedHwnd = nullptr;
     m_lockedPid = 0;
+    m_mainFaceGrantUntil = QDateTime();
+    if (m_faceVerifyActive || m_faceOverlayMode) {
+        stopFaceVerifyWorker();
+        m_faceVerifyActive = false;
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+        emit faceChanged();
+    }
     if (wasVisible) {
         emit overlayVisibleChanged();
         emit overlayChanged();
@@ -1416,6 +1492,8 @@ bool LockService::eventFilter(QObject *watched, QEvent *event)
         if (ke->isAutoRepeat())
             return true;
         const int key = ke->key();
+        if (m_faceVerifyActive && m_faceOverlayMode)
+            cancelFaceVerify();
         if (key == Qt::Key_Backspace) {
             if (!m_pinBuffer.isEmpty()) {
                 m_pinBuffer.chop(1);
@@ -1679,3 +1757,378 @@ void LockService::submitNewPin(const QString &pin, const QString &confirm)
     m_overlayError.clear();
     hideOverlay();
 }
+
+// ---------------- Face recognition (convenience factor) ----------------
+
+namespace {
+bool isFaceTerminalState(const QString &state)
+{
+    return state == QStringLiteral("matched") || state == QStringLiteral("mismatch")
+        || state == QStringLiteral("timeout") || state == QStringLiteral("unavailable")
+        || state == QStringLiteral("error") || state == QStringLiteral("done");
+}
+} // namespace
+
+FaceTemplateSet LockService::templatesForRule(const LockRule &rule) const
+{
+    if (rule.face && rule.face->isValid())
+        return *rule.face;
+    if (m_faceInheritMain && m_face.isValid())
+        return m_face;
+    return FaceTemplateSet();
+}
+
+bool LockService::faceUsableForRule(const LockRule &rule) const
+{
+    return m_faceEnabled && m_faceCameraAvailable && templatesForRule(rule).isValid();
+}
+
+bool LockService::faceMainUsable() const
+{
+    return configured() && m_faceEnabled && m_faceCameraAvailable && m_face.isValid();
+}
+
+bool LockService::overlayFaceUsable() const
+{
+    return m_overlayVisible && m_stage == Stage::Pin && m_lockedRule
+        && faceUsableForRule(*m_lockedRule);
+}
+
+QImage LockService::facePreviewImage() const
+{
+    QMutexLocker locker(&m_facePreviewMutex);
+    return m_facePreview;
+}
+
+void LockService::clearFacePreview()
+{
+    {
+        QMutexLocker locker(&m_facePreviewMutex);
+        m_facePreview = QImage();
+    }
+    m_faceFrameTick = 0;
+    emit facePreviewChanged();
+}
+
+void LockService::stopFaceVerifyWorker()
+{
+    if (m_faceService)
+        m_faceService->stop();
+}
+
+void LockService::startFaceVerify(const QString &targetId, bool overlayMode,
+                                  const FaceTemplateSet &templates)
+{
+    if (!m_faceService || !templates.isValid())
+        return;
+    m_mainFaceGrantUntil = QDateTime();
+    m_faceVerifyTarget = targetId;
+    m_faceOverlayMode = overlayMode;
+    m_faceVerifyActive = true;
+    clearFacePreview();
+    m_faceState = QStringLiteral("starting");
+    m_faceStatusText = overlayMode ? QStringLiteral("正在启动人脸识别…")
+                                   : QStringLiteral("正在启动人脸识别…");
+    emit faceChanged();
+    m_faceService->beginVerify(templates);
+}
+
+void LockService::beginFaceVerify(const QString &targetId)
+{
+    if (!m_faceService)
+        return;
+    if (targetId.isEmpty()) {
+        if (!faceMainUsable()) {
+            m_faceVerifyActive = false;
+            m_faceState = QStringLiteral("idle");
+            m_faceStatusText.clear();
+            emit faceChanged();
+            return;
+        }
+        m_faceVerifyTarget.clear();
+        m_faceOverlayMode = false;
+        startFaceVerify(QString(), false, m_face);
+        return;
+    }
+    for (const LockRule &rule : m_rules) {
+        if (rule.id != targetId)
+            continue;
+        if (!faceUsableForRule(rule))
+            return;
+        startFaceVerify(rule.id, m_lockedRule && m_lockedRule->id == rule.id,
+                        templatesForRule(rule));
+        return;
+    }
+}
+
+void LockService::retryFaceVerify()
+{
+    if (!m_faceService)
+        return;
+    if (m_faceOverlayMode) {
+        if (!m_overlayVisible || !m_lockedRule || m_stage != Stage::Pin)
+            return;
+        startFaceVerify(m_lockedRule->id, true, templatesForRule(*m_lockedRule));
+        return;
+    }
+    if (!faceMainUsable()) {
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+        emit faceChanged();
+        return;
+    }
+    m_faceVerifyTarget.clear();
+    startFaceVerify(QString(), false, m_face);
+}
+
+void LockService::cancelFaceVerify()
+{
+    if (m_faceService)
+        m_faceService->stop();
+    m_faceVerifyActive = false;
+    m_faceState = QStringLiteral("idle");
+    m_faceStatusText.clear();
+    emit faceChanged();
+}
+
+void LockService::clearFaceGrant()
+{
+    m_mainFaceGrantUntil = QDateTime();
+}
+
+void LockService::beginFaceEnroll(const QString &targetId)
+{
+    if (!m_faceService)
+        return;
+    if (!configured()) {
+        m_faceState = QStringLiteral("error");
+        m_faceStatusText = QStringLiteral("请先设置 PIN");
+        emit faceChanged();
+        return;
+    }
+    if (!targetId.isEmpty()) {
+        bool found = false;
+        for (const LockRule &rule : m_rules) {
+            if (rule.id == targetId) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            m_faceState = QStringLiteral("error");
+            m_faceStatusText = QStringLiteral("规则不存在");
+            emit faceChanged();
+            return;
+        }
+    }
+    if (m_faceService)
+        m_faceService->stop();
+    m_faceVerifyActive = false;
+    m_faceEnrollTarget = targetId;
+    m_faceEnrollStage = 0;
+    m_faceEnrollCaptured = 0;
+    m_enrolling = true;
+    m_faceState = QStringLiteral("starting");
+    m_faceStatusText = QStringLiteral("正在启动摄像头…");
+    clearFacePreview();
+    if (!m_faceCameraAvailable) {
+        m_enrolling = false;
+        m_faceState = QStringLiteral("unavailable");
+        m_faceStatusText = QStringLiteral("未检测到摄像头");
+        emit faceChanged();
+        return;
+    }
+    emit faceChanged();
+    m_faceService->beginEnroll();
+}
+
+void LockService::cancelFaceEnroll()
+{
+    if (m_enrolling || m_faceState == QStringLiteral("enrolling")
+        || m_faceState == QStringLiteral("starting")) {
+        if (m_faceService)
+            m_faceService->stop();
+        m_enrolling = false;
+        m_faceEnrollStage = -1;
+        m_faceEnrollTarget.clear();
+        m_faceEnrollCaptured = 0;
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+        emit faceChanged();
+    }
+}
+
+void LockService::deleteFace(const QString &targetId)
+{
+    if (targetId.isEmpty()) {
+        m_face = FaceTemplateSet();
+        if (m_faceOverlayMode && m_lockedRule) {
+            const bool stillUsable = faceUsableForRule(*m_lockedRule);
+            if (!stillUsable && m_faceVerifyActive) {
+                stopFaceVerifyWorker();
+                m_faceVerifyActive = false;
+                m_faceState = QStringLiteral("idle");
+                m_faceStatusText.clear();
+            }
+        }
+    } else {
+        for (LockRule &rule : m_rules) {
+            if (rule.id == targetId) {
+                rule.face.reset();
+                break;
+            }
+        }
+    }
+    saveSettings();
+    emit changed();
+    emit faceChanged();
+}
+
+void LockService::setFaceEnabled(bool enabled)
+{
+    if (m_faceEnabled == enabled)
+        return;
+    m_faceEnabled = enabled;
+    if (!enabled) {
+        if (m_faceVerifyActive) {
+            stopFaceVerifyWorker();
+            m_faceVerifyActive = false;
+            m_faceState = QStringLiteral("idle");
+            m_faceStatusText.clear();
+        }
+    }
+    saveSettings();
+    emit changed();
+    emit faceChanged();
+}
+
+void LockService::setFaceInheritMain(bool inherit)
+{
+    if (m_faceInheritMain == inherit)
+        return;
+    m_faceInheritMain = inherit;
+    saveSettings();
+    emit changed();
+    emit faceChanged();
+}
+
+bool LockService::setFaceTemplates(const QString &targetId, const QVector<QVector<float>> &templates)
+{
+    FaceTemplateSet set;
+    set.templates = FaceTemplates::normalizeTemplates(templates);
+    if (!set.isValid())
+        return false;
+    if (targetId.isEmpty()) {
+        m_face = set;
+    } else {
+        bool found = false;
+        for (LockRule &rule : m_rules) {
+            if (rule.id == targetId) {
+                rule.face = set;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return false;
+    }
+    saveSettings();
+    emit changed();
+    emit faceChanged();
+    return true;
+}
+
+void LockService::onFaceState(const QString &state, const QString &text)
+{
+    if (m_enrolling) {
+        if (state == QStringLiteral("done")) {
+            m_enrolling = false;
+            m_faceState = state;
+            m_faceStatusText = text;
+            emit faceChanged();
+            return;
+        }
+        // During enrollment, timeout/mismatch names don't apply; errors end enrollment.
+        m_faceState = state;
+        m_faceStatusText = text;
+        if (state == QStringLiteral("error") || state == QStringLiteral("unavailable")) {
+            m_enrolling = false;
+            m_faceVerifyActive = false;
+            m_faceEnrollStage = -1;
+        }
+        emit faceChanged();
+        return;
+    }
+    m_faceState = state;
+    m_faceStatusText = text;
+    if ((isFaceTerminalState(state) && state != QStringLiteral("matched"))
+        || state == QStringLiteral("idle"))
+        m_faceVerifyActive = false;
+    emit faceChanged();
+}
+
+void LockService::onFacePreview(const QImage &image)
+{
+    {
+        QMutexLocker locker(&m_facePreviewMutex);
+        m_facePreview = image;
+    }
+    ++m_faceFrameTick;
+    emit facePreviewChanged();
+}
+
+void LockService::onFaceVerified(float similarity)
+{
+    Q_UNUSED(similarity);
+    if (!m_faceVerifyActive)
+        return;
+    m_faceVerifyActive = false;
+    if (m_faceOverlayMode) {
+        if (m_overlayVisible && m_stage == Stage::Pin && m_lockedRule) {
+            const LockRule rule = *m_lockedRule;
+            m_guards.remove(guardKeyForRule(rule));
+            beginUnlocked(rule, m_lockedPid);
+            hideOverlay();
+        }
+        return;
+    }
+    m_mainFaceGrantUntil = QDateTime::currentDateTime().addSecs(15);
+    m_faceVerifyActive = false;
+    emit faceGranted();
+}
+
+void LockService::onFaceEnrollStage(int stage, const QString &message, int captured)
+{
+    m_faceEnrollStage = stage;
+    m_faceEnrollCaptured = captured;
+    if (!message.isEmpty())
+        m_faceStatusText = message;
+    emit faceChanged();
+}
+
+void LockService::onFaceEnrollDone(const QVector<QVector<float>> &templates)
+{
+    const QString target = m_faceEnrollTarget;
+    const FaceTemplateSet set = [&]() {
+        FaceTemplateSet s;
+        s.templates = FaceTemplates::normalizeTemplates(templates);
+        return s;
+    }();
+    if (!set.isValid())
+        return;
+    if (target.isEmpty()) {
+        m_face = set;
+    } else {
+        for (LockRule &rule : m_rules) {
+            if (rule.id == target) {
+                rule.face = set;
+                break;
+            }
+        }
+    }
+    m_enrolling = false;
+    saveSettings();
+    emit changed();
+    emit faceChanged();
+}
+

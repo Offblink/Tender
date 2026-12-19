@@ -1326,3 +1326,50 @@
   - `FileManagerService` 移除「在终端中打开」菜单项、`openTerminalAt`、`terminalRequested` 信号；`FileContextMenuClient` 不再过滤系统 Shell 的「Open in Terminal」项（恢复显示外部终端入口）；更新菜单单测。
   - `Settings` 移除 `terminalShell` / `terminalDefaultEnabled` / `terminalRunTakeoverEnabled` 及键写入；`SettingsPage.qml` 移除整个「终端」设置段。
   - 默认终端注册表已确认恢复为 `{00000000-...}` 且 Tender COM 类键不存在；用户配置中的旧 `terminal.*` 键与 `defterm/` 目录清理（不影响功能）。
+
+## 41. 2026-12-20 第二十一轮（README 参考项目 voidtools/ES、铜雀人脸识别、开始屏帮助卡片）
+
+### 41.1 README 参考项目
+
+- 参考项目表新增 `[voidtools/ES](https://github.com/voidtools/ES)`（Everything 命令行接口参考）。
+- 同步更新 README：功能（铜雀人脸识别、开始屏帮助卡片）、构建前置（OpenCV 4.10 + `TENDER_OPENCV_ROOT`）、`--show-page …|help`、`--face-probe-image …`、已知限制（人脸为便捷因子、不防照片/屏幕欺骗）与许可（OpenCV Apache-2.0、YuNet MIT、SFace Apache-2.0，许可证文本在 `assets/models/`）。
+
+### 41.2 铜雀人脸识别（便捷解锁因子，PIN 兜底）
+
+- **核心文件**：
+  - `src/core/FaceTemplates.{h,cpp}`：L2 归一化 128 维 SFace 模板、余弦相似度、阈值 `0.48`、连续稳定匹配 `3` 帧；二进制序列化（`TENF` magic/version/count/dim/float32）；DPAPI `CryptProtectData`（当前 Windows 用户，entropy `Tender.FaceTemplate.v1`）加解密，写入 `lock.json` 的只有密文 base64，不保存照片/视频。
+  - `src/core/FaceEngine.{h,cpp}`：专用 worker 线程；OpenCV 4.10 `cv::FaceDetectorYN`（YuNet `face_detection_yunet_2023mar.onnx`）+ `cv::FaceRecognizerSF`（SFace `face_recognition_sface_2021dec.onnx`）；`cv::VideoCapture` 优先生 `CAP_DSHOW`、失败回退 `CAP_MSMF`（640×480）；以 5 点关键点 `alignCrop` 后提取特征；验证模式连续 3 帧余弦 ≥ 0.48 直接通过，无人脸 8s 超时或有人脸不匹配约 3s（36 帧）回退 PIN；录入模式分 3 阶段（正面 / 稍向左 / 稍向右），每阶段取 3 帧稳定样本（相邻余弦 ≥ 0.70、框 IoU ≥ 0.55）求平均归一化生成 1 个模板；摄像头预览缩放 240×180 并圆角合成；`FaceEngine::cameraPresent()` 用 Media Foundation `MFEnumDeviceSources` 枚举设备，不点亮摄像头。
+  - `src/core/FaceService.{h,cpp}`：GUI 线程 facade；惰性创建 worker 线程；停止即释放摄像头（指示灭）。
+  - 模型随 `assets/models/` 提交（YuNet 232,589 B，SFace 38,696,353 B），CMake `qt_add_resources(Tender "face_models" PREFIX "/face" BASE "assets/models" ...)` 内嵌 exe；因 `FaceRecognizerSF` 只接受路径，首次使用时把模型从资源解到 `<configDir>/face-models/`（按大小复用）。
+- **LockService 集成**：
+  - `LockRule::face`（每规则独立模板）与顶层 `face` 配置（`enabled`、`inherit`、`blob`）；旧 `lock.json` 无字段时兼容默认（`enabled=true`、`inherit=true`）；规则未单独录入且 `inherit` 时使用主人脸。
+  - 新属性：`faceCameraAvailable / faceEnabled / faceInheritMain / faceMainEnrolled / faceMainUsable / overlayFaceUsable / faceState / faceStatusText / faceVerifyActive / faceFrameTick / faceEnrollStage / faceEnrollTarget / faceEnrollCaptured`；新方法：`beginFaceVerify(targetId)`、`retryFaceVerify()`、`cancelFaceVerify()`、`clearFaceGrant()`、`beginFaceEnroll(targetId)`、`cancelFaceEnroll()`、`deleteFace(targetId)`、`setFaceEnabled(bool)`、`setFaceInheritMain(bool)`、`setFaceTemplates(targetId, templates)`；信号 `faceChanged / facePreviewChanged / faceGranted`。
+  - 锁屏触发（`showOverlay`）即自动启动人脸验证；匹配成功重置该规则 `PinGuard`、走 `beginUnlocked` 并隐藏遮罩；用户开始输入 PIN 即 `cancelFaceVerify()` 释放相机，遮罩显示「重试人脸」；`hideOverlay` 释放相机。
+  - 主 PIN 验证弹窗（`askPin` → `verifyPin`）打开时若主人脸可用即自动验证；`onFaceVerified` 设置 15s 一次性 `m_mainFaceGrant` 并发 `faceGranted`；`verifyPin("")` 在授权有效期内通过并立即消费授权；操作后 `clearFaceGrant()` 兜底清除。
+  - 录入/删除人脸都需先通过主 PIN 验证（LockPage `askPin`）。
+- **QML**：
+  - `qml/components/TenderGlyph.qml` 新增 `kind: "face"`（线描圆圈笑脸 + 扫描圆弧 + 眨眼，参考手机锁屏人脸图标）与 `kind: "help"`（圆圈问号）。
+  - `qml/components/FacePreview.qml`：圆角摄像头预览（`image://face/preview?t=`）或笑脸占位 + 右下角小笑脸徽标；`faceFrameTick=0` 时不请求图片。
+  - `qml/LockOverlay.qml`：锁定卡片在标题与 PIN 点之间加入人脸行（预览/笑脸 + 状态 + 副提示 + 「重试人脸」），自动识别并在无脸/不匹配/错误后回退 PIN。
+  - `qml/pages/LockPage.qml`：安全卡片新增「人脸识别」区块（状态徽标、预览/笑脸、录入/重新录入/删除、启用开关、继承主人脸开关）；每个规则卡增加「录入人脸 / 删除人脸」与当前人脸来源状态；PIN 验证弹窗显示人脸预览/状态/重试；录入弹窗含大预览、三阶段进度（正面 / 稍向左转 / 稍向右转）、状态与重试；关闭页面/弹窗取消并释放相机。
+  - `src/main.cpp`：注册 `image://face` provider（`FacePreviewProvider`）；CLI `--face-probe-image <path> [--face-probe-image2 <path>] [--face-probe-out <file>]` 离线检测/提取/比对并输出 JSON。
+- **构建/打包**：CMake 默认 `TENDER_OPENCV_ROOT=C:/Users/37549/Tools/opencv-4.10.0/opencv/build`，链接 `opencv_world4100.lib`、`crypt32`、`mfplat`、`mf`、`mfuuid`；TenderTests 同样链接并设置 PATH；`tools/package.ps1` 复制 `opencv_world4100.dll` 与 `opencv_videoio_msmf4100_64.dll` 到 `dist/`。
+
+### 41.3 开始屏帮助卡片（面向小白的上手指南）
+
+- `qml/StartScreen.qml`：新增第 7 张默认卡片 `help`（primaryContainer 配色、`TenderGlyph kind:"help"`、四枚键帽速查 Win / Win+C / Win+R / Win+S、底部「打开上手指南」）；支持拖动排序（`startCards` 同一套 beginDrag/updateDrag/endDrag）；点击 `App.openPageFromCover("help", …)`。
+- `qml/pages/HelpPage.qml`：标题「上手指南」；Hero（Tender 是什么）+ 7 个 InfoCard：快捷键速查、开始屏幕、任务栏与托盘、文件管理器与桌面、铜雀应用锁、提醒/状态/天气/凤辣子、设置与恢复原生。不写开发内幕。
+- `qml/PageWindow.qml`：`pageSource("help") → "pages/HelpPage.qml"`；`--show-page` 帮助文本加入 `help`。
+- `src/core/Settings.cpp`：`normalizeStartCardOrder` / `normalizeStartCardLayout` 白名单加入 `help`；`tests/test_core.cpp` 更新 7 项期望（含 help）。
+
+### 41.4 验证（2026-12-20）
+
+- `ctest --preset windows-msvc-release`：2/2 通过；core **78 passed**（新增 `faceTemplatesAndLockPersistence`：归一化/余弦/多模板/阈值、序列化/损坏拒绝、DPAPI 加解密与篡改拒绝、`lock.json` 不落明文模板、LockService 持久化与继承/删除回读、`verifyPin("")` 无授权拒绝）。
+- 离线人脸探针（C++ OpenCV 4.10 管线）：`messi5.jpg` 检出 score `0.9153`、box `(225.8,93.3,30.9,39.8)`；与调暗图相似度 `0.9545`、与旋转 12° 图相似度 `0.8394`（阈值 `0.48`）。
+- Scratch（`TENDER_CONFIG_DIR` 隔离、`dist` 副本 + 新 exe + OpenCV DLL）：
+  - `--show-page help` 截图正常；开始屏 7 卡排布正常（帮助卡第二行）；PostMessage 点击帮助卡 → 新 `pageWindow` 打开 HelpPage。
+  - `--show-page lock`（预置 DPAPI 模板的 scratch `lock.json`）：人脸区块布局正常（修复了 Toggle 行在 Column 内重叠的问题），状态徽标「已启用」，规则显示「人脸：使用主人脸自动解锁」。
+  - `--lock-preview --lock-preview-name 记事本`（继承主人脸）：遮罩出现即自动打开摄像头，显示实时预览 + 笑脸徽标 +「正在识别人脸…」；约 8s 后转「未检测到人脸，请输入 PIN 或重试」+「重试人脸」，摄像头释放；stderr 无 QML 警告。
+  - PostMessage 点击「重新录入」：PIN 验证弹窗显示人脸预览/「正在识别人脸…」；PostMessage 输入 PIN `123456` + 确定后进入录入弹窗，实时摄像头预览正常（三阶段进度：正面高亮，稍向左转/稍向右转）；另以未录入配置验证首次录入路径同样正常。
+  - 真实人脸录入与自动解锁未在本轮机器上以真人完成（需用户本人面对摄像头）；离线探针与真机摄像头循环分别覆盖了特征提取/比对与采集状态机。
+- 部署：`dist/Tender.exe` = `build/release/Release/Tender.exe` SHA256 `D377848477FFA93D2E282774B7046C057C6931672E0B8065FF0D95F174A103EA`，已在 `dist/` 放入 `opencv_world4100.dll` 与 `opencv_videoio_msmf4100_64.dll`；启动后 pid 24316 Responding=True。

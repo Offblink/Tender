@@ -104,6 +104,8 @@ Item {
             return busy
         if (kind === "win")
             return hovered || (launch > 0 && launch < 1)
+        if (kind === "face")
+            return active
         return false
     }
 
@@ -160,7 +162,7 @@ Item {
         property: "phase"
         from: 0
         to: 1
-        duration: root.kind === "wifi" ? 1200 : (root.kind === "win" ? 680 : 1600)
+        duration: root.kind === "face" ? 1500 : (root.kind === "wifi" ? 1200 : (root.kind === "win" ? 680 : 1600))
         loops: Animation.Infinite
         easing.type: Easing.Linear
         running: root.phaseNeeded
@@ -342,6 +344,79 @@ Item {
             drawCharging(ctx)
         else if (k === "websearch")
             drawWebsearch(ctx)
+        else if (k === "face")
+            drawFace(ctx)
+        else if (k === "help")
+            drawHelp(ctx)
+        ctx.restore()
+    }
+
+    // Line-art smiley in a circle (face unlock indicator). While active a
+    // highlight arc sweeps around the face.
+    function drawFace(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        var active = root.active
+        ctx.save()
+        ctx.scale(1 + 0.04 * h, 1 + 0.04 * h)
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        if (active && !root.reduced) {
+            var a0 = root.phase * Math.PI * 2 - Math.PI / 2
+            ctx.strokeStyle = paintColor(root.accentColor, 0.95)
+            ctx.lineWidth = 1.7
+            ctx.beginPath()
+            ctx.arc(0, 0, 11.2, a0, a0 + Math.PI * 0.5, false)
+            ctx.stroke()
+        }
+        ctx.strokeStyle = paintColor(root.color, 0.95)
+        ctx.fillStyle = paintColor(root.color, 0.95)
+        ctx.lineWidth = 1.55
+        ctx.beginPath()
+        ctx.arc(0, 0, 9.0, 0, Math.PI * 2)
+        ctx.stroke()
+        // Eyes: a gentle blink now and then while active.
+        var blink = 0
+        if (active && !root.reduced) {
+            var bp = (root.phase * 1.0) % 1.0
+            if (bp > 0.46 && bp < 0.52)
+                blink = 1
+        }
+        if (blink > 0.5) {
+            ctx.beginPath(); ctx.moveTo(-4.4, -1.8); ctx.lineTo(-2.2, -1.8); ctx.stroke()
+            ctx.beginPath(); ctx.moveTo(2.2, -1.8); ctx.lineTo(4.4, -1.8); ctx.stroke()
+        } else {
+            ctx.beginPath(); ctx.arc(-3.3, -1.8, 1.05, 0, Math.PI * 2); ctx.fill()
+            ctx.beginPath(); ctx.arc(3.3, -1.8, 1.05, 0, Math.PI * 2); ctx.fill()
+        }
+        ctx.beginPath()
+        ctx.arc(0, 0.4, 4.7, Math.PI * 0.18, Math.PI * 0.82, false)
+        ctx.stroke()
+        ctx.restore()
+    }
+
+    // Circled question mark used by the help card.
+    function drawHelp(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        ctx.save()
+        ctx.scale(1 + 0.04 * h, 1 + 0.04 * h)
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        ctx.strokeStyle = paintColor(root.color, 0.95)
+        ctx.fillStyle = paintColor(root.color, 0.95)
+        ctx.lineWidth = 1.55
+        ctx.beginPath()
+        ctx.arc(0, 0, 9.0, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(0, -3.1, 3.25, Math.PI * 1.06, Math.PI * 2.08, false)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.moveTo(2.05, -0.8)
+        ctx.quadraticCurveTo(0.7, 0.5, 0.0, 2.3)
+        ctx.stroke()
+        ctx.beginPath()
+        ctx.arc(0, 5.9, 1.05, 0, Math.PI * 2)
+        ctx.fill()
         ctx.restore()
     }
 

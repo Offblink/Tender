@@ -3,6 +3,7 @@
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
 #include "core/EverythingSearch.h"
+#include "core/FaceEngine.h"
 #include "core/FileContextMenuClient.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
@@ -43,6 +44,7 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -50,6 +52,24 @@
 #include <QTimer>
 
 namespace {
+
+class FacePreviewProvider : public QQuickImageProvider
+{
+public:
+    explicit FacePreviewProvider(LockService *lock)
+        : QQuickImageProvider(QQuickImageProvider::Image), m_lock(lock) {}
+    QImage requestImage(const QString &, QSize *size, const QSize &requestedSize) override
+    {
+        const QImage img = m_lock ? m_lock->facePreviewImage() : QImage();
+        if (size)
+            *size = img.size();
+        if (!img.isNull() && requestedSize.isValid())
+            return img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return img;
+    }
+private:
+    LockService *m_lock = nullptr;
+};
 
 bool writeJsonFile(const QString &path, const QJsonObject &object)
 {
@@ -132,7 +152,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage)"),
+                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help)"),
                                QStringLiteral("page"));
     QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
                                      QStringLiteral("Open a folder in the Tender file window"),
@@ -191,6 +211,15 @@ int main(int argc, char **argv)
                                 QStringLiteral("file"));
     QCommandLineOption noHookOpt(QStringLiteral("no-hook"),
                                  QStringLiteral("Do not install the keyboard hook"));
+    QCommandLineOption faceProbeImageOpt(QStringLiteral("face-probe-image"),
+                                         QStringLiteral("Detect/embed a face image, write JSON and exit"),
+                                         QStringLiteral("path"));
+    QCommandLineOption faceProbeImage2Opt(QStringLiteral("face-probe-image2"),
+                                          QStringLiteral("Second image for similarity comparison"),
+                                          QStringLiteral("path"));
+    QCommandLineOption faceProbeOutOpt(QStringLiteral("face-probe-out"),
+                                       QStringLiteral("Output JSON path for --face-probe-image"),
+                                       QStringLiteral("file"));
     QCommandLineOption quitAfterOpt(QStringLiteral("quit-after"),
                                     QStringLiteral("Quit after N ms (smoke tests)"),
                                     QStringLiteral("ms"));
@@ -312,6 +341,7 @@ int main(int argc, char **argv)
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt, trayProbeOpt,
                        trayActionProbeOpt,
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
+                       faceProbeImageOpt, faceProbeImage2Opt, faceProbeOutOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
@@ -765,6 +795,26 @@ int main(int argc, char **argv)
 
     if (parser.isSet(usageProbeOpt))
         return UsageService::probeToFile(parser.value(usageProbeOpt)) ? 0 : 1;
+    if (parser.isSet(faceProbeImageOpt)) {
+        const FaceImageProbeResult r = probeFaceImages(parser.value(faceProbeImageOpt),
+                                                       parser.value(faceProbeImage2Opt));
+        QJsonObject o;
+        o.insert(QStringLiteral("ok"), r.ok);
+        o.insert(QStringLiteral("error"), r.error);
+        o.insert(QStringLiteral("detected"), r.detected);
+        o.insert(QStringLiteral("score"), static_cast<double>(r.score));
+        o.insert(QStringLiteral("box"), QJsonArray{r.box.x(), r.box.y(), r.box.width(), r.box.height()});
+        o.insert(QStringLiteral("norm"), static_cast<double>(r.norm));
+        o.insert(QStringLiteral("secondDetected"), r.detected2);
+        o.insert(QStringLiteral("similarity"), static_cast<double>(r.similarity));
+        o.insert(QStringLiteral("threshold"), static_cast<double>(FaceTemplates::kMatchThreshold));
+        o.insert(QStringLiteral("consecutive"), FaceTemplates::kConsecutiveMatches);
+        if (parser.isSet(faceProbeOutOpt))
+            writeJsonFile(parser.value(faceProbeOutOpt), o);
+        else
+            fputs(QJsonDocument(o).toJson(QJsonDocument::Indented).constData(), stdout);
+        return r.ok ? 0 : 1;
+    }
 
     if (parser.isSet(weatherProbeOpt)) {
         Settings settings;
@@ -914,6 +964,7 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.addImageProvider(QStringLiteral("face"), new FacePreviewProvider(controller.lockService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);

@@ -18,7 +18,7 @@ QStringList normalizeStartCardOrder(const QStringList &input)
     static const QStringList defaults = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
         QStringLiteral("weather"), QStringLiteral("state"), QStringLiteral("lock"),
-        QStringLiteral("usage")
+        QStringLiteral("usage"), QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -55,7 +55,7 @@ QStringList normalizeStartCardLayout(const QStringList &input)
     static const QStringList allowed = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
         QStringLiteral("weather"), QStringLiteral("state"),
-        QStringLiteral("lock"), QStringLiteral("usage")
+        QStringLiteral("lock"), QStringLiteral("usage"), QStringLiteral("help")
     };
     QStringList out;
     QSet<QString> seen;

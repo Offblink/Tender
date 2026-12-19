@@ -31,6 +31,8 @@ Window {
             return "pages/DynSettingsPage.qml"
         if (name === "usage")
             return "pages/UsagePage.qml"
+        if (name === "help")
+            return "pages/HelpPage.qml"
         return ""
     }
 

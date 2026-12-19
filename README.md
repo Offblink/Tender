@@ -6,7 +6,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 
 ## 功能
 
-- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子）按行左对齐排布：同一行内紧邻卡片宽度与间距排列，拖动可在行内/行间换位，也可直接拖到下方另起一行（无需先填满上一行），松手自动归位并持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 自动换行生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」与各组应用卡片均支持按住拖动排序（按网格流式重排，非自由摆放；已置顶顺序写回 `start.pinned`，各组应用顺序写回 `start.appOrder`）；提醒卡片可拖动区域覆盖标题与列表下方空白（列表项可拖动、点击仍编辑，勾选与新建按钮保留原交互）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
+- **开始屏幕（Win）**：M3 Expressive 磁贴网格、置顶区、可翻面时钟磁贴、提醒卡片、状态统计卡片、天气卡片（whereami Wi-Fi 定位 + 上知数据源）、铜雀应用锁卡片、凤辣子使用时长卡片、帮助卡片（面向小白的上手指南，含快捷键速查与各功能入口）、电源菜单（关机/重启）；顶部卡片（时钟 / 提醒 / 天气 / 状态 / 铜雀应用锁 / 凤辣子 / 帮助）按行左对齐排布：同一行内紧邻卡片宽度与间距排列，拖动可在行内/行间换位，也可直接拖到下方另起一行（无需先填满上一行），松手自动归位并持久化到 `start.cardLayout`（缺省位置按 `start.cardOrder` 自动换行生成）；枚举开始菜单 `.lnk` 与 UWP 应用（`shell:AppsFolder`）；「已置顶」与各组应用卡片均支持按住拖动排序（按网格流式重排，非自由摆放；已置顶顺序写回 `start.pinned`，各组应用顺序写回 `start.appOrder`）；提醒卡片可拖动区域覆盖标题与列表下方空白（列表项可拖动、点击仍编辑，勾选与新建按钮保留原交互）；右键菜单提供打开文件位置、置顶到开始屏、固定到任务栏。
 - **搜索**：应用按前缀/词首/子串/组名/拼音排序，忘了切输入法也能用全拼、首字母或空格分隔搜索（`xiangji` / `xj` / `xiang ji` → 相机），无直接匹配时支持拼写纠错（`xiangjii` → 相机、`edeg` → Microsoft Edge、`像机` → 相机）；搜索框内联显示当前候选（`query ➡ 候选` / 前缀补全），`↑/↓` 在候选列表中移动选中项，`Enter` 打开当前候选，`Tab` 仅把当前候选补全到搜索框，`Ctrl+Enter` 用默认浏览器打开 Bing 搜索；全机文件与文件夹通过本机 Everything IPC 检索并与应用分区显示。
 - **Charms（Win+C）**：右侧玻璃动作条（搜索 / 共享 / 开始 / 设备 / 设置），从右侧滑入（右→左）展开、滑出收起，再次 Win+C 或 Esc 关闭。
 - **设置（Win+S）**：快捷键直接打开 Tender 设置页（可在设置页的「热键与切换器」关闭）。
@@ -17,7 +17,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 先渐隐再收起并从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。Win+N 打开右侧滑入的通知历史面板（列出当前提醒与历史通知，支持点击打开来源应用、单条清除与全部清除，历史持久化到 `notification-history.json`）。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Tender 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
-- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
+- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。可选**人脸识别便捷解锁**（OpenCV YuNet + SFace）：在应用锁页录入多角度人脸模板（正面 / 稍向左 / 稍向右），模板经 DPAPI 以当前 Windows 用户加密保存、不保存照片；锁屏出现后立即自动识别，连续稳定匹配直接解锁，歪脸与轻度侧脸可识别，遮挡/背光/陌生人/超时/无摄像头自动回退 PIN；主 PIN 的验证弹窗也支持人脸自动确认。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
 - **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
 - **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
@@ -27,7 +27,7 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 
 ## 构建
 
-前置：Windows 11 x64、MSVC 2022 Build Tools、Qt 6.8.3（`msvc2022_64`）、CMake ≥ 3.21、Python 3。
+前置：Windows 11 x64、MSVC 2022 Build Tools、Qt 6.8.3（`msvc2022_64`）、CMake ≥ 3.21、Python 3、OpenCV 4.10 预编译包（默认路径 `C:/Users/37549/Tools/opencv-4.10.0/opencv/build`，可用 CMake 变量 `TENDER_OPENCV_ROOT` 覆盖）。人脸模型（YuNet、SFace）随仓库放在 `assets/models/` 并内嵌进 exe，`tools/package.ps1` 会把 `opencv_world4100.dll` 复制到 `dist/`。
 
 ```bash
 python tools/gen_metro_qml.py
@@ -47,7 +47,7 @@ powershell -NoProfile -File tools/package.ps1
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|taskmgr\|states\|lock\|dyn\|usage` | 启动时打开设置 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长页 |
+| `--show-page settings\|taskmgr\|states\|lock\|dyn\|usage\|help` | 启动时打开设置 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长 / 上手指南页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -59,6 +59,7 @@ powershell -NoProfile -File tools/package.ps1
 | `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` / `--usage-probe <file>` | 写出通知 / 系统状态 / 天气 / 使用时长 JSON 后退出 |
 | `--search-probe <file> --search-query <q>` | 通过 Everything 搜索并写出 JSON 后退出 |
 | `--lock-preview [--lock-preview-name <name>]` / `--lock-test <exe>` | 显示应用锁遮罩预览 / 模拟被锁程序 |
+| `--face-probe-image <path> [--face-probe-image2 <path>] [--face-probe-out <file>]` | 离线检测图片人脸并提取特征、比较两张图相似度，写出 JSON 后退出 |
 | `--unlock-scan <path> [--unlock-scan-out <file>]` / `--unlock-action <delete\|move\|rename> --unlock-path <path> [--unlock-dest <x>]` | 扫描文件占用 / 执行强制操作 |
 | `--dyn-apply <gif> [--dyn-crop x,y,w,h] [--dyn-probe <file>]` | 应用动态壁纸并报告状态后停止 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志 |
@@ -121,6 +122,7 @@ powershell -NoProfile -File tools/package.ps1
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
 | [Stratos（上知）](https://github.com/Offblink/Stratos) | 天气数据源：`t.weather.itboy.net` 接口与城市代码 |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 开始屏中文应用与文件名的离线拼音匹配：`tools/gen_pinyin_data.py` 从 `pinyin.txt` 生成 `src/core/PinyinData.inc`（MIT） |
+| [voidtools/ES](https://github.com/voidtools/ES) | Everything 命令行接口参考：全机文件与文件夹检索的命令行查询方式 |
 
 ## 友情项目
 
@@ -141,6 +143,7 @@ powershell -NoProfile -File tools/package.ps1
 - 使用时长统计仅在 Tender 运行时累计；旧式 UWP 宿主（ApplicationFrameHost）与桌面/任务栏/锁屏/系统外壳不计时（与凤辣子一致）；暂停状态不跨重启保存；与独立凤辣子同时运行会各写各的数据库。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 - 亮度键不经过键盘钩子 / 可读 HID 报告（实测 HP Pavilion Plus 14-eh1xxx），Tender 无法接管或隐藏系统原生亮度提示框；仅能接管音量 / 静音键。
+- 人脸识别是 PIN 的便捷解锁因子（不能替代 PIN / 密保 / 恢复码）：依赖本机摄像头与 OpenCV YuNet + SFace 模型（模型内嵌于 exe）；大面积遮挡、大角度侧脸、暗光或背光下不保证识别，失败会回退 PIN；不做活体检测，无法防照片/屏幕欺骗，安全等级低于 Windows Hello。
 
 ## 许可
 
@@ -148,3 +151,4 @@ powershell -NoProfile -File tools/package.ps1
 - Qt 6：LGPLv3（动态链接，`dist/` 内为 Qt 运行时 DLL；再分发请保留 Qt 许可声明与可替换说明）。
 - 设计规格：Mobile-Design · M3 Expressive（MIT）；强调色盘数值取自 Metro.css（MIT）。
 - 拼音数据：[pinyin-data](https://github.com/mozillazg/pinyin-data)（MIT，Copyright (c) 2016 mozillazg），用于 `src/core/PinyinData.inc`。
+- OpenCV 4.10：Apache-2.0（动态链接 `dist/opencv_world4100.dll`）；人脸模型来自 [opencv_zoo](https://github.com/opencv/opencv_zoo)：YuNet（`face_detection_yunet_2023mar.onnx`，MIT）与 SFace（`face_recognition_sface_2021dec.onnx`，Apache-2.0），许可证文本见 `assets/models/`。

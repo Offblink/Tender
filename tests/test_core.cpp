@@ -22,6 +22,7 @@
 #include "core/Settings.h"
 #include "core/TrayProbe.h"
 #include "core/LockService.h"
+#include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/WeatherProtocol.h"
@@ -191,6 +192,7 @@ private slots:
     void routineServiceRecurrenceCompletionAndSnooze();
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
+    void faceTemplatesAndLockPersistence();
     void unlockValidationAndSyncOps();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
@@ -442,7 +444,8 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
-                                                  QStringLiteral("usage")}));
+                                                  QStringLiteral("usage"),
+                                                  QStringLiteral("help")}));
         QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("connectivity"),
                                              QStringLiteral("volume"),
                                              QStringLiteral("brightness"),
@@ -490,7 +493,8 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("lock"),
-                                                  QStringLiteral("usage")}));
+                                                  QStringLiteral("usage"),
+                                                  QStringLiteral("help")}));
     }
     {
         Settings s2;
@@ -528,7 +532,8 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("clock"),
                                                    QStringLiteral("reminder"),
                                                    QStringLiteral("lock"),
-                                                   QStringLiteral("usage")}));
+                                                   QStringLiteral("usage"),
+                                                   QStringLiteral("help")}));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }
@@ -2705,6 +2710,129 @@ void TestCore::lockServiceSetupRulesAndPersistence()
         }
         QVERIFY(hasOwnPin);
         QVERIFY(reloaded.verifyPin(QStringLiteral("123456")));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::faceTemplatesAndLockPersistence()
+{
+    using namespace FaceTemplates;
+    QVector<float> a(kDimension, 0.0f);
+    QVector<float> b(kDimension, 0.0f);
+    for (int i = 0; i < kDimension; ++i) {
+        a[i] = static_cast<float>((i % 7) - 3);
+        b[i] = static_cast<float>(((i * 3) % 11) - 5);
+    }
+    a[5] = 4.0f;
+    b[17] = 6.0f;
+    const QVector<float> na = normalize(a);
+    const QVector<float> nb = normalize(b);
+    QCOMPARE(na.size(), kDimension);
+    QVERIFY(qAbs(cosine(na, na) - 1.0f) < 1e-4f);
+    QVERIFY(qAbs(cosine(na, nb) - cosine(nb, na)) < 1e-5f);
+    QVERIFY(normalize(QVector<float>(kDimension, 0.0f)).isEmpty());
+    QCOMPARE(normalizeTemplates({a, QVector<float>(10, 1.0f), b}).size(), 2);
+
+    FaceTemplateSet set;
+    set.templates << na << nb;
+    QVERIFY(set.isValid());
+    float sim = 0.0f;
+    QVERIFY(isMatch(set, na, &sim));
+    QVERIFY(qAbs(sim - 1.0f) < 1e-4f);
+    QVERIFY(qAbs(bestSimilarity(set, nb) - 1.0f) < 1e-4f);
+    QVector<float> neg;
+    neg.reserve(kDimension);
+    for (float v : na)
+        neg.append(-v);
+    FaceTemplateSet onlyA;
+    onlyA.templates << na;
+    QVERIFY(!isMatch(onlyA, neg, &sim));
+    QVERIFY(sim < -0.99f);
+    QVERIFY(!isMatch(FaceTemplateSet(), na));
+
+    const QByteArray plain = serialize(set);
+    QVERIFY(!plain.isEmpty());
+    const FaceTemplateSet back = deserialize(plain);
+    QCOMPARE(back.count(), 2);
+    QVERIFY(qAbs(bestSimilarity(back, na) - 1.0f) < 1e-4f);
+    QVERIFY(!deserialize(plain.left(plain.size() - 3)).isValid());
+    QVERIFY(!deserialize(QByteArray("junk")).isValid());
+    QVERIFY(!deserialize(QByteArray()).isValid());
+
+    const QByteArray cipher = protect(plain);
+    QVERIFY(!cipher.isEmpty());
+    QVERIFY(cipher != plain);
+    QCOMPARE(unprotect(cipher), plain);
+    QVERIFY(unprotect(QByteArray("tampered")).isEmpty());
+    const QString b64 = encryptToBase64(set);
+    QVERIFY(!b64.isEmpty());
+    const FaceTemplateSet decrypted = decryptFromBase64(b64);
+    QCOMPARE(decrypted.count(), 2);
+    QVERIFY(!decryptFromBase64(QStringLiteral("!!!")).isValid());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    QString ruleId;
+    {
+        LockService lock;
+        QVERIFY(!lock.faceMainEnrolled());
+        QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
+                                   LockService::matrixQuestion(), QStringLiteral("9/4")));
+        QVERIFY(lock.setFaceTemplates(QString(), {na, nb}));
+        QVERIFY(lock.faceMainEnrolled());
+        QVERIFY(lock.faceInheritMain());
+        QVERIFY(lock.addRule(QStringLiteral("exe"),
+                             QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
+                             QStringLiteral("记事本")));
+        for (const QVariant &v : lock.rules()) {
+            const QVariantMap r = v.toMap();
+            if (r.value(QStringLiteral("match")).toString().contains(
+                    QStringLiteral("notepad.exe"), Qt::CaseInsensitive))
+                ruleId = r.value(QStringLiteral("id")).toString();
+        }
+        QVERIFY(!ruleId.isEmpty());
+        QVERIFY(lock.setFaceTemplates(ruleId, {nb}));
+        QVERIFY(!lock.setFaceTemplates(QStringLiteral("missing"), {na}));
+        QFile file(QDir(dir.path()).filePath(QStringLiteral("lock.json")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray raw = file.readAll();
+        QVERIFY(raw.contains("\"face\""));
+        QVERIFY(raw.contains("\"blob\""));
+        QVERIFY(!raw.contains(toBase64(plain).toLatin1()));
+        QVERIFY(!lock.verifyPin(QString()));
+    }
+    {
+        LockService reloaded;
+        QVERIFY(reloaded.configured());
+        QVERIFY(reloaded.faceMainEnrolled());
+        QVERIFY(reloaded.faceInheritMain());
+        bool hasFace = false;
+        bool inherited = false;
+        for (const QVariant &v : reloaded.rules()) {
+            const QVariantMap r = v.toMap();
+            if (r.value(QStringLiteral("id")).toString() == ruleId)
+                hasFace = r.value(QStringLiteral("hasFace")).toBool();
+            if (r.value(QStringLiteral("match")).toString().contains(
+                    QStringLiteral("taskmgr.exe"), Qt::CaseInsensitive))
+                inherited = r.value(QStringLiteral("faceInherited")).toBool();
+        }
+        QVERIFY(hasFace);
+        QVERIFY(inherited);
+        reloaded.setFaceEnabled(false);
+        QVERIFY(!reloaded.faceEnabled());
+        reloaded.setFaceEnabled(true);
+        reloaded.setFaceInheritMain(false);
+        QVERIFY(!reloaded.faceInheritMain());
+        reloaded.deleteFace(ruleId);
+        bool stillOwn = true;
+        for (const QVariant &v : reloaded.rules()) {
+            if (v.toMap().value(QStringLiteral("id")).toString() == ruleId)
+                stillOwn = v.toMap().value(QStringLiteral("hasFace")).toBool();
+        }
+        QVERIFY(!stillOwn);
+        reloaded.deleteFace(QString());
+        QVERIFY(!reloaded.faceMainEnrolled());
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }

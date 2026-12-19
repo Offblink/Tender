@@ -18,19 +18,38 @@ Rectangle {
     property var runningApps: []
     property string runningQuery: ""
     property string modalError: ""
+    property string faceTargetId: ""
+    property string faceTargetName: ""
 
     function openModal(mode, title) {
         modalMode = mode
         modalTitle = title
         modalError = ""
         Lock.clearActionError()
+        if (mode === "pin" && Lock.faceMainUsable) {
+            Qt.callLater(function() {
+                if (page.modalMode === "pin")
+                    Lock.beginFaceVerify("")
+            })
+        }
     }
 
     function closeModal() {
+        if (modalMode === "pin")
+            Lock.cancelFaceVerify()
+        else if (modalMode === "faceEnroll")
+            Lock.cancelFaceEnroll()
         modalMode = ""
         pendingAction = null
         modalError = ""
         Lock.clearActionError()
+    }
+
+    function openFaceEnroll(targetId, targetName) {
+        page.faceTargetId = targetId
+        page.faceTargetName = targetName
+        page.openModal("faceEnroll", targetId.length === 0 ? "录入主人脸" : ("录入人脸 · " + targetName))
+        Lock.beginFaceEnroll(targetId)
     }
 
     function askPin(context, action) {
@@ -73,11 +92,28 @@ Rectangle {
     }
 
     Component.onCompleted: Qt.callLater(handleTrayAction)
+    Component.onDestruction: {
+        Lock.cancelFaceVerify()
+        Lock.cancelFaceEnroll()
+    }
 
     Connections {
         target: App
         function onLockTrayActionChanged() {
             page.handleTrayAction()
+        }
+    }
+
+    Connections {
+        target: Lock
+        function onFaceGranted() {
+            if (page.modalMode !== "pin")
+                return
+            var action = page.pendingAction
+            page.closeModal()
+            if (action)
+                action("")
+            Lock.clearFaceGrant()
         }
     }
 
@@ -418,6 +454,136 @@ Rectangle {
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
                         }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
+                        }
+
+                        // Face recognition (convenience factor, PIN remains the fallback)
+                        Row {
+                            width: parent.width
+                            spacing: 14
+
+                            FacePreview {
+                                previewWidth: 64
+                                previewHeight: 50
+                                cornerRadius: 12
+                                iconSize: 24
+                            }
+
+                            Column {
+                                width: parent.width - 64 - 14
+                                spacing: 8
+
+                                Row {
+                                    spacing: 8
+                                    Text {
+                                        text: "人脸识别"
+                                        color: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                        font.weight: 600
+                                    }
+                                    Rectangle {
+                                        height: 20
+                                        width: faceStateLabel.implicitWidth + 14
+                                        radius: Expressive.shapeFull
+                                        color: Lock.faceMainEnrolled && Lock.faceEnabled && Lock.faceCameraAvailable
+                                            ? Expressive.withAlpha(App.accentColor, 0.18)
+                                            : Expressive.surfaceContainerHighLight
+                                        Text {
+                                            id: faceStateLabel
+                                            anchors.centerIn: parent
+                                            text: !Lock.faceCameraAvailable ? "无摄像头"
+                                                : (!Lock.faceMainEnrolled ? "未录入"
+                                                    : (Lock.faceEnabled ? "已启用" : "已关闭"))
+                                            color: Expressive.contentVariantLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    wrapMode: Text.Wrap
+                                    text: !Lock.faceCameraAvailable
+                                        ? "未检测到摄像头。锁定时仍可直接输入 PIN 解锁。"
+                                        : (!Lock.faceMainEnrolled
+                                            ? "录入人脸后，被锁程序出现时会自动识别并解锁；PIN、密保与恢复码始终可用。"
+                                            : "锁定后正对摄像头即可自动解锁；模板以当前 Windows 用户加密保存，不保存照片。")
+                                    color: Expressive.contentVariantLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.caption.size
+                                }
+
+                                Row {
+                                    spacing: 8
+                                    Button {
+                                        visible: Lock.faceCameraAvailable
+                                        text: Lock.faceMainEnrolled ? "重新录入" : "录入人脸"
+                                        buttonRole: 2
+                                        onClicked: page.askPin("录入人脸需要先验证主 PIN。", function() {
+                                            page.openFaceEnroll("", "主人脸")
+                                        })
+                                    }
+                                    Button {
+                                        visible: Lock.faceMainEnrolled
+                                        text: "删除人脸"
+                                        buttonRole: 3
+                                        onClicked: page.askPin("删除人脸需要验证主 PIN。", function() {
+                                            Lock.deleteFace("")
+                                        })
+                                    }
+                                }
+
+                                Item {
+                                    width: parent.width
+                                    height: 32
+                                    Toggle {
+                                        id: faceEnabledToggle
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        checked: Lock.faceEnabled
+                                        onToggled: (c) => Lock.setFaceEnabled(c)
+                                    }
+                                    Text {
+                                        anchors.left: faceEnabledToggle.right
+                                        anchors.leftMargin: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "锁定后自动识别人脸"
+                                        color: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                    }
+                                }
+
+                                Item {
+                                    width: parent.width
+                                    height: 32
+                                    Toggle {
+                                        id: faceInheritToggle
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        checked: Lock.faceInheritMain
+                                        onToggled: (c) => Lock.setFaceInheritMain(c)
+                                    }
+                                    Text {
+                                        anchors.left: faceInheritToggle.right
+                                        anchors.leftMargin: 8
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        wrapMode: Text.Wrap
+                                        text: "未单独录入人脸的应用使用主人脸"
+                                        color: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -563,6 +729,22 @@ Rectangle {
                                     })
                                 }
                                 Button {
+                                    visible: Lock.faceCameraAvailable
+                                    text: "录入人脸"
+                                    buttonRole: 3
+                                    onClicked: page.askPin("录入人脸需要先验证主 PIN。", function() {
+                                        page.openFaceEnroll(modelData.id, modelData.name)
+                                    })
+                                }
+                                Button {
+                                    visible: modelData.hasFace
+                                    text: "删除人脸"
+                                    buttonRole: 3
+                                    onClicked: page.askPin("删除该规则的人脸需要验证主 PIN。", function() {
+                                        Lock.deleteFace(modelData.id)
+                                    })
+                                }
+                                Button {
                                     text: "删除"
                                     buttonRole: 3
                                     onClicked: {
@@ -573,6 +755,19 @@ Rectangle {
                                         })
                                     }
                                 }
+                            }
+
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: modelData.hasFace
+                                    ? "人脸：已单独录入（正对摄像头自动解锁）"
+                                    : (modelData.faceInherited
+                                        ? "人脸：使用主人脸自动解锁"
+                                        : "人脸：未录入（仅 PIN 解锁）")
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
                             }
                         }
                     }
@@ -648,6 +843,67 @@ Rectangle {
                     visible: page.modalMode === "pin"
                     width: parent.width
                     spacing: 10
+
+                    Row {
+                        visible: Lock.faceMainUsable
+                        width: parent.width
+                        spacing: 12
+
+                        FacePreview {
+                            previewWidth: 84
+                            previewHeight: 64
+                            cornerRadius: 12
+                            iconSize: 30
+                        }
+
+                        Column {
+                            width: parent.width - 84 - 12
+                            spacing: 6
+
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: Lock.faceStatusText.length > 0
+                                    ? Lock.faceStatusText
+                                    : (Lock.faceState === "idle" ? "人脸识别已暂停，请输入 PIN 或重试"
+                                                                 : "正在识别人脸…")
+                                color: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+
+                            Rectangle {
+                                visible: Lock.faceState === "mismatch" || Lock.faceState === "timeout"
+                                    || Lock.faceState === "error" || Lock.faceState === "idle"
+                                width: pinRetryText.implicitWidth + 24
+                                height: 32
+                                radius: Expressive.shapeFull
+                                color: pinRetryMouse.containsMouse
+                                    ? Expressive.withAlpha(App.accentColor, 0.22)
+                                    : Expressive.surfaceContainerLowLight
+                                border.width: 1
+                                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                                Text {
+                                    id: pinRetryText
+                                    anchors.centerIn: parent
+                                    text: "重试人脸"
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+
+                                MouseArea {
+                                    id: pinRetryMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Lock.retryFaceVerify()
+                                }
+                            }
+                        }
+                    }
+
                     InputField {
                         id: pinModalField
                         width: parent.width
@@ -655,7 +911,12 @@ Rectangle {
                         echoMode: TextInput.Password
                         maxLength: 6
                         onAccepted: page.confirmModal()
-                        onEdited: { page.modalError = ""; Lock.clearActionError() }
+                        onEdited: {
+                            page.modalError = ""
+                            Lock.clearActionError()
+                            if (text.length > 0 && Lock.faceVerifyActive)
+                                Lock.cancelFaceVerify()
+                        }
                     }
                 }
 
@@ -795,6 +1056,85 @@ Rectangle {
                     }
                 }
 
+                // Face enrollment
+                Column {
+                    visible: page.modalMode === "faceEnroll"
+                    width: parent.width
+                    spacing: 12
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 14
+                        FacePreview {
+                            previewWidth: 230
+                            previewHeight: 172
+                            cornerRadius: 20
+                            iconSize: 64
+                        }
+                    }
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 8
+                        Repeater {
+                            model: ["正面", "稍向左转", "稍向右转"]
+                            Rectangle {
+                                width: stageText.implicitWidth + 26
+                                height: 30
+                                radius: Expressive.shapeFull
+                                property bool done: index < Lock.faceEnrollCaptured
+                                property bool current: index === Lock.faceEnrollStage
+                                    && Lock.faceState === "enrolling"
+                                color: done || current ? App.accentColor
+                                                       : Expressive.surfaceContainerLowLight
+                                border.width: done || current ? 0 : 1
+                                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                                Text {
+                                    id: stageText
+                                    anchors.centerIn: parent
+                                    text: (parent.done ? "✓ " : "") + modelData
+                                    color: parent.done || parent.current
+                                        ? App.onAccentColor : Expressive.contentVariantLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: Lock.faceStatusText.length > 0
+                            ? Lock.faceStatusText
+                            : "按提示分别保持正面、稍向左转、稍向右转"
+                        color: Lock.faceState === "error" || Lock.faceState === "unavailable"
+                            ? Expressive.error : Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        visible: Lock.faceState === "done"
+                        text: "人脸模板已加密保存在本机，不会保存照片。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Button {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: Lock.faceState === "error" || Lock.faceState === "unavailable"
+                        text: "重试"
+                        buttonRole: 2
+                        onClicked: Lock.beginFaceEnroll(page.faceTargetId)
+                    }
+                }
+
                 // Running apps
                 Column {
                     visible: page.modalMode === "running"
@@ -903,7 +1243,9 @@ Rectangle {
                     spacing: 8
 
                     Button {
-                        text: page.modalMode === "recoveryCode" ? "我已保存" : "取消"
+                        text: page.modalMode === "recoveryCode"
+                            ? "我已保存"
+                            : (page.modalMode === "faceEnroll" && Lock.faceState === "done" ? "完成" : "取消")
                         buttonRole: 2
                         onClicked: {
                             if (page.modalMode === "recoveryCode")
@@ -913,6 +1255,7 @@ Rectangle {
                     }
                     Button {
                         visible: page.modalMode !== "recoveryCode" && page.modalMode !== "running"
+                            && page.modalMode !== "faceEnroll"
                         text: "确定"
                         buttonRole: 1
                         onClicked: page.confirmModal()

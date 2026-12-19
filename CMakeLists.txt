@@ -8,6 +8,12 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Sql)
 qt_standard_project_setup(REQUIRES 6.5)
 
+set(TENDER_OPENCV_ROOT "C:/Users/37549/Tools/opencv-4.10.0/opencv/build" CACHE PATH
+    "OpenCV 4.10 prebuilt build directory (include/, x64/vc16/lib/opencv_world4100.lib)")
+if(NOT EXISTS "${TENDER_OPENCV_ROOT}/include/opencv2/core.hpp")
+    message(FATAL_ERROR "OpenCV not found at TENDER_OPENCV_ROOT=${TENDER_OPENCV_ROOT}")
+endif()
+
 set(APP_SOURCES
     src/core/Settings.h
     src/core/Settings.cpp
@@ -66,6 +72,12 @@ set(APP_SOURCES
     src/core/RoutineService.cpp
     src/core/LockService.h
     src/core/LockService.cpp
+    src/core/FaceTemplates.h
+    src/core/FaceTemplates.cpp
+    src/core/FaceEngine.h
+    src/core/FaceEngine.cpp
+    src/core/FaceService.h
+    src/core/FaceService.cpp
     src/core/WallpaperService.h
     src/core/WallpaperService.cpp
     src/core/UnlockService.h
@@ -139,6 +151,7 @@ set(QML_FILES
     qml/components/TransferConflictDialog.qml
     qml/components/TransferErrorDialog.qml
     qml/components/TenderGlyph.qml
+    qml/components/FacePreview.qml
     qml/components/WindowSnapDrag.qml
     qml/LockOverlay.qml
     qml/pages/SettingsPage.qml
@@ -147,6 +160,7 @@ set(QML_FILES
     qml/pages/UsagePage.qml
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
+    qml/pages/HelpPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -163,6 +177,14 @@ qt_add_qml_module(Tender
     SOURCES ${APP_SOURCES}
 )
 
+qt_add_resources(Tender "face_models"
+    PREFIX "/face"
+    BASE "assets/models"
+    FILES
+        assets/models/face_detection_yunet_2023mar.onnx
+        assets/models/face_recognition_sface_2021dec.onnx
+)
+
 set(_winsdk_inc "C:/Program Files (x86)/Windows Kits/10/Include")
 if(NOT EXISTS "${_winsdk_inc}")
     set(_winsdk_inc "C:/Program Files/Windows Kits/10/Include")
@@ -174,11 +196,13 @@ if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
     endif()
 endif()
 target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
+target_include_directories(Tender PRIVATE src "${TENDER_OPENCV_ROOT}/include")
 target_link_libraries(Tender PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql
+    "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
     runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid psapi
-    bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp
+    bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
 )
 
 # ---- tests ----
@@ -211,6 +235,9 @@ if(BUILD_TESTING)
         src/core/StateService.h src/core/StateService.cpp
         src/core/RoutineService.h src/core/RoutineService.cpp
         src/core/LockService.h src/core/LockService.cpp
+        src/core/FaceTemplates.h src/core/FaceTemplates.cpp
+        src/core/FaceEngine.h src/core/FaceEngine.cpp
+        src/core/FaceService.h src/core/FaceService.cpp
         src/core/UnlockService.h src/core/UnlockService.cpp
         src/core/UsageService.h src/core/UsageService.cpp
         src/core/IconProvider.h src/core/IconProvider.cpp
@@ -218,13 +245,15 @@ if(BUILD_TESTING)
         src/core/RunMatcher.h src/core/RunMatcher.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
-    target_include_directories(TenderTests PRIVATE src)
+    target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Test
-        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys uuid uiautomationcore)
+        "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
+        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys uuid uiautomationcore
+        crypt32 mfplat mf mfuuid)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin")
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin;PATH=path_list_prepend:${TENDER_OPENCV_ROOT}/x64/vc16/bin")
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
         add_test(NAME tokens

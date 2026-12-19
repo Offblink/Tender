@@ -99,6 +99,82 @@ Window {
                     font.weight: 500
                 }
 
+                // Face unlock (convenience): starts automatically when the overlay appears.
+                Row {
+                    visible: Lock.overlayFaceUsable
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 14
+
+                    FacePreview {
+                        previewWidth: 108
+                        previewHeight: 80
+                        cornerRadius: 16
+                        placeholderColor: win.panelHigh
+                        glyphColor: win.inkVariant
+                    }
+
+                    Column {
+                        width: 214
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
+
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: Lock.faceStatusText.length > 0
+                                ? Lock.faceStatusText
+                                : (Lock.faceState === "idle" ? "已切换到 PIN 输入"
+                                                             : "正在识别人脸…")
+                            color: win.ink
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: 500
+                        }
+
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: Lock.faceState === "scanning" || Lock.faceState === "starting"
+                                ? "正对摄像头，识别成功后自动解锁"
+                                : "也可以直接输入 PIN 解锁"
+                            color: win.inkVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+
+                        Rectangle {
+                            visible: Lock.faceState === "mismatch" || Lock.faceState === "timeout"
+                                || Lock.faceState === "error" || Lock.faceState === "idle"
+                            width: retryFaceText.implicitWidth + 26
+                            height: 32
+                            radius: Expressive.shapeFull
+                            color: retryFaceMouse.containsMouse ? "#3AFFFFFF" : "#1FFFFFFF"
+                            border.width: 1
+                            border.color: "#4DFFFFFF"
+
+                            Text {
+                                id: retryFaceText
+                                anchors.centerIn: parent
+                                text: "重试人脸"
+                                color: win.ink
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            MouseArea {
+                                id: retryFaceMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    Lock.reassertOverlayFocus()
+                                    Lock.retryFaceVerify()
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Item {
                     width: parent.width
                     height: 44
