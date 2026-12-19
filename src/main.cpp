@@ -938,7 +938,7 @@ int main(int argc, char **argv)
             controller.showContextMenu(parser.value(showMenuOpt), QString(), g.x() + g.width() - 120, g.y() + g.height() - 60);
         }
         if (parser.isSet(showTrayOverflowOpt))
-            controller.toggleTrayOverflow();
+            controller.toggleTrayOverflowSync();
         if (parser.isSet(showDesktopOpt))
             controller.showDesktopForCli();
         if (parser.isSet(showNotificationOpt))

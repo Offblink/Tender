@@ -9,6 +9,7 @@
 #include "core/FileIconTheme.h"
 #include "core/FileManagerService.h"
 #include "core/FileTransferService.h"
+#include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/UnlockService.h"
 #include "core/Win32Util.h"
@@ -20,21 +21,28 @@
 
 #include <QClipboard>
 #include <QCollator>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
+#include <QRunnable>
 #include <QSaveFile>
 #include <QScreen>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
+#include <functional>
 
 namespace {
 
@@ -73,12 +81,32 @@ QString normalizedKey(const QString &path)
     return p;
 }
 
+class DesktopTask : public QRunnable
+{
+public:
+    explicit DesktopTask(std::function<void()> fn)
+        : m_fn(std::move(fn))
+    {
+    }
+    void run() override
+    {
+        if (m_fn)
+            m_fn();
+    }
+
+private:
+    std::function<void()> m_fn;
+};
+
 } // namespace
 
-DesktopIconService::DesktopIconService(Settings *settings, QObject *parent)
+DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QObject *parent)
     : QObject(parent)
     , m_settings(settings)
+    , m_icons(icons)
 {
+    m_iconPool.setMaxThreadCount(1);
+    m_dirSizePool.setMaxThreadCount(1);
     m_columns = currentColumns();
 
     m_watcher = new QFileSystemWatcher(this);
@@ -172,6 +200,12 @@ DesktopIconService::~DesktopIconService()
 {
     if (m_watchTimer)
         m_watchTimer->stop();
+    if (m_dirSizeCancel)
+        m_dirSizeCancel->store(true);
+    m_iconPool.clear();
+    m_dirSizePool.clear();
+    m_iconPool.waitForDone();
+    m_dirSizePool.waitForDone();
 }
 
 // ---------------- static helpers ----------------
@@ -306,7 +340,7 @@ bool DesktopIconService::probeToFile(const QString &file)
     root.insert(QStringLiteral("status"), settings.desktopIconsStatus());
     root.insert(QStringLiteral("enabled"), settings.desktopIconsEnabled());
     root.insert(QStringLiteral("autoArrange"), settings.desktopIconsAutoArrange());
-    root.insert(QStringLiteral("showRecycleBin"), settings.desktopIconsShowRecycleBin());
+    root.insert(QStringLiteral("showRecycleBin"), false); // deprecated/ignored in round 12
     root.insert(QStringLiteral("columns"), svc.columns());
     root.insert(QStringLiteral("jsonPath"), desktopIconsJsonPath());
     QJsonObject grid;
@@ -329,6 +363,8 @@ bool DesktopIconService::probeToFile(const QString &file)
         o.insert(QStringLiteral("isLnk"), it.isLnk);
         o.insert(QStringLiteral("isRecycle"), it.isRecycle);
         o.insert(QStringLiteral("isPublic"), it.isPublic);
+        o.insert(QStringLiteral("size"), it.size);
+        o.insert(QStringLiteral("iconKey"), DesktopIconService::iconKeyForItem(it));
         items.append(o);
     }
     root.insert(QStringLiteral("itemCount"), items.size());
@@ -340,6 +376,205 @@ bool DesktopIconService::probeToFile(const QString &file)
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
         return false;
     return out.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) >= 0;
+}
+
+// ---------------- desktop icons & directory sizes ----------------
+
+QString DesktopIconService::iconKeyForItem(const Item &it)
+{
+    if (it.isDir || it.isRecycle)
+        return {};
+    const QString ext = it.extension.trimmed().toLower();
+    if (ext == QStringLiteral("lnk") || ext == QStringLiteral("exe")
+        || ext == QStringLiteral("url")) {
+        return QStringLiteral("fic:")
+            + QString::fromLatin1(QCryptographicHash::hash(it.key.toLower().toUtf8(),
+                                                           QCryptographicHash::Md5)
+                                      .toHex());
+    }
+    if (FileManagerService::isImageExtension(ext)
+        || FileManagerService::isVideoExtension(ext)) {
+        const QByteArray payload = (it.key.toLower() + QLatin1Char('|')
+                                    + QString::number(it.modified) + QLatin1Char('|')
+                                    + QString::number(it.size))
+                                       .toUtf8();
+        return QStringLiteral("dthumb:")
+            + QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Md5)
+                                      .toHex());
+    }
+    return {};
+}
+
+void DesktopIconService::scheduleIcons()
+{
+    bool changed = false;
+    for (auto it = m_iconKeys.begin(); it != m_iconKeys.end();) {
+        if (!findItem(it.key())) {
+            it = m_iconKeys.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+
+    QSet<QString> liveKeys;
+    QVariantList jobs;
+    for (const Item &it : m_items) {
+        const QString key = iconKeyForItem(it);
+        if (key.isEmpty())
+            continue;
+        liveKeys.insert(key);
+        if (m_icons && m_icons->contains(key)) {
+            if (m_iconKeys.value(it.key).toString() != key) {
+                m_iconKeys.insert(it.key, key);
+                changed = true;
+            }
+            continue;
+        }
+        if (m_iconKeys.contains(it.key) && m_iconKeys.value(it.key).toString() != key) {
+            m_iconKeys.remove(it.key);
+            changed = true;
+        }
+        if (!m_icons)
+            continue;
+        if (m_pendingIconKeys.contains(key) || m_failedIconKeys.contains(key))
+            continue;
+        m_pendingIconKeys.insert(key);
+        QVariantMap job;
+        job.insert(QStringLiteral("path"), it.key);
+        job.insert(QStringLiteral("key"), key);
+        job.insert(QStringLiteral("thumb"), !key.startsWith(QStringLiteral("fic:")));
+        job.insert(QStringLiteral("ext"), it.extension.trimmed().toLower());
+        jobs.append(job);
+    }
+    for (auto it = m_failedIconKeys.begin(); it != m_failedIconKeys.end();) {
+        if (!liveKeys.contains(*it))
+            it = m_failedIconKeys.erase(it);
+        else
+            ++it;
+    }
+    if (changed)
+        emit iconsChanged();
+    if (jobs.isEmpty() || !m_icons)
+        return;
+    m_iconPool.start(new DesktopTask([this, jobs]() {
+        for (const QVariant &v : jobs) {
+            const QVariantMap job = v.toMap();
+            const QString path = job.value(QStringLiteral("path")).toString();
+            const QString key = job.value(QStringLiteral("key")).toString();
+            const QString ext = job.value(QStringLiteral("ext")).toString();
+            const bool thumb = job.value(QStringLiteral("thumb")).toBool();
+            QImage image;
+            if (thumb) {
+                image = FileManagerService::shellThumbnail(path, 96);
+                if (image.isNull() && FileManagerService::isImageExtension(ext)) {
+                    QImageReader reader(path);
+                    reader.setAutoTransform(true);
+                    const QSize sz = reader.size();
+                    if (sz.isValid())
+                        reader.setScaledSize(sz.scaled(96, 96, Qt::KeepAspectRatio));
+                    image = reader.read();
+                }
+            } else {
+                image = FileManagerService::shellFileTypeIcon(path, ext, false);
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, path, key, image]() { finishIconJob(path, key, image); },
+                Qt::QueuedConnection);
+        }
+    }));
+}
+
+void DesktopIconService::finishIconJob(const QString &path, const QString &key,
+                                       const QImage &image)
+{
+    m_pendingIconKeys.remove(key);
+    if (image.isNull()) {
+        m_failedIconKeys.insert(key);
+        return;
+    }
+    if (m_icons && !m_icons->contains(key))
+        m_icons->setImage(key, image);
+    const Item *it = findItem(path);
+    if (!it || iconKeyForItem(*it) != key)
+        return;
+    if (m_iconKeys.value(it->key).toString() == key)
+        return;
+    m_iconKeys.insert(it->key, key);
+    emit iconsChanged();
+}
+
+void DesktopIconService::requestDirSize(const QString &path)
+{
+    const Item *it = findItem(path);
+    if (!it || !it->isDir)
+        return;
+    const QString key = it->key;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto cachedTime = m_dirSizeTimes.constFind(key);
+    if (m_dirSizes.contains(key) && cachedTime != m_dirSizeTimes.constEnd()
+        && now - cachedTime.value() < 30000) {
+        const QVariantMap cached = m_dirSizes.value(key).toMap();
+        if (!cached.value(QStringLiteral("pending")).toBool()) {
+            emit dirSizeReady(key, cached.value(QStringLiteral("bytes")).toLongLong(),
+                              cached.value(QStringLiteral("truncated")).toBool());
+            return;
+        }
+    }
+    if (m_dirSizePending && m_dirSizePath == key)
+        return;
+    if (m_dirSizeCancel)
+        m_dirSizeCancel->store(true);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_dirSizeCancel = cancel;
+    m_dirSizePath = key;
+    m_dirSizePending = true;
+    QVariantMap pending;
+    pending.insert(QStringLiteral("pending"), true);
+    m_dirSizes.insert(key, pending);
+    emit dirSizesChanged();
+
+    m_dirSizePool.start(new DesktopTask([this, key, cancel]() {
+        bool truncated = false;
+        qint64 bytes = 0;
+        qint64 total = 0;
+        const bool isDrive = FileManagerService::isDriveRootPath(key);
+        if (isDrive) {
+            ULARGE_INTEGER avail{}, totalBytes{}, freeBytes{};
+            const std::wstring w = QDir::toNativeSeparators(key).toStdWString();
+            if (GetDiskFreeSpaceExW(w.c_str(), &avail, &totalBytes, &freeBytes)) {
+                total = qint64(totalBytes.QuadPart);
+                bytes = qint64(totalBytes.QuadPart - freeBytes.QuadPart);
+                if (bytes < 0)
+                    bytes = 0;
+            }
+        } else {
+            bytes = FileManagerService::boundedDirectorySize(key, 100, 20000, &truncated);
+        }
+        if (cancel->load())
+            return;
+        QMetaObject::invokeMethod(
+            this,
+            [this, key, cancel, bytes, truncated, isDrive, total]() {
+                if (cancel->load())
+                    return;
+                QVariantMap m;
+                m.insert(QStringLiteral("bytes"), bytes);
+                m.insert(QStringLiteral("truncated"), truncated);
+                m.insert(QStringLiteral("isDrive"), isDrive);
+                if (isDrive)
+                    m.insert(QStringLiteral("total"), total);
+                m.insert(QStringLiteral("pending"), false);
+                m_dirSizes.insert(key, m);
+                m_dirSizeTimes.insert(key, QDateTime::currentMSecsSinceEpoch());
+                if (m_dirSizePath == key)
+                    m_dirSizePending = false;
+                emit dirSizesChanged();
+                emit dirSizeReady(key, bytes, truncated);
+            },
+            Qt::QueuedConnection);
+    }));
 }
 
 // ---------------- service lifecycle ----------------
@@ -422,6 +657,8 @@ void DesktopIconService::refresh()
             it.extension = e.extension;
             it.isLnk = !e.isDir && e.extension.compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0;
             it.isPublic = isPublic;
+            it.size = e.size;
+            it.modified = e.modified;
             it.iconKind = FileIconTheme::kindFor(it.name, e.isDir, e.extension, it.isLnk);
             merged.insert(it.fileName.toLower(), it);
         }
@@ -430,15 +667,6 @@ void DesktopIconService::refresh()
     scanInto(userDir, false);
 
     QVector<Item> items;
-    if (showRecycleBin()) {
-        Item rec;
-        rec.key = QStringLiteral("shell:RecycleBinFolder");
-        rec.name = QStringLiteral("回收站");
-        rec.isDir = true;
-        rec.isRecycle = true;
-        rec.iconKind = QStringLiteral("recycle");
-        items.append(rec);
-    }
     QVector<Item> fileItems;
     fileItems.reserve(merged.size());
     for (auto it = merged.constBegin(); it != merged.constEnd(); ++it)
@@ -496,7 +724,8 @@ void DesktopIconService::refresh()
     QString sig;
     for (const Item &it : items) {
         sig += it.key + QChar(0x1f) + it.name + QChar(0x1f) + it.iconKind + QChar(0x1f)
-            + (it.isDir ? QLatin1Char('1') : QLatin1Char('0')) + QChar(0x1e);
+            + (it.isDir ? QLatin1Char('1') : QLatin1Char('0')) + QChar(0x1f)
+            + QString::number(it.size) + QChar(0x1e);
     }
     const bool itemsDiffer = sig != m_signature;
     m_signature = sig;
@@ -519,6 +748,7 @@ void DesktopIconService::refresh()
         m.insert(QStringLiteral("extension"), it.extension);
         m.insert(QStringLiteral("col"), it.col);
         m.insert(QStringLiteral("row"), it.row);
+        m.insert(QStringLiteral("size"), it.size);
         itemList.append(m);
         QVariantList pair;
         pair << it.col << it.row;
@@ -554,6 +784,15 @@ void DesktopIconService::refresh()
         emit layoutChanged();
     if (selectionChangedNow)
         emit selectionChanged();
+    if (!m_dirSizes.isEmpty()) {
+        m_dirSizes.clear();
+        m_dirSizeTimes.clear();
+        m_dirSizePending = false;
+        if (m_dirSizeCancel)
+            m_dirSizeCancel->store(true);
+        emit dirSizesChanged();
+    }
+    scheduleIcons();
     if (m_active)
         updateWatch();
     if (!newFolderKey.isEmpty()) {
@@ -1072,7 +1311,9 @@ bool DesktopIconService::autoArrange() const
 
 bool DesktopIconService::showRecycleBin() const
 {
-    return m_settings ? m_settings->desktopIconsShowRecycleBin() : true;
+    // Deprecated (round 12): the desktop never shows a recycle-bin icon; the
+    // bottom trash drop zone replaces it. Old config/json entries are ignored.
+    return false;
 }
 
 void DesktopIconService::setError(const QString &error)
@@ -1094,27 +1335,9 @@ void DesktopIconService::setError(const QString &error)
 QVariantList DesktopIconService::contextMenuItems(const QString &path, bool backdrop)
 {
     QVariantList items;
-    auto makeSub = [](const QString &id, const QString &label) {
-        QVariantMap map;
-        map.insert(QStringLiteral("id"), id);
-        map.insert(QStringLiteral("label"), label);
-        map.insert(QStringLiteral("shortcut"), QString());
-        map.insert(QStringLiteral("enabled"), true);
-        map.insert(QStringLiteral("separator"), false);
-        map.insert(QStringLiteral("submenu"), QVariantList());
-        map.insert(QStringLiteral("checked"), false);
-        return map;
-    };
-    auto unlockSubmenu = [&makeSub]() {
-        QVariantList sub;
-        sub.append(makeSub(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…")));
-        sub.append(makeSub(QStringLiteral("unlockDelete"), QStringLiteral("强制删除")));
-        sub.append(makeSub(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…")));
-        return sub;
-    };
-    auto add = [&items](const QString &id, const QString &label,
-                        const QString &shortcut = QString(), bool enabled = true,
-                        const QVariantList &submenu = QVariantList(), bool checked = false) {
+    QVariantList more;
+    auto makeItem = [](const QString &id, const QString &label, const QString &shortcut,
+                       bool enabled, const QVariantList &submenu, bool checked) {
         QVariantMap map;
         map.insert(QStringLiteral("id"), id);
         map.insert(QStringLiteral("label"), label);
@@ -1123,33 +1346,45 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("separator"), false);
         map.insert(QStringLiteral("submenu"), submenu);
         map.insert(QStringLiteral("checked"), checked);
-        items.append(map);
+        return map;
     };
-    auto addSeparator = [&items]() {
-        QVariantMap map;
-        map.insert(QStringLiteral("id"), QString());
-        map.insert(QStringLiteral("label"), QString());
-        map.insert(QStringLiteral("shortcut"), QString());
-        map.insert(QStringLiteral("enabled"), false);
-        map.insert(QStringLiteral("separator"), true);
-        map.insert(QStringLiteral("submenu"), QVariantList());
-        map.insert(QStringLiteral("checked"), false);
-        items.append(map);
+    auto unlockSubmenu = [&makeItem]() {
+        QVariantList sub;
+        sub.append(makeItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…"),
+                            QString(), true, QVariantList(), false));
+        sub.append(makeItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除"),
+                            QString(), true, QVariantList(), false));
+        sub.append(makeItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…"),
+                            QString(), true, QVariantList(), false));
+        return sub;
+    };
+    auto add = [&items, &makeItem](const QString &id, const QString &label,
+                                   const QString &shortcut = QString(), bool enabled = true,
+                                   const QVariantList &submenu = QVariantList(),
+                                   bool checked = false) {
+        items.append(makeItem(id, label, shortcut, enabled, submenu, checked));
+    };
+    auto addMore = [&more, &makeItem](const QString &id, const QString &label,
+                                      const QString &shortcut = QString(), bool enabled = true,
+                                      const QVariantList &submenu = QVariantList(),
+                                      bool checked = false) {
+        more.append(makeItem(id, label, shortcut, enabled, submenu, checked));
+    };
+    auto addMoreContainer = [&add, &more]() {
+        add(QStringLiteral("moreOptions"), QStringLiteral("显示更多选项"), QString(), true, more);
     };
 
     if (backdrop) {
         add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
-        add(QStringLiteral("autoArrange"), QStringLiteral("自动排列图标"), QString(), true,
-            QVariantList(), autoArrange());
-        add(QStringLiteral("toggleRecycleBin"),
-            showRecycleBin() ? QStringLiteral("隐藏回收站图标") : QStringLiteral("显示回收站图标"),
-            QString(), true, QVariantList(), showRecycleBin());
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
-        addSeparator();
-        add(QStringLiteral("hideLayer"), QStringLiteral("隐藏桌面图标（恢复 Windows 桌面）"));
-        add(QStringLiteral("displaySettings"), QStringLiteral("显示设置"));
-        add(QStringLiteral("backgroundSettings"), QStringLiteral("桌面背景"));
-        add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中打开桌面文件夹"));
+        addMore(QStringLiteral("autoArrange"), QStringLiteral("自动排列图标"), QString(), true,
+                QVariantList(), autoArrange());
+        addMore(QStringLiteral("hideLayer"), QStringLiteral("隐藏桌面图标（恢复 Windows 桌面）"));
+        addMore(QStringLiteral("displaySettings"), QStringLiteral("显示设置"));
+        addMore(QStringLiteral("backgroundSettings"), QStringLiteral("桌面背景"));
+        addMore(QStringLiteral("openInExplorer"),
+                QStringLiteral("在资源管理器中打开桌面文件夹"));
+        addMoreContainer();
         return items;
     }
 
@@ -1161,21 +1396,27 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
     if (it->isRecycle) {
         add(QStringLiteral("open"), QStringLiteral("打开"));
         add(QStringLiteral("emptyRecycle"), QStringLiteral("清空回收站…"));
-        addSeparator();
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        addMoreContainer();
         return items;
     }
     add(QStringLiteral("open"), QStringLiteral("打开"));
     if (!it->isDir)
         add(QStringLiteral("openWith"), QStringLiteral("打开方式…"));
     add(QStringLiteral("rename"), QStringLiteral("重命名"), QStringLiteral("F2"));
-    if (it->isLnk || it->extension.compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0) {
-        add(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
-            QVariantList(), isAdminRun(it->key));
-        add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
-        add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
-        add(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
+    if (!it->isDir && FileManagerService::supportsDynWallpaper(it->extension))
+        add(QStringLiteral("dyn"), QStringLiteral("动态壁纸…"));
+    const bool appLike =
+        it->isLnk || it->extension.compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0;
+    if (appLike)
         add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
+    add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
+    if (appLike) {
+        addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
+                QVariantList(), isAdminRun(it->key));
+        addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
+        addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+        addMore(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
     }
     if (it->isDir) {
         bool pinned = false;
@@ -1187,14 +1428,12 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
                 }
             }
         }
-        add(QStringLiteral("pinQuick"),
-            pinned ? QStringLiteral("取消固定快速访问") : QStringLiteral("固定到快速访问"));
+        addMore(QStringLiteral("pinQuick"),
+                pinned ? QStringLiteral("取消固定快速访问") : QStringLiteral("固定到快速访问"));
     }
-    add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
-    addSeparator();
-    add(QStringLiteral("unlock"), QStringLiteral("Unlock"), QString(), true, unlockSubmenu());
-    addSeparator();
-    add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
+    addMore(QStringLiteral("unlock"), QStringLiteral("Unlock"), QString(), true, unlockSubmenu());
+    addMore(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
+    addMoreContainer();
     return items;
 }
 

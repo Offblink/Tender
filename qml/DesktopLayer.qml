@@ -29,8 +29,11 @@ Window {
     property string lastClickPath: ""
     property double lastClickAt: 0
 
-    // drag reorder
+    // drag: mode "" | "reorder" (Alt) | "files" (default)
     property string dragPath: ""
+    property string dragMode: ""
+    property var dragPaths: []
+    property var dragOrigins: ({})
     property real dragOffsetX: 0
     property real dragOffsetY: 0
     property real dragPressX: 0
@@ -40,7 +43,17 @@ Window {
     property bool dragMoved: false
     property bool draggingExternal: false
     property var previewMap: ({})
-    property string settlePath: ""
+    property string fileDropTarget: ""
+    property bool trashHover: false
+    property bool externalTrashActive: false
+    property bool externalTrashHover: false
+    property string dragHintText: ""
+
+    // hover tooltip
+    property string hoverPath: ""
+    property real hoverX: 0
+    property real hoverY: 0
+    property bool hoverActive: false
 
     // marquee
     property bool marqueePressed: false
@@ -67,8 +80,35 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
     readonly property bool shortcutsBlocked: menuOpen || confirmDialog.open
                                                 || renamePath.length > 0 || marqueePressed || marqueeActive
-    readonly property real dragX: Math.max(0, Math.min(pointerX - dragOffsetX, Math.max(0, win.width - cellW)))
-    readonly property real dragY: Math.max(0, Math.min(pointerY - dragOffsetY, Math.max(0, win.height - cellH)))
+    readonly property real dragDx: pointerX - dragPressX
+    readonly property real dragDy: pointerY - dragPressY
+    // Bottom trash can: Android-launcher style drop zone above the taskbar.
+    readonly property int trashW: 200
+    readonly property int trashH: 64
+    readonly property real trashX: Math.round((win.width - trashW) / 2)
+    readonly property real trashY: win.height - 56 - trashH
+    readonly property bool trashVisible: (dragMoved && dragMode === "files") || externalTrashActive
+    readonly property bool trashHighlighted: trashHover || externalTrashHover
+    readonly property string hoverTitle: {
+        var it = itemFor(hoverPath)
+        return it ? it.name : ""
+    }
+    readonly property string hoverSizeLabel: {
+        var it = itemFor(hoverPath)
+        if (!it)
+            return ""
+        if (!it.isDir)
+            return formatSize(it.size)
+        var m = Desktop.dirSizes ? Desktop.dirSizes[hoverPath] : null
+        if (!m || m.pending)
+            return "计算中…"
+        if (m.isDrive)
+            return formatSize(m.bytes) + " / " + formatSize(m.total)
+        var txt = formatSize(m.bytes)
+        if (m.truncated)
+            return "≥ " + txt + "（部分）"
+        return txt
+    }
 
     // ---------------- helpers ----------------
     function itemFor(path) {
@@ -122,28 +162,285 @@ Window {
         return out
     }
 
-    function captureDragPaths(path) {
-        var out = []
-        if (Desktop.isSelected(path)) {
-            var sel = Desktop.selectedPaths
-            for (var i = 0; i < sel.length; ++i) {
-                var it = itemFor(sel[i])
-                if (it && !it.isRecycle)
-                    out.push(sel[i])
-            }
+    function origSlot(path) {
+        var p = positions[path]
+        if (p)
+            return [Math.max(0, p[0]), Math.max(0, p[1])]
+        var it = itemFor(path)
+        return it ? [Math.max(0, it.col), Math.max(0, it.row)] : [0, 0]
+    }
+
+    function slotKey(c, r) {
+        return c + "," + r
+    }
+
+    function previewSignature(m) {
+        if (!m)
+            return ""
+        var keys = Object.keys(m)
+        keys.sort()
+        var s = ""
+        for (var i = 0; i < keys.length; ++i)
+            s += keys[i] + "=" + m[keys[i]][0] + "," + m[keys[i]][1] + ";"
+        return s
+    }
+
+    function setPreviewIfChanged(next) {
+        if (previewSignature(next) !== previewSignature(previewMap))
+            previewMap = next
+    }
+
+    // Batch reorder (Alt + multi-select): the selected group moves as one
+    // block by delta; blockers first swap into vacated group slots, then push
+    // along the drag direction into the next free slot.
+    function computeBlockPreview(selPaths, anchorPath, targetSlot) {
+        var c = Math.max(1, cols)
+        var sel = {}
+        var list = []
+        for (var i = 0; i < selPaths.length; ++i) {
+            var p = selPaths[i]
+            if (!itemFor(p) || sel[p])
+                continue
+            sel[p] = true
+            list.push(p)
         }
-        if (out.length === 0) {
-            var self = itemFor(path)
-            if (self && !self.isRecycle)
-                out.push(path)
+        if (list.length === 0)
+            return {}
+        var anchor = origSlot(anchorPath)
+        var dc = targetSlot[0] - anchor[0]
+        var dr = targetSlot[1] - anchor[1]
+        var minC = 1e9, maxC = -1, minR = 1e9
+        for (var a = 0; a < list.length; ++a) {
+            var s0 = origSlot(list[a])
+            if (s0[0] < minC) minC = s0[0]
+            if (s0[0] > maxC) maxC = s0[0]
+            if (s0[1] < minR) minR = s0[1]
+        }
+        dc = Math.max(-minC, Math.min(c - 1 - maxC, dc))
+        dr = Math.max(-minR, dr)
+        if (dc === 0 && dr === 0)
+            return {}
+        var targets = {}
+        var tKeys = {}
+        for (var t = 0; t < list.length; ++t) {
+            var s1 = origSlot(list[t])
+            var tc = s1[0] + dc
+            var tr = s1[1] + dr
+            if (tc < 0 || tc >= c || tr < 0)
+                return {}
+            var k = slotKey(tc, tr)
+            if (tKeys[k])
+                return {}
+            tKeys[k] = true
+            targets[list[t]] = [tc, tr]
+        }
+        // Vacated selected slots (row-major).
+        var vacated = []
+        for (var v = 0; v < list.length; ++v) {
+            var vs = origSlot(list[v])
+            var vk = slotKey(vs[0], vs[1])
+            if (!tKeys[vk])
+                vacated.push({ col: vs[0], row: vs[1], idx: vs[1] * c + vs[0] })
+        }
+        vacated.sort(function(x, y) { return x.idx - y.idx })
+        // Blockers: non-selected items sitting on selected targets.
+        var blockers = []
+        for (var b = 0; b < items.length; ++b) {
+            var bp = items[b].path
+            if (sel[bp])
+                continue
+            var bs = origSlot(bp)
+            var bk = slotKey(bs[0], bs[1])
+            if (tKeys[bk])
+                blockers.push({ path: bp, col: bs[0], row: bs[1], idx: bs[1] * c + bs[0] })
+        }
+        blockers.sort(function(x, y) { return x.idx - y.idx })
+        // Occupied slots after the selected group moves.
+        var occupied = {}
+        for (var tk in tKeys)
+            occupied[tk] = true
+        for (var oi = 0; oi < items.length; ++oi) {
+            var op = items[oi].path
+            if (sel[op])
+                continue
+            var os = origSlot(op)
+            occupied[slotKey(os[0], os[1])] = true
+        }
+        var out = {}
+        for (var si = 0; si < list.length; ++si)
+            out[list[si]] = [targets[list[si]][0], targets[list[si]][1]]
+        var dir = 1
+        if (Math.abs(dc) >= Math.abs(dr) && dc !== 0)
+            dir = dc > 0 ? 1 : -1
+        else if (dr !== 0)
+            dir = dr > 0 ? 1 : -1
+        for (var bi = 0; bi < blockers.length; ++bi) {
+            var blk = blockers[bi]
+            var placed = null
+            if (vacated.length > 0) {
+                var v0 = vacated.shift()
+                placed = [v0.col, v0.row]
+            } else {
+                var startIdx = blk.row * c + blk.col
+                for (var pass = 0; pass < 2 && !placed; ++pass) {
+                    var d = pass === 0 ? dir : -dir
+                    if (d < 0) {
+                        for (var li = startIdx - 1; li >= 0; --li) {
+                            var lc = li % c
+                            var lr = Math.floor(li / c)
+                            if (!occupied[slotKey(lc, lr)]) {
+                                placed = [lc, lr]
+                                break
+                            }
+                        }
+                    } else {
+                        for (var ri = startIdx + 1; ri < startIdx + 20000; ++ri) {
+                            var rc = ri % c
+                            var rr = Math.floor(ri / c)
+                            if (!occupied[slotKey(rc, rr)]) {
+                                placed = [rc, rr]
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            if (!placed)
+                return {}
+            out[blk.path] = placed
+            occupied[slotKey(placed[0], placed[1])] = true
         }
         return out
+    }
+
+    function findFolderTarget(gx, gy) {
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i]
+            if (!it.isDir)
+                continue
+            if (dragPaths.indexOf(it.path) >= 0)
+                continue
+            var s = origSlot(it.path)
+            var x1 = pad + s[0] * cellW
+            var y1 = pad + s[1] * cellH
+            if (gx >= x1 && gx <= x1 + cellW && gy >= y1 && gy <= y1 + cellH)
+                return it.path
+        }
+        return ""
+    }
+
+    function inTrashZone(gx, gy) {
+        return gx >= trashX && gx <= trashX + trashW && gy >= trashY && gy <= trashY + trashH
+    }
+
+    function dragHintFor(folderPath, overTrash, count) {
+        if (overTrash)
+            return count > 1 ? ("移入回收站（" + count + " 项）") : "移入回收站"
+        if (folderPath.length > 0) {
+            var it = itemFor(folderPath)
+            var nm = it ? it.name : ""
+            return count > 1 ? (count + " 个项目 → 移到 " + nm) : ("移到 " + nm)
+        }
+        return ""
+    }
+
+    function formatSize(bytes) {
+        var n = Number(bytes)
+        if (!isFinite(n) || n < 0)
+            return ""
+        if (n < 1024)
+            return Math.round(n) + " B"
+        var kb = n / 1024
+        if (kb < 1024)
+            return Math.round(kb) + " KB"
+        var mb = kb / 1024
+        if (mb < 1024)
+            return (mb < 10 ? mb.toFixed(1) : mb.toFixed(0)) + " MB"
+        var gb = mb / 1024
+        if (gb < 1024)
+            return (gb < 10 ? gb.toFixed(2) : gb.toFixed(1)) + " GB"
+        return (gb / 1024).toFixed(2) + " TB"
+    }
+
+    function hideTooltip() {
+        hoverTimer.stop()
+        hoverPath = ""
+        hoverActive = false
+    }
+
+    function cardHoverEntered(path, gx, gy) {
+        if (dragMoved || dragPath.length > 0 || menuOpen || renamePath.length > 0)
+            return
+        if (hoverPath === path) {
+            hoverX = gx
+            hoverY = gy
+            return
+        }
+        hoverPath = path
+        hoverX = gx
+        hoverY = gy
+        hoverActive = false
+        hoverTimer.restart()
+    }
+
+    function cardHoverMoved(path, gx, gy) {
+        if (path !== hoverPath) {
+            cardHoverEntered(path, gx, gy)
+            return
+        }
+        hoverX = gx
+        hoverY = gy
+    }
+
+    function cardHoverExited(path) {
+        if (path !== hoverPath)
+            return
+        hideTooltip()
     }
 
     function endDrag() {
         dragPath = ""
         dragMoved = false
+        dragMode = ""
+        dragPaths = []
+        dragOrigins = ({})
         previewMap = ({})
+        fileDropTarget = ""
+        trashHover = false
+        dragHintText = ""
+    }
+
+    function beginDrag(path, mods) {
+        var alt = (mods & Qt.AltModifier) !== 0
+        dragMode = alt ? "reorder" : "files"
+        var paths = []
+        if (Desktop.isSelected(path) && Desktop.selectedPaths.length >= 2) {
+            var sel = Desktop.selectedPaths
+            for (var i = 0; i < sel.length; ++i) {
+                var it = itemFor(sel[i])
+                if (it && !it.isRecycle)
+                    paths.push(sel[i])
+            }
+        }
+        if (paths.length === 0) {
+            if (!(Desktop.selectedPaths.length === 1 && Desktop.selectedPaths[0] === path))
+                Desktop.selectPath(path, false, false)
+            paths.push(path)
+        }
+        var basePos = origSlot(path)
+        dragOffsetX = dragPressX - (pad + basePos[0] * cellW)
+        dragOffsetY = dragPressY - (pad + basePos[1] * cellH)
+        var origins = {}
+        for (var oi = 0; oi < paths.length; ++oi)
+            origins[paths[oi]] = origSlot(paths[oi])
+        dragOrigins = origins
+        dragPaths = paths
+        dragMoved = true
+        previewMap = ({})
+        fileDropTarget = ""
+        trashHover = false
+        dragHintText = ""
+        hideTooltip()
     }
 
     // ---------------- card interactions ----------------
@@ -155,26 +452,34 @@ Window {
         var cardY = pad + pos[1] * cellH
         dragPath = path
         dragMoved = false
+        dragMode = ""
+        dragPaths = []
         dragOffsetX = gx - cardX
         dragOffsetY = gy - cardY
         dragPressX = gx
         dragPressY = gy
         previewMap = ({})
+        fileDropTarget = ""
+        trashHover = false
+        dragHintText = ""
+        hideTooltip()
     }
 
-    function cardMoved(path, gx, gy) {
+    function cardMoved(path, gx, gy, mods) {
         if (dragPath !== path)
             return
         pointerX = gx
         pointerY = gy
         if (!dragMoved) {
             if (Math.abs(gx - dragPressX) > 5 || Math.abs(gy - dragPressY) > 5)
-                dragMoved = true
+                beginDrag(path, mods)
             else
                 return
         }
         if (gx < 0 || gy < 0 || gx > win.width || gy > win.height) {
-            var paths = captureDragPaths(path)
+            var paths = dragPaths.slice()
+            if (paths.length === 0)
+                paths = [path]
             endDrag()
             if (paths.length > 0) {
                 draggingExternal = true
@@ -183,16 +488,33 @@ Window {
             }
             return
         }
-        if (autoArrangeValue)
-            return
-        var cx = gx - dragOffsetX + cellW / 2
-        var cy = gy - dragOffsetY + cellH / 2
-        var col = Math.max(0, Math.min(cols - 1, Math.floor((cx - pad) / cellW)))
-        var row = Math.max(0, Math.floor((cy - pad) / cellH))
-        previewMap = computePreview(path, [col, row])
+        if (dragMode === "reorder") {
+            fileDropTarget = ""
+            trashHover = false
+            dragHintText = ""
+            if (autoArrangeValue) {
+                if (Object.keys(previewMap).length > 0)
+                    previewMap = ({})
+                return
+            }
+            var cx = gx - dragOffsetX + cellW / 2
+            var cy = gy - dragOffsetY + cellH / 2
+            var col = Math.max(0, Math.min(cols - 1, Math.floor((cx - pad) / cellW)))
+            var row = Math.max(0, Math.floor((cy - pad) / cellH))
+            var next = dragPaths.length > 1
+                ? computeBlockPreview(dragPaths, path, [col, row])
+                : computePreview(path, [col, row])
+            setPreviewIfChanged(next)
+        } else {
+            trashHover = inTrashZone(gx, gy)
+            fileDropTarget = trashHover ? "" : findFolderTarget(gx, gy)
+            dragHintText = dragHintFor(fileDropTarget, trashHover, dragPaths.length)
+            if (Object.keys(previewMap).length > 0)
+                previewMap = ({})
+        }
     }
 
-    function cardReleased(path) {
+    function cardReleased(path, mods) {
         if (dragPath !== path)
             return
         if (!dragMoved) {
@@ -203,16 +525,31 @@ Window {
             endDrag()
             return
         }
+        var mode = dragMode
+        var paths = dragPaths.slice()
         var preview = previewMap
-        var dragged = path
-        endDrag()
-        if (preview && Object.keys(preview).length > 0 && !autoArrangeValue) {
+        var folder = fileDropTarget
+        var trash = trashHover
+        var ctrl = (mods & Qt.ControlModifier) !== 0
+        if (mode === "reorder") {
             var entries = []
-            for (var p in preview)
-                entries.push({ path: p, col: preview[p][0], row: preview[p][1] })
-            settlePath = dragged
-            settleTimer.restart()
-            Desktop.commitLayout(entries)
+            if (preview && !autoArrangeValue) {
+                for (var p in preview)
+                    entries.push({ path: p, col: preview[p][0], row: preview[p][1] })
+            }
+            // Commit positions first, then clear the drag state: the dragged
+            // card lands directly on its target slot in the same frame (no
+            // settle animation, no old-slot intermediate frame).
+            if (entries.length > 0)
+                Desktop.commitLayout(entries)
+            endDrag()
+            return
+        }
+        endDrag()
+        if (trash) {
+            Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
+        } else if (folder.length > 0) {
+            Desktop.dropPaths(paths, folder, ctrl ? "copy" : "move")
         }
     }
 
@@ -243,6 +580,7 @@ Window {
     function cardRightClicked(path, gx, gy) {
         if (renamePath.length > 0)
             return
+        hideTooltip()
         if (!Desktop.isSelected(path))
             Desktop.selectPath(path, false, false)
         showContextMenu(path, false, gx, gy)
@@ -252,6 +590,7 @@ Window {
         var it = itemFor(path)
         if (!it || it.isRecycle)
             return
+        hideTooltip()
         lastClickPath = ""
         renameInitial = it.isLnk ? it.name : (it.fileName.length > 0 ? it.fileName : it.name)
         renamePath = path
@@ -329,26 +668,54 @@ Window {
     }
 
     // ---------------- menus ----------------
-    function separatorObj() {
-        return { id: "", label: "", shortcut: "", enabled: false, checked: false,
-                 separator: true, submenu: [] }
+    function attachShellItems(baseItems, shellOut, loading) {
+        var hasMore = false
+        for (var i = 0; i < baseItems.length; ++i) {
+            if (baseItems[i].id === "moreOptions" && baseItems[i].submenu)
+                hasMore = true
+        }
+        if (!hasMore)
+            return baseItems
+        var out = []
+        for (var m = 0; m < baseItems.length; ++m) {
+            var it = baseItems[m]
+            if (it.id === "moreOptions" && it.submenu) {
+                var sub = []
+                for (var j = 0; j < it.submenu.length; ++j)
+                    sub.push(it.submenu[j])
+                if (loading) {
+                    sub.push({ id: "", label: "加载系统菜单…", shortcut: "", enabled: false,
+                               checked: false, separator: false, submenu: [] })
+                } else if (shellOut) {
+                    for (var k = 0; k < shellOut.length; ++k) {
+                        if (sub.length === 0 && shellOut[k].separator)
+                            continue
+                        sub.push(shellOut[k])
+                    }
+                }
+                var copy = {}
+                for (var key in it)
+                    copy[key] = it[key]
+                copy.submenu = sub
+                out.push(copy)
+            } else {
+                out.push(it)
+            }
+        }
+        return out
     }
 
     function showContextMenu(path, backdrop, x, y) {
+        hideTooltip()
         menuPath = path
         menuBackdrop = backdrop
         var base = Desktop.contextMenuItems(path, backdrop)
         menuBaseItems = base
         menuRequestId = Desktop.requestShellContextItems(path, backdrop)
-        var merged = []
-        for (var i = 0; i < base.length; ++i)
-            merged.push(base[i])
-        if (menuRequestId > 0) {
-            merged.push(separatorObj())
-            merged.push({ id: "", label: "加载系统菜单…", shortcut: "", enabled: false,
-                          checked: false, separator: false, submenu: [] })
-        }
-        menuItems = merged
+        if (menuRequestId > 0)
+            menuItems = attachShellItems(base, null, true)
+        else
+            menuItems = base
         contextMenu.show(x, y)
     }
 
@@ -367,6 +734,10 @@ Window {
         }
         if (id === "deletePermanent") {
             requestDelete(true)
+            return
+        }
+        if (id === "dyn") {
+            App.openDynForImage(menuPath)
             return
         }
         Desktop.invokeContextMenu(id, menuPath)
@@ -419,11 +790,9 @@ Window {
             return
         var isRecycle = String(targetPath).toLowerCase() === "shell:recyclebinfolder"
         if (isRecycle) {
-            pendingDropPaths = paths
-            pendingAction = "dropRecycle"
-            confirmDialog.hasCancel = true
-            confirmDialog.show("移入回收站", "将把选中的 " + paths.length + " 个项目移入回收站。",
-                               "移入回收站", "取消")
+            // Round 12: the bottom trash zone / recycle drop is immediate (no
+            // confirm; the recycle bin itself is a logical delete).
+            Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
             return
         }
         Desktop.dropPaths(paths, targetPath || "", action === "copy" ? "copy" : "move")
@@ -529,10 +898,20 @@ Window {
     }
 
     Timer {
-        id: settleTimer
-        interval: 260
+        id: hoverTimer
+        interval: 300
         repeat: false
-        onTriggered: win.settlePath = ""
+        onTriggered: {
+            if (win.hoverPath.length === 0 || win.dragMoved || win.dragPath.length > 0
+                    || win.menuOpen || win.renamePath.length > 0)
+                return
+            var it = win.itemFor(win.hoverPath)
+            if (!it)
+                return
+            win.hoverActive = true
+            if (it.isDir)
+                Desktop.requestDirSize(win.hoverPath)
+        }
     }
 
     onActiveChanged: {
@@ -547,12 +926,7 @@ Window {
                 return
             if (!(contextMenu.open || contextMenu.closing))
                 return
-            var merged = []
-            for (var i = 0; i < win.menuBaseItems.length; ++i)
-                merged.push(win.menuBaseItems[i])
-            for (var j = 0; j < items.length; ++j)
-                merged.push(items[j])
-            win.menuItems = merged
+            win.menuItems = win.attachShellItems(win.menuBaseItems, items, false)
         }
         function onStartRenameRequested(path) {
             win.startRename(path)
@@ -561,6 +935,16 @@ Window {
             win.lastClickPath = ""
             if (win.dragPath.length > 0 && !win.itemFor(win.dragPath))
                 win.endDrag()
+            if (win.dragMoved) {
+                for (var i = 0; i < win.dragPaths.length; ++i) {
+                    if (!win.itemFor(win.dragPaths[i])) {
+                        win.endDrag()
+                        break
+                    }
+                }
+            }
+            if (win.hoverPath.length > 0 && !win.itemFor(win.hoverPath))
+                win.hideTooltip()
             if (win.renamePath.length > 0 && !win.itemFor(win.renamePath)) {
                 win.renamePath = ""
                 Desktop.setWatching(true)
@@ -657,30 +1041,37 @@ Window {
                 id: card
                 readonly property string itemPath: modelData.path
                 readonly property var slot: win.slotFor(itemPath)
-                x: win.dragPath === itemPath && win.dragMoved
-                    ? win.dragX
+                readonly property bool isDragCard: win.dragMoved
+                    && win.dragPaths.indexOf(itemPath) >= 0
+                readonly property var baseSlot: win.dragOrigins[itemPath]
+                    ? win.dragOrigins[itemPath] : win.origSlot(itemPath)
+                x: isDragCard
+                    ? win.pad + baseSlot[0] * win.cellW + win.dragDx
                     : win.pad + slot[0] * win.cellW
-                y: win.dragPath === itemPath && win.dragMoved
-                    ? win.dragY
+                y: isDragCard
+                    ? win.pad + baseSlot[1] * win.cellH + win.dragDy
                     : win.pad + slot[1] * win.cellH
-                z: win.dragPath === itemPath ? 30 : 1
+                z: isDragCard ? 30 : 1
 
                 name: modelData.name
                 path: itemPath
                 fileName: modelData.fileName || ""
                 iconKind: modelData.iconKind && modelData.iconKind.length > 0
                     ? modelData.iconKind : "file"
+                iconKey: Desktop.iconKeys && Desktop.iconKeys[itemPath]
+                    ? String(Desktop.iconKeys[itemPath]) : ""
                 isDir: modelData.isDir
                 isRecycle: modelData.isRecycle
                 selected: win.selectedPaths.indexOf(itemPath) >= 0
                 renaming: win.renamePath === itemPath
                 initialEditText: win.renameInitial
-                dragging: win.dragPath === itemPath && win.dragMoved
+                dragging: isDragCard
                 dragActive: win.dragPath.length > 0
+                dropHighlight: win.dragMode === "files" && win.fileDropTarget === itemPath
 
                 Behavior on x {
-                    enabled: win.dragPath !== itemPath
-                        && (win.dragPath.length > 0 || win.settlePath === itemPath)
+                    enabled: win.dragMoved && win.dragMode === "reorder"
+                             && win.dragPaths.indexOf(itemPath) < 0
                     NumberAnimation {
                         duration: App.reducedMotion ? 1 : 180
                         easing.type: Easing.OutBack
@@ -688,8 +1079,8 @@ Window {
                     }
                 }
                 Behavior on y {
-                    enabled: win.dragPath !== itemPath
-                        && (win.dragPath.length > 0 || win.settlePath === itemPath)
+                    enabled: win.dragMoved && win.dragMode === "reorder"
+                             && win.dragPaths.indexOf(itemPath) < 0
                     NumberAnimation {
                         duration: App.reducedMotion ? 1 : 180
                         easing.type: Easing.OutBack
@@ -698,8 +1089,11 @@ Window {
                 }
 
                 onPressedAt: (gx, gy, mods) => win.cardPressed(itemPath, gx, gy)
-                onMovedTo: (gx, gy, mods) => win.cardMoved(itemPath, gx, gy)
-                onReleasedAt: win.cardReleased(itemPath)
+                onMovedTo: (gx, gy, mods) => win.cardMoved(itemPath, gx, gy, mods)
+                onReleasedAt: (mods) => win.cardReleased(itemPath, mods)
+                onHoverEntered: (gx, gy) => win.cardHoverEntered(itemPath, gx, gy)
+                onHoverMoved: (gx, gy) => win.cardHoverMoved(itemPath, gx, gy)
+                onHoverExited: () => win.cardHoverExited(itemPath)
                 onClicked: (ctrl, shift, onName) => win.cardClicked(itemPath, ctrl, shift, onName)
                 onNameClicked: (ctrl, shift) => win.handleNameClick(itemPath)
                 onDoubleClicked: (ctrl, shift) => {
@@ -724,6 +1118,163 @@ Window {
             color: Expressive.withAlpha(App.accentColor, 0.14)
             border.width: 1.5
             border.color: App.accentColor
+        }
+
+        // Bottom trash can (Android-launcher style): appears for file drags and
+        // external OLE drops; dropping here moves straight to the recycle bin.
+        Item {
+            id: trashVisual
+            visible: win.trashVisible
+            z: 60
+            x: win.trashX
+            y: win.trashY
+            width: win.trashW
+            height: win.trashH
+            opacity: visible ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 140
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.bottomMargin: 0
+                radius: height / 2
+                color: win.trashHighlighted
+                    ? Expressive.withAlpha(Expressive.error, 0.24)
+                    : Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.86)
+                border.width: win.trashHighlighted ? 2 : 1
+                border.color: win.trashHighlighted
+                    ? Expressive.error
+                    : Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+                scale: win.trashHighlighted ? 1.06 : 1.0
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: App.reducedMotion ? 1 : 120
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 1.04
+                    }
+                }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                    }
+                }
+
+                FileGlyph {
+                    anchors.centerIn: parent
+                    width: 28
+                    height: 28
+                    kind: "recycle"
+                }
+            }
+        }
+
+        // External OLE drop target for the bottom trash zone.
+        DropArea {
+            id: trashDrop
+            z: 70
+            x: win.trashX - 20
+            y: win.trashY - 12
+            width: win.trashW + 40
+            height: win.trashH + 24
+
+            onEntered: (drag) => {
+                win.externalTrashActive = true
+                win.externalTrashHover = true
+            }
+            onExited: {
+                win.externalTrashActive = false
+                win.externalTrashHover = false
+            }
+            onDropped: (drop) => {
+                var paths = win.collectDropPaths(drop)
+                win.externalTrashActive = false
+                win.externalTrashHover = false
+                if (paths.length === 0)
+                    return
+                drop.acceptProposedAction()
+                Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
+            }
+        }
+
+        // Hover tooltip: full name + size (directories compute asynchronously).
+        Rectangle {
+            id: hoverTip
+            visible: win.hoverActive && win.hoverTitle.length > 0
+                     && !win.dragMoved && !win.menuOpen && win.renamePath.length === 0
+            z: 800
+            width: 280
+            height: tipCol.implicitHeight + 20
+            radius: Expressive.shapeMd
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+            x: (win.hoverX + 16 + width > win.width - 8)
+                ? Math.max(8, win.hoverX - width - 16)
+                : Math.max(8, Math.min(win.hoverX + 16, win.width - width - 8))
+            y: (win.hoverY + 20 + height > win.height - 8)
+                ? Math.max(8, win.hoverY - height - 20)
+                : Math.max(8, Math.min(win.hoverY + 20, win.height - height - 8))
+
+            Column {
+                id: tipCol
+                x: 12
+                y: 10
+                width: hoverTip.width - 24
+                spacing: 4
+
+                Text {
+                    width: parent.width
+                    text: win.hoverTitle
+                    wrapMode: Text.Wrap
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                    font.weight: 500
+                }
+
+                Text {
+                    width: parent.width
+                    text: win.hoverSizeLabel
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideRight
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+        }
+
+        // Drag hint pill for file drags (folder target / recycle bin).
+        Rectangle {
+            id: dragHint
+            visible: win.dragMoved && win.dragMode === "files"
+                     && win.dragHintText.length > 0
+            z: 850
+            width: Math.min(360, hintLabel.implicitWidth + 24)
+            height: 32
+            radius: 16
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: win.trashHover
+                ? Expressive.error
+                : Expressive.withAlpha(App.accentColor, 0.5)
+            x: Math.max(8, Math.min(win.pointerX + 16, win.width - width - 8))
+            y: Math.max(8, Math.min(win.pointerY + 20, win.height - height - 8))
+
+            Text {
+                id: hintLabel
+                anchors.centerIn: parent
+                text: win.dragHintText
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+            }
         }
     }
 

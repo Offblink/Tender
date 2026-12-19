@@ -164,6 +164,7 @@ public:
     Q_INVOKABLE void setDesktopIconsShowRecycleBin(bool value);
     Q_INVOKABLE void restoreNativeDesktop();
     Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths);
+    Q_INVOKABLE void openDynForImage(const QString &path);
     void setNoDesktopLayer(bool disabled) { m_noDesktopLayer = disabled; }
     void showDesktopForCli();
     FilePickerService *filePickerService() const { return m_picker; }
@@ -367,6 +368,7 @@ public:
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
     Q_INVOKABLE void toggleTrayOverflow();
+    void toggleTrayOverflowSync();
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
     Q_INVOKABLE void moveTrayItem(const QString &kind, int toIndex);
@@ -579,6 +581,7 @@ private:
     bool m_flyoutQuick = false;
     bool m_flyoutClosing = false;
     bool m_trayMenuClosing = false;
+    bool m_trayToggleBusy = false;
     QVariantList m_switcherItems;
     int m_switcherIndex = 0;
     QList<HTHUMBNAIL> m_thumbnails;

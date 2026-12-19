@@ -572,7 +572,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "桌面图标由 Tender 自绘（FileGlyph），拖动重排、框选、重命名、右键菜单与文件拖放均可用；退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。"
+                text: "桌面快捷方式/程序显示真实图标，图片与视频显示缩略图，其余保持自绘 FileGlyph；拖动默认移动文件（Alt+拖动为排序），拖到底部垃圾桶直接移入回收站；悬停显示名称与大小，右键菜单收进「显示更多选项」。退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

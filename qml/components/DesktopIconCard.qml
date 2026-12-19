@@ -1,14 +1,16 @@
 import QtQuick
 import Tender
 
-// Desktop icon card (96x108 slot): 48px self-drawn FileGlyph, two-line name,
-// hover/selected/drag states matching the Start screen cards.
+// Desktop icon card (96x108 slot): 48px icon (real Shell icon / thumbnail when
+// available, else self-drawn FileGlyph), two-line white name with dark shadow,
+// accent hover/selected/drop states matching the Start screen cards.
 Item {
     id: root
     property string name: ""
     property string path: ""
     property string fileName: ""
     property string iconKind: "file"
+    property string iconKey: ""
     property bool selected: false
     property bool isDir: false
     property bool isRecycle: false
@@ -27,26 +29,42 @@ Item {
     signal nameClicked(bool ctrl, bool shift)
     signal pressedAt(real gx, real gy, int modifiers)
     signal movedTo(real gx, real gy, int modifiers)
-    signal releasedAt()
+    signal releasedAt(int modifiers)
+    signal hoverEntered(real gx, real gy)
+    signal hoverMoved(real gx, real gy)
+    signal hoverExited()
     signal renameCommitted(string text)
     signal renameCancelled()
     signal droppedPaths(var paths, string action)
 
     width: 96
     height: 108
-    scale: dragging ? 1.04 : (mouse.pressed ? 0.95 : (hovered ? 1.02 : 1.0))
+    scale: dragging ? 1.0 : (mouse.pressed ? 0.96 : (hovered ? 1.025 : 1.0))
     z: dragging ? 20 : 0
 
     HoverHandler {
         id: hover
+        onHoveredChanged: {
+            if (hovered) {
+                var p = hover.point.scenePosition
+                root.hoverEntered(p.x, p.y)
+            } else {
+                root.hoverExited()
+            }
+        }
+        onPointChanged: {
+            if (hovered) {
+                var p = hover.point.scenePosition
+                root.hoverMoved(p.x, p.y)
+            }
+        }
     }
 
     Behavior on scale {
-        enabled: !App.reducedMotion
         NumberAnimation {
-            duration: dragging ? 160 : 180
+            duration: App.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
             easing.type: Easing.OutBack
-            easing.overshoot: dragging ? 1.04 : 1.0
+            easing.overshoot: mouse.pressed ? 1.04 : 1.08
         }
     }
 
@@ -81,20 +99,44 @@ Item {
         radius: Expressive.shapeLgInc
         color: root.selected
             ? Expressive.withAlpha(App.accentColor, 0.22)
-            : ((root.hovered || root.dropHighlight || root.dragging)
-                ? Expressive.surfaceContainerHigh : "transparent")
-        border.width: root.selected ? 2 : ((root.hovered || root.dropHighlight) ? 1 : 0)
-        border.color: root.selected
+            : (root.dropHighlight
+               ? Expressive.withAlpha(App.accentColor, 0.20)
+               : (root.hovered
+                  ? Expressive.withAlpha(App.accentColor, 0.12) : "transparent"))
+        border.width: (root.selected || root.dropHighlight) ? 2 : (root.hovered ? 1 : 0)
+        border.color: (root.selected || root.dropHighlight)
             ? App.accentColor
-            : (root.dropHighlight ? App.accentColor : Expressive.withAlpha(Expressive.outlineVariant, 0.8))
+            : Expressive.withAlpha(App.accentColor, 0.50)
 
         Behavior on color {
             ColorAnimation {
                 duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }
         }
+        Behavior on border.color {
+            ColorAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+            }
+        }
+
+        Image {
+            id: realIcon
+            visible: root.iconKey.length > 0 && status !== Image.Error
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 16
+            width: 48
+            height: 48
+            source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
+            sourceSize.width: 96
+            sourceSize.height: 96
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            asynchronous: true
+            cache: true
+        }
 
         FileGlyph {
+            visible: !realIcon.visible
             anchors.horizontalCenter: parent.horizontalCenter
             y: 16
             width: 48
@@ -118,7 +160,11 @@ Item {
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
-            color: Expressive.content
+            color: "#FFFFFF"
+            // Qt 6.8 QQuickText has no Text.Shadow style; a thin dark outline
+            // gives the same wallpaper readability without QML warnings.
+            style: Text.Outline
+            styleColor: Qt.rgba(0, 0, 0, 0.45)
             font.family: Expressive.fontFamily
             font.pixelSize: 12
             font.weight: 500
@@ -187,8 +233,8 @@ Item {
                 root.dragged = true
             root.movedTo(g.x, g.y, event.modifiers)
         }
-        onReleased: {
-            root.releasedAt()
+        onReleased: (event) => {
+            root.releasedAt(event.modifiers)
         }
         onClicked: (event) => {
             if (event.button === Qt.RightButton)

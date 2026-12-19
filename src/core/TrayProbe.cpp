@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -16,7 +17,12 @@
 #include <QThread>
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
 #include <functional>
+#include <future>
+#include <mutex>
+#include <thread>
 
 namespace {
 
@@ -264,7 +270,7 @@ IUIAutomationElement *findChevron(IUIAutomation *uia, IUIAutomationElement **tra
     return found;
 }
 
-bool openOverflowIsland(IUIAutomation *uia, bool *alreadyOpen = nullptr)
+bool openOverflowIsland(IUIAutomation *uia, bool *alreadyOpen = nullptr, bool settle = true)
 {
     const bool wasVisible = overflowVisible();
     if (alreadyOpen)
@@ -286,7 +292,7 @@ bool openOverflowIsland(IUIAutomation *uia, bool *alreadyOpen = nullptr)
             break;
         QThread::msleep(30);
     }
-    if (overflowVisible())
+    if (overflowVisible() && settle)
         QThread::msleep(140); // let the XAML island settle its item bounds
     return overflowVisible();
 }
@@ -364,6 +370,259 @@ IUIAutomationElement *findOverflowItem(IUIAutomation *uia, const QString &name)
     root->Release();
     return found;
 }
+
+struct OverflowCacheState {
+    HWND trayHwnd = nullptr;
+    DWORD trayPid = 0;
+    IUIAutomationElement *chevron = nullptr;
+};
+
+void releaseOverflowCache(OverflowCacheState &cache)
+{
+    if (cache.chevron) {
+        cache.chevron->Release();
+        cache.chevron = nullptr;
+    }
+    cache.trayHwnd = nullptr;
+    cache.trayPid = 0;
+}
+
+bool overflowCacheValid(const OverflowCacheState &cache)
+{
+    if (!cache.chevron || !cache.trayHwnd || !IsWindow(cache.trayHwnd))
+        return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(cache.trayHwnd, &pid);
+    if (pid == 0 || pid != cache.trayPid)
+        return false;
+    RECT tr{};
+    if (!GetWindowRect(cache.trayHwnd, &tr))
+        return false;
+    RECT r{};
+    if (FAILED(cache.chevron->get_CurrentBoundingRectangle(&r)))
+        return false;
+    if (r.right <= r.left || r.bottom <= r.top)
+        return false;
+    const int w = int(r.right - r.left);
+    if (w <= 0 || w >= 72)
+        return false;
+    const LONG cx = (r.left + r.right) / 2;
+    const LONG cy = (r.top + r.bottom) / 2;
+    if (cx < tr.left || cx > tr.right || cy < tr.top || cy > tr.bottom)
+        return false;
+    return elementInvokable(cache.chevron);
+}
+
+bool ensureCachedChevron(IUIAutomation *uia, OverflowCacheState &cache, bool force)
+{
+    if (!force && overflowCacheValid(cache))
+        return true;
+    releaseOverflowCache(cache);
+    if (!uia)
+        return false;
+    const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (!tray)
+        return false;
+    IUIAutomationElement *root = nullptr;
+    IUIAutomationElement *chevron = findChevron(uia, &root);
+    if (root)
+        root->Release();
+    if (!chevron)
+        return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(tray, &pid);
+    cache.trayHwnd = tray;
+    cache.trayPid = pid;
+    cache.chevron = chevron;
+    return true;
+}
+
+void pollOverflowVisible(bool wantVisible, int attempts, int intervalMs)
+{
+    for (int i = 0; i < attempts; ++i) {
+        if (overflowVisible() == wantVisible)
+            return;
+        QThread::msleep(intervalMs);
+    }
+}
+
+void toggleOverflowWithCache(IUIAutomation *uia, OverflowCacheState &cache, bool settle,
+                             bool *okOut, QString *error)
+{
+    *okOut = false;
+    error->clear();
+    if (overflowVisible()) {
+        bool invoked = false;
+        if (ensureCachedChevron(uia, cache, false)) {
+            invoked = invokeElement(cache.chevron);
+            if (!invoked)
+                invoked = ensureCachedChevron(uia, cache, true) && invokeElement(cache.chevron);
+        }
+        if (invoked)
+            pollOverflowVisible(false, 12, 12);
+        const HWND ov = overflowWindow();
+        if (ov && IsWindowVisible(ov))
+            ShowWindow(ov, SW_HIDE);
+        *okOut = true;
+        return;
+    }
+    bool invoked = false;
+    if (ensureCachedChevron(uia, cache, false)) {
+        invoked = invokeElement(cache.chevron);
+        if (!invoked)
+            invoked = ensureCachedChevron(uia, cache, true) && invokeElement(cache.chevron);
+    }
+    if (invoked) {
+        pollOverflowVisible(true, 60, 12);
+        if (overflowVisible()) {
+            if (settle)
+                QThread::msleep(140);
+            *okOut = true;
+            return;
+        }
+    }
+    const HWND ov = overflowWindow();
+    if (ov) {
+        ShowWindow(ov, SW_SHOW);
+        *okOut = true;
+        return;
+    }
+    *error = uia ? QStringLiteral("cannot open native overflow")
+                 : QStringLiteral("uia unavailable");
+}
+
+class OverflowWorkerService
+{
+public:
+    static OverflowWorkerService &instance()
+    {
+        static OverflowWorkerService service;
+        return service;
+    }
+
+    ~OverflowWorkerService() { stop(); }
+
+    void runAsync(bool settle, std::function<void(bool, const QString &)> done)
+    {
+        startThread();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_quit)
+                return;
+            m_queue.push_back(Request{settle, std::move(done), nullptr});
+        }
+        m_cv.notify_one();
+    }
+
+    bool runSync(bool settle, QString *error)
+    {
+        startThread();
+        std::promise<QPair<bool, QString>> promise;
+        auto future = promise.get_future();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_quit) {
+                if (error)
+                    *error = QStringLiteral("worker stopped");
+                return false;
+            }
+            m_queue.push_back(Request{settle, nullptr, &promise});
+        }
+        m_cv.notify_one();
+        const auto result = future.get();
+        if (error)
+            *error = result.second;
+        return result.first;
+    }
+
+    void stop()
+    {
+        std::thread toJoin;
+        std::deque<Request> dropped;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_threadStarted) {
+                m_quit = true;
+                dropped.swap(m_queue);
+                toJoin = std::move(m_thread);
+                m_threadStarted = false;
+            } else {
+                dropped.swap(m_queue);
+            }
+        }
+        for (auto &req : dropped) {
+            if (req.promise)
+                req.promise->set_value(qMakePair(false, QStringLiteral("worker stopped")));
+        }
+        m_cv.notify_all();
+        if (toJoin.joinable())
+            toJoin.join();
+    }
+
+private:
+    struct Request {
+        bool settle = true;
+        std::function<void(bool, const QString &)> done;
+        std::promise<QPair<bool, QString>> *promise = nullptr;
+    };
+
+    void startThread()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_threadStarted)
+            return;
+        m_quit = false;
+        m_threadStarted = true;
+        m_thread = std::thread([this]() { threadMain(); });
+    }
+
+    void threadMain()
+    {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        IUIAutomation *uia = createUia();
+        OverflowCacheState cache;
+        for (;;) {
+            Request req;
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_cv.wait(lock, [this]() { return m_quit || !m_queue.empty(); });
+                if (m_quit && m_queue.empty())
+                    break;
+                req = std::move(m_queue.front());
+                m_queue.pop_front();
+            }
+            bool ok = false;
+            QString err;
+            if (!uia) {
+                err = QStringLiteral("uia unavailable");
+            } else {
+                toggleOverflowWithCache(uia, cache, req.settle, &ok, &err);
+            }
+            if (req.promise) {
+                req.promise->set_value(qMakePair(ok, err));
+            } else if (req.done) {
+                auto done = std::move(req.done);
+                if (QCoreApplication *app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(
+                        app, [done, ok, err]() { done(ok, err); }, Qt::QueuedConnection);
+                } else {
+                    done(ok, err);
+                }
+            }
+        }
+        releaseOverflowCache(cache);
+        if (uia)
+            uia->Release();
+        CoUninitialize();
+    }
+
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    std::deque<Request> m_queue;
+    std::thread m_thread;
+    bool m_threadStarted = false;
+    bool m_quit = false;
+};
 
 } // namespace
 
@@ -677,35 +936,19 @@ bool contextOverflowItem(const QString &name, QString *error)
     return ok;
 }
 
-bool toggleNativeOverflow(QString *error)
+bool toggleNativeOverflow(QString *error, bool settle)
 {
-    ComScope com;
-    if (error)
-        error->clear();
-    const HWND existing = overflowWindow();
-    if (existing && IsWindowVisible(existing)) {
-        ShowWindow(existing, SW_HIDE);
-        return true;
-    }
-    IUIAutomation *uia = createUia();
-    bool opened = false;
-    if (uia) {
-        bool alreadyOpen = false;
-        opened = openOverflowIsland(uia, &alreadyOpen);
-        uia->Release();
-    }
-    if (opened)
-        return true;
-    // UIA unavailable/failed: if a hidden island window already exists, show it.
-    const HWND ov = overflowWindow();
-    if (ov) {
-        ShowWindow(ov, SW_SHOW);
-        return true;
-    }
-    if (error)
-        *error = uia ? QStringLiteral("cannot open native overflow")
-                     : QStringLiteral("uia unavailable");
-    return false;
+    return OverflowWorkerService::instance().runSync(settle, error);
+}
+
+void toggleNativeOverflowAsync(std::function<void(bool, const QString &)> done, bool settle)
+{
+    OverflowWorkerService::instance().runAsync(settle, std::move(done));
+}
+
+void shutdownOverflowWorker()
+{
+    OverflowWorkerService::instance().stop();
 }
 
 bool probeToFile(const QString &file, const QString &tenderVersion)

@@ -31,9 +31,13 @@ public:
     QString error() const;
     QString statusText() const;
     qreal screenAspect() const;
+    QString presetPath() const;
 
     void startFromSettings();
     void shutdown();
+
+    Q_INVOKABLE void setPresetPath(const QString &path);
+    Q_INVOKABLE QString takePresetPath();
 
     Q_INVOKABLE void pickGif();
     Q_INVOKABLE QVariantMap inspectGif(const QString &path) const;

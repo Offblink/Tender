@@ -1753,39 +1753,49 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         svc.toggleQuickAccessPin(dir);
         QVERIFY(!svc.isQuickAccessPinned(dir));
 
-        // Context-menu item models: item vs backdrop.
-        const QStringList itemIds = [&]() {
+        // Context-menu item models: item vs backdrop. Round 12: cold items and
+        // Shell items live inside the top-level "显示更多选项" submenu.
+        auto topIds = [&svc](const QString &path, bool backdrop) {
             QStringList ids;
-            for (const QVariant &v : svc.contextMenuItems(dir, false))
+            for (const QVariant &v : svc.contextMenuItems(path, backdrop))
                 ids.append(v.toMap().value(QStringLiteral("id")).toString());
             return ids;
-        }();
-        QVERIFY(itemIds.contains(QStringLiteral("open")));
+        };
+        auto deepIds = [&svc](const QString &path, bool backdrop) {
+            QStringList ids;
+            for (const QVariant &v : svc.contextMenuItems(path, backdrop)) {
+                const QVariantMap m = v.toMap();
+                ids.append(m.value(QStringLiteral("id")).toString());
+                for (const QVariant &sv : m.value(QStringLiteral("submenu")).toList())
+                    ids.append(sv.toMap().value(QStringLiteral("id")).toString());
+            }
+            return ids;
+        };
+        const QStringList itemTop = topIds(dir, false);
+        const QStringList itemIds = deepIds(dir, false);
+        QVERIFY(itemTop.contains(QStringLiteral("open")));
+        QVERIFY(itemTop.contains(QStringLiteral("copyPath")));
+        QVERIFY(itemTop.contains(QStringLiteral("moreOptions")));
+        QVERIFY(!itemTop.contains(QStringLiteral("pinQuick")));
+        QVERIFY(!itemTop.contains(QStringLiteral("unlock")));
         QVERIFY(itemIds.contains(QStringLiteral("pinQuick")));
-        QVERIFY(itemIds.contains(QStringLiteral("copyPath")));
         QVERIFY(!itemIds.contains(QStringLiteral("compress")));
         QVERIFY(itemIds.contains(QStringLiteral("unlock")));
         QVERIFY(!itemIds.contains(QStringLiteral("properties")));
         QVERIFY(!itemIds.contains(QStringLiteral("runAsAdmin")));
-        const QStringList backdropIds = [&]() {
-            QStringList ids;
-            for (const QVariant &v : svc.contextMenuItems(QString(), true))
-                ids.append(v.toMap().value(QStringLiteral("id")).toString());
-            return ids;
-        }();
+        const QStringList backdropTop = topIds(QString(), true);
+        const QStringList backdropIds = deepIds(QString(), true);
         const QString txtPath = d.filePath(QStringLiteral("a.txt"));
-        const QStringList txtIds = [&]() {
-            QStringList ids;
-            for (const QVariant &v : svc.contextMenuItems(txtPath, false))
-                ids.append(v.toMap().value(QStringLiteral("id")).toString());
-            return ids;
-        }();
+        const QStringList txtIds = deepIds(txtPath, false);
         QVERIFY(txtIds.contains(QStringLiteral("open")));
         QVERIFY(txtIds.contains(QStringLiteral("copyPath")));
         QVERIFY(!txtIds.contains(QStringLiteral("properties")));
         QVERIFY(!txtIds.contains(QStringLiteral("compress")));
 
-        QVERIFY(backdropIds.contains(QStringLiteral("newFolder")));
+        QVERIFY(backdropTop.contains(QStringLiteral("newFolder")));
+        QVERIFY(backdropTop.contains(QStringLiteral("refresh")));
+        QVERIFY(backdropTop.contains(QStringLiteral("moreOptions")));
+        QVERIFY(!backdropTop.contains(QStringLiteral("openTerminal")));
         QVERIFY(backdropIds.contains(QStringLiteral("openTerminal")));
         QVERIFY(backdropIds.contains(QStringLiteral("unlock")));
 
@@ -1795,12 +1805,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(lnk.open(QIODevice::WriteOnly));
         lnk.write("x");
         lnk.close();
-        const QStringList lnkIds = [&]() {
-            QStringList ids;
-            for (const QVariant &v : svc.contextMenuItems(lnkPath, false))
-                ids.append(v.toMap().value(QStringLiteral("id")).toString());
-            return ids;
-        }();
+        const QStringList lnkIds = deepIds(lnkPath, false);
         QVERIFY(lnkIds.contains(QStringLiteral("open")));
         QVERIFY(!lnkIds.contains(QStringLiteral("properties")));
         QVERIFY(!lnkIds.contains(QStringLiteral("compress")));
@@ -1811,12 +1816,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(exe.open(QIODevice::WriteOnly));
         exe.write("MZ");
         exe.close();
-        const QStringList exeIds = [&]() {
-            QStringList ids;
-            for (const QVariant &v : svc.contextMenuItems(exePath, false))
-                ids.append(v.toMap().value(QStringLiteral("id")).toString());
-            return ids;
-        }();
+        const QStringList exeIds = deepIds(exePath, false);
         QVERIFY(exeIds.contains(QStringLiteral("runAsAdmin")));
         QVERIFY(exeIds.contains(QStringLiteral("pinStart")));
         QVERIFY(exeIds.contains(QStringLiteral("pinTaskbar")));
@@ -1833,7 +1833,10 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
             return QVariantMap();
         };
         const QVariantList itemMenu = svc.contextMenuItems(txtPath, false);
-        const QVariantMap unlockItem = findItem(itemMenu, QStringLiteral("unlock"));
+        const QVariantMap moreItem = findItem(itemMenu, QStringLiteral("moreOptions"));
+        QVERIFY(!moreItem.isEmpty());
+        const QVariantList moreSub = moreItem.value(QStringLiteral("submenu")).toList();
+        const QVariantMap unlockItem = findItem(moreSub, QStringLiteral("unlock"));
         QCOMPARE(unlockItem.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
         const QVariantList unlockSub = unlockItem.value(QStringLiteral("submenu")).toList();
         QCOMPARE(unlockSub.size(), 3);
@@ -1843,16 +1846,23 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
                  QStringLiteral("强制删除"));
         QCOMPARE(findItem(unlockSub, QStringLiteral("unlockRename")).value(QStringLiteral("label")).toString(),
                  QStringLiteral("强制重命名…"));
-        const QVariantMap backdropUnlock = findItem(svc.contextMenuItems(QString(), true),
-                                                    QStringLiteral("unlock"));
+        auto findDeep = [&findItem, &svc](const QString &path, bool backdrop, const QString &id) {
+            const QVariantList list = svc.contextMenuItems(path, backdrop);
+            const QVariantMap direct = findItem(list, id);
+            if (!direct.isEmpty())
+                return direct;
+            const QVariantMap more = findItem(list, QStringLiteral("moreOptions"));
+            return findItem(more.value(QStringLiteral("submenu")).toList(), id);
+        };
+        const QVariantMap backdropUnlock = findDeep(QString(), true, QStringLiteral("unlock"));
         QCOMPARE(backdropUnlock.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
         QCOMPARE(backdropUnlock.value(QStringLiteral("submenu")).toList().size(), 3);
         QVERIFY(!txtIds.contains(QStringLiteral("lockApp")));
         QVERIFY(!txtIds.contains(QStringLiteral("unlockMove")));
-        QCOMPARE(findItem(svc.contextMenuItems(exePath, false), QStringLiteral("lockApp"))
+        QCOMPARE(findDeep(exePath, false, QStringLiteral("lockApp"))
                      .value(QStringLiteral("label")).toString(),
                  QStringLiteral("设置应用锁"));
-        QCOMPARE(findItem(svc.contextMenuItems(lnkPath, false), QStringLiteral("lockApp"))
+        QCOMPARE(findDeep(lnkPath, false, QStringLiteral("lockApp"))
                      .value(QStringLiteral("label")).toString(),
                  QStringLiteral("设置应用锁"));
 
@@ -1976,6 +1986,11 @@ void TestCore::fileManagerHiddenIconAndAdminRun()
                 const QVariantMap m = v.toMap();
                 if (m.value(QStringLiteral("id")).toString() == id)
                     return m;
+                for (const QVariant &sv : m.value(QStringLiteral("submenu")).toList()) {
+                    const QVariantMap sm = sv.toMap();
+                    if (sm.value(QStringLiteral("id")).toString() == id)
+                        return sm;
+                }
             }
             return QVariantMap();
         };
@@ -4940,6 +4955,13 @@ void TestCore::desktopIconLayoutAndPersistence()
     // Column math.
     QCOMPARE(DesktopIconService::computeColumns(1493), 15);
     QCOMPARE(DesktopIconService::computeColumns(100), 1);
+
+    // Round 12 extension tables (dyn wallpaper menu / desktop thumbnails).
+    QVERIFY(FileManagerService::supportsDynWallpaper(QStringLiteral("gif")));
+    QVERIFY(FileManagerService::supportsDynWallpaper(QStringLiteral(".PNG")));
+    QVERIFY(!FileManagerService::supportsDynWallpaper(QStringLiteral("txt")));
+    QVERIFY(FileManagerService::isImageExtension(QStringLiteral("webp")));
+    QVERIFY(FileManagerService::isVideoExtension(QStringLiteral("mp4")));
 
     // autoArrange compacts row-major.
     const QStringList keys = {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"),

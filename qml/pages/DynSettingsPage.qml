@@ -93,7 +93,14 @@ Rectangle {
         applyCropSelection()
     }
 
-    Component.onCompleted: reloadInfo()
+    Component.onCompleted: {
+        var preset = Wallpaper.takePresetPath()
+        if (preset && preset.length > 0) {
+            selectedPath = preset
+            selectedCrop = ""
+        }
+        reloadInfo()
+    }
 
     Flickable {
         id: flick

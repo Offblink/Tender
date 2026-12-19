@@ -707,9 +707,8 @@ void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
     }
 }
 
-namespace {
-
-QImage shellFileTypeIcon(const QString &path, const QString &extension, bool useFileAttributes)
+QImage FileManagerService::shellFileTypeIcon(const QString &path, const QString &extension,
+                                             bool useFileAttributes)
 {
     SHFILEINFOW info{};
     const QString target = useFileAttributes ? (QStringLiteral("x.") + extension) : path;
@@ -728,8 +727,6 @@ QImage shellFileTypeIcon(const QString &path, const QString &extension, bool use
         image = image.scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
 }
-
-} // namespace
 
 void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries)
 {
@@ -757,7 +754,7 @@ void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry
                 + QString::fromLatin1(ext.toUtf8().toHex());
         }
         if (!icons->contains(key)) {
-            const QImage image = shellFileTypeIcon(e.path, ext, !perFile);
+            const QImage image = FileManagerService::shellFileTypeIcon(e.path, ext, !perFile);
             if (image.isNull())
                 continue;
             icons->setImage(key, image);
@@ -799,6 +796,33 @@ bool FileManagerService::isVideoExtension(const QString &ext)
         QStringLiteral("m4v"), QStringLiteral("flv"), QStringLiteral("mpg"),
         QStringLiteral("mpeg"), QStringLiteral("ts"), QStringLiteral("3gp"),
         QStringLiteral("mts"), QStringLiteral("m2ts"), QStringLiteral("rmvb")
+    };
+    return exts.contains(e);
+}
+
+bool FileManagerService::isImageExtension(const QString &ext)
+{
+    QString e = ext.trimmed().toLower();
+    if (e.startsWith(QLatin1Char('.')))
+        e.remove(0, 1);
+    static const QSet<QString> exts = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("jfif"), QStringLiteral("gif"), QStringLiteral("bmp"),
+        QStringLiteral("webp"), QStringLiteral("avif"), QStringLiteral("heic"),
+        QStringLiteral("ico"), QStringLiteral("tif"), QStringLiteral("tiff")
+    };
+    return exts.contains(e);
+}
+
+bool FileManagerService::supportsDynWallpaper(const QString &ext)
+{
+    QString e = ext.trimmed().toLower();
+    if (e.startsWith(QLatin1Char('.')))
+        e.remove(0, 1);
+    static const QSet<QString> exts = {
+        QStringLiteral("gif"), QStringLiteral("png"), QStringLiteral("jpg"),
+        QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("webp"),
+        QStringLiteral("avif"), QStringLiteral("tif"), QStringLiteral("tiff")
     };
     return exts.contains(e);
 }
@@ -2243,28 +2267,11 @@ void FileManagerService::moveQuickAccess(int from, int to)
 QVariantList FileManagerService::contextMenuItems(const QString &path, bool backdrop)
 {
     QVariantList items;
+    QVariantList more;
     const QString unlockLabel = QStringLiteral("Unlock");
 
-    auto makeSubItem = [](const QString &id, const QString &label) {
-        QVariantMap map;
-        map.insert(QStringLiteral("id"), id);
-        map.insert(QStringLiteral("label"), label);
-        map.insert(QStringLiteral("shortcut"), QString());
-        map.insert(QStringLiteral("enabled"), true);
-        map.insert(QStringLiteral("separator"), false);
-        map.insert(QStringLiteral("submenu"), QVariantList());
-        return map;
-    };
-    auto unlockSubmenu = [&makeSubItem]() {
-        QVariantList sub;
-        sub.append(makeSubItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…")));
-        sub.append(makeSubItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除")));
-        sub.append(makeSubItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…")));
-        return sub;
-    };
-    auto add = [&items](const QString &id, const QString &label,
-                        const QString &shortcut = QString(), bool enabled = true,
-                        const QVariantList &submenu = QVariantList(), bool checked = false) {
+    auto makeItem = [](const QString &id, const QString &label, const QString &shortcut,
+                       bool enabled, const QVariantList &submenu, bool checked) {
         QVariantMap map;
         map.insert(QStringLiteral("id"), id);
         map.insert(QStringLiteral("label"), label);
@@ -2273,33 +2280,47 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("separator"), false);
         map.insert(QStringLiteral("submenu"), submenu);
         map.insert(QStringLiteral("checked"), checked);
-        items.append(map);
+        return map;
     };
-    auto addSeparator = [&items]() {
-        QVariantMap map;
-        map.insert(QStringLiteral("id"), QString());
-        map.insert(QStringLiteral("label"), QString());
-        map.insert(QStringLiteral("shortcut"), QString());
-        map.insert(QStringLiteral("enabled"), false);
-        map.insert(QStringLiteral("separator"), true);
-        map.insert(QStringLiteral("submenu"), QVariantList());
-        map.insert(QStringLiteral("checked"), false);
-        items.append(map);
+    auto unlockSubmenu = [&makeItem]() {
+        QVariantList sub;
+        sub.append(makeItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…"),
+                            QString(), true, QVariantList(), false));
+        sub.append(makeItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除"),
+                            QString(), true, QVariantList(), false));
+        sub.append(makeItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…"),
+                            QString(), true, QVariantList(), false));
+        return sub;
+    };
+    auto add = [&items, &makeItem](const QString &id, const QString &label,
+                                   const QString &shortcut = QString(), bool enabled = true,
+                                   const QVariantList &submenu = QVariantList(),
+                                   bool checked = false) {
+        items.append(makeItem(id, label, shortcut, enabled, submenu, checked));
+    };
+    auto addMore = [&more, &makeItem](const QString &id, const QString &label,
+                                      const QString &shortcut = QString(), bool enabled = true,
+                                      const QVariantList &submenu = QVariantList(),
+                                      bool checked = false) {
+        more.append(makeItem(id, label, shortcut, enabled, submenu, checked));
+    };
+    auto addMoreContainer = [&add, &more]() {
+        add(QStringLiteral("moreOptions"), QStringLiteral("显示更多选项"), QString(), true, more);
     };
 
     if (backdrop) {
         if (recycleView()) {
             add(QStringLiteral("emptyRecycle"), QStringLiteral("清空回收站…"));
-            addSeparator();
             add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+            addMoreContainer();
             return items;
         }
         add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
-        add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
-        addSeparator();
-        add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
-        add(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
+        addMore(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
+        addMore(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
+        addMore(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
+        addMoreContainer();
         return items;
     }
 
@@ -2307,8 +2328,8 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         add(QStringLiteral("open"), QStringLiteral("打开"));
         add(QStringLiteral("restore"), QStringLiteral("还原"));
         add(QStringLiteral("deletePermanent"), QStringLiteral("永久删除"));
-        addSeparator();
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        addMoreContainer();
         return items;
     }
 
@@ -2328,30 +2349,33 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     if (!isDir)
         add(QStringLiteral("openWith"), QStringLiteral("打开方式…"));
     add(QStringLiteral("rename"), QStringLiteral("重命名"), QStringLiteral("F2"));
-    if (isExe || isLnk) {
-        add(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
-            QVariantList(), isAdminRun(path));
-        add(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
-        add(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
-        add(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
+    if (!isDir && supportsDynWallpaper(ext))
+        add(QStringLiteral("dyn"), QStringLiteral("动态壁纸…"));
+    if (isExe || isLnk)
         add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
+    add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
+
+    if (isExe || isLnk) {
+        addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
+                QVariantList(), isAdminRun(path));
+        addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
+        addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+        addMore(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
     }
     if (isDir) {
-        add(QStringLiteral("pinQuick"),
-            isQuickAccessPinned(path) ? QStringLiteral("取消固定快速访问")
-                                      : QStringLiteral("固定到快速访问"));
-        add(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
+        addMore(QStringLiteral("pinQuick"),
+                isQuickAccessPinned(path) ? QStringLiteral("取消固定快速访问")
+                                          : QStringLiteral("固定到快速访问"));
+        addMore(QStringLiteral("openTerminal"), QStringLiteral("在终端中打开"));
     }
-    add(QStringLiteral("changeIcon"), QStringLiteral("更改图标"));
+    addMore(QStringLiteral("changeIcon"), QStringLiteral("更改图标"));
     if (!customIconFor(path).isEmpty())
-        add(QStringLiteral("resetIcon"), QStringLiteral("恢复默认图标"));
-    add(QStringLiteral("hideFile"), QStringLiteral("隐藏文件"), QString(), true, QVariantList(),
-        (fileAttrs & FILE_ATTRIBUTE_HIDDEN) != 0);
-    add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
-    addSeparator();
-    add(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
-    addSeparator();
-    add(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
+        addMore(QStringLiteral("resetIcon"), QStringLiteral("恢复默认图标"));
+    addMore(QStringLiteral("hideFile"), QStringLiteral("隐藏文件"), QString(), true, QVariantList(),
+            (fileAttrs & FILE_ATTRIBUTE_HIDDEN) != 0);
+    addMore(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
+    addMore(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
+    addMoreContainer();
     return items;
 }
 

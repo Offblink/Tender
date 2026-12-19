@@ -139,12 +139,9 @@ Window {
         var isRecycle = recycleTarget
             || String(targetPath).toLowerCase() === "shell:recyclebinfolder"
         if (isRecycle) {
-            win.pendingDropPaths = paths
-            win.pendingAction = "dropRecycle"
-            confirmDialog.hasCancel = true
-            confirmDialog.show("移入回收站",
-                "将把选中的 " + paths.length + " 个项目移入回收站。",
-                "移入回收站", "取消")
+            // Round 12: dropping onto the recycle target is immediate (no
+            // confirm dialog); keyboard Delete keeps its existing confirm.
+            File.dropPaths(paths, "shell:RecycleBinFolder", "move")
             return
         }
         File.dropPaths(paths, targetPath,
@@ -518,6 +515,43 @@ Window {
     }
 
     // ---------------- menus / dialogs ----------------
+    function attachShellItems(baseItems, shellOut, loading) {
+        var hasMore = false
+        for (var i = 0; i < baseItems.length; ++i) {
+            if (baseItems[i].id === "moreOptions" && baseItems[i].submenu)
+                hasMore = true
+        }
+        if (!hasMore)
+            return baseItems
+        var out = []
+        for (var m = 0; m < baseItems.length; ++m) {
+            var it = baseItems[m]
+            if (it.id === "moreOptions" && it.submenu) {
+                var sub = []
+                for (var j = 0; j < it.submenu.length; ++j)
+                    sub.push(it.submenu[j])
+                if (loading) {
+                    sub.push({ id: "", label: "加载系统菜单…", shortcut: "", enabled: false,
+                               checked: false, separator: false, submenu: [] })
+                } else if (shellOut) {
+                    for (var k = 0; k < shellOut.length; ++k) {
+                        if (sub.length === 0 && shellOut[k].separator)
+                            continue
+                        sub.push(shellOut[k])
+                    }
+                }
+                var copy = {}
+                for (var key in it)
+                    copy[key] = it[key]
+                copy.submenu = sub
+                out.push(copy)
+            } else {
+                out.push(it)
+            }
+        }
+        return out
+    }
+
     function showContextMenu(path, backdrop, x, y) {
         sortMenu.close()
         menuPath = path
@@ -528,18 +562,10 @@ Window {
             base.push(baseItems[i])
         win.menuBaseItems = base
         win.menuRequestId = File.requestShellContextItems(path, backdrop)
-        if (win.menuRequestId > 0) {
-            var merged = []
-            for (var j = 0; j < base.length; ++j)
-                merged.push(base[j])
-            merged.push({ id: "", label: "", shortcut: "", enabled: false, checked: false,
-                          separator: true, submenu: [] })
-            merged.push({ id: "", label: "加载系统菜单…", shortcut: "", enabled: false,
-                          checked: false, separator: false, submenu: [] })
-            menuItems = merged
-        } else {
+        if (win.menuRequestId > 0)
+            menuItems = attachShellItems(base, null, true)
+        else
             menuItems = base
-        }
         contextMenu.show(x, y)
     }
 
@@ -682,6 +708,10 @@ Window {
         }
         if (action === "shellMore" || action.indexOf("shell:") === 0) {
             File.invokeShellContext(action, path, win.menuBackdrop)
+            return
+        }
+        if (action === "dyn") {
+            App.openDynForImage(path.length > 0 ? path : win.menuPath)
             return
         }
         File.invokeContextMenu(action, path)
@@ -2206,12 +2236,7 @@ Window {
                 return
             if (!(contextMenu.open || contextMenu.closing))
                 return
-            var merged = []
-            for (var i = 0; i < win.menuBaseItems.length; ++i)
-                merged.push(win.menuBaseItems[i])
-            for (var j = 0; j < items.length; ++j)
-                merged.push(items[j])
-            win.menuItems = merged
+            win.menuItems = win.attachShellItems(win.menuBaseItems, items, false)
         }
     }
 

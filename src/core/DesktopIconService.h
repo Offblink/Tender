@@ -1,16 +1,22 @@
 #pragma once
 
 #include <QHash>
+#include <QImage>
 #include <QObject>
 #include <QPoint>
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
 
+#include <atomic>
+#include <memory>
+
 class Settings;
+class IconStore;
 class FileContextMenuClient;
 class QFileSystemWatcher;
 class QTimer;
@@ -18,12 +24,15 @@ class QTimer;
 /// Backend for Tender's desktop icon layer (D1–D4): enumerates the user and
 /// public desktop folders, assigns persistent grid slots (desktop-icons.json),
 /// holds selection, and serves context-menu / rename / delete / drop actions.
-/// Every icon is a self-drawn FileGlyph kind — never a Shell/Win icon.
+/// Icons: .lnk/.exe/.url Shell icons, image/video thumbnails (async, via
+/// iconKeys), folder/drive/document FileGlyph; names are white in the UI.
 class DesktopIconService : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     Q_PROPERTY(QVariantMap positions READ positions NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantMap iconKeys READ iconKeys NOTIFY iconsChanged)
+    Q_PROPERTY(QVariantMap dirSizes READ dirSizes NOTIFY dirSizesChanged)
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
     Q_PROPERTY(bool autoArrange READ autoArrange NOTIFY settingsChanged)
     Q_PROPERTY(bool showRecycleBin READ showRecycleBin NOTIFY settingsChanged)
@@ -38,7 +47,8 @@ public:
     static constexpr int kCellH = 108;
     static constexpr int kPadding = 24;
 
-    explicit DesktopIconService(Settings *settings, QObject *parent = nullptr);
+    explicit DesktopIconService(Settings *settings, IconStore *icons = nullptr,
+                                QObject *parent = nullptr);
     ~DesktopIconService() override;
 
     // Pure helpers (unit-testable).
@@ -61,6 +71,8 @@ public:
 
     QVariantList items() const { return m_itemsList; }
     QVariantMap positions() const { return m_positions; }
+    QVariantMap iconKeys() const { return m_iconKeys; }
+    QVariantMap dirSizes() const { return m_dirSizes; }
     QStringList selectedPaths() const;
     bool autoArrange() const;
     bool showRecycleBin() const;
@@ -86,6 +98,7 @@ public:
     Q_INVOKABLE void dropPaths(const QVariantList &paths, const QString &targetPath,
                                const QString &action);
     Q_INVOKABLE void commitLayout(const QVariantList &entries);
+    Q_INVOKABLE void requestDirSize(const QString &path);
     Q_INVOKABLE void setAutoArrange(bool value);
     Q_INVOKABLE void copyPath(const QString &path);
     Q_INVOKABLE void openInExplorer(const QString &path);
@@ -102,6 +115,9 @@ public:
 signals:
     void itemsChanged();
     void layoutChanged();
+    void iconsChanged();
+    void dirSizesChanged();
+    void dirSizeReady(const QString &path, qint64 bytes, bool truncated);
     void selectionChanged();
     void settingsChanged();
     void errorChanged();
@@ -134,6 +150,8 @@ private:
         bool isPublic = false;
         int col = 0;
         int row = 0;
+        qint64 size = 0;
+        qint64 modified = 0;
     };
 
     void setError(const QString &error);
@@ -145,8 +163,12 @@ private:
     void updateWatch();
     void resolveShellMenuContext(const QString &path, bool backdrop, QString *folder,
                                  QStringList *paths) const;
+    static QString iconKeyForItem(const Item &it);
+    void scheduleIcons();
+    void finishIconJob(const QString &path, const QString &key, const QImage &image);
 
     Settings *m_settings = nullptr;
+    IconStore *m_icons = nullptr;
     FileContextMenuClient *m_contextMenu = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;
     QTimer *m_watchTimer = nullptr;
@@ -155,6 +177,16 @@ private:
     QVariantList m_itemsList;
     QVariantMap m_positions;
     QVariantMap m_savedPositions;
+    QVariantMap m_iconKeys;
+    QSet<QString> m_pendingIconKeys;
+    QSet<QString> m_failedIconKeys;
+    QThreadPool m_iconPool;
+    QThreadPool m_dirSizePool;
+    QVariantMap m_dirSizes;
+    QHash<QString, qint64> m_dirSizeTimes;
+    std::shared_ptr<std::atomic<bool>> m_dirSizeCancel;
+    QString m_dirSizePath;
+    bool m_dirSizePending = false;
     QSet<QString> m_selected;
     QSet<QString> m_pendingKnownKeys;
     QStringList m_watchedDirs;

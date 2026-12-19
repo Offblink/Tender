@@ -89,10 +89,15 @@ public:
     /// "打开它的应用" icon), cached per extension/type in IconStore.
     static void applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries);
     static void sortEntriesBy(QVector<FileEntry> &entries, const QString &key, bool desc);
+    /// Shell icon for one file/type (shared by the file window and desktop layer).
+    static QImage shellFileTypeIcon(const QString &path, const QString &extension,
+                                    bool useFileAttributes);
 
     /// §23.4 video first-frame thumbnails via IShellItemImageFactory (Shell
     /// thumbnail handler, no ffmpeg/Media Foundation code needed).
     static bool isVideoExtension(const QString &ext);
+    static bool isImageExtension(const QString &ext);
+    static bool supportsDynWallpaper(const QString &ext);
     static QString videoThumbnailKey(const QString &path, qint64 modified, qint64 size);
     static QImage shellThumbnail(const QString &path, int size = 96);
 

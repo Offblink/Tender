@@ -55,6 +55,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -421,7 +422,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
 
     // Desktop icon layer (D1–D4).
     m_desktopHost = new DesktopShellHost(this);
-    m_desktop = new DesktopIconService(m_settings, this);
+    m_desktop = new DesktopIconService(m_settings, m_icons, this);
     connect(m_desktop, &DesktopIconService::openFolderRequested, this,
             [this](const QString &path) { openFileWindow(path); });
     connect(m_desktop, &DesktopIconService::revealRequested, this,
@@ -3107,9 +3108,29 @@ void ShellController::cycleTaskbarWindow(int delta)
 void ShellController::toggleTrayOverflow()
 {
     // Native tray overflow (user reverted the self-drawn panel 2026-12-19):
-    // TrayProbe opens/closes the real Windows overflow island via UIA.
+    // TrayProbe opens/closes the real Windows overflow island via UIA on a
+    // dedicated worker thread (never blocks the GUI thread; in-flight dedup).
+    if (m_trayToggleBusy)
+        return;
+    m_trayToggleBusy = true;
+    QPointer<ShellController> self(this);
+    TrayProbe::toggleNativeOverflowAsync([self](bool, const QString &) {
+        if (self)
+            self->m_trayToggleBusy = false;
+    }, false);
+}
+
+void ShellController::toggleTrayOverflowSync()
+{
     QString error;
-    TrayProbe::toggleNativeOverflow(&error);
+    TrayProbe::toggleNativeOverflow(&error, true);
+}
+
+void ShellController::openDynForImage(const QString &path)
+{
+    if (m_wallpaper && !path.isEmpty())
+        m_wallpaper->setPresetPath(path);
+    openPage(QStringLiteral("dyn"));
 }
 
 // ---------------- Pinned apps ----------------
@@ -3540,9 +3561,10 @@ void ShellController::showContextMenu(const QString &kind, const QString &payloa
     int items = 3;
     if (kind == QStringLiteral("app"))
         items = 4;
-    else if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window")
-             || kind == QStringLiteral("start"))
+    else if (kind == QStringLiteral("pinned") || kind == QStringLiteral("window"))
         items = 2;
+    else if (kind == QStringLiteral("start"))
+        items = 1;
     const int w = 224;
     const int h = 16 + items * 44;
     const QRect g = primaryGeometry();
@@ -3976,6 +3998,7 @@ void ShellController::shutdown()
         m_desktopHost->deactivate();
     if (m_desktop)
         m_desktop->stop();
+    TrayProbe::shutdownOverflowWorker();
     if (m_desktopWindow && m_desktopWindow->isVisible())
         m_desktopWindow->hide();
     if (m_taskManager)

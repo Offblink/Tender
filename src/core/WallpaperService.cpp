@@ -108,6 +108,7 @@ struct WallpaperService::Impl
 
     QString path;
     QString crop;
+    QString presetPath;
     QString error;
     bool active = false;
 
@@ -520,6 +521,23 @@ qreal WallpaperService::screenAspect() const
     if (vw <= 0 || vh <= 0)
         return 0.0;
     return qreal(vw) / qreal(vh);
+}
+
+QString WallpaperService::presetPath() const
+{
+    return d->presetPath;
+}
+
+void WallpaperService::setPresetPath(const QString &path)
+{
+    d->presetPath = QDir::toNativeSeparators(path.trimmed());
+}
+
+QString WallpaperService::takePresetPath()
+{
+    const QString out = d->presetPath;
+    d->presetPath.clear();
+    return out;
 }
 
 void WallpaperService::pickGif()

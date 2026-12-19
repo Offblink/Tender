@@ -56,13 +56,20 @@ Item {
         radius: Expressive.shapeLgInc
         color: root.selected
             ? Expressive.withAlpha(App.accentColor, 0.22)
-            : (root.hovered ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerLow)
+            : (root.hovered
+               ? Expressive.withAlpha(App.accentColor, 0.12)
+               : Expressive.surfaceContainerLow)
         border.width: root.selected ? 2 : (root.hovered ? 1 : 0)
         border.color: root.selected
             ? App.accentColor
-            : Expressive.withAlpha(Expressive.outlineVariant, 0.7)
+            : Expressive.withAlpha(App.accentColor, 0.50)
 
         Behavior on color {
+            ColorAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+            }
+        }
+        Behavior on border.color {
             ColorAnimation {
                 duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }

@@ -5,6 +5,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
+
 /// M-T Route A: read-only UI Automation access to the Windows tray (resident
 /// area + overflow island `TopLevelWindowForOverflowXamlIsland`). No injection,
 /// no registry writes, no admin. Every action degrades to the native overflow
@@ -27,7 +29,13 @@ QVariantList collectOverflowItems(bool *ok = nullptr, QString *error = nullptr);
 bool invokeOverflowItem(const QString &name, QString *error = nullptr);
 bool leftClickOverflowItem(const QString &name, QString *error = nullptr);
 bool contextOverflowItem(const QString &name, QString *error = nullptr);
-bool toggleNativeOverflow(QString *error = nullptr);
+bool toggleNativeOverflow(QString *error = nullptr, bool settle = true);
+/// Interactive path: runs the UIA toggle on a dedicated worker thread with a
+/// cached chevron element; `done(ok, error)` is queued back to the caller's
+/// thread. No 140ms settle wait unless `settle` is true.
+void toggleNativeOverflowAsync(std::function<void(bool, const QString &)> done,
+                               bool settle = false);
+void shutdownOverflowWorker();
 
 /// `--tray-probe <file.json>` implementation.
 bool probeToFile(const QString &file, const QString &tenderVersion);
