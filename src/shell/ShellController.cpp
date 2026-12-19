@@ -1650,6 +1650,7 @@ void ShellController::setFolderHandlerEnabled(bool enabled)
     }
     if (!enabled) {
         m_folderAssoc->restore();
+        m_folderAssocApplied = false;
         m_settings->setFolderHandler(false);
         m_settings->setAssocStatus(QStringLiteral("disabled"));
         m_assocTimer.stop();
@@ -1658,6 +1659,7 @@ void ShellController::setFolderHandlerEnabled(bool enabled)
     }
     const FolderAssociationResult result = m_folderAssoc->apply();
     if (result.ok) {
+        m_folderAssocApplied = true;
         m_settings->setFolderHandler(true);
         m_settings->setAssocStatus(QStringLiteral("ok"));
         const QString build = FolderAssociation::windowsBuildString();
@@ -1705,6 +1707,7 @@ void ShellController::reapplyFolderAssociation()
     }
     const FolderAssociationResult result = m_folderAssoc->apply();
     if (result.ok) {
+        m_folderAssocApplied = true;
         m_settings->setFolderHandler(true);
         m_settings->setAssocStatus(QStringLiteral("ok"));
         const QString build = FolderAssociation::windowsBuildString();
@@ -1724,11 +1727,24 @@ void ShellController::restoreFolderAssociation()
 {
     if (!m_settings || !m_folderAssoc)
         return;
+    m_folderAssocApplied = false;
     const FolderAssociationResult result = m_folderAssoc->restore();
     m_settings->setFolderHandler(false);
     m_assocTimer.stop();
     m_settings->setAssocStatus(result.ok ? QStringLiteral("disabled")
                                          : QStringLiteral("failed"));
+    emit assocChanged();
+}
+
+void ShellController::restoreFolderAssociationForExit()
+{
+    if (m_noFolderRedirect || !m_folderAssoc || !m_folderAssocApplied)
+        return;
+    m_folderAssocApplied = false;
+    const FolderAssociationResult result = m_folderAssoc->restore();
+    if (m_settings && result.ok)
+        m_settings->setAssocStatus(QStringLiteral("disabled"));
+    // Keep fileManager.folderHandler=true: the next start re-applies the verb.
     emit assocChanged();
 }
 
@@ -1752,6 +1768,8 @@ void ShellController::reconcileFolderAssociation()
         return;
     }
     const FolderAssociationResult result = m_folderAssoc->reconcile(m_settings->selfHeal());
+    if (result.ok)
+        m_folderAssocApplied = true;
     QString status = result.status;
     if (!result.ok && status == QStringLiteral("failed"))
         status = m_settings->redirectWindows() ? QStringLiteral("fallback")
@@ -4220,11 +4238,8 @@ void ShellController::start(bool enableHookAndTray)
         }
     }
     if (!m_noFolderRedirect && m_settings) {
-        const QString build = FolderAssociation::windowsBuildString();
         if (m_settings->folderHandler()) {
-            reconcileFolderAssociation();
-            if (!build.isEmpty())
-                m_settings->setEnvLastBuild(build);
+            reapplyFolderAssociation();
             if (m_settings->selfHeal())
                 m_assocTimer.start();
         } else {
@@ -4389,6 +4404,7 @@ void ShellController::shutdown()
     m_assocTimer.stop();
     if (m_shellWatcher)
         m_shellWatcher->stop();
+    restoreFolderAssociationForExit();
     if (m_notifyService)
         m_notifyService->shutdown();
     if (m_routines)

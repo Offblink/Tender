@@ -46,6 +46,7 @@
 #include <QLocalSocket>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
+#include <QSessionManager>
 #include <QQmlContext>
 #include <QThread>
 #include <QTimer>
@@ -988,6 +989,22 @@ int main(int argc, char **argv)
         controller.setNoFolderRedirect(parser.isSet(noFolderRedirectOpt)
                                        || parser.isSet(redirectProbeOpt));
         controller.setNoDesktopLayer(parser.isSet(noDesktopLayerOpt));
+
+        // Windows logoff/shutdown: WM_QUERYENDSESSION/WM_ENDSESSION surface as
+        // QGuiApplication session signals; drop the HKCU folder verb override
+        // before the session ends so opening a folder without Tender stays native.
+        QObject::connect(&app, &QGuiApplication::commitDataRequest, &controller,
+                         [&controller](QSessionManager &) {
+                             controller.restoreFolderAssociationForExit();
+                         },
+                         Qt::DirectConnection);
+        QObject::connect(&app, &QGuiApplication::saveStateRequest, &controller,
+                         [&controller](QSessionManager &) {
+                             controller.restoreFolderAssociationForExit();
+                         },
+                         Qt::DirectConnection);
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &controller,
+                         [&controller]() { controller.shutdown(); });
 
         QObject::connect(&server, &QLocalServer::newConnection, &controller, [&server, &controller]() {
             while (QLocalSocket *sock = server.nextPendingConnection()) {

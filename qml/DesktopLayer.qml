@@ -414,7 +414,7 @@ Window {
     function findFolderTarget(gx, gy) {
         for (var i = 0; i < items.length; ++i) {
             var it = items[i]
-            if (!it.isDir)
+            if (!it.isDir && !it.isDirShortcut)
                 continue
             if (!isOnCurrentPage(it.path))
                 continue
@@ -1876,6 +1876,7 @@ Window {
                 iconKey: Desktop.iconKeys && Desktop.iconKeys[itemPath]
                     ? String(Desktop.iconKeys[itemPath]) : ""
                 isDir: modelData.isDir
+                isDirShortcut: modelData.isDirShortcut === true
                 isLnk: modelData.isLnk === true
                        || String(modelData.extension || "").toLowerCase() === "lnk"
                 isRecycle: modelData.isRecycle

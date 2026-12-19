@@ -14,6 +14,7 @@ Item {
     property bool selected: false
     property bool cut: false
     property bool isDir: false
+    property bool isDirShortcut: false
     property bool isLnk: false
     property bool isRecycle: false
     property bool renaming: false
@@ -295,7 +296,7 @@ Item {
 
     DropArea {
         anchors.fill: parent
-        enabled: root.isDir
+        enabled: root.isDir || root.isDirShortcut
         onEntered: (drag) => {
             root.dropHighlight = true
             root.dragHover(drag.proposedAction)

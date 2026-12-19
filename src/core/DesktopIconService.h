@@ -54,7 +54,8 @@ public:
     static int computeRows(int height) { return qMax(1, (height - 2 * kPadding) / kCellH); }
 
     explicit DesktopIconService(Settings *settings, IconStore *icons = nullptr,
-                                QObject *parent = nullptr);
+                                QObject *parent = nullptr,
+                                const QStringList &desktopDirsOverride = QStringList());
     ~DesktopIconService() override;
 
     // Pure helpers (unit-testable).
@@ -77,6 +78,9 @@ public:
     static bool savePositions(const QString &file, const QVariantMap &positionsByPath, int columns);
     static QString desktopIconsJsonPath();
     static bool probeToFile(const QString &file);
+    /// Resolve a directory shortcut (.lnk/.url) to its target directory.
+    /// Returns an empty string when the target is missing or not a directory.
+    static QString resolvedDirShortcutTarget(const QString &lnkPath);
 
     void start();
     void stop();
@@ -180,6 +184,7 @@ private:
         QString extension;
         bool isDir = false;
         bool isDirShortcut = false;
+        QString shortcutTargetDir;
         bool isLnk = false;
         bool isRecycle = false;
         bool isPublic = false;
@@ -205,6 +210,7 @@ private:
                        const QImage &image);
 
     Settings *m_settings = nullptr;
+    QStringList m_desktopDirsOverride;
     IconStore *m_icons = nullptr;
     FileContextMenuClient *m_contextMenu = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;

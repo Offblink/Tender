@@ -226,6 +226,9 @@ public:
     Q_INVOKABLE void setSelfHealEnabled(bool enabled);
     Q_INVOKABLE void reapplyFolderAssociation();
     Q_INVOKABLE void restoreFolderAssociation();
+    /// Restore folder verb override on exit/session end; keeps the
+    /// fileManager.folderHandler setting so the next start re-applies. Idempotent.
+    void restoreFolderAssociationForExit();
     bool folderHandlerEnabled() const;
     bool redirectWindowsEnabled() const;
     bool selfHealEnabled() const;
@@ -634,6 +637,7 @@ private:
     QList<HTHUMBNAIL> m_thumbnails;
 
     bool m_shutdown = false;
+    bool m_folderAssocApplied = false;
     qreal m_settingsScrollY = 0;
     QString m_lockTrayAction;
 };

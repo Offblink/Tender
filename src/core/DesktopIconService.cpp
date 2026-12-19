@@ -102,9 +102,11 @@ private:
 
 } // namespace
 
-DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QObject *parent)
+DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QObject *parent,
+                                       const QStringList &desktopDirsOverride)
     : QObject(parent)
     , m_settings(settings)
+    , m_desktopDirsOverride(desktopDirsOverride)
     , m_icons(icons)
 {
     m_iconPool.setMaxThreadCount(1);
@@ -510,6 +512,18 @@ QString DesktopIconService::desktopIconsJsonPath()
     return QDir(Settings::configDir()).filePath(QStringLiteral("desktop-icons.json"));
 }
 
+QString DesktopIconService::resolvedDirShortcutTarget(const QString &lnkPath)
+{
+    const QString resolved = winutil::resolveShortcutTarget(lnkPath);
+    if (resolved.isEmpty())
+        return {};
+    const QString native = QDir::toNativeSeparators(QFileInfo(resolved).absoluteFilePath());
+    const DWORD attrs = GetFileAttributesW(native.toStdWString().c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+        return {};
+    return native;
+}
+
 bool DesktopIconService::probeToFile(const QString &file)
 {
     Settings settings;
@@ -545,6 +559,8 @@ bool DesktopIconService::probeToFile(const QString &file)
         o.insert(QStringLiteral("row"), it.row);
         o.insert(QStringLiteral("page"), it.page);
         o.insert(QStringLiteral("isDir"), it.isDir);
+        o.insert(QStringLiteral("isDirShortcut"), it.isDirShortcut);
+        o.insert(QStringLiteral("shortcutTargetDir"), it.shortcutTargetDir);
         o.insert(QStringLiteral("isLnk"), it.isLnk);
         o.insert(QStringLiteral("isRecycle"), it.isRecycle);
         o.insert(QStringLiteral("isPublic"), it.isPublic);
@@ -832,7 +848,8 @@ void DesktopIconService::setWatching(bool enabled)
 
 void DesktopIconService::updateWatch()
 {
-    const QStringList dirs = desktopDirectories();
+    const QStringList dirs = m_desktopDirsOverride.isEmpty() ? desktopDirectories()
+                                                             : m_desktopDirsOverride;
     QStringList want;
     for (const QString &d : dirs) {
         if (!d.isEmpty() && QDir(d).exists())
@@ -851,7 +868,8 @@ void DesktopIconService::updateWatch()
 
 void DesktopIconService::refresh()
 {
-    const QStringList dirs = desktopDirectories();
+    const QStringList dirs = m_desktopDirsOverride.isEmpty() ? desktopDirectories()
+                                                             : m_desktopDirsOverride;
     const QString userDir = dirs.value(0);
     const QString publicDir = dirs.value(1);
     m_desktopDir = userDir;
@@ -872,12 +890,17 @@ void DesktopIconService::refresh()
             it.dirPath = dir;
             it.isDir = e.isDir;
             it.isDirShortcut = e.isDirShortcut;
+            if (it.isDirShortcut) {
+                it.shortcutTargetDir = resolvedDirShortcutTarget(it.key);
+                if (it.shortcutTargetDir.isEmpty())
+                    it.isDirShortcut = false;
+            }
             it.extension = e.extension;
             it.isLnk = !e.isDir && e.extension.compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0;
             it.isPublic = isPublic;
             it.size = e.size;
             it.modified = e.modified;
-            it.iconKind = e.isDirShortcut
+            it.iconKind = it.isDirShortcut
                 ? QStringLiteral("folder")
                 : FileIconTheme::kindFor(it.name, e.isDir, e.extension, it.isLnk);
             merged.insert(it.fileName.toLower(), it);
@@ -1026,6 +1049,8 @@ void DesktopIconService::refresh()
     for (const Item &it : items) {
         sig += it.key + QChar(0x1f) + it.name + QChar(0x1f) + it.iconKind + QChar(0x1f)
             + (it.isDir ? QLatin1Char('1') : QLatin1Char('0')) + QChar(0x1f)
+            + (it.isDirShortcut ? QLatin1Char('1') : QLatin1Char('0')) + QChar(0x1f)
+            + it.shortcutTargetDir + QChar(0x1f)
             + QString::number(it.size) + QChar(0x1e);
     }
     const bool itemsDiffer = sig != m_signature;
@@ -1042,6 +1067,8 @@ void DesktopIconService::refresh()
         m.insert(QStringLiteral("name"), it.name);
         m.insert(QStringLiteral("fileName"), it.fileName);
         m.insert(QStringLiteral("isDir"), it.isDir);
+        m.insert(QStringLiteral("isDirShortcut"), it.isDirShortcut);
+        m.insert(QStringLiteral("shortcutTargetDir"), it.shortcutTargetDir);
         m.insert(QStringLiteral("isLnk"), it.isLnk);
         m.insert(QStringLiteral("isRecycle"), it.isRecycle);
         m.insert(QStringLiteral("isPublic"), it.isPublic);
@@ -1867,7 +1894,17 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
 
     QString dest;
     if (const Item *it = findItem(target)) {
-        dest = it->isRecycle ? QString() : (it->isDir ? it->key : it->dirPath);
+        if (it->isRecycle) {
+            dest = QString();
+        } else if (it->isDir) {
+            dest = it->key;
+        } else if (it->isDirShortcut) {
+            dest = resolvedDirShortcutTarget(it->key);
+            if (dest.isEmpty())
+                return; // target vanished/not a directory: never fall back to the desktop
+        } else {
+            dest = it->dirPath;
+        }
     } else if (!target.isEmpty() && QFileInfo(target).isDir()) {
         dest = QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath());
     }

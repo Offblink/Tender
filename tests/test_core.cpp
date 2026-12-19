@@ -160,6 +160,7 @@ private slots:
     void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
     void winUtilShortcutTarget();
+    void desktopDirShortcutDropTarget();
     void appRegistryLockTargetPath();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
@@ -1609,6 +1610,122 @@ void TestCore::winUtilShortcutTarget()
     QCOMPARE(winutil::resolveShortcutTarget(lnkPath).toLower(), targetExe.toLower());
     QVERIFY(winutil::resolveShortcutTarget(QString()).isEmpty());
     if (SUCCEEDED(hr))
+        CoUninitialize();
+}
+
+void TestCore::desktopDirShortcutDropTarget()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QDir root(dir.path());
+    QVERIFY(root.mkdir(QStringLiteral("target")));
+    QVERIFY(root.mkdir(QStringLiteral("links")));
+    const QString targetDir = QDir::toNativeSeparators(QDir(root.filePath(QStringLiteral("target"))).absolutePath());
+    const QString filePath = QDir::toNativeSeparators(root.filePath(QStringLiteral("plain.txt")));
+    {
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    const QString linksDir = root.filePath(QStringLiteral("links"));
+
+    // Directory shortcut resolves to its target directory.
+    const QString dirLnk = FileManagerService::createShellShortcut(targetDir, linksDir);
+    QVERIFY(!dirLnk.isEmpty());
+    QCOMPARE(DesktopIconService::resolvedDirShortcutTarget(dirLnk), targetDir);
+
+    // File shortcut is not a folder drop target.
+    const QString fileLnk = FileManagerService::createShellShortcut(filePath, linksDir);
+    QVERIFY(!fileLnk.isEmpty());
+    QVERIFY(DesktopIconService::resolvedDirShortcutTarget(fileLnk).isEmpty());
+
+    // Missing target and empty input resolve to nothing rather than a fallback.
+    QVERIFY(DesktopIconService::resolvedDirShortcutTarget(QString()).isEmpty());
+    QVERIFY(DesktopIconService::resolvedDirShortcutTarget(
+                QDir::toNativeSeparators(root.filePath(QStringLiteral("missing.lnk"))))
+                .isEmpty());
+
+    // Service level: expose dir shortcut fields and route drops to its target.
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    const QByteArray prevConfigDir = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const QString deskDir = QDir::toNativeSeparators(root.filePath(QStringLiteral("desk")));
+    QVERIFY(root.mkdir(QStringLiteral("desk")));
+    const QString deskTarget = QDir::toNativeSeparators(deskDir + QStringLiteral("/target"));
+    QVERIFY(QDir().mkpath(deskTarget));
+    const QString dragFile = QDir::toNativeSeparators(deskDir + QStringLiteral("/drag.txt"));
+    {
+        QFile f(dragFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("d");
+    }
+    const QString insideFile = QDir::toNativeSeparators(deskTarget + QStringLiteral("/inside.txt"));
+    {
+        QFile f(insideFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("i");
+    }
+    const QString deskLnk = FileManagerService::createShellShortcut(deskTarget, deskDir);
+    QVERIFY(!deskLnk.isEmpty());
+    {
+        Settings settings;
+        DesktopIconService svc(&settings, nullptr, nullptr, QStringList{deskDir});
+        svc.refresh();
+        bool foundShortcut = false;
+        for (const QVariant &v : svc.items()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("path")).toString().compare(deskLnk, Qt::CaseInsensitive) != 0)
+                continue;
+            foundShortcut = true;
+            QCOMPARE(m.value(QStringLiteral("isDirShortcut")).toBool(), true);
+            QCOMPARE(m.value(QStringLiteral("shortcutTargetDir")).toString(), deskTarget);
+        }
+        QVERIFY(foundShortcut);
+
+        QSignalSpy transferSpy(&svc, &DesktopIconService::transferRequested);
+        svc.dropPaths({dragFile}, deskLnk, QStringLiteral("move"));
+        QCOMPARE(transferSpy.count(), 1);
+        QCOMPARE(transferSpy.at(0).at(0).toString(), QStringLiteral("move"));
+        QCOMPARE(transferSpy.at(0).at(1).toStringList(), QStringList{dragFile});
+        QCOMPARE(transferSpy.at(0).at(2).toString(), deskTarget);
+        svc.dropPaths({dragFile}, deskLnk, QStringLiteral("copy"));
+        QCOMPARE(transferSpy.count(), 2);
+        QCOMPARE(transferSpy.at(1).at(0).toString(), QStringLiteral("copy"));
+        QCOMPARE(transferSpy.at(1).at(2).toString(), deskTarget);
+
+        // Same-folder and descendant guards still apply with resolved targets.
+        svc.dropPaths({insideFile}, deskLnk, QStringLiteral("move"));
+        svc.dropPaths({deskDir}, deskLnk, QStringLiteral("move"));
+        QCOMPARE(transferSpy.count(), 2);
+        // Alt-drop creates a shortcut inside the target directory.
+        svc.dropPaths({dragFile}, deskLnk, QStringLiteral("link"));
+        const QString expectedLnk = QDir::toNativeSeparators(
+            QDir(deskTarget).filePath(QStringLiteral("drag.txt.lnk")));
+        QVERIFY(GetFileAttributesW(expectedLnk.toStdWString().c_str()) != INVALID_FILE_ATTRIBUTES);
+        QCOMPARE(transferSpy.count(), 2);
+
+        // Target vanished: drop is ignored (not moved to the desktop) and the
+        // refreshed item stops advertising itself as a dir shortcut.
+        QVERIFY(QDir().rename(deskTarget, deskDir + QStringLiteral("/target-gone")));
+        svc.dropPaths({dragFile}, deskLnk, QStringLiteral("move"));
+        QCOMPARE(transferSpy.count(), 2);
+        svc.refresh();
+        for (const QVariant &v : svc.items()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("path")).toString().compare(deskLnk, Qt::CaseInsensitive) != 0)
+                continue;
+            QCOMPARE(m.value(QStringLiteral("isDirShortcut")).toBool(), false);
+            QVERIFY(m.value(QStringLiteral("shortcutTargetDir")).toString().isEmpty());
+        }
+    }
+    if (prevConfigDir.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfigDir);
+
+    if (SUCCEEDED(comHr))
         CoUninitialize();
 }
 
@@ -4613,6 +4730,16 @@ void TestCore::folderAssociationApplyReconcileRestore()
     QCOMPARE(merged, QStringLiteral("%SystemRoot%\\Explorer.exe"));
     QVERIFY(reg.readMergedString(commandKey, QStringLiteral("DelegateExecute"), &merged));
     QCOMPARE(merged, QStringLiteral("{11dbb47c-a525-400b-9e80-a54615a090c0}"));
+
+    // Exit restores the tree; the next start re-applies it and snapshots again.
+    const FolderAssociationResult reapplied = assoc.apply();
+    QVERIFY(reapplied.ok);
+    QVERIFY(reg.readString(commandKey, QString(), &value));
+    QCOMPARE(value, FolderAssociation::expectedCommand(exe));
+    QVERIFY(QFileInfo::exists(assoc.backupFile()));
+    QVERIFY(assoc.restore().ok);
+    QVERIFY(!reg.keyExists(openKey));
+    QVERIFY(!QFileInfo::exists(assoc.backupFile()));
 
     // A pre-existing HKCU customization is snapshotted and restored verbatim.
     reg.hkcu[openKey];
