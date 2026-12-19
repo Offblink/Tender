@@ -1418,7 +1418,7 @@
 ### 43.1 人脸界面简化与成功对勾
 
 - `qml/LockOverlay.qml`：`overlayFaceUsable` 时用 `TenderGlyph kind:"face"` 占据原锁图标（`\uE72E`）位置（不可用时保留锁图标）；删除标题下方的人脸预览/状态文字/「重试人脸」行与底部「只遮挡屏幕，不会停止程序运行」；`faceState` 进入 `mismatch/timeout/error` 时笑脸左右摇头（`faceShakeAnim`，`reducedMotion` 跳过）；点击图标调用 `Lock.retryFaceVerify()`；识别成功时图标换成 `TenderGlyph kind:"check"`。
-- `qml/pages/LockPage.qml`：删除安全卡片里整个「人脸识别」区块（预览、标题/徽标、说明、`重新录入`/`删除人脸`、`锁定后自动识别人脸`、`未单独录入人脸的应用使用主人脸`）；规则卡片上的 `录入人脸`/`删除人脸`/人脸状态、PIN 验证弹窗与录入弹窗保持不变（预览移除后仅笑脸/对勾 + 文字/阶段进度）。**⚠️ 用户纠正：理解错了——只应去掉左侧笑脸预览方块，整个区块需恢复，见 §44.1（尚未实现）。**
+- `qml/pages/LockPage.qml`：删除安全卡片里整个「人脸识别」区块（预览、标题/徽标、说明、`重新录入`/`删除人脸`、`锁定后自动识别人脸`、`未单独录入人脸的应用使用主人脸`）；规则卡片上的 `录入人脸`/`删除人脸`/人脸状态、PIN 验证弹窗与录入弹窗保持不变（预览移除后仅笑脸/对勾 + 文字/阶段进度）。**⚠️ 用户纠正：理解错了——只应去掉左侧笑脸预览方块，整个区块需恢复，见 §44.1；已于第二十四轮恢复，记录见 §45.1。**
 - `qml/components/TenderGlyph.qml`：新增 `kind:"check"`（圆圈 + 对勾，24×24 线描）。`qml/components/FacePreview.qml` 在 `Lock.faceState === "matched" || "done"` 时显示对勾替代笑脸，边框/图标用强调色。
 - `src/core/LockService.{h,cpp}`：`onFaceVerified` 不再立即解锁/发 `faceGranted`，而是保留 `matched` 状态 650ms（`m_faceSuccessTimer` / `finishFaceSuccess()`）：遮罩在 `overlayFaceUsable` 下显示对勾后解锁，主 PIN 弹窗显示对勾后发 `faceGranted` 并关闭；`startFaceVerify`/`cancelFaceVerify`/`hideOverlay` 清理挂起定时器；遮罩在挂起期间被隐藏或规则切换则忽略；录入完成 `done` 状态持续显示对勾。真人录入与解锁验收按用户要求不做。
 - 验证（scratch，`TENDER_CONFIG_DIR` 隔离，预置含 DPAPI 假模板与 PIN 的 `lock.json`）：`--show-page lock --grab-window pageWindow` 截图确认安全卡片只剩 修改 PIN / 修改密保问题 / 生成恢复码 与文字，无人脸区块；规则卡片仍显示「录入人脸/删除人脸」与人脸来源；`--lock-preview --lock-preview-name 记事本 --grab-window lockOverlayWindow` 截图确认笑脸位于原锁图标位置、无摄像头画面/状态文字/重试按钮/底部一句。
@@ -1456,9 +1456,9 @@
 - `TenderTests` 构建 + `ctest` 全绿；`Tender` 构建成功（QML 全量 qmlcachegen 后增量 60s）。
 - 最终部署：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `F46BCF678A3689B118113922C6CCA6AF4404F1AE49989C904458D43BDFF3747F`；部署后 dist Tender 运行中（pid `3204`，Responding=True）。
 
-## 44. 2026-12-20 用户纠正与新增待办（**仅记录，尚未实现**；用户要求先写 handoff/spec）
+## 44. 2026-12-20 用户纠正与新增待办（**已于第二十四轮实现，见 §45**；以下保留当时的查证记录）
 
-> 用户原话（依次）：「你在做什么，我让你去掉这个笑脸就好，你把全部去掉干嘛」；「我发现现在退出系统后打开文件夹就会自动唤起tender，这绝对是一个Bug！我认为，最小的改动是你关闭系统前将接管文件夹的注册表抹掉，打开系统再注册」；「对于目录的快捷方式，你应该允许文件直接拖入」。用户随后指示「别实现，写进handoff里」「spec也要改呀」。以下均已查证代码落点，**未改代码、未构建、未部署、未提交**。
+> 用户原话（依次）：「你在做什么，我让你去掉这个笑脸就好，你把全部去掉干嘛」；「我发现现在退出系统后打开文件夹就会自动唤起tender，这绝对是一个Bug！我认为，最小的改动是你关闭系统前将接管文件夹的注册表抹掉，打开系统再注册」；「对于目录的快捷方式，你应该允许文件直接拖入」。用户随后指示「别实现，写进handoff里」「spec也要改呀」。以下为当时已查证的代码落点；第二十四轮已按下方要求实现并验证，记录见 §45。
 
 ### 44.1 LockPage 人脸识别：只去掉笑脸预览，恢复整个设置区块
 
@@ -1491,3 +1491,41 @@
   - `qml/DesktopLayer.qml::findFolderTarget()` 只遍历 `it.isDir` → 文件拖动经过目录快捷方式不会高亮/命中；`dropHighlight` 也只按 `fileDropTarget` 判定。
   - `DesktopIconService::dropPaths()` 落点解析：`if (const Item *it = findItem(target)) dest = it->isRecycle ? QString() : (it->isDir ? it->key : it->dirPath);` → 对目录快捷方式会落到 `dirPath`（桌面本身）而不是 `.lnk` 目标目录。
 - **实现方向（待用户点名）**：把 `isDirShortcut`（可选同时暴露解析后的目标目录）加入 `m_itemsList` / QML delegate 属性；`DesktopIconCard` DropArea 对 `isDir || isDirShortcut` 启用；`DesktopLayer.findFolderTarget` 与拖拽提示把目录快捷方式当文件夹；`DesktopIconService::dropPaths` 对 `isDirShortcut` 用 `winutil::resolveShortcutTarget(it->key)` 解析并校验目标目录作为 `dest`（保持原有 copy/link/move 语义与自身/子孙守卫；`.lnk` 目标为文件时仍不作为目录落点）。涉及文件：`src/core/DesktopIconService.cpp/.h`、`qml/DesktopLayer.qml`、`qml/components/DesktopIconCard.qml`；详见 `docs/SPEC-DESKTOP-ICONS.md` §20。
+
+## 45. 2026-12-20 第二十四轮实现记录（§44 三项）
+
+### 45.1 LockPage 人脸区块恢复（只去笑脸预览）
+
+- `qml/pages/LockPage.qml` 安全卡片恢复分隔线与完整「人脸识别」区块（标题 + 状态徽标、说明文字、`重新录入`/`删除人脸` 按钮、`锁定后自动识别人脸` 与 `未单独录入人脸的应用使用主人脸` 两个开关），**不含** `FacePreview` 笑脸预览方块；原 `Row { FacePreview; Column }` 改为 `Column` 直接占满整行。
+- 规则卡片上的 `录入人脸`/`删除人脸`/人脸来源、PIN 验证弹窗与录入弹窗保持上一轮现状不变。
+- 验证（scratch、隔离配置、复制真实 `lock.json` 只读）：`--show-page lock --grab-window pageWindow` 截图确认安全卡片依次为 修改 PIN / 修改密保问题 / 生成恢复码 / 密保问题与恢复码状态 / 分隔线 / 人脸识别（已启用徽标 + 说明 + 重新录入 + 删除人脸 + 两个开关），布局无左侧笑脸预览、无重叠；stderr 无 QML 警告。
+
+### 45.2 退出/关机前还原文件夹接管，启动时重新注册（§44.2）
+
+- `src/shell/ShellController.{h,cpp}`：新增 `m_folderAssocApplied` 记录**本进程**是否确实应用了文件夹接管（`setFolderHandlerEnabled(true)`、`reapplyFolderAssociation()`、`reconcileFolderAssociation()` repair 成功时置 true；用户关闭/还原时置 false）；新增幂等 `restoreFolderAssociationForExit()`：仅当 `!m_noFolderRedirect && m_folderAssocApplied` 时调用 `FolderAssociation::restore()`，成功后 `assocStatus=disabled`，**保持 `fileManager.folderHandler=true`** 供下次启动重新应用；`shutdown()` 开头调用它（`shutdown()` 本身仍有 `m_shutdown` 幂等守卫）。
+- `src/main.cpp`：连接 Qt 6 的 `QGuiApplication::commitDataRequest` / `saveStateRequest`（Qt 6 信号在 `QGuiApplication` 上，非 `QSessionManager`；`Qt::DirectConnection`）直接调用 `restoreFolderAssociationForExit()`，处理 Windows 注销/关机的 `WM_QUERYENDSESSION` / `WM_ENDSESSION`；另连 `QCoreApplication::aboutToQuit → controller.shutdown()` 兜底。
+- `ShellController::start()`：`folderHandler=true` 时由原来的 `reconcileFolderAssociation()`（依赖 `selfHeal` 才 repair）改为无条件 `reapplyFolderAssociation()`（`apply()` 写回接管并新建快照），再按 `selfHeal` 启动 10 分钟定时器。
+- 验证：
+  - ctest 新增/扩展 `folderAssociationApplyReconcileRestore`：apply → restore（退出）→ 再 apply（下次启动）→ restore，快照重建与 HKCU 清理均正确。
+  - scratch（`TENDER_CONFIG_DIR` 隔离、`fileManager.folderHandler=true`，HKCU 初始无键）：启动后 HKCU 命令=`"<dist-smoke>\Tender.exe" --open-folder "%1"` + 空 `DelegateExecute`，scratch `folder-association.json` 生成；`--quit-after` 正常退出后 HKCU 键整树删除、backup 删除、`config.ini` 仍 `fileManager.folderHandler=true`。
+  - 部署后真实 Tender（pid 15072）：向可见 `QWindow` `PostMessage(WM_QUERYENDSESSION)` 模拟会话结束 → HKCU 键整树删除、真实 `folder-association.json` 删除、`config.ini` 仍 `folderHandler=true`、`assocStatus=disabled`，进程仍 Responding；随后重启 Tender 启动无条件重新注册（接管写回 + 重新生成干净快照）。
+  - `--restore-folder-association` CLI 未改动。
+
+### 45.3 桌面目录快捷方式接受文件拖入（§44.3）
+
+- `src/core/DesktopIconService.{h,cpp}`：
+  - 新增 `Item::shortcutTargetDir`；`refresh()` 对 `isDirShortcut` 项调用新增静态 `resolvedDirShortcutTarget()`（解析 `.lnk/.url` 目标并校验 `FILE_ATTRIBUTE_DIRECTORY`）；目标缺失/非目录时清除 `isDirShortcut`。
+  - `m_itemsList`（QML）与 `--desktop-probe` JSON 暴露 `isDirShortcut`、`shortcutTargetDir`；`signature` 纳入这两个字段以触发 `itemsChanged`。
+  - `dropPaths()`：落点为 `isDirShortcut` 时动态解析并校验目标目录作为 `dest`（目标消失时直接忽略，不回退到桌面目录）；保持 move/copy/link 语义与 `isDescendantOrSelf` / 同父目录守卫。
+  - 构造函数新增可选 `desktopDirsOverride`（默认空 = 真实桌面目录），供单测注入 scratch 桌面而不触碰真实桌面。
+- `qml/components/DesktopIconCard.qml`：新增 `isDirShortcut` 属性，`DropArea.enabled: root.isDir || root.isDirShortcut`（外部拖入高亮/提示/drop 与真实文件夹一致）。
+- `qml/DesktopLayer.qml`：`findFolderTarget()` 接受 `isDir || isDirShortcut`（内部文件拖动高亮、浮层「移到/复制到/在…创建快捷方式」提示与松手落点）；delegate 传入 `isDirShortcut`。
+- 验证：
+  - `--desktop-probe`（scratch 配置，只读扫描）：真实桌面 `屏幕截图.lnk` 输出 `isDirShortcut=true`、`shortcutTargetDir=C:\Users\37549\Pictures\Screenshots`、`iconKind=folder`；普通程序快捷方式 `isDirShortcut=false`、`shortcutTargetDir=""`。
+  - 新增单测 `desktopDirShortcutDropTarget`：目录快捷方式解析到目标目录、文件快捷方式/缺失/空输入返回空；`DesktopIconService` 注入 scratch 桌面后 item 暴露 `isDirShortcut/shortcutTargetDir`；`dropPaths` move/copy 目标均为快捷方式目标目录，Alt=link 在目标目录创建快捷方式，同目录与子孙守卫阻止无效 drop（不进入 transfer 队列）；目标目录消失后 drop 被忽略且刷新后 `isDirShortcut=false`。
+  - `ctest --preset windows-msvc-release`：2/2 通过，core **79 passed**（18414ms）+ tokens 通过。
+
+### 45.4 构建与部署
+
+- `TenderTests` 构建 + ctest 全绿；`Tender` 构建成功（QML 增量 qmlcachegen）。
+- 部署：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `8f84f3f45dadf69d2998f7e50234b318c9df8044fa693cd15eddfc5a30fcff6a`；部署后 dist Tender 运行中（pid `22704`，Responding=True），HKCU 接管已写回（指向 dist 路径）、干净快照 `%APPDATA%\Tender\folder-association.json` 已生成、`fileManager.folderHandler=true` / `assocStatus=ok`。

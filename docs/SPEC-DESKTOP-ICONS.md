@@ -523,9 +523,9 @@ CLI（对齐现有风格）：
 - **QQ 悬停左上角闪窗（§39.6）**：`Taskbar.qml` `tipWindow` 改为 C++ `showTooltipAt` 先 `setGeometry` 后 `show`（初始位置 `-10000`），增加 hover item 有效性/坐标范围守卫、窗口列表结构变化 `hideTip()`、`Qt.callLater(refreshTip)` 重锚、hover 移动更新锚点；`NotificationToast.qml` 初始位置移出屏外（详见 `SPEC-FILE-MANAGER.md` §40）。
 - **终端功能整体移除（2026-12-19）**：按用户要求删除内嵌终端、Win+R 终端路由、系统默认终端 handoff 与设置页终端段（详见 `SPEC-FILE-MANAGER.md` §40.2）。
 
-## 20. 2026-12-20 用户纠正与新增待办（**仅记录，尚未实现**；用户要求先写 handoff/spec）
+## 20. 2026-12-20 用户纠正与新增待办（**已于第二十四轮实现，见 §21**；以下保留当时查证记录）
 
-> 本节对应 `docs/SPEC-FILE-MANAGER.md` §44.3；未改代码、未构建、未部署、未提交。
+> 本节对应 `docs/SPEC-FILE-MANAGER.md` §44.3；第二十四轮已实现并验证，详见 `docs/SPEC-FILE-MANAGER.md` §45.3 与下方 §21。
 
 ### 20.1 桌面目录快捷方式应接受文件直接拖入
 
@@ -541,3 +541,10 @@ CLI（对齐现有风格）：
   - `DesktopLayer.findFolderTarget()` / 拖拽高亮 / 提示把目录快捷方式视作文件夹目标（高亮、名称提示同上）。
   - `DesktopIconService::dropPaths()` 对 `isDirShortcut` 使用 `winutil::resolveShortcutTarget(it->key)` 并校验目标属性为目录作为 `dest`，其余 move/copy/link/自身子孙守卫逻辑复用；解析失败则回退当前行为或忽略。
   - 涉及文件：`src/core/DesktopIconService.cpp/.h`、`qml/DesktopLayer.qml`、`qml/components/DesktopIconCard.qml`。
+
+## 21. 2026-12-20 第二十四轮实现记录（§20.1 桌面目录快捷方式拖入，已落地）
+
+- `src/core/DesktopIconService.{h,cpp}`：`Item::shortcutTargetDir`；`resolvedDirShortcutTarget()` 解析 `.lnk/.url` 目标并校验目录；`refresh()` 填入并在目标失效时清除 `isDirShortcut`；`m_itemsList` 与 `--desktop-probe` JSON 暴露 `isDirShortcut/shortcutTargetDir`（signature 同步）；`dropPaths()` 对 `isDirShortcut` 解析目标目录为 `dest`，目标失效直接忽略（不回退桌面），保留 copy/link/move 与自身/子孙守卫；构造函数新增可选 `desktopDirsOverride` 供 scratch 单测。
+- `qml/components/DesktopIconCard.qml`：`isDirShortcut` 属性，`DropArea.enabled: isDir || isDirShortcut`。
+- `qml/DesktopLayer.qml`：`findFolderTarget()` 接受 `isDirShortcut`；delegate 传入 `isDirShortcut`（高亮、拖拽提示、松手落点与真实文件夹一致）。
+- 验证：`--desktop-probe` 实测真实桌面 `屏幕截图.lnk` 输出 `isDirShortcut=true`、`shortcutTargetDir=C:\Users\37549\Pictures\Screenshots`；单测 `desktopDirShortcutDropTarget` 覆盖解析、item 暴露、move/copy/link 目标目录、同目录/子孙守卫、目标消失忽略与刷新降级；`ctest` core 79 passed + tokens 通过。部署 SHA256 `8f84f3f45dadf69d2998f7e50234b318c9df8044fa693cd15eddfc5a30fcff6a`。
