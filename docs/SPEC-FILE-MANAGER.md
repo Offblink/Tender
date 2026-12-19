@@ -594,3 +594,51 @@
 - **顺序调整**：用户质疑「D 和 M-T 为什么 D 在前」，M-T  blocker 清除后调整为：
   `SPEC §23 七项 → M-T（T1→T2→T3）→ D1 → D2 → D3 → D4 → M5`
   （M5 收尾仍最后；D 与 M-T 无技术依赖，D3 仍依赖 D1/D2 并复用 M2 helper + M1 文件操作。）
+
+## 25. 2026-12-19 第八轮（SPEC §23 七项 + 返回动效 + M-T 托盘接管 T1–T3）
+
+### 25.1 §23 追加需求（已实现）
+
+1. **右键菜单去重**：`FileContextMenuClient::isDuplicateShellItem / filterDuplicateShellItems`（`FileContextMenuClient.cpp`），在 `enumerateAsync` 解析后按上下文过滤（`--file-context-probe` 现在同时输出 `rawItems` 与过滤后 `items`）。
+   - 文件/文件夹项：去掉 verb `open`/`openas`/`rename`/`copyaspath` 或规范化标签精确等于「打开」「打开方式」「重命名」「复制文件地址」（`Open` / `Open with` / `Rename` / `Copy as path`，去尾部 `…`/`...`）；保留「使用 XX 打开」「Open with XX」「以 Notepad++ 编辑」等第三方动词（仅精确标签或 verb 命中）。
+   - 背景：去掉 verb `new`/`refresh` 或标签「新建」「刷新」「在终端中打开」「Open in Terminal」；「新建」整棵子菜单一并移除。
+   - 过滤后重新 `trimSeparators`。
+2. **右键菜单限高 + 可滚动**：`qml/components/FileMenu.qml` 新增 `maxHeight: 420`，`viewportMax = min(maxHeight, parent.height-16)`，列表放入 `Flickable`（`interactive: contentHeight > height`）+ `ScrollBar`；键盘 ↑↓ 通过 `ensureVisible(index)` 滚动；`openSubmenuAt` 位置减去 `flick.contentY` 并按子菜单限高计算。`FileSubMenu.qml` 同规则（`maxHeight: 400`、`Flickable` + `ScrollBar`、`onHighlightIndexChanged` 自动滚入）。
+3. **Ctrl+Z 撤销**：
+   - `FileTransferService` 新信号 `taskCompleted(taskId, ok, kind, sources, destDir, newName, permanent, producedNames, producedPaths, undoOrigin)`；worker 收集 `producedPaths`（restore 始终解析 `recycleOriginalPathFor` 并记录恢复后的绝对路径；其它操作在 `onWorkerFinished` 按 kind 推导）；新增 `enqueueUndo(...)`（任务标记 `undoOrigin=true`，不会再被记录为新撤销项）。
+   - `FileManagerService`：撤销栈（上限 30，`canUndo` / `undoLastAction()` / 纯函数 `buildUndoPlan(entry)` / `recordUndoFromTask(...)`，信号 `undoChanged`、`undoActionRequested`）。覆盖：`rename`（改回原名）、`newFolder`/`copy`/`restore`（把产生的项移入回收站）、`move`（按原父目录分组移回）、`delete`（非永久：扫描回收站按 `originalPath`/名称匹配后还原）。**永久删除不可撤销**（不记录）。
+   - `ShellController` 接线：`taskCompleted(ok && !undoOrigin)` → `m_file->recordUndoFromTask`；`undoActionRequested` → `m_transfer->enqueueUndo`。
+   - `FileWindow.qml` 新增 `Ctrl+Z` Shortcut（`!shortcutsBlocked && File.canUndo`；重命名/地址栏编辑/菜单/Dialog/框选涂抹时屏蔽）。
+4. **视频首帧缩略图**：`FileManagerService::isVideoExtension / videoThumbnailKey / shellThumbnail / applyVideoThumbnails / finishVideoThumbnail`。视频扩展名（mp4/mkv/avi/mov/wmv/webm/m4v/flv/mpg/mpeg/ts/3gp/mts/m2ts/rmvb）在 `applyCustomIcons` 里经 `IShellItemImageFactory::GetImage(SIIGBF_THUMBNAILONLY|SIIGBF_BIGGERSIZEOK, 96)` 后台线程池取首帧，存 `IconStore`（键 `vthumb:<md5(path|mtime|size)>`），完成后刷新当前目录；失败记入 `m_failedVideoThumbs` 并回落应用图标/FileGlyph。图片缩略图、用户 `.ico` 优先级不变。
+5. **左侧栏右键 + 状态栏大小/路径**：
+   - 快速访问右键「取消固定」→ `File.toggleQuickAccessPin(path)`；经常访问右键「从经常访问中移除」→ `File.removeFrequent(path)`（新增 Q_INVOKABLE，重写 `fileManager.frequent` 并重建侧栏）。`SideRow` 新增 `rightClicked(x,y)`；`FileWindow.qml` 新增 `sideMenu` 覆盖层（`FileMenu`，z:880）。
+   - 状态栏：左下 `File.statusText()` 无选中时追加 `· 大小 <目录总大小>`（文件直接求和，目录用 `selectionPathSize` 在工作线程递归，`applyTotalSizeResult` 回填；有选中时仍显示选中大小）；右下 `File.viewPathText`（当前视图路径 /「回收站」）。左下大小与右下路径在同一状态栏展示。
+6. **再次点击非名称区域取消选择**：`FileCard.qml` 的 `clicked(ctrl, shift, onName)` 用 `nameText` 命中判定；`FileWindow` 在 `!ctrl && !shift && !onName && File.isPathSelected(path)` 时调用 `File.deselectRow(row)`（新增 Q_INVOKABLE）；名称区域保留慢双击重命名。
+7. **Ctrl 涂抹从卡片起手 + 屏蔽拖放**：`FileWindow.qml` 的 `gridRightClick.onPressed`：`Ctrl` + 左键在任何位置（含卡片）→ `beginMarqueePress(mouse)` 并 `accepted=true`，`FileCard` 收不到按下事件；`FileCard` 另加 `ctrlPressed` 防拖拽守卫与 `dragEnabled` 排除 marquee 状态；未拖动松手时若起手在卡片上则 `File.selectRow(row, true, false)` 切换该卡片（保持 Ctrl+单击语义），空白 Ctrl+单击仍清选。
+8. **附带（用户追加）：设置页/任务管理器返回动效**：`PageWindow.qml` 新增 `playExit()` + `exitAnim`（前端 Loader `x` 向右移 `12%` 宽、`opacity→0`，150ms `bellEase`；`reducedMotion` 直接 `App.finishPageBack()`）；`ShellController` 新增 `beginPageExit(showStartAfter)` / `finishPageBack()` / `m_pageBackPending/m_pageBackShowStart`，`pageBack()` 在栈空（热键直达页面）与 `target=="start"`（非封面返回）两条原瞬时隐藏路径上播退场后再 `closePage()`/`showStart()`；封面返回（fromCover）动画不变。
+
+### 25.2 M-T 托盘接管（Route A，T1–T3 已实现）
+
+- `src/core/TrayProbe.{h,cpp}`（新）：
+  - 只读 UIA（`CLSID_CUIAutomation` + ControlViewWalker）：常驻区 `Shell_TrayWnd` 下 `AutomationId=SystemTrayIcon`/class `SystemTray.*`；溢出岛 `TopLevelWindowForOverflowXamlIsland` 下 `NotifyItemIcon`。每项输出 `name/label/automationId/className/controlType/x/y/w/h/invokable/enabled/offscreen/resident`。
+  - `collectOverflowItems()`：通过 UIA `InvokePattern` 调常驻区箭头（树序第一个 `SystemTrayIcon`、可 Invoke、宽 0<w<72）打开原生溢出岛；轮询到可见并等 XAML 项 bounds 全部有效后读取，用同箭头 Invoke 关闭（兜底 `ShowWindow(SW_HIDE)`）。`--tray-probe <file.json>` 输出 `capability/resident/overflow/signature/windowsBuild/...`。
+  - 纯函数（可单测）：`dedupeItems`（按 name+automationId+className+坐标去重/跳过空名）、`displayLabel`（取多行 Name 第一行 trim）、`capabilityFor`（无项 `native-fallback` / 有项但无可调用 `degraded` / 有可调用 `ok`）、`signature`（含 Tender 版本 + Windows build + 排序后的常驻 UIA 形状 md5）。
+  - 动作：`invokeOverflowItem`（重新打开岛 → 按 name/label 找元素 → `InvokePattern::Invoke`，必要时关闭岛）；`leftClickOverflowItem`（坐标左键，`SendInput` 绝对移动 + LEFTDOWN/UP）；`contextOverflowItem`（打开岛 → 等元素 bounds 有效 → `SendInput` 右键中心，原生上下文菜单保留）；`toggleNativeOverflow`。
+- `qml/TrayOverflowPanel.qml`（新，`objectName: trayOverflowWindow`）：288px 自绘面板（M3 surfaceContainerHigh + 圆角 + 150ms 渐显/120ms 淡出），逐项首字符占位圆 glyph + 单行名称（不抓原生图标位图，符合 Route A 用户确认）；左键 `App.activateTrayOverflowItem(name)`、右键 `App.contextTrayOverflowItem(name)`、底部「更多选项（原生托盘）」`App.openNativeTrayOverflow()`；Esc/失焦/点击外部关闭。
+- `ShellController`：`toggleTrayOverflow()` 改为收集溢出项成功则展示自绘面板，失败/空则回落 `TrayProbe::toggleNativeOverflow()`（永不阻断任务栏）；新增属性 `trayOverflowItems/trayOverflowCapability/trayOverflowClosing`、invokables `closeTrayOverflow/finishTrayOverflowClose/activateTrayOverflowItem/contextTrayOverflowItem/openNativeTrayOverflow`；全局鼠标 hook 点击外部关闭、锁屏/关屏/全屏抑制/shutdown 隐藏；`start()` 开启 hook 时 `refreshTrayCapability(false)` 缓存能力（不打开岛），缓存键写入 `Settings` 新键 `tray.capability` / `tray.capabilitySignature`（版本/build/UIA 形状变化即刷新；每次打开面板都重新收集，顺序按 UIA 顺序；Taskbar 自有状态图标仍按 `trayOrder`）。
+- `main.cpp`：新 CLI `--tray-probe <file.json>`、`--tray-action-probe <invoke|left|context> <name> <out.json>`；加载 `TrayOverflowPanel`；`--show-tray-overflow` 改走新 `toggleTrayOverflow()`。
+
+### 25.3 验证（2026-12-19）
+
+- `ctest --preset windows-msvc-release --output-on-failure`：core **74 passed, 0 failed**（新增 `fileContextMenuDuplicateFilter`、`fileManagerStatusSidebarAndVideo`、`fileManagerUndoStackAndPlan`、`fileTransferUndoCompletion`、`trayProbeHelpers`；`-V` 显示 `Totals: 74 passed`）+ tokens 通过。
+- `--file-context-probe` 真机（dist-smoke）：
+  - single `a.txt`：raw 26 → filtered 23；移除「打开」「打开方式」「复制文件地址」；保留 转换为PDF格式 / 以 Notepad++ 编辑 / Edit with DevEco Studio / Edit with IntelliJ IDEA / Edit with PyCharm / Unlock / 使用 Microsoft Defender扫描 / 剪切/复制/删除 等。
+  - background `smoke-files`：raw 8 → filtered 6；移除「新建」；保留「使用 Visual Studio 打开」「Open Git Bash here」「Open Folder as IntelliJ IDEA Project」等。
+- `--tray-probe` 真机（dist-smoke）：`capability=ok`，resident 8–10（显示隐藏的图标/输入指示/网络/音量/电源/时钟/显示桌面等），overflow 7 项全部 `w=60,h=60`（Tender、Clash Verge 2.6.0、Everything、微信、QQ: 3754901636、OneDrive - 个人、Windows 安全中心），`windowsBuild=26300.10251`，`signature=187891d3…`（缓存写入 scratch `config.ini` 的 `tray.capabilitySignature` / `tray.capability=ok`），耗时约 1.6–2.1s，探测结束原生溢出岛已关闭。
+- `--tray-action-probe` 真机（对运行中的 Tender 托盘项验证动作，探针后 Esc 收尾）：
+  - `invoke Tender`：运行中的 Tender 可见窗口数 1→2（StartScreen 打开）→ `InvokePattern` 生效；`invoke` 结束时原生溢出岛自动关闭。
+  - `left Tender`（坐标点击）：StartScreen 显隐切换成功（1→2→1）。
+  - `context Tender`：`ok=true`，`foregroundClass=Qt683QWindowPopupSaveBits`（Tender 托盘原生上下文菜单弹出），探针 Esc 后关闭。
+- `--show-tray-overflow`（dist-smoke + scratch config）QML 冒烟：面板截图 288×414（DPR 1.5 → 432×621），7 项首字符 glyph + 名称 + 「更多选项（原生托盘）」，stderr 无 QML 错误/警告。
+- 文件窗口 QML 冒烟（dist-smoke）：截图确认左下「3 项 · 大小 6 B」、右下 `C:\tmp\scratch\tender-r8\smoke-files`；视频目录 `sample.mp4`（154 KB）截图确认卡片显示首帧缩略图且状态栏大小正确；stderr 无 QML 错误/警告。
+- 已部署 `dist\Tender.exe`（SHA256 `8A86E1DCC6E2835F213EEEA3D5738330B87E324C2E09B0364335A0E60AED5228`，与 build 一致；pid 5932，Responding）。

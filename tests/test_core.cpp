@@ -18,6 +18,7 @@
 #include "core/StateService.h"
 #include "core/RoutineService.h"
 #include "core/Settings.h"
+#include "core/TrayProbe.h"
 #include "core/LockService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -175,6 +176,11 @@ private slots:
     void fileShellWatcherHelpersAndSuppression();
     void transferCopySameDirAndRestoreTask();
     void recycleBinRestorePermanentDeleteAndDrop();
+    void fileContextMenuDuplicateFilter();
+    void fileManagerStatusSidebarAndVideo();
+    void fileManagerUndoStackAndPlan();
+    void fileTransferUndoCompletion();
+    void trayProbeHelpers();
     void weatherCityMapping();
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
@@ -4522,6 +4528,341 @@ void TestCore::fileShellWatcherHelpersAndSuppression()
         }
     }
     QVERIFY(visiblePixels > 20);
+}
+
+void TestCore::fileContextMenuDuplicateFilter()
+{
+    auto item = [](const QString &id, const QString &label, bool sep = false) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), id);
+        m.insert(QStringLiteral("label"), label);
+        m.insert(QStringLiteral("shortcut"), QString());
+        m.insert(QStringLiteral("enabled"), true);
+        m.insert(QStringLiteral("checked"), false);
+        m.insert(QStringLiteral("separator"), sep);
+        m.insert(QStringLiteral("submenu"), QVariantList());
+        return m;
+    };
+    QVariantList fileItems;
+    fileItems << item(QString(), QString(), true);
+    fileItems << item(QStringLiteral("shell:verb:open"), QStringLiteral("打开"));
+    fileItems << item(QStringLiteral("shell:verb:openas"), QStringLiteral("打开方式"));
+    fileItems << item(QStringLiteral("shell:verb:openwithcode"), QStringLiteral("Open with Code"));
+    fileItems << item(QStringLiteral("shell:verb:notepadpp"), QStringLiteral("使用 Notepad++ 打开"));
+    fileItems << item(QStringLiteral("shell:verb:rename"), QStringLiteral("重命名"));
+    fileItems << item(QStringLiteral("shell:verb:copyaspath"), QStringLiteral("复制文件地址"));
+    fileItems << item(QStringLiteral("shell:verb:sendto"), QStringLiteral("发送到"));
+    fileItems << item(QString(), QString(), true);
+    const QVariantList filtered = FileContextMenuClient::filterDuplicateShellItems(fileItems, false);
+    QStringList labels;
+    for (const QVariant &v : filtered)
+        labels.append(v.toMap().value(QStringLiteral("label")).toString());
+    QCOMPARE(labels, QStringList({QStringLiteral("Open with Code"),
+                                  QStringLiteral("使用 Notepad++ 打开"),
+                                  QStringLiteral("发送到")}));
+    QVERIFY(!FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:openwithcode"), QStringLiteral("Open with Code")), false));
+    QVERIFY(FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:open"), QStringLiteral("打开")), false));
+    QVERIFY(FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:openas"), QStringLiteral("Open with…")), false));
+    QVERIFY(FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:rename"), QStringLiteral("Rename")), false));
+
+    QVariantList backdropItems;
+    backdropItems << item(QStringLiteral("shell:verb:new"), QStringLiteral("新建"));
+    backdropItems << item(QStringLiteral("shell:verb:refresh"), QStringLiteral("刷新"));
+    backdropItems << item(QStringLiteral("shell:verb:openterminal"),
+                          QStringLiteral("在终端中打开(Open in Terminal)"));
+    backdropItems << item(QStringLiteral("shell:verb:sortby"), QStringLiteral("排序方式"));
+    backdropItems << item(QStringLiteral("shell:verb:view"), QStringLiteral("查看"));
+    const QVariantList bgFiltered = FileContextMenuClient::filterDuplicateShellItems(backdropItems, true);
+    QStringList bgLabels;
+    for (const QVariant &v : bgFiltered)
+        bgLabels.append(v.toMap().value(QStringLiteral("label")).toString());
+    QCOMPARE(bgLabels, QStringList({QStringLiteral("排序方式"), QStringLiteral("查看")}));
+    QVERIFY(!FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:open"), QStringLiteral("打开")), true));
+}
+
+void TestCore::fileManagerStatusSidebarAndVideo()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("subdir")));
+    {
+        QFile f(d.filePath(QStringLiteral("a.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(100, 'a'));
+    }
+    {
+        QFile f(d.filePath(QStringLiteral("b.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(23, 'b'));
+    }
+    const QString dirPath = FileManagerService::normalizeInputPath(dataDir.path());
+    {
+        Settings s;
+        IconStore icons;
+        FileManagerService svc(&icons, &s);
+        QVERIFY(svc.navigate(dirPath));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dirPath, 5000);
+        auto *model = qobject_cast<FileListModel *>(svc.model());
+        QVERIFY(model);
+        QCOMPARE(svc.viewPathText(), QDir::toNativeSeparators(dirPath));
+        // Status bar: total directory size when nothing is selected.
+        QTRY_VERIFY_WITH_TIMEOUT(svc.statusText().contains(QStringLiteral("大小")), 3000);
+        QVERIFY(svc.statusText().contains(QStringLiteral("123 B")));
+        QVERIFY(svc.statusText().contains(QStringLiteral("3 项")));
+
+        // §23.6 deselect a selected row without clearing the others.
+        const int rowA = [&]() {
+            for (int r = 0; r < model->count(); ++r)
+                if (model->entryAt(r)->name == QStringLiteral("a.txt"))
+                    return r;
+            return -1;
+        }();
+        const int rowB = [&]() {
+            for (int r = 0; r < model->count(); ++r)
+                if (model->entryAt(r)->name == QStringLiteral("b.txt"))
+                    return r;
+            return -1;
+        }();
+        QVERIFY(rowA >= 0 && rowB >= 0);
+        svc.selectRow(rowA, false, false);
+        svc.selectRow(rowB, true, false);
+        QCOMPARE(svc.selectedCount(), 2);
+        svc.deselectRow(rowA);
+        QCOMPARE(svc.selectedCount(), 1);
+        QVERIFY(!svc.isPathSelected(model->entryAt(rowA)->path));
+        QVERIFY(svc.isPathSelected(model->entryAt(rowB)->path));
+        svc.clearSelection();
+
+        // §23.5 sidebar: removeFrequent drops only that entry from the config.
+        QTemporaryDir freqDir;
+        QVERIFY(freqDir.isValid());
+        const QString freqPath = FileManagerService::normalizeInputPath(freqDir.path());
+        s.setFileManagerFrequent({QStringLiteral("5\t") + dirPath,
+                                  QStringLiteral("2\t") + freqPath});
+        // rebuildFrequent runs on buildLocations / recordVisit; reload via constructor.
+    }
+    {
+        QTemporaryDir freqDir;
+        QVERIFY(freqDir.isValid());
+        const QString freqPath = FileManagerService::normalizeInputPath(freqDir.path());
+        Settings s2;
+        s2.setFileManagerFrequent({QStringLiteral("5\t") + dirPath,
+                                   QStringLiteral("2\t") + freqPath});
+        FileManagerService svc2(nullptr, &s2);
+        QCOMPARE(svc2.frequent().size(), 2);
+        svc2.removeFrequent(dirPath);
+        QCOMPARE(svc2.frequent().size(), 1);
+        QCOMPARE(svc2.frequent().at(0).toMap().value(QStringLiteral("path")).toString(), freqPath);
+        QVERIFY(!s2.fileManagerFrequent().join(QLatin1Char('\n')).contains(dirPath));
+    }
+
+    // §23.4 video helpers (pure) + graceful failure on a missing video.
+    QVERIFY(FileManagerService::isVideoExtension(QStringLiteral("mp4")));
+    QVERIFY(FileManagerService::isVideoExtension(QStringLiteral(".MKV")));
+    QVERIFY(!FileManagerService::isVideoExtension(QStringLiteral("txt")));
+    const QString keyA = FileManagerService::videoThumbnailKey(QStringLiteral("C:\\v\\a.mp4"), 10, 20);
+    QCOMPARE(keyA, FileManagerService::videoThumbnailKey(QStringLiteral("c:/V/A.mp4"), 10, 20));
+    QVERIFY(keyA.startsWith(QStringLiteral("vthumb:")));
+    QVERIFY(keyA != FileManagerService::videoThumbnailKey(QStringLiteral("C:\\v\\a.mp4"), 11, 20));
+    QVERIFY(FileManagerService::shellThumbnail(QStringLiteral("C:\\does\\not\\exist.mp4"), 64).isNull());
+    // A real image gets a Shell thumbnail via IShellItemImageFactory.
+    const QString pngPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("pic.png")));
+    {
+        QImage img(32, 32, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(pngPath));
+    }
+    const QImage pngThumb = FileManagerService::shellThumbnail(pngPath, 64);
+    QVERIFY(!pngThumb.isNull());
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::fileManagerUndoStackAndPlan()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    Settings s;
+    FileManagerService svc(nullptr, &s);
+    QVERIFY(!svc.canUndo());
+    QVERIFY(!svc.undoLastAction());
+    QSignalSpy spy(&svc, &FileManagerService::undoActionRequested);
+
+    const QString oldPath = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("old.txt")));
+    const QString newPath = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("new.txt")));
+    svc.recordUndoFromTask(QStringLiteral("rename"), {oldPath}, QString(), QStringLiteral("new.txt"),
+                           false, {QStringLiteral("new.txt")}, {newPath});
+    QVERIFY(svc.canUndo());
+    QVERIFY(svc.undoLastAction());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("rename"));
+    QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{newPath});
+    QCOMPARE(spy.at(0).at(3).toString(), QStringLiteral("old.txt"));
+    QVERIFY(!svc.canUndo());
+
+    // copy -> undo deletes the produced copies (to the recycle bin)
+    spy.clear();
+    const QString src = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("a.txt")));
+    const QString destDir = QDir::toNativeSeparators(QDir(dataDir.path()).absolutePath());
+    const QString copied = QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("a (2).txt")));
+    svc.recordUndoFromTask(QStringLiteral("copy"), {src}, destDir, QString(), false,
+                           {QStringLiteral("a (2).txt")}, {copied});
+    QVERIFY(svc.undoLastAction());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("delete"));
+    QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{copied});
+    QCOMPARE(spy.at(0).at(4).toBool(), false);
+
+    // move of two files from the same dir -> one move back op
+    spy.clear();
+    const QString p1 = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("p1.txt")));
+    const QString p2 = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("p2.txt")));
+    const QString d1 = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("moved/p1.txt")));
+    const QString d2 = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("moved/p2.txt")));
+    QVariantMap moveEntry;
+    moveEntry.insert(QStringLiteral("kind"), QStringLiteral("move"));
+    moveEntry.insert(QStringLiteral("sources"), QStringList{p1, p2});
+    moveEntry.insert(QStringLiteral("producedPaths"), QStringList{d1, d2});
+    const QVariantList moveOps = FileManagerService::buildUndoPlan(moveEntry);
+    QCOMPARE(moveOps.size(), 1);
+    QCOMPARE(moveOps.at(0).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("move"));
+    QCOMPARE(moveOps.at(0).toMap().value(QStringLiteral("sources")).toStringList(),
+             QStringList({d1, d2}));
+    QCOMPARE(moveOps.at(0).toMap().value(QStringLiteral("destDir")).toString(),
+             QDir::toNativeSeparators(QDir(dataDir.path()).absolutePath()));
+    svc.recordUndoFromTask(QStringLiteral("move"), {p1, p2}, QStringLiteral("C:\\dest"), QString(),
+                           false, {QStringLiteral("p1.txt"), QStringLiteral("p2.txt")}, {d1, d2});
+    QVERIFY(svc.undoLastAction());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("move"));
+    QCOMPARE(spy.at(0).at(2).toString(),
+             QDir::toNativeSeparators(QDir(dataDir.path()).absolutePath()));
+
+    // newFolder -> undo deletes the created folder
+    spy.clear();
+    const QString newFolder = QDir::toNativeSeparators(QDir(dataDir.path()).filePath(QStringLiteral("新建文件夹")));
+    svc.recordUndoFromTask(QStringLiteral("newFolder"), {destDir}, QString(), QString(), false,
+                           {QStringLiteral("新建文件夹")}, {newFolder});
+    QVERIFY(svc.undoLastAction());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("delete"));
+    QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{newFolder});
+
+    // permanent deletes are not undoable.
+    svc.recordUndoFromTask(QStringLiteral("delete"), {p1}, QString(), QString(), true, {}, {});
+    QVERIFY(!svc.canUndo());
+    QVERIFY(FileManagerService::buildUndoPlan(moveEntry).size() == 1);
+    QVariantMap bad;
+    bad.insert(QStringLiteral("kind"), QStringLiteral("delete"));
+    QVERIFY(FileManagerService::buildUndoPlan(bad).isEmpty());
+
+    // Stack cap = 30.
+    for (int i = 0; i < 35; ++i)
+        svc.recordUndoFromTask(QStringLiteral("copy"), {src}, destDir, QString(), false,
+                               {QStringLiteral("c.txt")},
+                               {QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("c.txt")))});
+    spy.clear();
+    int undone = 0;
+    while (svc.undoLastAction())
+        ++undone;
+    QCOMPARE(undone, 30);
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::fileTransferUndoCompletion()
+{
+    QTemporaryDir dataDir;
+    QVERIFY(dataDir.isValid());
+    QDir d(dataDir.path());
+    const QString filePath = QDir::toNativeSeparators(d.filePath(QStringLiteral("a.txt")));
+    {
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+    }
+    FileTransferService svc;
+    QSignalSpy completed(&svc, &FileTransferService::taskCompleted);
+    svc.enqueueRename(filePath, QStringLiteral("b.txt"));
+    QTRY_VERIFY_WITH_TIMEOUT(completed.count() == 1, 5000);
+    {
+        const QVariantList args = completed.at(0);
+        QVERIFY(args.at(1).toBool());
+        QCOMPARE(args.at(2).toString(), QStringLiteral("rename"));
+        QCOMPARE(args.at(3).toStringList(), QStringList{filePath});
+        QCOMPARE(args.at(5).toString(), QStringLiteral("b.txt"));
+        QCOMPARE(args.at(8).toStringList(),
+                 QStringList{QDir::toNativeSeparators(d.filePath(QStringLiteral("b.txt")))});
+        QCOMPARE(args.at(9).toBool(), false);
+    }
+    const QString bPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("b.txt")));
+    QVERIFY(QFileInfo::exists(bPath));
+    svc.enqueueUndo(QStringLiteral("rename"), {bPath}, QString(), QStringLiteral("a.txt"), false);
+    QTRY_VERIFY_WITH_TIMEOUT(completed.count() == 2, 5000);
+    {
+        const QVariantList args = completed.at(1);
+        QVERIFY(args.at(1).toBool());
+        QVERIFY(args.at(9).toBool());
+        QCOMPARE(args.at(8).toStringList(),
+                 QStringList{QDir::toNativeSeparators(d.filePath(QStringLiteral("a.txt")))});
+    }
+    QVERIFY(QFileInfo::exists(filePath));
+    QVERIFY(!QFileInfo::exists(bPath));
+}
+
+void TestCore::trayProbeHelpers()
+{
+    QCOMPARE(TrayProbe::displayLabel(QStringLiteral(" Clash Verge 2.6.0\n系统代理: on")),
+             QStringLiteral("Clash Verge 2.6.0"));
+    QCOMPARE(TrayProbe::displayLabel(QStringLiteral("   ")), QStringLiteral("托盘项"));
+    QCOMPARE(TrayProbe::displayLabel(QStringLiteral(" 微信")), QStringLiteral("微信"));
+
+    auto item = [](const QString &name, const QString &aid, const QString &cls, bool invokable,
+                   int x = 0, int y = 0) {
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), name);
+        m.insert(QStringLiteral("automationId"), aid);
+        m.insert(QStringLiteral("className"), cls);
+        m.insert(QStringLiteral("invokable"), invokable);
+        m.insert(QStringLiteral("x"), x);
+        m.insert(QStringLiteral("y"), y);
+        return m;
+    };
+    QVariantList raw;
+    raw << item(QStringLiteral("A"), QStringLiteral("NotifyItemIcon"), QStringLiteral("SystemTray.NormalButton"), true)
+        << item(QStringLiteral("A"), QStringLiteral("NotifyItemIcon"), QStringLiteral("SystemTray.NormalButton"), true)
+        << item(QString(), QStringLiteral("NotifyItemIcon"), QStringLiteral("SystemTray.NormalButton"), true)
+        << item(QStringLiteral("B"), QStringLiteral("NotifyItemIcon"), QStringLiteral("SystemTray.NormalButton"), false, 10, 0)
+        << item(QStringLiteral("A"), QStringLiteral("NotifyItemIcon"), QStringLiteral("SystemTray.NormalButton"), true, 10, 0);
+    const QVariantList deduped = TrayProbe::dedupeItems(raw);
+    QCOMPARE(deduped.size(), 3);
+
+    const QVariantList empty;
+    const QVariantList invokable = {item(QStringLiteral("A"), QStringLiteral("SystemTrayIcon"), QStringLiteral("SystemTray.NormalButton"), true)};
+    const QVariantList nonInvokable = {item(QStringLiteral("A"), QStringLiteral("SystemTrayIcon"), QStringLiteral("SystemTray.NormalButton"), false)};
+    QCOMPARE(TrayProbe::capabilityFor(empty, empty), QStringLiteral("native-fallback"));
+    QCOMPARE(TrayProbe::capabilityFor(nonInvokable, empty), QStringLiteral("degraded"));
+    QCOMPARE(TrayProbe::capabilityFor(invokable, empty), QStringLiteral("ok"));
+    QCOMPARE(TrayProbe::capabilityFor(empty, invokable), QStringLiteral("ok"));
+
+    const QString sig1 = TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10251"), invokable);
+    QCOMPARE(sig1, TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10251"), invokable));
+    QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.1"), QStringLiteral("26300.10251"), invokable));
+    QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10252"), invokable));
+    QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10251"), nonInvokable));
 }
 
 QTEST_MAIN(TestCore)

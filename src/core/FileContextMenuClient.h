@@ -33,6 +33,12 @@ public:
     static QVariantList parseHostLines(const QByteArray &output, bool *ok,
                                        bool *needFallback, QString *error);
 
+    /// Drop Shell verbs that Tender's own menu already provides (打开 / 打开方式 /
+    /// 重命名 on items; 新建 / 刷新 / 在终端中打开 on the backdrop), keeping
+    /// third-party verbs such as "使用 XX 打开" or "Open with XX".
+    static bool isDuplicateShellItem(const QVariantMap &item, bool background);
+    static QVariantList filterDuplicateShellItems(const QVariantList &items, bool background);
+
     QVariantList enumerateItems(const QString &folder, const QStringList &paths, bool background,
                                 bool *ok = nullptr, bool *needFallback = nullptr,
                                 QString *error = nullptr, int timeoutMs = 1500,

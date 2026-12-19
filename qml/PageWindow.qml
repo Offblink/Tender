@@ -45,6 +45,7 @@ Window {
     function stopAnimations() {
         slideAnim.stop()
         entranceAnim.stop()
+        exitAnim.stop()
         coverInAnim.stop()
         coverOutAnim.stop()
     }
@@ -91,6 +92,28 @@ Window {
         back.z = 0
         stage.opacity = 1
         coverVisible = false
+    }
+
+    // Back / close transition (settings, task manager, …): slide out to the
+    // right and fade, then let C++ finish the hide/showStart.
+    function playExit() {
+        if (!win.visible || activePage === "" || App.reducedMotion) {
+            App.finishPageBack()
+            return
+        }
+        if (animating)
+            snapToActive()
+        var out = frontLoader()
+        out.z = 1
+        out.enabled = false
+        animating = true
+        exitX.target = out
+        exitX.from = out.x
+        exitX.to = Math.abs(win.width) * 0.12
+        exitOpacity.target = out
+        exitOpacity.from = out.opacity
+        exitOpacity.to = 0
+        exitAnim.restart()
     }
 
     function playEntrance() {
@@ -280,6 +303,30 @@ Window {
         }
         onFinished: if (win.animating)
             win.snapToActive()
+    }
+
+    ParallelAnimation {
+        id: exitAnim
+        NumberAnimation {
+            id: exitX
+            property: "x"
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            id: exitOpacity
+            property: "opacity"
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: {
+            if (win.animating) {
+                win.animating = false
+                App.finishPageBack()
+            }
+        }
     }
 
     ParallelAnimation {

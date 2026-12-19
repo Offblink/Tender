@@ -556,6 +556,32 @@ void Settings::setEnvLastBuild(const QString &build)
     m_settings.sync();
 }
 
+QString Settings::trayCapability() const
+{
+    return m_settings.value(QStringLiteral("tray.capability"), QString()).toString();
+}
+
+void Settings::setTrayCapability(const QString &value)
+{
+    if (trayCapability() == value)
+        return;
+    m_settings.setValue(QStringLiteral("tray.capability"), value);
+    m_settings.sync();
+}
+
+QString Settings::trayCapabilitySignature() const
+{
+    return m_settings.value(QStringLiteral("tray.capabilitySignature"), QString()).toString();
+}
+
+void Settings::setTrayCapabilitySignature(const QString &value)
+{
+    if (trayCapabilitySignature() == value)
+        return;
+    m_settings.setValue(QStringLiteral("tray.capabilitySignature"), value);
+    m_settings.sync();
+}
+
 bool Settings::mediaKeysEnabled() const
 {
     return m_settings.value(QStringLiteral("hotkey.mediaKeys"), true).toBool();

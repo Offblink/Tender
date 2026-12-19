@@ -18,6 +18,7 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/TrayProbe.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 #include "core/WindowTracker.h"
@@ -472,6 +473,21 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                 if (m_transfer)
                     m_transfer->enqueueRestore(sources);
             });
+    connect(m_file, &FileManagerService::undoActionRequested, this,
+            [this](const QString &kind, const QStringList &sources, const QString &destDir,
+                   const QString &newName, bool permanent) {
+                if (m_transfer)
+                    m_transfer->enqueueUndo(kind, sources, destDir, newName, permanent);
+            });
+    connect(m_transfer, &FileTransferService::taskCompleted, this,
+            [this](int, bool ok, const QString &kind, const QStringList &sources,
+                   const QString &destDir, const QString &newName, bool permanent,
+                   const QStringList &producedNames, const QStringList &producedPaths,
+                   bool undoOrigin) {
+                if (ok && !undoOrigin && m_file)
+                    m_file->recordUndoFromTask(kind, sources, destDir, newName, permanent,
+                                               producedNames, producedPaths);
+            });
     connect(m_file, &FileManagerService::pickerRequested, this,
             [this](const QString &mode, const QString &filter, const QString &startDir,
                    const QString &requester, const QString &context) {
@@ -720,6 +736,7 @@ void ShellController::initWindows(bool galleryOnly)
     m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
+    m_trayOverflowWindow = findWindow(QStringLiteral("trayOverflowWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
@@ -1840,6 +1857,8 @@ void ShellController::openPage(const QString &name)
 {
     if (!m_pageWindow || lockActive() || m_pageCoverActive)
         return;
+    m_pageBackPending = false;
+    m_pageBackShowStart = false;
     if (m_page == name && m_pageWindow->isVisible()) {
         closePage();
         return;
@@ -1963,12 +1982,51 @@ void ShellController::resetPageCover()
         emit pageCoverChanged();
 }
 
+void ShellController::beginPageExit(bool showStartAfter)
+{
+    if (!m_pageWindow || !m_pageWindow->isVisible())
+        return;
+    if (m_settings->reducedMotion()) {
+        finishPageBack();
+        return;
+    }
+    m_pageBackPending = true;
+    m_pageBackShowStart = showStartAfter;
+    m_pageDirection = -1;
+    QMetaObject::invokeMethod(m_pageWindow, "playExit");
+}
+
+void ShellController::finishPageBack()
+{
+    if (!m_pageBackPending)
+        return;
+    m_pageBackPending = false;
+    const bool showStartAfter = m_pageBackShowStart;
+    m_pageBackShowStart = false;
+    if (!m_pageWindow)
+        return;
+    if (showStartAfter) {
+        m_pageBackStack.clear();
+        if (m_taskManager)
+            m_taskManager->setActive(false);
+        m_pageWindow->hide();
+        resetPageCover();
+        m_page.clear();
+        emit pageChanged();
+        showStart();
+        return;
+    }
+    closePage();
+}
+
 void ShellController::pageBack()
 {
     if (!m_pageWindow || !m_pageWindow->isVisible() || m_pageCoverActive)
         return;
     if (m_pageBackStack.isEmpty()) {
-        closePage();
+        // No parent page in this session (opened by hotkey): play the exit
+        // transition before hiding.
+        beginPageExit(false);
         return;
     }
     const QString target = m_pageBackStack.takeLast();
@@ -1995,14 +2053,10 @@ void ShellController::pageBack()
             emit pageCoverChanged();
             return;
         }
-        m_pageBackStack.clear();
-        if (m_taskManager)
-            m_taskManager->setActive(false);
-        m_pageWindow->hide();
-        resetPageCover();
-        m_page.clear();
-        emit pageChanged();
-        showStart();
+        // Put the parent back on the stack so a crash/mid-animation retry
+        // keeps the same target; exit animation then shows the Start screen.
+        m_pageBackStack.append(QStringLiteral("start"));
+        beginPageExit(true);
         return;
     }
     if (lockActive())
@@ -2026,6 +2080,8 @@ void ShellController::closePage()
 {
     if (!m_pageWindow || !m_pageWindow->isVisible())
         return;
+    m_pageBackPending = false;
+    m_pageBackShowStart = false;
     if (m_taskManager)
         m_taskManager->setActive(false);
     m_pageWindow->hide();
@@ -2934,13 +2990,115 @@ void ShellController::cycleTaskbarWindow(int delta)
 
 void ShellController::toggleTrayOverflow()
 {
-    HWND overflow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
-    if (overflow && IsWindowVisible(overflow)) {
-        ShowWindow(overflow, SW_HIDE);
+    if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible()) {
+        closeTrayOverflow();
         return;
     }
-    if (!invokeTrayChevron() && overflow)
-        ShowWindow(overflow, SW_SHOW);
+    if (!m_trayOverflowWindow) {
+        QString err;
+        TrayProbe::toggleNativeOverflow(&err);
+        return;
+    }
+    // M-T2 Route A: read the native overflow items through UIA (the island is
+    // opened briefly, read and closed again), then show Tender's own panel.
+    bool ok = false;
+    QString error;
+    QVariantList items = TrayProbe::collectOverflowItems(&ok, &error);
+    if (!ok || items.isEmpty()) {
+        // Capability failure: never block the tray; open the native island.
+        m_trayOverflowItems.clear();
+        m_trayCapability = QStringLiteral("native-fallback");
+        emit trayOverflowChanged();
+        TrayProbe::toggleNativeOverflow(&error);
+        return;
+    }
+    m_trayOverflowItems = items;
+    refreshTrayCapability(true);
+
+    const QRect g = primaryGeometry();
+    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
+    const int w = 288;
+    const int rows = qMin(items.size(), 8);
+    const int h = 16 + 30 + rows * 46 + 46;
+    const int x = g.x() + g.width() - w - 16;
+    const int y = g.y() + g.height() - barH - h - 10;
+    m_trayOverflowWindow->setGeometry(x, y, w, h);
+    m_trayOverflowWindow->show();
+    forceForeground(m_trayOverflowWindow);
+}
+
+void ShellController::refreshTrayCapability(bool includeOverflow)
+{
+    Q_UNUSED(includeOverflow);
+    const QVariantList resident = TrayProbe::collectResidentItems();
+    const QString build = FolderAssociation::windowsBuildString();
+    const QString sig = TrayProbe::signature(version(), build, resident);
+    QString cap = TrayProbe::capabilityFor(resident, m_trayOverflowItems);
+    if (cap.isEmpty())
+        cap = TrayProbe::capabilityFor(resident, {});
+    m_trayCapability = cap;
+    if (m_settings) {
+        // Cache keyed by Tender version + Windows build + UIA tree shape; a
+        // mismatch records the new shape and the next chevron click re-probes
+        // by collecting fresh items.
+        if (m_settings->trayCapabilitySignature() != sig)
+            m_settings->setTrayCapabilitySignature(sig);
+        m_settings->setTrayCapability(cap);
+    }
+    emit trayOverflowChanged();
+}
+
+void ShellController::closeTrayOverflow()
+{
+    if (!m_trayOverflowWindow || !m_trayOverflowWindow->isVisible() || m_trayOverflowClosing)
+        return;
+    if (m_settings->reducedMotion()) {
+        m_trayOverflowWindow->hide();
+        return;
+    }
+    m_trayOverflowClosing = true;
+    emit trayOverflowClosingChanged();
+}
+
+void ShellController::finishTrayOverflowClose()
+{
+    if (!m_trayOverflowClosing)
+        return;
+    m_trayOverflowClosing = false;
+    emit trayOverflowClosingChanged();
+    if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible())
+        m_trayOverflowWindow->hide();
+}
+
+void ShellController::activateTrayOverflowItem(const QString &name)
+{
+    closeTrayOverflow();
+    QString error;
+    if (TrayProbe::invokeOverflowItem(name, &error))
+        return;
+    const HWND ov = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
+    if (!(ov && IsWindowVisible(ov)))
+        TrayProbe::toggleNativeOverflow(&error);
+}
+
+void ShellController::contextTrayOverflowItem(const QString &name)
+{
+    closeTrayOverflow();
+    QString error;
+    if (TrayProbe::contextOverflowItem(name, &error))
+        return;
+    // Degraded path: leave/open the native island so its own context menu can
+    // still be used.
+    const HWND ov = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
+    if (!(ov && IsWindowVisible(ov)))
+        TrayProbe::toggleNativeOverflow(&error);
+}
+
+void ShellController::openNativeTrayOverflow()
+{
+    closeTrayOverflow();
+    QString error;
+    TrayProbe::toggleNativeOverflow(&error);
 }
 
 // ---------------- Pinned apps ----------------
@@ -3521,6 +3679,7 @@ void ShellController::setTaskbarSuppressed(bool suppressed)
     if (suppressed) {
         closeFlyout();
         hideContextMenu();
+        closeTrayOverflow();
         if (m_taskbarWindow && m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         return;
@@ -3599,6 +3758,9 @@ void ShellController::start(bool enableHookAndTray)
     if (enableHookAndTray) {
         m_hook->install();
         createTray();
+        // M-T3: cache the tray UIA capability (Tender version + Windows build
+        // + resident UIA tree shape). No overflow island is opened here.
+        refreshTrayCapability(false);
     }
     if (m_lock)
         m_lock->start();
@@ -3662,9 +3824,11 @@ LRESULT CALLBACK ShellController::mouseHookProc(int nCode, WPARAM wParam, LPARAM
         const int y = mouse->pt.y;
         const bool flyoutOpen = self->m_flyoutWindow && self->m_flyoutWindow->isVisible();
         const bool menuOpen = self->m_trayMenuWindow && self->m_trayMenuWindow->isVisible();
+        const bool overflowOpen = self->m_trayOverflowWindow
+            && self->m_trayOverflowWindow->isVisible();
         const bool notifyOpen = self->m_notificationCenterWindow
             && self->m_notificationCenterWindow->isVisible();
-        if (flyoutOpen || menuOpen || notifyOpen) {
+        if (flyoutOpen || menuOpen || overflowOpen || notifyOpen) {
             QMetaObject::invokeMethod(
                 self, [self, x, y]() { self->handleGlobalMouseDown(x, y); },
                 Qt::QueuedConnection);
@@ -3679,8 +3843,9 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         return;
     const bool flyoutVisible = m_flyoutWindow && m_flyoutWindow->isVisible();
     const bool menuVisible = m_trayMenuWindow && m_trayMenuWindow->isVisible();
+    const bool overflowVisible = m_trayOverflowWindow && m_trayOverflowWindow->isVisible();
     const bool notifyVisible = m_notificationCenterWindow && m_notificationCenterWindow->isVisible();
-    if (!flyoutVisible && !menuVisible && !notifyVisible)
+    if (!flyoutVisible && !menuVisible && !overflowVisible && !notifyVisible)
         return;
 
     const auto physicalRect = [](QQuickWindow *window) -> QRect {
@@ -3702,6 +3867,8 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         closeFlyout();
     if (menuVisible && !physicalRect(m_trayMenuWindow).contains(pos))
         hideContextMenu();
+    if (overflowVisible && !physicalRect(m_trayOverflowWindow).contains(pos))
+        closeTrayOverflow();
     if (notifyVisible && !physicalRect(m_notificationCenterWindow).contains(pos))
         closeNotificationCenter();
 }
@@ -3720,6 +3887,8 @@ void ShellController::updateLockWindowState()
             m_startWindow->hide();
         if (m_pageWindow && m_pageWindow->isVisible()) {
             m_pageWindow->hide();
+            m_pageBackPending = false;
+            m_pageBackShowStart = false;
             if (m_taskManager)
                 m_taskManager->setActive(false);
             resetPageCover();
@@ -3735,6 +3904,13 @@ void ShellController::updateLockWindowState()
             closeFlyout();
         if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
             hideContextMenu();
+        if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible()) {
+            m_trayOverflowWindow->hide();
+            if (m_trayOverflowClosing) {
+                m_trayOverflowClosing = false;
+                emit trayOverflowClosingChanged();
+            }
+        }
         if (m_runWindow && m_runWindow->isVisible())
             hideRunWindow(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
@@ -3811,7 +3987,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_trayOverflowWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

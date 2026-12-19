@@ -19,6 +19,9 @@ Item {
     property real menuWidth: 264
     property real pad: 8
     property real submenuWidth: 220
+    // §23.2: long context menus (Shell + third-party verbs) are capped and
+    // scroll inside the card instead of overflowing the window.
+    property real maxHeight: 420
 
     property int activeIndex: -1
     property int submenuOwner: -1
@@ -27,7 +30,10 @@ Item {
     property bool keyboardMode: false
 
     readonly property int highlightIndex: activeIndex
-    readonly property real cardH: column.implicitHeight + pad * 2
+    readonly property real contentHeight: column.implicitHeight
+    readonly property real viewportMax: Math.max(52, Math.min(maxHeight, (parent ? parent.height : maxHeight + 16) - 16))
+    readonly property real listH: Math.min(contentHeight, Math.max(0, viewportMax - pad * 2))
+    readonly property real cardH: listH + pad * 2
     readonly property real cardX: Math.max(8, Math.min(anchorX, width - menuWidth - 8))
     readonly property real cardY: Math.max(8, Math.min(anchorY, height - cardH - 8))
     readonly property bool shown: open || closing
@@ -47,13 +53,30 @@ Item {
         return h
     }
 
+    function rowHeight(index) {
+        var it = items[index]
+        return it && it.separator ? 9 : 34
+    }
+
     function rowTop(index) {
         var y = 0
         for (var i = 0; i < index && i < items.length; ++i) {
-            var it = items[i]
-            y += (it && it.separator ? 9 : 34) + column.spacing
+            y += rowHeight(i) + column.spacing
         }
         return y
+    }
+
+    function ensureVisible(index) {
+        if (index < 0 || index >= items.length)
+            return
+        var top = rowTop(index)
+        var h = rowHeight(index)
+        var viewH = flick.height
+        if (top < flick.contentY) {
+            flick.contentY = top
+        } else if (top + h > flick.contentY + viewH) {
+            flick.contentY = Math.min(Math.max(0, flick.contentHeight - viewH), top + h - viewH)
+        }
     }
 
     function findNext(list, from, delta) {
@@ -92,9 +115,13 @@ Item {
         closeTimer.stop()
         closing = true
         open = true
+        flick.contentY = 0
         resetKeyboard()
         activeIndex = findNext(items, -1, 1)
-        Qt.callLater(function() { root.forceActiveFocus() })
+        Qt.callLater(function() {
+            root.forceActiveFocus()
+            root.ensureVisible(root.activeIndex)
+        })
     }
 
     function close() {
@@ -116,11 +143,14 @@ Item {
         }
         subMenu.items = it.submenu
         var px = root.cardX + root.menuWidth - 4
-        var py = root.cardY + root.rowTop(index) + 2
+        var subPy = root.cardY + root.pad + root.rowTop(index) - flick.contentY
         var subW = root.submenuWidth
-        var subH = root.pad * 2 + root.listHeight(it.submenu)
+        var subListH = Math.min(root.listHeight(it.submenu),
+                                Math.max(0, Math.min(subMenu.maxHeight, root.height - 16) - subMenu.pad * 2))
+        var subH = subMenu.pad * 2 + subListH
         if (px + subW > root.width - 6)
             px = root.cardX - subW - 4
+        var py = subPy
         if (py + subH > root.height - 6)
             py = Math.max(6, root.height - subH - 6)
         if (px < 6)
@@ -180,6 +210,7 @@ Item {
             } else {
                 closeSubmenu()
                 activeIndex = findNext(items, activeIndex, 1)
+                ensureVisible(activeIndex)
             }
             return true
         }
@@ -191,6 +222,7 @@ Item {
             } else {
                 closeSubmenu()
                 activeIndex = findNext(items, activeIndex, -1)
+                ensureVisible(activeIndex)
             }
             return true
         }
@@ -287,14 +319,24 @@ Item {
             border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
         }
 
-        Column {
-            id: column
+        Flickable {
+            id: flick
             x: root.pad
             y: root.pad
             width: root.menuWidth - root.pad * 2
-            spacing: 2
+            height: root.listH
+            contentWidth: width
+            contentHeight: column.implicitHeight
+            clip: true
+            interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
-            Repeater {
+            Column {
+                id: column
+                width: flick.width
+                spacing: 2
+
+                Repeater {
                 model: root.items
                 delegate: Item {
                     id: row
@@ -440,6 +482,16 @@ Item {
                         }
                     }
                 }
+            }
+            }
+
+            ScrollBar {
+                anchors.right: parent.right
+                anchors.rightMargin: -6
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                target: flick
+                active: flick.contentHeight > flick.height + 0.5
             }
         }
     }

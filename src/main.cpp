@@ -16,6 +16,7 @@
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
 #include "core/TaskManagerService.h"
+#include "core/TrayProbe.h"
 #include "core/WeatherService.h"
 #include "core/WindowTracker.h"
 #include "shell/HotkeyHook.h"
@@ -211,7 +212,13 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show tray context menu on launch (connectivity|wifi|bluetooth|hotspot|battery|volume|brightness|start)"),
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
-                                           QStringLiteral("Open the native tray overflow panel on launch"));
+                                           QStringLiteral("Open the tray overflow panel on launch"));
+    QCommandLineOption trayProbeOpt(QStringLiteral("tray-probe"),
+                                    QStringLiteral("Probe tray UIA items (resident + overflow) and write JSON, then exit"),
+                                    QStringLiteral("file"));
+    QCommandLineOption trayActionProbeOpt(QStringLiteral("tray-action-probe"),
+                                          QStringLiteral("Run a tray overflow action (invoke|context); positional: <item name> <out.json>"),
+                                          QStringLiteral("action"));
     QCommandLineOption lockPreviewOpt(QStringLiteral("lock-preview"),
                                       QStringLiteral("Show the lock overlay preview on launch"));
     QCommandLineOption lockPreviewNameOpt(QStringLiteral("lock-preview-name"),
@@ -279,7 +286,8 @@ int main(int argc, char **argv)
                        showTransferOpt, transferProbeOpt, conflictProbeOpt, conflictProbeOutOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, usageProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
-                       showFlyoutOpt, showMenuOpt, showTrayOverflowOpt,
+                       showFlyoutOpt, showMenuOpt, showTrayOverflowOpt, trayProbeOpt,
+                       trayActionProbeOpt,
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
@@ -309,6 +317,74 @@ int main(int argc, char **argv)
     if (parser.isSet(fileProbeOpt)) {
         const QString dir = parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QDir::homePath();
         return FileManagerService::probeToFile(dir, parser.value(fileProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(trayProbeOpt)) {
+        const bool ok = TrayProbe::probeToFile(parser.value(trayProbeOpt),
+                                               QCoreApplication::applicationVersion());
+        return ok ? 0 : 1;
+    }
+
+    if (parser.isSet(trayActionProbeOpt)) {
+        const QString action = parser.value(trayActionProbeOpt);
+        const QStringList pos = parser.positionalArguments();
+        if (pos.size() < 2) {
+            qWarning("Tender tray-action-probe: missing <name> <out.json>");
+            return 1;
+        }
+        const QString name = pos.at(0);
+        const QString outFile = pos.at(1);
+        QString error;
+        bool ok = false;
+        if (action == QStringLiteral("invoke"))
+            ok = TrayProbe::invokeOverflowItem(name, &error);
+        else if (action == QStringLiteral("left"))
+            ok = TrayProbe::leftClickOverflowItem(name, &error);
+        else if (action == QStringLiteral("context"))
+            ok = TrayProbe::contextOverflowItem(name, &error);
+        else {
+            qWarning("Tender tray-action-probe: unknown action");
+            return 1;
+        }
+        QThread::msleep(450);
+        const HWND fg = GetForegroundWindow();
+        wchar_t titleBuf[256] = {};
+        if (fg)
+            GetWindowTextW(fg, titleBuf, 255);
+        QJsonObject root;
+        root.insert(QStringLiteral("action"), action);
+        root.insert(QStringLiteral("name"), name);
+        root.insert(QStringLiteral("ok"), ok);
+        root.insert(QStringLiteral("error"), error);
+        root.insert(QStringLiteral("foregroundClass"), fg ? winutil::windowClass(fg) : QString());
+        root.insert(QStringLiteral("foregroundTitle"), QString::fromWCharArray(titleBuf));
+        QJsonArray windows;
+        EnumWindows(
+            [](HWND hwnd, LPARAM lp) -> BOOL {
+                auto *arr = reinterpret_cast<QJsonArray *>(lp);
+                if (!IsWindowVisible(hwnd))
+                    return TRUE;
+                wchar_t clsBuf[128] = {};
+                wchar_t txtBuf[256] = {};
+                GetClassNameW(hwnd, clsBuf, 127);
+                GetWindowTextW(hwnd, txtBuf, 255);
+                const QString cls = QString::fromWCharArray(clsBuf);
+                if (cls == QStringLiteral("Shell_TrayWnd") || cls == QStringLiteral("Progman")
+                    || cls == QStringLiteral("WorkerW"))
+                    return TRUE;
+                QJsonObject w;
+                w.insert(QStringLiteral("class"), cls);
+                w.insert(QStringLiteral("title"), QString::fromWCharArray(txtBuf));
+                arr->append(w);
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&windows));
+        root.insert(QStringLiteral("visibleWindows"), windows);
+        // Close whatever the action opened (native menu / tray app popup).
+        keybd_event(VK_ESCAPE, 0, 0, 0);
+        keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0);
+        writeJsonFile(outFile, root);
+        return ok ? 0 : 1;
     }
 
     if (parser.isSet(fileContextProbeOpt)) {
@@ -357,8 +433,12 @@ int main(int argc, char **argv)
         root.insert(QStringLiteral("elapsedMs"), timer.elapsed());
         root.insert(QStringLiteral("paths"), QJsonArray::fromStringList(paths));
         root.insert(QStringLiteral("folder"), folder);
-        root.insert(QStringLiteral("itemCount"), items.size());
-        root.insert(QStringLiteral("items"), QJsonArray::fromVariantList(items));
+        root.insert(QStringLiteral("rawItemCount"), items.size());
+        root.insert(QStringLiteral("rawItems"), QJsonArray::fromVariantList(items));
+        const QVariantList filtered =
+            FileContextMenuClient::filterDuplicateShellItems(items, background);
+        root.insert(QStringLiteral("itemCount"), filtered.size());
+        root.insert(QStringLiteral("items"), QJsonArray::fromVariantList(filtered));
         QFile out(outFile);
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
             return 1;
@@ -776,7 +856,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "TrayOverflowPanel", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");

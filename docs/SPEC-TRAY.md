@@ -34,3 +34,11 @@
 
 1. **范围**：已确认 **Route A** ——「Tender 自绘溢出面板承载第三方托盘项 + UIA Invoke/坐标点击 + 原生右键/回退」。不做完全自绘右键菜单，不碰 Route B（注入 explorer）。
 2. **第三方托盘图标**：已确认**允许占位自绘 glyph / 进程图标映射**（不保证与原托盘图标逐像素一致）；不要求抓取原生图标位图，稳定优先。
+
+## 5. 实现状态（2026-12-19 第八轮，Route A 已落地）
+
+- **M-T1/M-T2/M-T3 全部实现**，落点：`src/core/TrayProbe.{h,cpp}`、`qml/TrayOverflowPanel.qml`、`src/shell/ShellController.{h,cpp}`、`src/core/Settings.{h,cpp}`（`tray.capability` / `tray.capabilitySignature`）、`src/main.cpp`（`--tray-probe`、`--tray-action-probe`、加载 `TrayOverflowPanel`）。
+- 行为：点击 Tender 任务栏托盘箭头 → UIA 读取原生溢出岛 `NotifyItemIcon` 项（短暂打开后关闭）→ 显示 Tender 自绘溢出面板（首字符 glyph + 名称）；左键 `InvokePattern::Invoke`（另保留坐标左键 `leftClickOverflowItem`），右键重新打开原生岛并在项中心 `SendInput` 右键（原生上下文菜单），底部「更多选项（原生托盘）」/任何失败均回退 `toggleNativeOverflow()`；面板在点击外部/失焦/Esc/锁屏/全屏抑制时关闭。
+- 缓存：`tray.capabilitySignature` = md5(Tender 版本 + Windows build + 排序后的常驻 UIA 形状)；启动（hook 开启）只探测常驻区并更新缓存，不开溢出面；版本/build/形状变化会重写签名；溢出项每次打开实时收集（UIA 顺序），Taskbar 自有状态图标仍按 `trayOrder`。
+- 验收证据见 `docs/SPEC-FILE-MANAGER.md` §25.3：`--tray-probe`（ok / 7 overflow / valid bounds / 岛自动关闭）、`--tray-action-probe` invoke/left/context 真机通过、`--show-tray-overflow` 截图与无 QML 错误、缓存写入 scratch config。
+- 已知边界：第三方图标使用首字符占位 glyph（用户已确认不要求原生位图）；右键经原生岛；Windows build 改变导致 UIA 树变化时靠 capability 降级到原生溢出岛。

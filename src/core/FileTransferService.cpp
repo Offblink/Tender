@@ -1101,7 +1101,8 @@ QString FileTransferService::summaryText() const
 int FileTransferService::enqueueTask(const QString &kind, const QStringList &sources,
                                      const QString &destDir, const QString &newName,
                                      bool permanent, const QStringList &selectNames,
-                                     bool clearClipboardAfter, const QVariantMap &probeOptions)
+                                     bool clearClipboardAfter, const QVariantMap &probeOptions,
+                                     bool undoOrigin)
 {
     QString invalid;
     if (kind == QStringLiteral("copy") || kind == QStringLiteral("move")) {
@@ -1141,6 +1142,7 @@ int FileTransferService::enqueueTask(const QString &kind, const QStringList &sou
     task.insert(QStringLiteral("permanent"), permanent);
     task.insert(QStringLiteral("selectNames"), selectNames);
     task.insert(QStringLiteral("clearClipboardAfter"), clearClipboardAfter);
+    task.insert(QStringLiteral("undoOrigin"), undoOrigin);
     task.insert(QStringLiteral("state"),
                 invalid.isEmpty() ? QStringLiteral("queued") : QStringLiteral("failed"));
     task.insert(QStringLiteral("error"), invalid);
@@ -1225,6 +1227,13 @@ int FileTransferService::enqueueFromFileManager(const QString &kind, const QStri
         return enqueueEmptyRecycle();
     return enqueueTask(kind, sources, destDir, QString(), permanent, selectNames,
                        clearClipboardAfter);
+}
+
+int FileTransferService::enqueueUndo(const QString &kind, const QStringList &sources,
+                                     const QString &destDir, const QString &newName,
+                                     bool permanent)
+{
+    return enqueueTask(kind, sources, destDir, newName, permanent, {}, false, {}, true);
 }
 
 void FileTransferService::cancelTask(int id)
@@ -1626,21 +1635,24 @@ void FileTransferService::onWorkerProgress(int taskId, qint64 bytesDone, int ite
 void FileTransferService::postFinishedFromWorker(int taskId, const QString &state,
                                                  const QString &error, int errorCode,
                                                  const QStringList &produced,
+                                                 const QStringList &producedPaths,
                                                  const QStringList &failed)
 {
     if (m_destroying.load())
         return;
     QMetaObject::invokeMethod(
         this,
-        [this, taskId, state, error, errorCode, produced, failed]() {
-            onWorkerFinished(taskId, state, error, errorCode, produced, failed);
+        [this, taskId, state, error, errorCode, produced, producedPaths, failed]() {
+            onWorkerFinished(taskId, state, error, errorCode, produced, producedPaths, failed);
         },
         Qt::QueuedConnection);
 }
 
 void FileTransferService::onWorkerFinished(int taskId, const QString &state,
                                            const QString &error, int errorCode,
-                                           const QStringList &produced, const QStringList &failed)
+                                           const QStringList &produced,
+                                           const QStringList &producedPaths,
+                                           const QStringList &failed)
 {
     if (taskId != m_runningTaskId)
         return;
@@ -1695,6 +1707,24 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
     emit promptChanged();
     notifyTasksChanged();
     emit taskFinished(taskId, state == QStringLiteral("done"), produced);
+    // Absolute paths of the produced items for Ctrl+Z (derived for every kind
+    // except restore, where the worker reports the restored destination).
+    const QString destDir = t.value(QStringLiteral("destDir")).toString();
+    QStringList absoluteProduced = producedPaths;
+    if (absoluteProduced.size() != produced.size()) {
+        absoluteProduced.clear();
+        const QStringList sources = t.value(QStringLiteral("sources")).toStringList();
+        const QString baseDir = (kind == QStringLiteral("rename") && !sources.isEmpty())
+            ? QFileInfo(sources.first()).absolutePath()
+            : (kind == QStringLiteral("newFolder") ? sources.value(0) : destDir);
+        for (const QString &n : produced)
+            absoluteProduced.append(QDir::toNativeSeparators(QDir(baseDir).filePath(n)));
+    }
+    emit taskCompleted(taskId, state == QStringLiteral("done"), kind,
+                       t.value(QStringLiteral("sources")).toStringList(), destDir,
+                       t.value(QStringLiteral("newName")).toString(),
+                       t.value(QStringLiteral("permanent")).toBool(), produced, absoluteProduced,
+                       t.value(QStringLiteral("undoOrigin")).toBool());
     if (existed)
         emit transferFinished(selectNames, clearCut, wasDelete);
     pumpQueue();
@@ -1867,6 +1897,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
     exec->itemsTotal.store(qMax(1, sources.size()));
 
     QStringList produced;
+    QStringList producedPaths;
     QStringList failedSources;
     QString lastError;
     int lastErrorCode = 0;
@@ -2522,7 +2553,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 progressTick(true);
                 continue;
             }
-            const QString original = destDir.isEmpty() ? QString() : recycleOriginalPathFor(src);
+            const QString original = recycleOriginalPathFor(src);
             const int err = shellRestoreOne(src);
             if (err != 0) {
                 failItem(src, QStringLiteral("还原失败：%1").arg(win32Message(err)), err);
@@ -2533,6 +2564,8 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 exec->itemsDone.fetch_add(1);
                 produced.append(original.isEmpty() ? QFileInfo(src).fileName()
                                                    : QFileInfo(original).fileName());
+                if (!original.isEmpty())
+                    producedPaths.append(QDir::toNativeSeparators(original));
                 progressTick(true);
                 continue;
             }
@@ -2545,6 +2578,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             if (origDir.compare(destNorm, Qt::CaseInsensitive) == 0) {
                 exec->itemsDone.fetch_add(1);
                 produced.append(QFileInfo(original).fileName());
+                producedPaths.append(QDir::toNativeSeparators(original));
                 progressTick(true);
                 continue;
             }
@@ -2563,6 +2597,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 }
             } else if (!movedName.isEmpty()) {
                 produced.append(movedName);
+                producedPaths.append(QDir::toNativeSeparators(QDir(destDir).filePath(movedName)));
             }
             progressTick(true);
         }
@@ -2593,5 +2628,6 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
     } else {
         finalState = QStringLiteral("done");
     }
-    postFinishedFromWorker(taskId, finalState, error, errorCode, produced, failedSources);
+    postFinishedFromWorker(taskId, finalState, error, errorCode, produced, producedPaths,
+                           failedSources);
 }

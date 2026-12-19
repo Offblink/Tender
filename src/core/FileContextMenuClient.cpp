@@ -136,7 +136,78 @@ QVariantList flattenSubmenu(const QJsonArray &rawSub, const QString &prefix)
     return out;
 }
 
+QString canonicalShellLabel(const QString &raw)
+{
+    QString s = raw.trimmed();
+    for (;;) {
+        if (s.endsWith(QStringLiteral("…")))
+            s.chop(1);
+        else if (s.endsWith(QStringLiteral("...")))
+            s.chop(3);
+        else
+            break;
+        s = s.trimmed();
+    }
+    return s;
+}
+
+void trimSeparators(QVariantList *list);
+
 } // namespace
+
+bool FileContextMenuClient::isDuplicateShellItem(const QVariantMap &item, bool background)
+{
+    if (item.value(QStringLiteral("separator")).toBool())
+        return false;
+    QString id = item.value(QStringLiteral("id")).toString();
+    if (id.startsWith(QStringLiteral("shell:")))
+        id = id.mid(6);
+    const QString verb = id.startsWith(QStringLiteral("verb:")) ? id.mid(5).toLower()
+                                                                : QString();
+    const QString label = canonicalShellLabel(item.value(QStringLiteral("label")).toString());
+    const QString lower = label.toLower();
+    if (background) {
+        if (verb == QStringLiteral("new") || label == QStringLiteral("新建") || lower == QStringLiteral("new"))
+            return true;
+        if (verb == QStringLiteral("refresh") || verb == QStringLiteral("refreshmenu")
+            || label == QStringLiteral("刷新") || lower == QStringLiteral("refresh"))
+            return true;
+        if (label.startsWith(QStringLiteral("在终端中打开"))
+            || lower == QStringLiteral("open in terminal")
+            || lower.startsWith(QStringLiteral("open in windows terminal")))
+            return true;
+        return false;
+    }
+    if (verb == QStringLiteral("open") || label == QStringLiteral("打开") || lower == QStringLiteral("open"))
+        return true;
+    if (verb == QStringLiteral("openas") || label == QStringLiteral("打开方式")
+        || lower == QStringLiteral("open with"))
+        return true;
+    if (verb == QStringLiteral("rename") || label == QStringLiteral("重命名")
+        || lower == QStringLiteral("rename"))
+        return true;
+    // Tender's own 复制文件地址 (Ctrl+Shift+C) makes the Shell verb redundant.
+    if (verb == QStringLiteral("copyaspath") || label == QStringLiteral("复制文件地址")
+        || lower == QStringLiteral("copy as path"))
+        return true;
+    return false;
+}
+
+QVariantList FileContextMenuClient::filterDuplicateShellItems(const QVariantList &items,
+                                                              bool background)
+{
+    QVariantList out;
+    for (const QVariant &v : items) {
+        const QVariantMap m = v.toMap();
+        if (isDuplicateShellItem(m, background)) {
+            // A submenu entry (e.g. 新建 ▸) is dropped as a whole.
+            continue;
+        }
+        out.append(v);
+    }
+    trimSeparators(&out);
+    return out;
+}
 
 FileContextMenuClient::FileContextMenuClient(QObject *parent)
     : QObject(parent)
@@ -309,7 +380,7 @@ void FileContextMenuClient::enumerateAsync(int requestId, const QString &folder,
     auto *proc = new QProcess(this);
     m_enumProcess = proc;
     auto finishedGuard = std::make_shared<bool>(false);
-    auto complete = [this, proc, requestId, finishedGuard](const QString &forcedError) {
+    auto complete = [this, proc, requestId, finishedGuard, background](const QString &forcedError) {
         if (*finishedGuard)
             return;
         *finishedGuard = true;
@@ -333,6 +404,8 @@ void FileContextMenuClient::enumerateAsync(int requestId, const QString &folder,
                         error = stderrText.left(200);
                     if (error.isEmpty())
                         error = QStringLiteral("helper exit code %1").arg(proc->exitCode());
+                } else {
+                    items = filterDuplicateShellItems(items, background);
                 }
             }
         }

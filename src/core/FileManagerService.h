@@ -3,6 +3,7 @@
 #include "core/FileListModel.h"
 
 #include <QHash>
+#include <QImage>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -41,6 +42,8 @@ class FileManagerService : public QObject
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
     Q_PROPERTY(QString selectedFullName READ selectedFullName NOTIFY selectionChanged)
+    Q_PROPERTY(QString viewPathText READ viewPathText NOTIFY pathChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
 
@@ -86,6 +89,16 @@ public:
     static void applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries);
     static void sortEntriesBy(QVector<FileEntry> &entries, const QString &key, bool desc);
 
+    /// §23.4 video first-frame thumbnails via IShellItemImageFactory (Shell
+    /// thumbnail handler, no ffmpeg/Media Foundation code needed).
+    static bool isVideoExtension(const QString &ext);
+    static QString videoThumbnailKey(const QString &path, qint64 modified, qint64 size);
+    static QImage shellThumbnail(const QString &path, int size = 96);
+
+    /// §23.3 Ctrl+Z planning (pure, unit-testable). Each op is a map with
+    /// kind/sources/destDir/newName/permanent.
+    static QVariantList buildUndoPlan(const QVariantMap &entry);
+
     /// "打开方式…" argument quoting + execution with a chosen executable.
     static QString openWithArguments(const QStringList &files);
     bool openWithExecutable(const QString &exePath, const QStringList &files);
@@ -113,6 +126,8 @@ public:
     int selectedCount() const { return m_model.selectedCount(); }
     QString statusText() const;
     QString selectedFullName() const;
+    QString viewPathText() const;
+    bool canUndo() const { return !m_undoStack.isEmpty(); }
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
 
@@ -124,9 +139,15 @@ public:
     Q_INVOKABLE void activateRow(int row);
     Q_INVOKABLE void openSelected();
     Q_INVOKABLE void selectRow(int row, bool ctrl, bool shift);
+    Q_INVOKABLE void deselectRow(int row);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void setSelectedPaths(const QStringList &paths);
+    Q_INVOKABLE void removeFrequent(const QString &path);
+    Q_INVOKABLE bool undoLastAction();
+    void recordUndoFromTask(const QString &kind, const QStringList &sources,
+                            const QString &destDir, const QString &newName, bool permanent,
+                            const QStringList &producedNames, const QStringList &producedPaths);
     Q_INVOKABLE void openInExplorer(const QString &target);
     Q_INVOKABLE void setSort(const QString &key);
     Q_INVOKABLE void setSortKey(const QString &key);
@@ -190,6 +211,9 @@ signals:
     void restoreRequested(const QStringList &sources);
     void explorerLaunched(const QString &dir);
     void shellContextItemsReady(int requestId, const QVariantList &items);
+    void undoChanged();
+    void undoActionRequested(const QString &kind, const QStringList &sources,
+                             const QString &destDir, const QString &newName, bool permanent);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
 
@@ -210,7 +234,11 @@ private:
     void openTerminalAt(const QString &path);
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
-    void applyCustomIcons(QVector<FileEntry> &entries) const;
+    void applyCustomIcons(QVector<FileEntry> &entries);
+    void applyVideoThumbnails(QVector<FileEntry> &entries);
+    void finishVideoThumbnail(const QString &key, const QImage &image, const QString &path,
+                              qint64 modified, qint64 size);
+    void applyTotalSizeResult(int requestId, qint64 bytes);
     void resolveShellMenuContext(const QString &path, bool backdrop, QString *folder,
                                  QStringList *paths) const;
 
@@ -241,4 +269,9 @@ private:
     bool m_watchEnabled = true;
     std::atomic<int> m_sizeRequestId{0};
     QString m_selectedSizeText;
+    std::atomic<int> m_totalSizeRequestId{0};
+    QString m_totalSizeText;
+    QSet<QString> m_queuedVideoThumbs;
+    QSet<QString> m_failedVideoThumbs;
+    QVector<QVariantMap> m_undoStack;
 };

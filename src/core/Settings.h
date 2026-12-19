@@ -92,6 +92,10 @@ public:
     void setAssocStatus(const QString &status);
     QString envLastBuild() const;
     void setEnvLastBuild(const QString &build);
+    QString trayCapability() const;
+    void setTrayCapability(const QString &value);
+    QString trayCapabilitySignature() const;
+    void setTrayCapabilitySignature(const QString &value);
     QStringList fileManagerCustomIcons() const;
     void setFileManagerCustomIcons(const QStringList &entries);
     QStringList fileManagerAdminRun() const;

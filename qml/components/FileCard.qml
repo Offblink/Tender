@@ -21,8 +21,9 @@ Item {
     property bool dragged: false
     property real pressX: 0
     property real pressY: 0
+    property bool ctrlPressed: false
 
-    signal clicked(bool ctrl, bool shift)
+    signal clicked(bool ctrl, bool shift, bool onName)
     signal dragStarting()
     signal dragRequested()
     signal nameClicked(bool ctrl, bool shift)
@@ -154,9 +155,10 @@ Item {
             root.dragged = false
             root.pressX = event.x
             root.pressY = event.y
+            root.ctrlPressed = (event.modifiers & Qt.ControlModifier) !== 0
         }
         onPositionChanged: (event) => {
-            if (!pressed || !root.dragEnabled || root.dragging)
+            if (!pressed || !root.dragEnabled || root.dragging || root.ctrlPressed)
                 return
             if (Math.abs(event.x - root.pressX) > 6 || Math.abs(event.y - root.pressY) > 6) {
                 root.dragged = true
@@ -183,9 +185,10 @@ Item {
             }
             var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
             var shift = (event.modifiers & Qt.ShiftModifier) !== 0
-            root.clicked(ctrl, shift)
             var p = nameText.mapFromItem(mouse, event.x, event.y)
-            if (p.x >= 0 && p.y >= 0 && p.x <= nameText.width && p.y <= nameText.height)
+            var onName = p.x >= 0 && p.y >= 0 && p.x <= nameText.width && p.y <= nameText.height
+            root.clicked(ctrl, shift, onName)
+            if (onName)
                 root.nameClicked(ctrl, shift)
         }
         onDoubleClicked: (event) => {

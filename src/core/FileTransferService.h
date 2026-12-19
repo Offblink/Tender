@@ -73,6 +73,10 @@ public:
     int enqueueFromFileManager(const QString &kind, const QStringList &sources,
                                const QString &destDir, bool permanent,
                                const QStringList &selectNames, bool clearClipboardAfter);
+    /// Ctrl+Z execution: marks the task as undo-originated so it is never
+    /// recorded as a new undo entry.
+    int enqueueUndo(const QString &kind, const QStringList &sources, const QString &destDir,
+                    const QString &newName, bool permanent);
 
 signals:
     void tasksChanged();
@@ -82,13 +86,18 @@ signals:
     void unlockRequested(const QString &path, const QString &hint);
     void transferFinished(const QStringList &selectNames, bool clearCut, bool wasDelete);
     void taskFinished(int id, bool ok, const QStringList &producedNames);
+    void taskCompleted(int taskId, bool ok, const QString &kind, const QStringList &sources,
+                       const QString &destDir, const QString &newName, bool permanent,
+                       const QStringList &producedNames, const QStringList &producedPaths,
+                       bool undoOrigin);
 
 private:
     struct ExecutionState;
 
     int enqueueTask(const QString &kind, const QStringList &sources, const QString &destDir,
                     const QString &newName, bool permanent, const QStringList &selectNames,
-                    bool clearClipboardAfter, const QVariantMap &probeOptions = {});
+                    bool clearClipboardAfter, const QVariantMap &probeOptions = {},
+                    bool undoOrigin = false);
     void pumpQueue();
     void runTaskWorker(int taskId, QVariantMap task, std::shared_ptr<ExecutionState> exec);
     void onWorkerPrompt();
@@ -97,9 +106,10 @@ private:
     void onWorkerProgress(int taskId, qint64 bytesDone, int itemsDone, const QString &message);
     void postFinishedFromWorker(int taskId, const QString &state, const QString &error,
                                 int errorCode, const QStringList &produced,
-                                const QStringList &failed);
+                                const QStringList &producedPaths, const QStringList &failed);
     void onWorkerFinished(int taskId, const QString &state, const QString &error, int errorCode,
-                          const QStringList &produced, const QStringList &failed);
+                          const QStringList &produced, const QStringList &producedPaths,
+                          const QStringList &failed);
     int indexOfTask(int id) const;
     void decorateTask(QVariantMap &task) const;
     void notifyTasksChanged();

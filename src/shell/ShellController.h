@@ -120,6 +120,9 @@ class ShellController : public QObject
     Q_PROPERTY(QString runQuery READ runQuery NOTIFY runStateChanged)
     Q_PROPERTY(QString trayMenuKind READ trayMenuKind NOTIFY trayMenuChanged)
     Q_PROPERTY(QString trayMenuPayload READ trayMenuPayload NOTIFY trayMenuChanged)
+    Q_PROPERTY(QVariantList trayOverflowItems READ trayOverflowItems NOTIFY trayOverflowChanged)
+    Q_PROPERTY(QString trayOverflowCapability READ trayOverflowCapability NOTIFY trayOverflowChanged)
+    Q_PROPERTY(bool trayOverflowClosing READ trayOverflowClosing NOTIFY trayOverflowClosingChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(int doubleClickInterval READ doubleClickInterval CONSTANT)
@@ -227,6 +230,9 @@ public:
     QString flyoutPage() const { return m_flyoutPage; }
     QString trayMenuKind() const { return m_trayMenuKind; }
     QString trayMenuPayload() const { return m_trayMenuPayload; }
+    QVariantList trayOverflowItems() const { return m_trayOverflowItems; }
+    QString trayOverflowCapability() const { return m_trayCapability; }
+    bool trayOverflowClosing() const { return m_trayOverflowClosing; }
     bool notifyTakeover() const;
     bool notifyBusy() const;
     QString notifyError() const;
@@ -290,6 +296,7 @@ public:
     Q_INVOKABLE void clearNotificationHistory();
     Q_INVOKABLE void closePage();
     Q_INVOKABLE void pageBack();
+    Q_INVOKABLE void finishPageBack();
     Q_INVOKABLE void setAccent(const QString &name);
     Q_INVOKABLE void setThemeMode(const QString &mode);
     Q_INVOKABLE void setReducedMotion(bool value);
@@ -346,6 +353,11 @@ public:
     Q_INVOKABLE void closeTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void openSettings() { openPage(QStringLiteral("settings")); }
     Q_INVOKABLE void toggleTrayOverflow();
+    Q_INVOKABLE void closeTrayOverflow();
+    Q_INVOKABLE void finishTrayOverflowClose();
+    Q_INVOKABLE void activateTrayOverflowItem(const QString &name);
+    Q_INVOKABLE void contextTrayOverflowItem(const QString &name);
+    Q_INVOKABLE void openNativeTrayOverflow();
     Q_INVOKABLE void movePinnedApp(const QString &appId, int toIndex);
     Q_INVOKABLE void moveStartCard(const QString &cardId, int toIndex);
     Q_INVOKABLE void moveTrayItem(const QString &kind, int toIndex);
@@ -401,6 +413,8 @@ signals:
     void routinesChanged();
     void flyoutChanged();
     void trayMenuChanged();
+    void trayOverflowChanged();
+    void trayOverflowClosingChanged();
     void switcherChanged();
     void pageChanged();
     void pageCoverChanged();
@@ -502,6 +516,11 @@ private:
     QQuickWindow *m_galleryWindow = nullptr;
     QQuickWindow *m_flyoutWindow = nullptr;
     QQuickWindow *m_trayMenuWindow = nullptr;
+    QQuickWindow *m_trayOverflowWindow = nullptr;
+    QVariantList m_trayOverflowItems;
+    QString m_trayCapability;
+    bool m_trayOverflowClosing = false;
+    void refreshTrayCapability(bool includeOverflow);
     QQuickWindow *m_notifyWindow = nullptr;
     QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
@@ -539,6 +558,9 @@ private:
     QString m_pageCoverPage;
     QVariantMap m_pageCover;
     QStringList m_pageBackStack;
+    bool m_pageBackPending = false;
+    bool m_pageBackShowStart = false;
+    void beginPageExit(bool showStartAfter);
     QString m_switcherMode;
     QString m_flyoutPage;
     QString m_trayMenuKind;

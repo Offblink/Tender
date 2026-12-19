@@ -52,6 +52,11 @@ Window {
     property bool marqueeAdditive: false
     property int smudgeAnchorRow: -1
     property bool smudgeRemove: false
+    property bool marqueePressOnCard: false
+    property int marqueePressRow: -1
+    property var sideMenuItems: []
+    property string sideMenuPath: ""
+    property string sideMenuSection: ""
     property bool menuBackdrop: false
     property string menuPath: ""
     property var menuItems: []
@@ -64,6 +69,7 @@ Window {
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
                                  || sortMenu.open || sortMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
+                                 || sideMenu.open || sideMenu.closing
                                  || renamePath.length > 0 || marqueePressed || marqueeActive
 
     function startRename(path) {
@@ -541,6 +547,33 @@ Window {
         contextMenu.close()
     }
 
+    function showSideMenu(item, section, x, y) {
+        if (!item || !item.path)
+            return
+        contextMenu.close()
+        sortMenu.close()
+        win.sideMenuPath = item.path
+        win.sideMenuSection = section
+        if (section === "quick")
+            win.sideMenuItems = [{ id: "unpinQuick", label: "取消固定", shortcut: "", enabled: true,
+                                   checked: false, separator: false, submenu: [] }]
+        else if (section === "frequent")
+            win.sideMenuItems = [{ id: "removeFrequent", label: "从经常访问中移除", shortcut: "",
+                                   enabled: true, checked: false, separator: false, submenu: [] }]
+        else
+            win.sideMenuItems = []
+        if (win.sideMenuItems.length > 0)
+            sideMenu.show(x, y)
+    }
+
+    function runSideMenuAction(action) {
+        var path = win.sideMenuPath
+        if (action === "unpinQuick")
+            File.toggleQuickAccessPin(path)
+        else if (action === "removeFrequent")
+            File.removeFrequent(path)
+    }
+
     function sortLabel(key) {
         switch (key) {
         case "type": return "类型"
@@ -731,6 +764,8 @@ Window {
         win.marqueePressed = true
         win.marqueeActive = false
         win.marqueeMode = ""
+        win.marqueePressRow = win.rowIndexAt(mouse.x, mouse.y)
+        win.marqueePressOnCard = win.marqueePressRow >= 0
         win.marqueePressX = mouse.x
         win.marqueePressY = mouse.y
         win.marqueeMouseX = mouse.x
@@ -865,9 +900,17 @@ Window {
         win.marqueeMode = ""
         marqueeScrollTimer.stop()
         if (!wasActive) {
-            File.clearSelection()
-            win.lastClickPath = ""
+            if (win.marqueePressOnCard && win.marqueePressRow >= 0) {
+                // Ctrl + click on a card (no drag) toggles that card, matching
+                // the normal Ctrl+click multi-select semantics.
+                File.selectRow(win.marqueePressRow, true, false)
+            } else {
+                File.clearSelection()
+                win.lastClickPath = ""
+            }
         }
+        win.marqueePressOnCard = false
+        win.marqueePressRow = -1
         grid.forceActiveFocus()
     }
 
@@ -877,6 +920,8 @@ Window {
         win.marqueePressed = false
         win.marqueeActive = false
         win.marqueeMode = ""
+        win.marqueePressOnCard = false
+        win.marqueePressRow = -1
         marqueeScrollTimer.stop()
         File.setSelectedPaths(win.marqueeBase)
     }
@@ -919,6 +964,7 @@ Window {
         property bool current: false
         property bool highlighted: false
         signal activated()
+        signal rightClicked(real x, real y)
         height: 38
 
         Rectangle {
@@ -960,8 +1006,16 @@ Window {
             id: srMouse
             anchors.fill: parent
             hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: Qt.PointingHandCursor
-            onClicked: sr.activated()
+            onClicked: (mouse) => {
+                if (mouse.button === Qt.RightButton) {
+                    var p = srMouse.mapToItem(null, mouse.x, mouse.y)
+                    sr.rightClicked(p.x, p.y)
+                } else {
+                    sr.activated()
+                }
+            }
         }
         Rectangle {
             anchors.fill: parent
@@ -1407,6 +1461,7 @@ Window {
                                             id: qMouse
                                             anchors.fill: parent
                                             hoverEnabled: true
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             cursorShape: Qt.PointingHandCursor
                                             property bool didDrag: false
 
@@ -1435,6 +1490,11 @@ Window {
                                                     didDrag = true
                                             }
                                             onReleased: (ev) => {
+                                                if (ev.button === Qt.RightButton) {
+                                                    var sp = qMouse.mapToItem(null, ev.x, ev.y)
+                                                    win.showSideMenu(quickSlot.item, "quick", sp.x, sp.y)
+                                                    return
+                                                }
                                                 if (quickArea.dragIndex === quickSlot.delegateIndex) {
                                                     var from = quickSlot.delegateIndex
                                                     var to = quickArea.targetIndex
@@ -1508,6 +1568,7 @@ Window {
                                     if (modelData)
                                         File.navigate(modelData.path)
                                 }
+                                onRightClicked: (lx, ly) => win.showSideMenu(modelData, "frequent", lx, ly)
                             }
                         }
 
@@ -1632,7 +1693,8 @@ Window {
                                 showDeleted: win.recycleView
                                 deletedText: cardSlot.deletedText
                                 renaming: win.renamePath === cardSlot.path
-                                dragEnabled: win.renamePath.length === 0
+                                dragEnabled: win.renamePath.length === 0 && !win.marqueeActive
+                                             && !win.marqueePressed
                                 dragPaths: cardSlot.selected ? File.selectedPaths() : [cardSlot.path]
                                 onDragStarting: {
                                     win.draggingCard = card
@@ -1661,7 +1723,15 @@ Window {
                                         dragPollTimer.stop()
                                     }
                                 }
-                                onClicked: (ctrl, shift) => {
+                                onClicked: (ctrl, shift, onName) => {
+                                    // §23.6: clicking the non-name area of an
+                                    // already selected card deselects it; the
+                                    // name area keeps slow-double-click rename.
+                                    if (!ctrl && !shift && !onName
+                                            && File.isPathSelected(cardSlot.path)) {
+                                        File.deselectRow(cardSlot.index)
+                                        return
+                                    }
                                     File.selectRow(cardSlot.index, ctrl, shift)
                                     grid.currentIndex = cardSlot.index
                                     grid.forceActiveFocus()
@@ -1771,6 +1841,16 @@ Window {
                         onPressed: (mouse) => {
                             var idx = win.rowIndexAt(mouse.x, mouse.y)
                             if (mouse.button === Qt.LeftButton) {
+                                if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
+                                    // §23.7: Ctrl press on a card starts the
+                                    // smudge paint selection and suppresses
+                                    // FileCard drag/copy-drag entirely.
+                                    if (win.renamePath.length > 0)
+                                        win.commitRename()
+                                    win.beginMarqueePress(mouse)
+                                    mouse.accepted = true
+                                    return
+                                }
                                 if (idx >= 0) {
                                     mouse.accepted = false
                                     return
@@ -1887,7 +1967,7 @@ Window {
                 anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignRight
-                text: File.selectedFullName
+                text: File.viewPathText
                 elide: Text.ElideMiddle
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
@@ -1934,6 +2014,30 @@ Window {
                     font.pixelSize: Expressive.type.labelMedium.size
                     font.weight: 500
                 }
+            }
+        }
+
+        // ---------------- sidebar context menu (unpin / remove frequent) ----------------
+        Item {
+            id: sideMenuOverlay
+            anchors.fill: parent
+            z: 880
+            visible: sideMenu.open || sideMenu.closing
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onPressed: (mouse) => {
+                    sideMenu.close()
+                    mouse.accepted = true
+                }
+            }
+
+            FileMenu {
+                id: sideMenu
+                menuWidth: 200
+                items: win.sideMenuItems
+                onTriggered: (id) => win.runSideMenuAction(id)
             }
         }
 
@@ -2163,6 +2267,8 @@ Window {
         onActivated: {
             if (win.marqueePressed || win.marqueeActive)
                 win.cancelMarquee()
+            else if (sideMenu.open || sideMenu.closing)
+                sideMenu.close()
             else if (contextMenu.open || contextMenu.closing)
                 contextMenu.close()
             else if (sortMenu.open || sortMenu.closing)
@@ -2218,5 +2324,10 @@ Window {
         sequence: "Shift+Delete"
         enabled: !win.shortcutsBlocked && File.selectedCount > 0
         onActivated: win.requestDelete(true)
+    }
+    Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: !win.shortcutsBlocked && File.canUndo
+        onActivated: File.undoLastAction()
     }
 }

@@ -687,6 +687,124 @@ void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry
     }
 }
 
+bool FileManagerService::isVideoExtension(const QString &ext)
+{
+    QString e = ext.trimmed().toLower();
+    if (e.startsWith(QLatin1Char('.')))
+        e.remove(0, 1);
+    static const QSet<QString> exts = {
+        QStringLiteral("mp4"), QStringLiteral("mkv"), QStringLiteral("avi"),
+        QStringLiteral("mov"), QStringLiteral("wmv"), QStringLiteral("webm"),
+        QStringLiteral("m4v"), QStringLiteral("flv"), QStringLiteral("mpg"),
+        QStringLiteral("mpeg"), QStringLiteral("ts"), QStringLiteral("3gp"),
+        QStringLiteral("mts"), QStringLiteral("m2ts"), QStringLiteral("rmvb")
+    };
+    return exts.contains(e);
+}
+
+QString FileManagerService::videoThumbnailKey(const QString &path, qint64 modified, qint64 size)
+{
+    const QByteArray payload = (QDir::toNativeSeparators(path).toLower()
+                                + QLatin1Char('|') + QString::number(modified)
+                                + QLatin1Char('|') + QString::number(size))
+                                   .toUtf8();
+    return QStringLiteral("vthumb:")
+        + QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Md5).toHex());
+}
+
+QImage FileManagerService::shellThumbnail(const QString &path, int size)
+{
+    if (path.isEmpty() || size <= 0)
+        return {};
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellItemImageFactory *factory = nullptr;
+    QImage image;
+    const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+    if (SUCCEEDED(SHCreateItemFromParsingName(w.c_str(), nullptr, IID_PPV_ARGS(&factory)))
+        && factory) {
+        HBITMAP bitmap = nullptr;
+        SIZE sz{size, size};
+        const auto flags = SIIGBF(int(SIIGBF_THUMBNAILONLY) | int(SIIGBF_BIGGERSIZEOK));
+        if (SUCCEEDED(factory->GetImage(sz, flags, &bitmap)) && bitmap) {
+            image = winutil::imageFromHBitmap(bitmap);
+            DeleteObject(bitmap);
+        }
+        factory->Release();
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    if (!image.isNull() && (image.width() > size || image.height() > size))
+        image = image.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
+}
+
+void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
+{
+    if (!m_icons)
+        return;
+    QVariantList jobs;
+    for (FileEntry &e : entries) {
+        if (e.isDir || e.customIcon || !e.iconFile.isEmpty())
+            continue;
+        QString ext = e.extension.trimmed().toLower();
+        if (ext.startsWith(QLatin1Char('.')))
+            ext.remove(0, 1);
+        if (ext.isEmpty())
+            ext = QFileInfo(e.path).suffix().toLower();
+        if (!isVideoExtension(ext))
+            continue;
+        const QString key = videoThumbnailKey(e.path, e.modified, e.size);
+        if (m_icons->contains(key)) {
+            e.iconKey = key;
+            continue;
+        }
+        if (m_queuedVideoThumbs.contains(key) || m_failedVideoThumbs.contains(key))
+            continue;
+        m_queuedVideoThumbs.insert(key);
+        QVariantMap job;
+        job.insert(QStringLiteral("path"), e.path);
+        job.insert(QStringLiteral("key"), key);
+        job.insert(QStringLiteral("modified"), e.modified);
+        job.insert(QStringLiteral("size"), e.size);
+        jobs.append(job);
+    }
+    if (jobs.isEmpty())
+        return;
+    m_pool.start(new SizeRunnable([this, jobs]() {
+        for (const QVariant &v : jobs) {
+            const QVariantMap job = v.toMap();
+            const QString path = job.value(QStringLiteral("path")).toString();
+            const QString key = job.value(QStringLiteral("key")).toString();
+            const qint64 modified = job.value(QStringLiteral("modified")).toLongLong();
+            const qint64 size = job.value(QStringLiteral("size")).toLongLong();
+            const QImage image = shellThumbnail(path, 96);
+            QMetaObject::invokeMethod(
+                this,
+                [this, key, image, path, modified, size]() {
+                    finishVideoThumbnail(key, image, path, modified, size);
+                },
+                Qt::QueuedConnection);
+        }
+    }));
+}
+
+void FileManagerService::finishVideoThumbnail(const QString &key, const QImage &image,
+                                              const QString &path, qint64 modified, qint64 size)
+{
+    Q_UNUSED(path);
+    Q_UNUSED(modified);
+    Q_UNUSED(size);
+    m_queuedVideoThumbs.remove(key);
+    if (image.isNull()) {
+        m_failedVideoThumbs.insert(key);
+        return;
+    }
+    if (m_icons && !m_icons->contains(key))
+        m_icons->setImage(key, image);
+    if (!m_path.isEmpty() && !m_loading)
+        refresh();
+}
+
 void FileManagerService::sortEntriesBy(QVector<FileEntry> &entries, const QString &key,
                                        bool desc)
 {
@@ -1283,8 +1401,30 @@ QString FileManagerService::statusText() const
         text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
         if (!m_selectedSizeText.isEmpty())
             text += QStringLiteral(" · ") + m_selectedSizeText;
+    } else if (!m_totalSizeText.isEmpty()) {
+        text += QStringLiteral(" · 大小 ") + m_totalSizeText;
     }
     return text;
+}
+
+QString FileManagerService::viewPathText() const
+{
+    if (recycleView())
+        return QStringLiteral("回收站");
+    if (m_path.isEmpty())
+        return QString();
+    return QDir::toNativeSeparators(m_path);
+}
+
+void FileManagerService::applyTotalSizeResult(int requestId, qint64 bytes)
+{
+    if (requestId != m_totalSizeRequestId.load())
+        return;
+    const QString text = FileListModel::formatSize(bytes);
+    if (m_totalSizeText == text)
+        return;
+    m_totalSizeText = text;
+    emit statusChanged();
 }
 
 QString FileManagerService::selectedFullName() const
@@ -1402,6 +1542,8 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
         m_model.clear();
         m_lastSelectedRow = -1;
         m_countVisit = !isRecyclePath(target) && !isShellPath(target);
+        ++m_totalSizeRequestId;
+        m_totalSizeText.clear();
         emit pathChanged();
     } else {
         m_countVisit = false;
@@ -1540,6 +1682,32 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     }
     if (revealRow >= 0)
         emit revealRequested(revealRow);
+
+    // §23.5 status-bar directory size: files are summed inline, folders
+    // recursively on the worker pool (same logic as selection size).
+    const int totalId = ++m_totalSizeRequestId;
+    m_totalSizeText.clear();
+    QVector<QPair<QString, qint64>> sizeInputs;
+    sizeInputs.reserve(m_model.entries().size());
+    for (const FileEntry &e : m_model.entries()) {
+        if (e.isDir)
+            sizeInputs.append({e.path, -1});
+        else
+            sizeInputs.append({QString(), e.size});
+    }
+    m_pool.start(new SizeRunnable([this, totalId, sizeInputs]() {
+        qint64 total = 0;
+        for (const auto &item : sizeInputs) {
+            if (item.second >= 0)
+                total += item.second;
+            else
+                total += selectionPathSize(item.first);
+        }
+        QMetaObject::invokeMethod(
+            this, [this, totalId, total]() { applyTotalSizeResult(totalId, total); },
+            Qt::QueuedConnection);
+    }));
+    emit statusChanged();
 }
 
 void FileManagerService::updateWatch(const QString &path)
@@ -1728,6 +1896,17 @@ void FileManagerService::selectRow(int row, bool ctrl, bool shift)
     }
     m_model.selectOnly(row);
     m_lastSelectedRow = row;
+}
+
+void FileManagerService::deselectRow(int row)
+{
+    if (row < 0 || row >= m_model.count())
+        return;
+    if (!m_model.isSelected(row))
+        return;
+    m_model.toggleSelection(row);
+    if (m_lastSelectedRow == row)
+        m_lastSelectedRow = -1;
 }
 
 void FileManagerService::clearSelection()
@@ -2143,10 +2322,11 @@ void FileManagerService::chooseCustomIcon(const QString &path)
                          QStringLiteral("file.icon"), path);
 }
 
-void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries) const
+void FileManagerService::applyCustomIcons(QVector<FileEntry> &entries)
 {
     applyCustomIconsToEntries(m_settings, entries);
     applyShellFileIcons(m_icons, entries);
+    applyVideoThumbnails(entries);
 }
 
 bool FileManagerService::runAsAdminOnce(const QString &path)
@@ -2456,6 +2636,176 @@ void FileManagerService::toggleQuickAccessPin(const QString &path)
     rebuildQuickAccess();
     rebuildSidebar();
     emit locationsChanged();
+}
+
+void FileManagerService::removeFrequent(const QString &path)
+{
+    if (!m_settings || path.isEmpty())
+        return;
+    const QString target = normalizeInputPath(path);
+    if (target.isEmpty())
+        return;
+    const QStringList before = m_settings->fileManagerFrequent();
+    QStringList kept;
+    for (const QString &entry : before) {
+        const int tab = entry.indexOf(QLatin1Char('\t'));
+        if (tab <= 0) {
+            kept.append(entry);
+            continue;
+        }
+        const QString p = normalizeInputPath(entry.mid(tab + 1));
+        if (p.compare(target, Qt::CaseInsensitive) == 0)
+            continue;
+        kept.append(entry);
+    }
+    if (kept.size() == before.size())
+        return;
+    m_settings->setFileManagerFrequent(kept);
+    rebuildFrequent();
+    rebuildSidebar();
+    emit locationsChanged();
+}
+
+QVariantList FileManagerService::buildUndoPlan(const QVariantMap &entry)
+{
+    QVariantList ops;
+    auto addOp = [&ops](const QString &kind, const QStringList &sources, const QString &destDir,
+                        const QString &newName, bool permanent) {
+        QVariantMap m;
+        m.insert(QStringLiteral("kind"), kind);
+        m.insert(QStringLiteral("sources"), sources);
+        m.insert(QStringLiteral("destDir"), destDir);
+        m.insert(QStringLiteral("newName"), newName);
+        m.insert(QStringLiteral("permanent"), permanent);
+        ops.append(m);
+    };
+    const QString kind = entry.value(QStringLiteral("kind")).toString();
+    const QStringList sources = entry.value(QStringLiteral("sources")).toStringList();
+    const QStringList produced = entry.value(QStringLiteral("producedPaths")).toStringList();
+    if (kind == QStringLiteral("rename")) {
+        if (!produced.isEmpty() && !sources.isEmpty())
+            addOp(QStringLiteral("rename"), {produced.first()}, QString(),
+                  QFileInfo(sources.first()).fileName(), false);
+    } else if (kind == QStringLiteral("newFolder") || kind == QStringLiteral("copy")
+               || kind == QStringLiteral("restore")) {
+        if (!produced.isEmpty())
+            addOp(QStringLiteral("delete"), produced, QString(), QString(), false);
+    } else if (kind == QStringLiteral("move")) {
+        // Group by original parent directory: moving back is one move op per dir.
+        QList<QPair<QString, QStringList>> groups;
+        const int n = qMin(sources.size(), produced.size());
+        for (int i = 0; i < n; ++i) {
+            const QString parent =
+                QDir::toNativeSeparators(QFileInfo(sources.at(i)).absolutePath());
+            int found = -1;
+            for (int g = 0; g < groups.size(); ++g) {
+                if (groups.at(g).first.compare(parent, Qt::CaseInsensitive) == 0) {
+                    found = g;
+                    break;
+                }
+            }
+            if (found >= 0)
+                groups[found].second.append(produced.at(i));
+            else
+                groups.append({parent, QStringList{produced.at(i)}});
+        }
+        for (const auto &group : groups)
+            addOp(QStringLiteral("move"), group.second, group.first, QString(), false);
+    }
+    return ops;
+}
+
+void FileManagerService::recordUndoFromTask(const QString &kind, const QStringList &sources,
+                                            const QString &destDir, const QString &newName,
+                                            bool permanent, const QStringList &producedNames,
+                                            const QStringList &producedPaths)
+{
+    Q_UNUSED(producedNames);
+    if (kind != QStringLiteral("rename") && kind != QStringLiteral("newFolder")
+        && kind != QStringLiteral("copy") && kind != QStringLiteral("move")
+        && kind != QStringLiteral("delete") && kind != QStringLiteral("restore"))
+        return;
+    if (kind == QStringLiteral("delete")) {
+        // Permanent deletes cannot be undone.
+        if (permanent || sources.isEmpty())
+            return;
+    } else if (producedPaths.isEmpty()) {
+        return;
+    }
+    QVariantMap entry;
+    entry.insert(QStringLiteral("kind"), kind);
+    entry.insert(QStringLiteral("sources"), sources);
+    entry.insert(QStringLiteral("destDir"), destDir);
+    entry.insert(QStringLiteral("newName"), newName);
+    entry.insert(QStringLiteral("permanent"), permanent);
+    entry.insert(QStringLiteral("producedPaths"), producedPaths);
+    m_undoStack.append(entry);
+    while (m_undoStack.size() > 30)
+        m_undoStack.removeFirst();
+    emit undoChanged();
+}
+
+bool FileManagerService::undoLastAction()
+{
+    if (m_undoStack.isEmpty())
+        return false;
+    const QVariantMap entry = m_undoStack.takeLast();
+    emit undoChanged();
+    const QString kind = entry.value(QStringLiteral("kind")).toString();
+    if (kind == QStringLiteral("delete")) {
+        // Deleted to the recycle bin: restore the recycle items matching the
+        // original paths.
+        const QStringList sources = entry.value(QStringLiteral("sources")).toStringList();
+        QVector<FileEntry> recycleItems;
+        QString scanError;
+        recycleItems = scanDirectoryEntries(QStringLiteral("shell:RecycleBinFolder"), true,
+                                            &scanError);
+        QHash<QString, QStringList> byOriginal;
+        QHash<QString, QStringList> byName;
+        for (const FileEntry &e : recycleItems) {
+            if (!e.originalPath.isEmpty()) {
+                byOriginal[normalizeInputPath(e.originalPath).toLower()].append(e.path);
+            } else {
+                byName[e.name.toLower()].append(e.path);
+            }
+        }
+        QSet<QString> used;
+        QStringList recyclePaths;
+        for (const QString &src : sources) {
+            const QString key = normalizeInputPath(src).toLower();
+            QStringList candidates = byOriginal.value(key);
+            if (candidates.isEmpty())
+                candidates = byName.value(QFileInfo(src).fileName().toLower());
+            for (const QString &candidate : candidates) {
+                if (used.contains(candidate))
+                    continue;
+                used.insert(candidate);
+                recyclePaths.append(candidate);
+                break;
+            }
+        }
+        if (recyclePaths.isEmpty()) {
+            setError(QStringLiteral("无法撤销：回收站中找不到已删除的项目"));
+            return false;
+        }
+        emit undoActionRequested(QStringLiteral("restore"), recyclePaths, QString(), QString(),
+                                 false);
+        return true;
+    }
+    const QVariantList ops = buildUndoPlan(entry);
+    if (ops.isEmpty()) {
+        setError(QStringLiteral("无法撤销该操作"));
+        return false;
+    }
+    for (const QVariant &v : ops) {
+        const QVariantMap op = v.toMap();
+        emit undoActionRequested(op.value(QStringLiteral("kind")).toString(),
+                                 op.value(QStringLiteral("sources")).toStringList(),
+                                 op.value(QStringLiteral("destDir")).toString(),
+                                 op.value(QStringLiteral("newName")).toString(),
+                                 op.value(QStringLiteral("permanent")).toBool());
+    }
+    return true;
 }
 
 void FileManagerService::copyPath(const QString &path)
