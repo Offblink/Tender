@@ -761,3 +761,123 @@
    - 现状：桌面层按旧规约全部用自绘 `FileGlyph`（.lnk/.exe 只画统一的 `lnk`/`exe` 占位 glyph，被用户视为无图标/宿主图标）。
    - 需求：桌面快捷方式（.lnk，及 exe/应用）显示真实应用图标（与文件窗口一致：关联应用/目标应用的 Shell 图标；是否对图片/视频缩略图也用缩略图待确认）；文件夹/回收站/驱动器/普通文档仍保持 FileGlyph。需更新 `docs/SPEC-DESKTOP-ICONS.md` 的图标硬规则与验收口径。
 
+## 31. 2026-12-19 第十二轮规格（待用户确认；仅更新 SPEC，未改代码/未构建/未部署）
+
+> 范围：第十一轮 6 项反馈 + 托盘弹出卡顿修复 + 桌面图标拖动改造（Alt=排序 / 默认=移入文件夹 / 动效对齐启动页应用卡片）+ 桌面图标名称白色。本轮按用户指示**不做 M5**。标注「待确认」的条目在动手前与用户对齐。
+
+### 31.1 dyn 入口更正（§27.1 / §30.1）
+
+- **移除误加项**：`qml/TrayMenu.qml` `buildItems("start")` 删除「动态壁纸」项与 `run()` 的 `dyn` 分支；`ShellController::showContextMenu` 的 start 菜单高度恢复 1 项（`16 + 1*44 = 60`）。
+- **真正入口 = 图片文件右键菜单**（文件窗口 + 桌面图标层）：
+  - 位置：图片文件的右键菜单，文案「动态壁纸…」。
+  - 触发条件：按扩展名判定图片：`.gif`（主场景，Dyn 即 GIF 壁纸）、`.png`、`.jpg`、`.jpeg`、`.bmp`、`.webp`、`.avif`、`.tif`、`.tiff`；非图片不出现。
+  - 行为（用户已确认「预选该图」）：点击 `App.openPage("dyn")` 跳转 `DynSettingsPage`，并把该图片**预选为当前候选**（`selectedPath = 该图片`，自动 `inspectGif` 显示尺寸/帧数，不自动应用；用户仍点「应用」）。
+    - 实现建议：`WallpaperService` 增加会话级 `presetPath`（`Q_PROPERTY`/`Q_INVOKABLE setPresetPath`，不改 `gifPath` 持久配置与 active 状态）；点击时 `Wallpaper.setPresetPath(path)` + `App.openPage("dyn")`；`DynSettingsPage` 初始化/显示时若 `Wallpaper.presetPath` 非空则取为主题 `selectedPath`，并清空 preset（一次性消费）。
+  - 落点：`FileManagerService::contextMenuItems` 与 `DesktopIconService::contextMenuItems` 增加该菜单项；`FileWindow` / `DesktopLayer` 菜单动作分发处理 `dyn`（`App.openPage("dyn")` + 预选）；图片判定两处共用同一扩展名表（避免漂移）。
+
+### 31.2 Win11 式「显示更多选项」简化右键菜单（§30.2）
+
+- 文件窗口 + 桌面图标层共用同一套收敛规则：**顶层只留常用 Tender 项，其余（Shell/第三方/冷门项）收进顶层末尾的「显示更多选项」**。
+- 顶层保留清单（已确认按以下默认）：
+  - 文件/目录顶层：打开、打开方式…（文件）、重命名（F2）、复制文件地址（Ctrl+Shift+C）；图片文件另加「动态壁纸…」；exe/lnk 另加「打开文件所在的位置」。回收站项与回收站视图：打开、还原（回收站视图内）、永久删除、刷新。
+  - 收进「显示更多选项」：置顶到启动页、固定到任务栏、设置应用锁、保持管理员方式运行、固定/取消固定快速访问、在终端中打开、更改图标/恢复默认图标、隐藏文件、「Unlock」子菜单、在资源管理器中显示/用资源管理器打开，以及 Shell 异步枚举出的全部系统/第三方动词。
+  - 空白背景顶层（文件窗口）：新建目录、刷新；桌面背景顶层：新建目录、刷新；其余（自动排列图标、显示/隐藏回收站、隐藏桌面图标、显示设置、桌面背景、在终端中打开、Unlock、在资源管理器中打开、Shell 新建/查看/排序等）进「显示更多选项」。
+- 结构（已确认「Tender 二级子菜单」）：顶层最后一项「显示更多选项 ▸」用 `FileMenu` 现有 `submenu` 二级菜单承载（Tender 冷门项 + 分隔线 + 异步 Shell 项；Shell 加载中占位，枚举失败/超时在子菜单底部给「系统菜单…」→ 现有 `shellMore` → `FileContextMenuClient::popupNative`）。
+- 数据流：`FileManagerService` / `DesktopIconService` 的 `contextMenuItems` 返回仅顶层项 + 「显示更多选项」容器；`shellContextItemsReady` 的 Shell 项合并进该容器子菜单，不再平铺顶层；`FileMenu` 子菜单渲染/键盘 Right/Left 沿用既有实现。
+
+### 31.3 文件窗口悬停缺失（§30.3）
+
+- 复核结论：`qml/components/FileCard.qml` 已挂 `HoverHandler`（`hover.hovered`）并绑定底色/描边，但 hover 色 `surfaceContainerHigh`（浅色 `#ECE6F0`）与常态 `surfaceContainerLow`（`#F7F2FA`）几近同色近白，用户感知不到；`FileWindow` 的 `gridRightClick`（z=5, hoverEnabled）不吞 `HoverHandler`，无需改事件层。
+- 修复：与桌面统一改为有色透明悬停（见 §31.4），文件卡片（文件与目录）悬停可见。
+
+### 31.4 悬停样式统一为有色透明（§30.4 + 用户追加：桌面图标名称白色）
+
+- `DesktopIconCard` 与 `FileCard` 统一（**已确认**）：
+  - 悬停填充：`Expressive.withAlpha(App.accentColor, 0.12)`；悬停描边：1px `Expressive.withAlpha(App.accentColor, 0.50)`。
+  - 选中：保持填充 `accent 22%` + 2px `accent` 描边；拖动落点高亮：`accent 20%` 填充 + 2px `accent` 描边。
+  - 过渡：`Expressive.motionExpressiveFastEffects`；`App.reducedMotion` 时 1ms。
+  - 颜色不再使用 `surfaceContainerHigh` 近白做 hover；文件窗口常态底色 `surfaceContainerLow` 保持不变，悬停在其上叠 accent 色。
+- **桌面图标名称白色（用户 2026-12-19 追加，已确认加轻微暗色阴影）**：`DesktopIconCard` 名称文字 `color: "#FFFFFF"`（不随深浅主题变 content 深色）；选中/悬停保持白色；文字加轻微暗色阴影（QML `Text` 设置 `style: Text.Shadow` + `styleColor: Qt.rgba(0,0,0,0.5)` / `color` 白色，确保 QML 渲染无警告）提升壁纸可读性。文件窗口卡片名称不变（仍随主题 `Expressive.content`）。
+
+### 31.5 桌面图标悬停浮层：全名 + 大小（§30.5）
+
+- 悬停桌面图标约 300ms 后显示 Tender 风格浮层（非系统 `QToolTip`，沿用 `Expressive` 圆角玻璃/表面样式，z 高于卡片）：
+  - 文件：完整名称（`Text.Wrap`，不省略、不再受两行截断）+ 格式化大小（B/KB/MB/GB/TB，如 `1.4 MB`）。
+  - 目录（用户已确认：显示大小和名称）：完整名称 + 大小。目录大小可能很慢，规格：
+    - 浮层先立即显示完整名称 + 「计算中…」；后台单 worker（与缩略图/视频缩略图分池或复用 1 线程）调用有界扫描（复用 `FileManagerService::boundedDirectorySize(path, budgetMs≈80–120ms, maxEntries≈5000–20000, &truncated)` 语义；reparse point 不跟随），完成回主线程刷新浮层。
+    - `truncated=true` 时显示前缀 `≥`（如「≥ 120 MB（部分）」）；驱动器根用 `GetDiskFreeSpaceExW`（已用/总量或 `FileManagerService` 现有语义，待确认显示形态）。
+    - 结果按 `path` 缓存（TTL ~30s，或桌面 refresh/FS watcher 事件失效）；悬停离开可取消/丢弃回填但保留缓存；同一时间只跑 1 个目录大小任务，鼠标移到别的目录取消旧任务（共享 atomic cancel）。
+    - 悬停期间不阻塞 UI；超过预算就显示已扫描部分。
+  - 回收站：不显示浮层（或仅名称，待确认；建议不显示）。
+- 位置（用户已确认「跟随鼠标位置」）：浮层跟随鼠标（偏移如 +16/+20px，不遮指针与图标），靠近屏幕边缘自动翻转/夹紧在屏幕内；离开悬停/起拖/右键/重命名/菜单打开立即隐藏。
+- 数据：`DesktopIconService::Item` 增加 `qint64 size`（取 `FileEntry.size`，枚举时零额外 IO）；items/probe JSON 增加 `size` 字段；目录大小结果通过 `DesktopIconService` 的独立 map 属性（如 `dirSizes` / `Q_INVOKABLE requestDirSize(path)` + `dirSizeReady(path, bytes, truncated)` 信号）下发，**不重建 `items` 模型/Repeater delegate**。格式化函数统一（`formatSize`）。
+
+### 31.6 桌面快捷方式真实图标（§30.6，推翻 §29 全 FileGlyph 规约）
+
+- 新图标规则（用户已确认全做，详见 `docs/SPEC-DESKTOP-ICONS.md` §11.2）：
+  - `.lnk` / `.exe` / `.url`：显示真实应用 Shell 图标（复用 `IconStore` + `shellFileTypeIcon` / `fic:<md5(lower(path))>` 同文件窗口；异步/缓存；取不到时回退 `FileGlyph`）。`.url` 的 Shell 图标走同一 per-file 路径（若取到空则回退）。
+  - 图片（png/jpg/jpeg/bmp/webp/gif/avif/tif/tiff/heic/ico 等）与视频（复用 `FileManagerService::isVideoExtension` 表）：显示缩略图（Shell `IShellItemImageFactory` `SIIGBF_THUMBNAILONLY` 或 `FileManagerService::shellThumbnail(path, 96)`；图片也可 `QImageReader` 缩放兜底），异步 1 线程 + 缓存 key（如 `dthumb:<md5(path+modified+size)>`）；取不到缩略图回退 `FileGlyph` 类型图标。
+  - 文件夹 / 回收站 / 驱动器 / 普通文档（txt、pdf、zip、文档类等）：保持自绘 `FileGlyph`。
+- 落点：`DesktopIconService` 构造函数注入 `IconStore*`（`ShellController` 已有 `m_icons`）；`Item`/items/probe 增加 `iconKey`；`DesktopIconCard` 增加 `Image { source: "image://icon/" + iconKey }`（48×48，sourceSize 96，异步缓存），可见且无错误时替代 `FileGlyph`。
+- 异步回填不重建 delegate：`items` 模型数组变化会重建 Repeater delegate（丢拖动/悬停状态），因此图标 key 用 `DesktopIconService` 的独立属性 `iconKeys`（`QVariantMap path→key`，`NOTIFY iconsChanged`）下发（或 `Q_INVOKABLE iconKeyFor(path)` + 信号），delegate 绑定 `Desktop.iconKeys[itemPath] || ""`；缩略图完成后按路径更新单条 map；probe JSON `items[].iconKey` 同步输出（探针可等待同步或跳过缩略图，待实现）。
+
+### 31.7 托盘弹出卡顿修复（第十轮 inspect 结论落地）
+
+- 现状（实测）：单击 Tender 任务栏托盘箭头后原生溢出岛可见延迟 187–343ms（5 次 fresh 进程）；期间 Tender taskbar UI 线程被 `SendMessageTimeout` 判定阻塞约 250–330ms（建 UIA + 遍历 `Shell_TrayWnd` UIA 树 `findChevron` + Invoke + 30ms 轮询 + `QThread::msleep(140)` settle）；`--tray-probe` 全程 650–690ms。关闭路径 `ShowWindow(SW_HIDE)`（~11–14ms）与打开路径 UIA Invoke 不对称 → explorer flyout 状态易失步；快速连点/排队点击会「先开→被 hide→再开」双弹。
+- 修改规格（`src/core/TrayProbe.{h,cpp}`、`src/shell/ShellController.{h,cpp}`）：
+  1. **in-flight 去重**：`ShellController` 增加 `m_trayToggleBusy`；toggle 进行中忽略重复点击（不排队、不反向），完成后清标志。
+  2. **移出 GUI 线程**：UIA 查找 + Invoke 在常驻工作线程/线程池执行（该线程自行 `CoInitializeEx`，结果用 `QMetaObject::invokeMethod` 回 GUI 线程清 busy/记错误）；GUI 线程不再被 `SendMessageTimeout` 阻塞（目标 UI 线程阻塞 < 50ms）。
+  3. **去掉 toggle 路径 140ms settle**：`openOverflowIsland` 把 settle 参数化，交互 toggle 不等 140ms（仅 `--tray-probe`/需要读 bounds 的路径保留 settle）。
+  4. **关闭对称**：已可见时也走 `hideOverflowIsland(uia, true)`（chevron Invoke 切换 + 轮询后 `ShowWindow(SW_HIDE)` 兜底），保持 explorer flyout 状态与可见性同步。
+  5. **缓存 chevron 定位**：缓存 chevron 的 UIA 元素或其窗口/矩形（以 Shell_TrayWnd/explorer 进程有效性校验；失效重找），减少每次打开遍历 UIA 树的开销（目标 toggle 开销 ≲50ms）。
+  6. **CLI/探针兼容**：`--show-tray-overflow` 仍同步等待一次 toggle 完成（CLI 主路径可保留同步包装）；`--tray-probe` / `--tray-action-probe` 行为与输出不变。
+- 验收：5 次新进程测 island 可见延迟与 UI 线程最大阻塞；连点 5 次无双弹/无残留；开关后 explorer 状态一致；`--tray-probe` 无回归。
+
+### 31.8 桌面图标拖动改造（Alt=排序；默认=移入；动效对齐启动页）
+
+详见 `docs/SPEC-DESKTOP-ICONS.md` §11.4。要点：
+
+- **Alt 修饰键分流**（`qml/DesktopLayer.qml` / `DesktopIconCard.qml`）：
+  - 位移越过 5px 阈值的瞬间读取 `event.modifiers & Qt.AltModifier` 锁存本次拖动模式，途中不切换。
+  - **Alt + 拖动 = 现有网格重排**：空槽只动自身、占用槽链式让位、`commitLayout` 写 `desktop-icons.json`；`autoArrange=true` 时禁用重排（同现状）。
+  - **默认（无 Alt）拖动 = 文件操作，不重排**：
+    - 拖动对象：按下项已选中且多选 → 全部选中项；否则仅按下项（详见 §31.8.1 多选批量拖动）。
+    - 源卡跟指针 1:1，不挤动其它图标、不显示网格预览。
+    - 指针在**文件夹图标**（`isDir`）上 → 高亮该文件夹；松手 → `Desktop.dropPaths(paths, folderPath, ctrl ? "copy" : "move")`（默认 move，Ctrl=copy；复用 `IFileOperation`/`FileTransferService`）。
+    - **底部垃圾桶区域**（用户已确认：移除桌面回收站图标，改为 Android launcher 风格底部居中垃圾桶滑出区）：非 Alt 拖动开始时滑出，指针进入高亮并显示「移入回收站（N 项）」；**松手直接移入回收站、无确认框**（回收站本身是逻辑删除，安全性足够）→ `Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")`；Alt 重排不显示；外部 OLE 拖入桌面时垃圾桶同样作为底部 DropArea（落入同样直接移入回收站）；`desktopIcons.showRecycleBin` 设置废弃/忽略，旧 json/配置里的回收站条目不显示；文件窗口回收站视图保留。
+    - 指针拖出桌面层窗口边界 → `App.startDesktopFileDrag(paths)`（现有 QDrag CF_HDROP）；松手在空白桌面 → 无操作（不重排）。
+    - 外部拖入（Explorer/文件窗口 → 文件夹/底部垃圾桶/空白）DropArea 逻辑：文件夹/空白不变，底部垃圾桶为新增落点。
+    - 拖动中浮层提示「移到 <名称>」/「移入回收站」（已确认：显示，跟随鼠标；多选时显示「N 个项目 → 移到 X」）。
+- **重排动效对齐启动页应用卡片**（`ReorderTileGrid.qml` / `StartScreen.startCards`）：
+  - 问题定位（当前桌面层）：① `cardReleased` 先 `endDrag()` 清 `previewMap` 再 `commitLayout()`，同帧被拖卡先回旧槽再被动画到新槽 → 抖动/二次位移；② `settlePath` + 260ms timer 给被拖卡播放 180ms `OutBack` 「从松手点吸到终点」收尾动效（冗余）；③ `dragPath` 按下即置位，未过阈值兄弟卡 Behavior 已启用。
+  - 目标：
+    - **删除 `settlePath` / `settleTimer`**；松手后不播放收尾吸附动画，被拖卡直接落在最终槽。
+    - 提交顺序保证无中间旧槽帧：先 `commitLayout` 更新 positions，再清 `previewMap`/`dragPath`（或同帧把被拖卡坐标直接固定到最终槽）。
+    - `Behavior on x/y` 仅给非被拖卡、且仅在越过阈值进入拖动后启用；让位参数对齐 `ReorderTileGrid`：180ms `OutBack` overshoot 1.04（`reducedMotion` 1ms）；只在目标槽变化时更新预览，避免同值反复触发；松手后兄弟卡不再二次弹跳。
+    - 源卡拖动中 `scale` 对齐启动页 `Tile`（用户已确认）：拖动中 `1.0`、按下 `0.96`、悬停 `1.025`（取消当前 1.04 放大/0.95 按下；z 抬升保留）。
+    - 让位语义保留桌面空格特性（空槽只动自身、占用槽链式让位；多选批量见 §31.8.1）。
+- **§31.8.1 多选批量拖动（用户 2026-12-19 补充 Bug）**：
+  - 现象：桌面框选选中多个图标后拖动其中一个，只拖动/移动了那一个，而不是整批。
+  - 根因（现状代码）：`DesktopLayer.qml` `cardPressed` 只记 `dragPath = path` 单个；重排 `previewMap` 也只移动该单卡；`captureDragPaths()` 的选中集合逻辑只在「拖出窗口 → QDrag」分支用到，页内拖动完全没走它；框选后松手结束，按下选中项拖动未锁存批量。
+  - 规格：
+    - 拖动集合：在越过 5px 阈值的瞬间判定——若按下项在 `Desktop.selectedPaths` 中且选中数 ≥2 → 集合 = 全部选中项（排除回收站特殊项；若集合为空则不拖）；否则集合 = {按下项}（并把选中态切换为该项，保持 Explorer 语义）。
+    - **非 Alt 文件拖动（批量）**：整批 `paths` 随拖动；浮层显示「N 个项目 → 移到 X」；落文件夹/回收站/拖出窗口 → `Desktop.dropPaths(paths,...)` / `App.startDesktopFileDrag(paths)`；落空白无操作。`Desktop.dropPaths` 已支持多源（含过滤源自身/子目录/同目录）。
+    - **Alt 网格重排（批量）**：整批作为原子块移动，保持各选中项相对位移（用户已确认「允许推开/交换」）：
+      - 锚点 = 按下项；`delta = 目标槽 - 锚点原槽`（同一页）；每个选中项目标槽 = 原槽 + delta。
+      - 合法性：所有目标槽必须在网格内且互不重复；若目标槽被非选中项占用 → **推开/交换**（详见 SPEC-DESKTOP-ICONS §11.4.1 算法：占用者优先填进选中组腾出的源槽，多余者沿拖动方向推进到后续空槽；容量恒够，放不下则不提交/停最后合法偏移）。
+      - 预览：选中组整体按 delta 平移（跟手），被推开的非选中项实时让位（180ms OutBack 1.04，与单卡让位参数一致）；松手 `commitLayout` 写入全部选中项与被推项新槽（含 page 字段，见 §31.10/SPEC-DESKTOP-ICONS §12），无 settle 收尾动画，选中态保留。
+      - 非 Alt 块移动不挤动其它图标（文件操作模式无网格让位）。
+    - 框选后的点按语义：单击未拖动仍是单选/清空（保持现状），拖动才触发整批（与 Explorer 一致）。
+    - 验收：框选 3 项后拖动（Alt 与非 Alt）→ 3 项一起移动/目标文件夹收到 3 项；只按一项未选中拖动 → 只拖该项且选中切换为该项；Ctrl 加选后再拖仍整批。
+- 验收：PostMessage/真实拖动逐帧/坐标断言：拖动中兄弟卡 180ms 到位；松手后一帧内被拖卡处于目标槽且无后续动画；无旧槽跳变；Alt 拖动写盘、无 Alt 拖动移入文件夹/回收站确认/空白无效、多选批量、`autoArrange` 与 Esc 取消行为；`ctest` 保持全绿。
+
+### 31.9 已确认 / 剩余待确认
+
+**已确认（用户 2026-12-19）**：dyn 预选该图；Tender 二级子菜单；悬停 12% 填充 / 50% 描边 + 轻微暗色阴影；桌面名称白色；目录悬停显示名称+大小；浮层延迟 300ms 跟随鼠标；`.url` + 图片/视频缩略图都做；显示「移到 X」浮层；重排源卡拖动中 scale 1.0；桌面框选后拖动应为整批（§31.8.1）且允许推开/交换；`Win+数字` 仅桌面激活时拦截；不显示「＋ 新建空白页」按钮（跨页拖动自动建页、空页自动删）；页指示改为**瞬态圆点胶囊**（翻页时出现、~1.5s 淡出、可点击跳页，见 SPEC-DESKTOP-ICONS §12.3；**不设底部居中 hover 唤起热区**，避免任务栏冲突）；`Win+滚轮` 仅桌面激活/露出区域；关闭翻页开关保留 page 数据 + 单页展开；新文件当前页优先；跨页拖边缘停留 600ms；当前页记忆；首页向左跨页拖动自动 prepend 新页；目录大小截断显示「≥ xx（部分）」、驱动器根沿用「已用/总量」；**桌面移除回收站图标（旧配置/旧 json 也不显示），拖动时底部居中滑出垃圾桶区域（Android launcher 风格，拖入松手直接移入回收站、无确认框，含外部 OLE 拖入）**；空页（含原第 0 页）无文件/目录自动删除，全空保留 1 页。
+
+**剩余待确认**：无（第十二轮规格全部定稿，可进入开发）。
+
+### 31.10 桌面翻页（实验性，扩展设计）
+
+桌面多页的完整设计（数据模型 v2、连续翻页动效、边界翻页按钮、Win+数字/Win+PgUp/PgDn/Win+滚轮、跨页拖动、与多选/外部拖放的交互、风险与待确认）见 `docs/SPEC-DESKTOP-ICONS.md` §12。桌面布局写盘需同时支持 `page` 字段（§31.8 的 `commitLayout` 兼容）。
+
