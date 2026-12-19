@@ -1529,3 +1529,46 @@
 
 - `TenderTests` 构建 + ctest 全绿；`Tender` 构建成功（QML 增量 qmlcachegen）。
 - 部署：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `8f84f3f45dadf69d2998f7e50234b318c9df8044fa693cd15eddfc5a30fcff6a`；部署后 dist Tender 运行中（pid `22704`，Responding=True），HKCU 接管已写回（指向 dist 路径）、干净快照 `%APPDATA%\Tender\folder-association.json` 已生成、`fileManager.folderHandler=true` / `assocStatus=ok`。
+
+## 46. 2026-12-20 第二十五轮实现记录（用户 4 项反馈）
+
+> 本轮覆盖 §4.5 / §385 等旧口径中的「Unlock 右键常驻」与「200ms 几何动画」。
+
+### 46.1 去掉右键菜单中的 Unlock
+
+- 原因：占用冲突（`FileTransferService::unlockRequested`）已自动弹出 `UnlockWindow`，无需手动右键入口。
+- Tender 自绘菜单：`DesktopIconService::contextMenuItems` 移除 `unlock` 子菜单；`FileManagerService::contextMenuItems` 对文件/文件夹项与空白背景都移除 `unlock` 子菜单；两处 `unlockMove/unlockDelete/unlockRename` 死分支与 `unlockRequested` 信号移除（`FileTransferService::unlockRequested` 自动弹窗保留）。
+- 系统菜单兜底：`FileContextMenuClient::isDuplicateShellItem` 过滤 `Unlock` 标签 / `verb:Unlock`（去掉旧版残留或第三方注册时的重复项）。
+- 资源管理器右键集成退役：`UnlockService` 移除 `contextMenuEnabled` / `setContextMenuEnabled` / `contextMenuError`；构造时调用 `removeLegacyUnlockContextMenu()` 清理 HKCU `*\shell\Unlock`、`Directory\shell\Unlock`、`lnkfile\shell\Unlock`、`Unlock.Menu`（带 `SHChangeNotify`）并移除安装代码；`Settings` 删除 `unlock.contextMenu*` API；`SettingsPage.qml` 删除「文件解锁（资源管理器右键菜单）」开关与说明。旧 `config.ini` 中残留的 `unlock.contextMenu` 键不再被读取。
+- 验证：单测断言文件/文件夹/背景/更多选项均无 `unlock`；`fileContextMenuDuplicateFilter` 增加 `Unlock(&U)` 过滤断言；部署后真实 HKCU 三个 Unlock 键查询均「找不到指定的注册表项或值」。
+
+### 46.2 测试通知补铃声
+
+- `ShellController::showTestNotification()` 在 `injectTestNotification()` 后调用 `MessageBeep(MB_ICONASTERISK)`，与 `RoutineService::reminderTriggered` 的提醒到点提示音一致（系统通知接管仍由 Windows 播放原生提示音，不重复）。
+
+### 46.3 Win+D 显示桌面 / 再按还原
+
+- 根因：Tender 自绘窗口大多是 `Tool | WindowStaysOnTopHint`，Windows 原生 Show Desktop 不最小化 tool 窗口，因此按 Win+D 后 Tender 窗口仍盖在桌面上。
+- `HotkeyState`：新增 `KeyD=0x44` 分支，Win+D（无 Alt/Ctrl/Shift）不再转发给系统，产生 `showDesktop` action；`m_showDesktopKeyDown` 防自动重复与 Win 先松开泄漏，Win 抬起不开开始屏。
+- `HotkeyHook`：新增 `showDesktopTapped()` 信号并分发 `showDesktop` action。
+- `ShellController::onHotkeyShowDesktop()`（`enterShowDesktop` / `leaveShowDesktop`）：
+  - 锁定遮罩激活时忽略；
+  - 进入：保存前景与焦点窗口；关闭/隐藏瞬态界面（Start、Charms、Switcher、Flyout、TrayMenu、NotificationCenter、Run）；保存并隐藏应用型 Tender 窗口（Page 记录页面名后 `closePage()`；Picker、Transfer、Unlock 记录后隐藏）；对 `WindowTracker` 中所有未最小化窗口（第三方应用 + 注册进 tracker 的 FileWindow）调用 `WindowTracker::minimizeWindow()` 并记录；`m_showDesktopActive=true`；
+  - 再次 Win+D：恢复被最小化的窗口（`SW_RESTORE`）、重新打开之前保存的 Page/Picker/Transfer/Unlock，并恢复到之前焦点/前景窗口；若显示桌面期间用户又打开了窗口，则先恢复旧快照再按当前状态重新隐藏（保证后续还原）。
+- 验证（真实部署实例 pid 26236，`SendInput` 模拟物理 Win 组合键）：
+  - Win+E 打开 FileWindow（1083×775）→ Win+D：FileWindow 最小化（158×26，iconic=true），WinForms 独立窗口与终端/Edge 窗口也最小化；仅 taskbar 与 desktop layer 可见；
+  - 再 Win+D：FileWindow 恢复 1083×775、iconic=false 且回到前景；WinForms 窗口与终端也恢复；
+  - Win+S 打开设置页（PageWindow 1493×933）→ Win+D：PageWindow 隐藏；再 Win+D：同一 PageWindow 重新显示并回到前景；Esc 关闭后前景恢复终端；
+  - 锁定遮罩/桌面层/taskbar 不在隐藏范围内；桌面层 z-order 不变量不受影响。
+- 单测：新增 `hotkeyShowDesktop`（action、inject 为空、重复/抬起/松开顺序与再次触发）。
+
+### 46.4 窗口长宽调整动画加速
+
+- `qml/FileWindow.qml`、`qml/FilePickerWindow.qml`：`animateGeometryTo()` 调用的几何动画时长 `200 → 120ms`；场景图 settle（scale/opacity）`120 → 90ms`；`ShellController::animateWindowGeometry` 默认时长同步 `200 → 120ms`（`reducedMotion` 仍立即到位）。
+- 验证：真实部署实例 Win+E 打开 FileWindow → Win+Right 采样 `GetWindowRect`（`timeBeginPeriod(1)`）：8 个不同几何，从首个变化到终态约 102ms（目标 120ms，采样步长 ~1ms；旧版 200ms 实测约 189ms/9 几何）。
+
+### 46.5 构建与部署
+
+- `TenderTests` 构建 + `ctest --preset windows-msvc-release`：2/2 通过，core **80 passed** + tokens。
+- `Tender` 构建成功；部署 `dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `42b906eca0afdd48c7bd173c6a8c7da408ff9d53b6ddb725b638667b56b5cae8`；运行中 pid `27228`，Responding=True。
+- 测试副作用清理：测试 Win+E/贴靠曾改动真实 `fileManager.windowGeometry`，已恢复为原值 `"338,61,1083,775"` 并重启 Tender；`%APPDATA%\Tender` 其余配置未手工改。
