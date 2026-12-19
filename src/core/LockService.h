@@ -5,9 +5,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
-#include <QImage>
 #include <QJsonObject>
-#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -99,7 +97,6 @@ class LockService : public QObject
     Q_PROPERTY(QString faceState READ faceState NOTIFY faceChanged)
     Q_PROPERTY(QString faceStatusText READ faceStatusText NOTIFY faceChanged)
     Q_PROPERTY(bool faceVerifyActive READ faceVerifyActive NOTIFY faceChanged)
-    Q_PROPERTY(int faceFrameTick READ faceFrameTick NOTIFY facePreviewChanged)
     Q_PROPERTY(int faceEnrollStage READ faceEnrollStage NOTIFY faceChanged)
     Q_PROPERTY(QString faceEnrollTarget READ faceEnrollTarget NOTIFY faceChanged)
     Q_PROPERTY(int faceEnrollCaptured READ faceEnrollCaptured NOTIFY faceChanged)
@@ -153,11 +150,9 @@ public:
     QString faceState() const { return m_faceState; }
     QString faceStatusText() const { return m_faceStatusText; }
     bool faceVerifyActive() const { return m_faceVerifyActive; }
-    int faceFrameTick() const { return m_faceFrameTick; }
     int faceEnrollStage() const { return m_faceEnrollStage; }
     QString faceEnrollTarget() const { return m_faceEnrollTarget; }
     int faceEnrollCaptured() const { return m_faceEnrollCaptured; }
-    QImage facePreviewImage() const;
 
     Q_INVOKABLE void clearActionError() { setActionError(QString()); }
     Q_INVOKABLE bool completeSetup(const QString &pin, const QString &confirm,
@@ -218,7 +213,6 @@ signals:
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester);
     void faceChanged();
-    void facePreviewChanged();
     void faceGranted();
 
 protected:
@@ -279,9 +273,7 @@ private:
     bool faceUsableForRule(const LockRule &rule) const;
     void startFaceVerify(const QString &targetId, bool overlayMode, const FaceTemplateSet &templates);
     void stopFaceVerifyWorker();
-    void clearFacePreview();
     void onFaceState(const QString &state, const QString &text);
-    void onFacePreview(const QImage &image);
     void onFaceVerified(float similarity);
     void onFaceEnrollStage(int stage, const QString &message, int captured);
     void onFaceEnrollDone(const QVector<QVector<float>> &templates);
@@ -341,14 +333,11 @@ private:
     bool m_faceVerifyActive = false;
     QString m_faceVerifyTarget;
     bool m_faceOverlayMode = false;
-    int m_faceFrameTick = 0;
     int m_faceEnrollStage = -1;
     QString m_faceEnrollTarget;
     int m_faceEnrollCaptured = 0;
     bool m_enrolling = false;
     QDateTime m_mainFaceGrantUntil;
-    mutable QMutex m_facePreviewMutex;
-    QImage m_facePreview;
 
     QTimer m_tick;
 };

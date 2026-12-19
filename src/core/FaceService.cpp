@@ -36,7 +36,6 @@ void FaceService::ensureWorker()
     m_engine = new FaceEngine();
     m_engine->moveToThread(m_thread);
     connect(m_engine, &FaceEngine::stateChanged, this, &FaceService::stateChanged);
-    connect(m_engine, &FaceEngine::previewReady, this, &FaceService::previewReady);
     connect(m_engine, &FaceEngine::verified, this, &FaceService::verified);
     connect(m_engine, &FaceEngine::enrollStage, this, &FaceService::enrollStage);
     connect(m_engine, &FaceEngine::enrollDone, this, &FaceService::enrollDone);

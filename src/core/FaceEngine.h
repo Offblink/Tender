@@ -2,7 +2,6 @@
 
 #include "core/FaceTemplates.h"
 
-#include <QImage>
 #include <QMetaType>
 #include <QObject>
 #include <QRectF>
@@ -45,7 +44,6 @@ public slots:
 
 signals:
     void stateChanged(const QString &state, const QString &text);
-    void previewReady(const QImage &image);
     void verified(float similarity);
     void enrollStage(int stage, const QString &message, int captured);
     void enrollDone(const QVector<QVector<float>> &templates);

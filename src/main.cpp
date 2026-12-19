@@ -44,7 +44,6 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -52,24 +51,6 @@
 #include <QTimer>
 
 namespace {
-
-class FacePreviewProvider : public QQuickImageProvider
-{
-public:
-    explicit FacePreviewProvider(LockService *lock)
-        : QQuickImageProvider(QQuickImageProvider::Image), m_lock(lock) {}
-    QImage requestImage(const QString &, QSize *size, const QSize &requestedSize) override
-    {
-        const QImage img = m_lock ? m_lock->facePreviewImage() : QImage();
-        if (size)
-            *size = img.size();
-        if (!img.isNull() && requestedSize.isValid())
-            return img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        return img;
-    }
-private:
-    LockService *m_lock = nullptr;
-};
 
 bool writeJsonFile(const QString &path, const QJsonObject &object)
 {
@@ -118,6 +99,8 @@ int main(int argc, char **argv)
                                          QStringLiteral("Do not take over the desktop icon layer this run"));
     QCommandLineOption restoreNotifyOpt(QStringLiteral("restore-notifications"),
                                         QStringLiteral("Restore native Windows notification banners and exit"));
+    QCommandLineOption restoreBannersOpt(QStringLiteral("restore-banners"),
+                                         QStringLiteral("Restore native Windows notification banners from backup and exit (keeps notify.takeover)"));
     QCommandLineOption notifyProbeOpt(QStringLiteral("notification-probe"),
                                       QStringLiteral("Read current Windows notifications and write JSON to a file"),
                                       QStringLiteral("file"));
@@ -323,7 +306,7 @@ int main(int argc, char **argv)
                                       QStringLiteral("file"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
-                       desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, notifyProbeOpt,
+                       desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
                        showNotificationOpt,
                        showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
@@ -366,6 +349,11 @@ int main(int argc, char **argv)
         Settings settings;
         NotificationService::restoreNativeBanners(&settings);
         settings.setNotifyTakeover(false);
+        return 0;
+    }
+
+    if (parser.isSet(restoreBannersOpt)) {
+        NotificationService::restoreNativeBanners(nullptr);
         return 0;
     }
 
@@ -964,7 +952,6 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
-    engine.addImageProvider(QStringLiteral("face"), new FacePreviewProvider(controller.lockService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);

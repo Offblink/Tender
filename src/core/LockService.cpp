@@ -93,7 +93,6 @@ LockService::LockService(QObject *parent)
 
     m_faceService = new FaceService(this);
     connect(m_faceService, &FaceService::stateChanged, this, &LockService::onFaceState);
-    connect(m_faceService, &FaceService::previewReady, this, &LockService::onFacePreview);
     connect(m_faceService, &FaceService::verified, this, &LockService::onFaceVerified);
     connect(m_faceService, &FaceService::enrollStage, this, &LockService::onFaceEnrollStage);
     connect(m_faceService, &FaceService::enrollDone, this, &LockService::onFaceEnrollDone);
@@ -1794,22 +1793,6 @@ bool LockService::overlayFaceUsable() const
         && faceUsableForRule(*m_lockedRule);
 }
 
-QImage LockService::facePreviewImage() const
-{
-    QMutexLocker locker(&m_facePreviewMutex);
-    return m_facePreview;
-}
-
-void LockService::clearFacePreview()
-{
-    {
-        QMutexLocker locker(&m_facePreviewMutex);
-        m_facePreview = QImage();
-    }
-    m_faceFrameTick = 0;
-    emit facePreviewChanged();
-}
-
 void LockService::stopFaceVerifyWorker()
 {
     if (m_faceService)
@@ -1825,7 +1808,6 @@ void LockService::startFaceVerify(const QString &targetId, bool overlayMode,
     m_faceVerifyTarget = targetId;
     m_faceOverlayMode = overlayMode;
     m_faceVerifyActive = true;
-    clearFacePreview();
     m_faceState = QStringLiteral("starting");
     m_faceStatusText = overlayMode ? QStringLiteral("正在启动人脸识别…")
                                    : QStringLiteral("正在启动人脸识别…");
@@ -1930,7 +1912,6 @@ void LockService::beginFaceEnroll(const QString &targetId)
     m_enrolling = true;
     m_faceState = QStringLiteral("starting");
     m_faceStatusText = QStringLiteral("正在启动摄像头…");
-    clearFacePreview();
     if (!m_faceCameraAvailable) {
         m_enrolling = false;
         m_faceState = QStringLiteral("unavailable");
@@ -2065,16 +2046,6 @@ void LockService::onFaceState(const QString &state, const QString &text)
         || state == QStringLiteral("idle"))
         m_faceVerifyActive = false;
     emit faceChanged();
-}
-
-void LockService::onFacePreview(const QImage &image)
-{
-    {
-        QMutexLocker locker(&m_facePreviewMutex);
-        m_facePreview = image;
-    }
-    ++m_faceFrameTick;
-    emit facePreviewChanged();
 }
 
 void LockService::onFaceVerified(float similarity)

@@ -27,8 +27,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
-#include <QPainter>
-#include <QPainterPath>
 #include <QSaveFile>
 #include <QThread>
 #include <QTimer>
@@ -45,8 +43,6 @@ const char kSfaceFile[] = "face_recognition_sface_2021dec.onnx";
 
 constexpr int kFrameWidth = 640;
 constexpr int kFrameHeight = 480;
-constexpr int kPreviewWidth = 240;
-constexpr int kPreviewHeight = 180;
 constexpr int kTickMs = 80;
 constexpr int kEnrollSamples = 3;
 
@@ -127,29 +123,6 @@ bool loadModels(Models &models, QString *error)
             *error = QString::fromUtf8(e.what());
         return false;
     }
-}
-
-QImage previewImage(const cv::Mat &frame)
-{
-    if (frame.empty())
-        return {};
-    cv::Mat small;
-    cv::resize(frame, small, cv::Size(kPreviewWidth, kPreviewHeight), 0, 0, cv::INTER_AREA);
-    cv::Mat rgb;
-    cv::cvtColor(small, rgb, cv::COLOR_BGR2RGB);
-    QImage raw(static_cast<const uchar *>(rgb.data), rgb.cols, rgb.rows,
-               static_cast<int>(rgb.step), QImage::Format_RGB888);
-    const QImage copy = raw.copy();
-    QImage rounded(copy.width(), copy.height(), QImage::Format_ARGB32_Premultiplied);
-    rounded.fill(Qt::transparent);
-    QPainter painter(&rounded);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.addRoundedRect(QRectF(0, 0, copy.width(), copy.height()), 16, 16);
-    painter.setClipPath(path);
-    painter.drawImage(0, 0, copy);
-    painter.end();
-    return rounded;
 }
 
 QVector<float> matToEmbedding(const cv::Mat &feat)
@@ -264,7 +237,6 @@ struct FaceEngine::Impl
     int consecutive = 0;
     int mismatchFrames = 0;
     int failedReads = 0;
-    int previewSkip = 0;
     bool sawFace = false;
     QString lastState;
     QString lastText;
@@ -396,7 +368,6 @@ void FaceEngine::startVerify(const FaceTemplateSet &templates)
     d->mismatchFrames = 0;
     d->failedReads = 0;
     d->sawFace = false;
-    d->previewSkip = 0;
     d->clock.start();
     d->emitState(QStringLiteral("scanning"), QStringLiteral("正在识别人脸…"), this);
 }
@@ -489,10 +460,6 @@ void FaceEngine::tick()
     cv::Rect2f box;
     float score = 0.0f;
     const bool found = detectBest(d->models, frame, 0.85f, minWidthRatio, &faceRow, &box, &score);
-
-    if (d->previewSkip % 2 == 0)
-        emit previewReady(previewImage(frame));
-    ++d->previewSkip;
 
     const qint64 elapsed = d->clock.isValid() ? d->clock.elapsed() : 0;
 
