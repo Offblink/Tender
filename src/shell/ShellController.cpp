@@ -523,6 +523,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         QQuickWindow *target = nullptr;
         if (m_fileWindow && m_fileWindow->isVisible() && m_fileWindow->isActive())
             target = m_fileWindow;
+        else if (m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
+            target = m_pickerWindow;
         if (target)
             QMetaObject::invokeMethod(target, "snapWindow", Q_ARG(QVariant, direction));
     });
@@ -742,8 +744,10 @@ void ShellController::initWindows(bool galleryOnly)
     auto updateSnap = [this]() {
         if (!m_hook)
             return;
-        const bool fileActive = m_fileWindow && m_fileWindow->isVisible()
-            && m_fileWindow->isActive();
+        const bool fileActive = (m_fileWindow && m_fileWindow->isVisible()
+                                 && m_fileWindow->isActive())
+            || (m_pickerWindow && m_pickerWindow->isVisible()
+                && m_pickerWindow->isActive());
         m_hook->setWindowSnapEnabled(fileActive);
         const bool desktopActive = m_desktopWindow && m_desktopWindow->isVisible()
             && m_desktopWindow->isActive();
@@ -755,6 +759,10 @@ void ShellController::initWindows(bool galleryOnly)
         connect(m_fileWindow, &QQuickWindow::visibleChanged, this, updateSnap);
     }
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
+    if (m_pickerWindow) {
+        connect(m_pickerWindow, &QQuickWindow::activeChanged, this, updateSnap);
+        connect(m_pickerWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+    }
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
     if (m_desktopWindow) {
@@ -1304,8 +1312,14 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
     const QRect avail = primaryGeometry();
     const int w = qMin(920, qMax(720, avail.width() - 80));
     const int h = qMin(640, qMax(480, avail.height() - 80));
-    m_pickerWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
-                                avail.y() + (avail.height() - h) / 2, w, h);
+    const QRect startRect(avail.x() + (avail.width() - w) / 2,
+                          avail.y() + (avail.height() - h) / 2, w, h);
+    cancelWindowGeometryAnimation(m_pickerWindow);
+    m_pickerWindow->setProperty("maximized", false);
+    m_pickerWindow->setProperty("snapped", false);
+    m_pickerWindow->setProperty("maxAnimating", false);
+    m_pickerWindow->setProperty("normalGeometry", QRectF(startRect));
+    m_pickerWindow->setGeometry(startRect);
     const HWND hwnd = reinterpret_cast<HWND>(m_pickerWindow->winId());
     // Let the QML surface (radius 28) be the only visible corner shape: DWM's own
     // 8px rounding + border would otherwise draw a second, squarer outline around it.
@@ -1383,7 +1397,13 @@ void ShellController::showTransferWindow()
 
 void ShellController::finishHidePicker()
 {
-    if (m_pickerWindow && m_pickerWindow->isVisible())
+    if (!m_pickerWindow)
+        return;
+    cancelWindowGeometryAnimation(m_pickerWindow);
+    m_pickerWindow->setProperty("maximized", false);
+    m_pickerWindow->setProperty("snapped", false);
+    m_pickerWindow->setProperty("maxAnimating", false);
+    if (m_pickerWindow->isVisible())
         m_pickerWindow->hide();
 }
 
@@ -1882,10 +1902,12 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
             target = QRect(avail.x() + (avail.width() - w) / 2,
                            avail.y() + (avail.height() - h) / 2, w, h);
         }
+        cancelWindowGeometryAnimation(m_fileWindow);
         m_fileWindow->setGeometry(target);
         m_fileWindow->setProperty("maximized", false);
         m_fileWindow->setProperty("maxAnimating", false);
         m_fileWindow->setProperty("snapped", false);
+        m_fileWindow->setProperty("normalGeometry", QRectF(target));
         m_fileWindow->show();
         const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
         // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
@@ -2106,6 +2128,69 @@ void ShellController::hideSnapPreview()
 {
     if (m_snapPreviewWindow && m_snapPreviewWindow->isVisible())
         m_snapPreviewWindow->hide();
+}
+
+void ShellController::cancelWindowGeometryAnimation(QObject *windowObj)
+{
+    auto *window = qobject_cast<QWindow *>(windowObj);
+    if (!window)
+        return;
+    const QList<QObject *> children = window->children();
+    for (QObject *child : children) {
+        auto *anim = qobject_cast<QVariantAnimation *>(child);
+        if (!anim || anim->objectName() != QLatin1String("tenderGeometryAnim"))
+            continue;
+        anim->setObjectName(QString());
+        anim->stop();
+        anim->deleteLater();
+    }
+}
+
+void ShellController::animateWindowGeometry(QObject *windowObj, int x, int y, int w, int h,
+                                            int durationMs)
+{
+    auto *window = qobject_cast<QWindow *>(windowObj);
+    if (!window)
+        return;
+    cancelWindowGeometryAnimation(windowObj);
+    const int clampedW = qMax(window->minimumWidth(), w);
+    const int clampedH = qMax(window->minimumHeight(), h);
+    const QRect target(x, y, clampedW, clampedH);
+    if (reducedMotion() || durationMs <= 1) {
+        window->setGeometry(target);
+        emit windowGeometryAnimationFinished(windowObj);
+        return;
+    }
+    const QRect start = window->geometry();
+    if (start == target) {
+        emit windowGeometryAnimationFinished(windowObj);
+        return;
+    }
+    auto *anim = new QVariantAnimation(window);
+    anim->setObjectName(QStringLiteral("tenderGeometryAnim"));
+    anim->setStartValue(start);
+    anim->setEndValue(target);
+    anim->setDuration(durationMs);
+    // Expressive.curveMain [0.2, 0, 0, 1].
+    QEasingCurve curve(QEasingCurve::BezierSpline);
+    curve.addCubicBezierSegment(QPointF(0.2, 0.0), QPointF(0.0, 1.0), QPointF(1.0, 1.0));
+    anim->setEasingCurve(curve);
+    QPointer<QWindow> guard(window);
+    QObject *owner = windowObj;
+    connect(anim, &QVariantAnimation::valueChanged, window, [guard](const QVariant &value) {
+        if (guard)
+            guard->setGeometry(value.toRect());
+    });
+    connect(anim, &QVariantAnimation::finished, this,
+            [this, guard, owner, target, anim]() {
+                anim->setObjectName(QString());
+                if (guard)
+                    guard->setGeometry(target);
+                if (owner)
+                    emit windowGeometryAnimationFinished(owner);
+                anim->deleteLater();
+            });
+    anim->start();
 }
 
 void ShellController::showTooltipAt(QObject *windowObj, int x, int y, int w, int h)

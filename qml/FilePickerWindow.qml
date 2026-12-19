@@ -16,6 +16,10 @@ Window {
 
     property int openDuration: 220
     property bool closingOut: false
+    property bool maximized: false
+    property bool maxAnimating: false
+    property bool snapped: false
+    property rect normalGeometry: Qt.rect(0, 0, 920, 640)
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
     property int cardMinWidth: 124
@@ -171,6 +175,104 @@ Window {
         return idx < grid.count ? idx : -1
     }
 
+    function cancelMaxAnimation() {
+        App.cancelWindowGeometryAnimation(win)
+        maxAnim.stop()
+        win.maxAnimating = false
+        surface.scale = 1
+        surface.opacity = 1
+    }
+
+    function animateGeometryTo(target, settleKind) {
+        win.maxAnimating = true
+        App.animateWindowGeometry(win, target.x, target.y, target.width, target.height,
+                                  App.reducedMotion ? 1 : 200)
+        if (App.reducedMotion) {
+            maxAnim.stop()
+            surface.scale = 1
+            surface.opacity = 1
+            return
+        }
+        maxAnim.stop()
+        surface.scale = settleKind === "maximize" ? 0.97 : 1.03
+        surface.opacity = 0.9
+        maxAnim.start()
+    }
+
+    function applySnapGeometry(target) {
+        if (!win.snapped && !win.maximized)
+            win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
+        win.maximized = false
+        win.snapped = true
+        animateGeometryTo(target, "restore")
+    }
+
+    function snapWindow(direction) {
+        if (direction === "left" || direction === "right") {
+            const avail = App.screenAvailableGeometry(win.x + win.width / 2,
+                                                      win.y + win.height / 2)
+            const w = Math.max(win.minimumWidth, Math.floor(avail.width / 2))
+            const h = Math.max(win.minimumHeight, avail.height)
+            const target = Qt.rect(direction === "left" ? avail.x : avail.x + avail.width - w,
+                                   avail.y, w, h)
+            win.applySnapGeometry(target)
+        } else if (direction === "up") {
+            if (!win.maximized)
+                win.toggleMaximize()
+        } else if (direction === "down") {
+            if (win.maximized || win.snapped) {
+                const target = win.normalGeometry
+                win.maximized = false
+                win.snapped = false
+                animateGeometryTo(target, "restore")
+            }
+        }
+    }
+
+    function toggleMaximize() {
+        const oldRect = Qt.rect(win.x, win.y, win.width, win.height)
+        if (!win.maximized) {
+            const target = App.screenAvailableGeometry(oldRect.x + oldRect.width / 2,
+                                                       oldRect.y + oldRect.height / 2)
+            if (!win.snapped)
+                win.normalGeometry = oldRect
+            win.maximized = true
+            win.snapped = false
+            animateGeometryTo(target, "maximize")
+        } else {
+            const target = win.normalGeometry
+            win.maximized = false
+            win.snapped = false
+            animateGeometryTo(target, "restore")
+        }
+    }
+
+    Connections {
+        target: App
+        function onWindowGeometryAnimationFinished(targetWindow) {
+            if (targetWindow === win)
+                win.maxAnimating = false
+        }
+    }
+
+    ParallelAnimation {
+        id: maxAnim
+        NumberAnimation {
+            target: surface
+            property: "scale"
+            to: 1
+            duration: 120
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: surface
+            property: "opacity"
+            to: 1
+            duration: 120
+            easing.type: Easing.OutCubic
+        }
+    }
+
     ParallelAnimation {
         id: openAnim
         NumberAnimation {
@@ -224,7 +326,7 @@ Window {
         property int resizeCursor: Qt.SizeHorCursor
         acceptedButtons: Qt.LeftButton
         hoverEnabled: true
-        enabled: win.visibility !== Window.Maximized
+        enabled: !win.maximized && !win.maxAnimating
         cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
         onPressed: (mouse) => {
             if (mouse.button === Qt.LeftButton)
@@ -317,7 +419,11 @@ Window {
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: Expressive.shapeXl
+        radius: win.maximized ? 0 : Expressive.shapeXl
+        Behavior on radius {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
         color: Expressive.surface
         border.width: 1
         border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
@@ -335,13 +441,9 @@ Window {
             height: 44
             color: "transparent"
 
-            MouseArea {
+            WindowSnapDrag {
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                onPressed: (mouse) => {
-                    if (mouse.button === Qt.LeftButton)
-                        win.startSystemMove()
-                }
+                targetWindow: win
             }
 
             Row {

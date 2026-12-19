@@ -338,6 +338,12 @@ private:
     int m_faceEnrollCaptured = 0;
     bool m_enrolling = false;
     QDateTime m_mainFaceGrantUntil;
+    void finishFaceSuccess();
+    QTimer m_faceSuccessTimer;
+    bool m_faceSuccessPending = false;
+    bool m_faceSuccessOverlay = false;
+    QString m_faceSuccessRuleId;
+    int m_faceSuccessPid = 0;
 
     QTimer m_tick;
 };

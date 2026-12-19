@@ -378,8 +378,15 @@ Rectangle {
                             enabled: page.selectedPath.length > 0 && gifInfo.ok === true
                             onClicked: {
                                 page.localError = ""
-                                if (!Wallpaper.apply(page.selectedPath, page.selectedCrop))
+                                if (!Wallpaper.apply(page.selectedPath, page.selectedCrop)) {
                                     page.localError = Wallpaper.error
+                                } else {
+                                    // Dyn renders its own copy; point the preview there so
+                                    // the original image is not kept open by the page.
+                                    page.selectedPath = Wallpaper.gifPath
+                                    page.selectedCrop = Wallpaper.crop
+                                    page.reloadInfo()
+                                }
                             }
                         }
                         Button {

@@ -96,6 +96,8 @@ LockService::LockService(QObject *parent)
     connect(m_faceService, &FaceService::verified, this, &LockService::onFaceVerified);
     connect(m_faceService, &FaceService::enrollStage, this, &LockService::onFaceEnrollStage);
     connect(m_faceService, &FaceService::enrollDone, this, &LockService::onFaceEnrollDone);
+    m_faceSuccessTimer.setSingleShot(true);
+    connect(&m_faceSuccessTimer, &QTimer::timeout, this, &LockService::finishFaceSuccess);
     m_faceCameraAvailable = FaceService::cameraPresent();
 }
 
@@ -1284,6 +1286,8 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
 
 void LockService::hideOverlay()
 {
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
     const bool wasVisible = m_overlayVisible;
     if (m_overlayWindow && m_overlayWindow->isVisible())
         m_overlayWindow->hide();
@@ -1804,6 +1808,8 @@ void LockService::startFaceVerify(const QString &targetId, bool overlayMode,
 {
     if (!m_faceService || !templates.isValid())
         return;
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
     m_mainFaceGrantUntil = QDateTime();
     m_faceVerifyTarget = targetId;
     m_faceOverlayMode = overlayMode;
@@ -1865,6 +1871,8 @@ void LockService::retryFaceVerify()
 
 void LockService::cancelFaceVerify()
 {
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
     if (m_faceService)
         m_faceService->stop();
     m_faceVerifyActive = false;
@@ -2054,17 +2062,33 @@ void LockService::onFaceVerified(float similarity)
     if (!m_faceVerifyActive)
         return;
     m_faceVerifyActive = false;
-    if (m_faceOverlayMode) {
-        if (m_overlayVisible && m_stage == Stage::Pin && m_lockedRule) {
-            const LockRule rule = *m_lockedRule;
-            m_guards.remove(guardKeyForRule(rule));
-            beginUnlocked(rule, m_lockedPid);
-            hideOverlay();
-        }
+    // Hold the matched ("check") state briefly before unlocking / granting
+    // so the UI can show the check mark in place of the smiley.
+    constexpr int kFaceSuccessHoldMs = 650;
+    m_faceSuccessPending = true;
+    m_faceSuccessOverlay = m_faceOverlayMode;
+    m_faceSuccessRuleId = m_lockedRule ? m_lockedRule->id : QString();
+    m_faceSuccessPid = m_lockedPid;
+    m_faceSuccessTimer.start(kFaceSuccessHoldMs);
+}
+
+void LockService::finishFaceSuccess()
+{
+    if (!m_faceSuccessPending)
+        return;
+    m_faceSuccessPending = false;
+    if (m_faceSuccessOverlay) {
+        if (!m_overlayVisible || m_stage != Stage::Pin || !m_lockedRule
+            || m_lockedRule->id != m_faceSuccessRuleId)
+            return;
+        const LockRule rule = *m_lockedRule;
+        const int pid = m_faceSuccessPid;
+        m_guards.remove(guardKeyForRule(rule));
+        beginUnlocked(rule, pid);
+        hideOverlay();
         return;
     }
     m_mainFaceGrantUntil = QDateTime::currentDateTime().addSecs(15);
-    m_faceVerifyActive = false;
     emit faceGranted();
 }
 

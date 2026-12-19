@@ -182,6 +182,12 @@ public:
     Q_INVOKABLE void setDragOverlayTarget(const QString &target);
     Q_INVOKABLE void showSnapPreview(int x, int y, int w, int h);
     Q_INVOKABLE void hideSnapPreview();
+    /// Unified smooth geometry animation for Tender-owned windows (snap,
+    /// Win+Arrow, maximize/restore). Targets are QWindow logical rects.
+    /// Interrupts any in-flight transition from the current live geometry.
+    Q_INVOKABLE void animateWindowGeometry(QObject *window, int x, int y, int w, int h,
+                                           int durationMs = 200);
+    Q_INVOKABLE void cancelWindowGeometryAnimation(QObject *window);
     /// Show a top-level helper window at an exact geometry (position set
     /// BEFORE show() so the first frame never flashes at the stale origin).
     Q_INVOKABLE void showTooltipAt(QObject *window, int x, int y, int w, int h);
@@ -471,6 +477,7 @@ signals:
     void assocChanged();
     void desktopIconsChanged();
     void dragOverlayChanged();
+    void windowGeometryAnimationFinished(QObject *window);
     void pickerResult(const QString &requester, bool accepted, const QString &path);
 
 private slots:

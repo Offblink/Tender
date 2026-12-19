@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QThread>
 #include <QTimer>
@@ -69,6 +70,55 @@ bool parseCrop(const QString &text, CropNorm *out)
     c.h = qBound(0.001f, c.h, 1.0f - c.y);
     *out = c;
     return true;
+}
+
+// Dyn never holds the user's original image open: GDI+ keeps a file handle for
+// the lifetime of the bitmap, which made Explorer move/delete/rename fail and
+// trigger Unlock. The renderer loads an owned copy under the config dir instead.
+QString ownedWallpaperDir()
+{
+    return QDir(Settings::configDir()).filePath(QStringLiteral("dyn-wallpaper"));
+}
+
+QString ownedWallpaperPath(const QString &source, QString *error)
+{
+    const QFileInfo sourceInfo(source);
+    const QString dir = ownedWallpaperDir();
+    const QString cleanDir = QDir::cleanPath(QFileInfo(dir).absoluteFilePath()) + QLatin1Char('/');
+    const QString cleanSource = QDir::cleanPath(sourceInfo.absoluteFilePath());
+    if (cleanSource.startsWith(cleanDir, Qt::CaseInsensitive))
+        return cleanSource;
+    if (!QDir().mkpath(dir)) {
+        if (error)
+            *error = QStringLiteral("无法创建壁纸副本目录");
+        return {};
+    }
+    QString ext = sourceInfo.suffix().toLower();
+    if (ext.isEmpty())
+        ext = QStringLiteral("img");
+    const QString target = QDir(dir).filePath(QStringLiteral("wallpaper.") + ext);
+    const QString temp = target + QStringLiteral(".tmp");
+    QFile::remove(temp);
+    if (!QFile::copy(sourceInfo.absoluteFilePath(), temp)) {
+        QFile::remove(temp);
+        if (error)
+            *error = QStringLiteral("无法复制壁纸图片到 Tender 目录");
+        return {};
+    }
+    QFile::remove(target);
+    if (!QFile::rename(temp, target)) {
+        QFile::remove(temp);
+        if (error)
+            *error = QStringLiteral("无法保存壁纸副本");
+        return {};
+    }
+    const QFileInfoList stale = QDir(dir).entryInfoList(
+        QStringList() << QStringLiteral("wallpaper.*"), QDir::Files);
+    for (const QFileInfo &entry : stale) {
+        if (entry.absoluteFilePath().compare(target, Qt::CaseInsensitive) != 0)
+            QFile::remove(entry.absoluteFilePath());
+    }
+    return target;
 }
 
 } // namespace
@@ -592,10 +642,17 @@ bool WallpaperService::apply(const QString &path, const QString &crop)
         return false;
     }
     d->cleanupSurface();
-    d->path = file;
+    QString copyError;
+    const QString owned = ownedWallpaperPath(file, &copyError);
+    if (owned.isEmpty()) {
+        d->error = copyError;
+        emit changed();
+        return false;
+    }
+    d->path = owned;
     d->crop = crop.trimmed();
     d->error.clear();
-    if (!d->loadGif(file)) {
+    if (!d->loadGif(owned)) {
         emit changed();
         return false;
     }

@@ -212,12 +212,31 @@ Window {
     }
 
     function cancelMaxAnimation() {
-        if (!win.maxAnimating)
-            return
+        App.cancelWindowGeometryAnimation(win)
         maxAnim.stop()
         win.maxAnimating = false
         surface.scale = 1
         surface.opacity = 1
+    }
+
+    // Every geometry transition (snap, Win+Arrow, maximize/restore, title-bar
+    // double-click, drag release) goes through this one entry. State
+    // (maximized/snapped/normalGeometry) is decided by the caller first; the
+    // C++ animator interpolates the top-level rect and supports interruption.
+    function animateGeometryTo(target, settleKind) {
+        win.maxAnimating = true
+        App.animateWindowGeometry(win, target.x, target.y, target.width, target.height,
+                                  App.reducedMotion ? 1 : 200)
+        if (App.reducedMotion) {
+            maxAnim.stop()
+            surface.scale = 1
+            surface.opacity = 1
+            return
+        }
+        maxAnim.stop()
+        surface.scale = settleKind === "maximize" ? 0.97 : 1.03
+        surface.opacity = 0.9
+        maxAnim.start()
     }
 
     function applyMaxGeometry(newMax, target, oldRect) {
@@ -225,31 +244,22 @@ Window {
             win.normalGeometry = oldRect
         win.maximized = newMax
         win.snapped = false
-        win.x = target.x
-        win.y = target.y
-        win.width = target.width
-        win.height = target.height
+        animateGeometryTo(target, newMax ? "maximize" : "restore")
     }
 
     // Win+Left/Right snap to the left/right half of the current screen,
     // Win+Up maximizes and Win+Down restores/un-snaps or minimizes —
     // matching Explorer's Win+Arrow behavior for the Tender file window.
     function applySnapGeometry(target) {
-        win.cancelMaxAnimation()
         if (!win.snapped && !win.maximized)
             win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
         win.maximized = false
         win.snapped = true
-        win.x = target.x
-        win.y = target.y
-        win.width = target.width
-        win.height = target.height
+        animateGeometryTo(target, "restore")
     }
 
     function snapWindow(direction) {
         if (direction === "left" || direction === "right") {
-            if (win.maxAnimating)
-                return
             const avail = App.screenAvailableGeometry(win.x + win.width / 2,
                                                       win.y + win.height / 2)
             const w = Math.max(win.minimumWidth, Math.floor(avail.width / 2))
@@ -258,27 +268,14 @@ Window {
                                    avail.y, w, h)
             win.applySnapGeometry(target)
         } else if (direction === "up") {
-            if (!win.maximized) {
-                const prevNormal = win.normalGeometry
-                const wasSnapped = win.snapped
+            if (!win.maximized)
                 win.toggleMaximize()
-                if (wasSnapped) {
-                    win.normalGeometry = prevNormal
-                    win.snapped = false
-                }
-            }
         } else if (direction === "down") {
-            if (win.maximized) {
-                win.toggleMaximize()
-            } else if (win.snapped) {
+            if (win.maximized || win.snapped) {
                 const target = win.normalGeometry
-                win.cancelMaxAnimation()
-                win.snapped = false
                 win.maximized = false
-                win.x = target.x
-                win.y = target.y
-                win.width = target.width
-                win.height = target.height
+                win.snapped = false
+                animateGeometryTo(target, "restore")
             } else {
                 win.playMinimize()
             }
@@ -286,29 +283,32 @@ Window {
     }
 
     function toggleMaximize() {
-        if (win.maxAnimating)
-            return
         const oldRect = Qt.rect(win.x, win.y, win.width, win.height)
-        const newMax = !win.maximized
-        let target
-        if (newMax)
-            target = App.screenAvailableGeometry(oldRect.x + oldRect.width / 2,
-                                                 oldRect.y + oldRect.height / 2)
-        else
-            target = win.normalGeometry
-        // Geometry lands in one step: no readback, no extra top-level window.
-        applyMaxGeometry(newMax, target, oldRect)
-        if (App.reducedMotion)
-            return
-        win.maxAnimating = true
-        maxAnim.stop()
-        surface.scale = newMax ? 0.97 : 1.03
-        surface.opacity = 0.9
-        maxAnim.start()
+        if (!win.maximized) {
+            const target = App.screenAvailableGeometry(oldRect.x + oldRect.width / 2,
+                                                       oldRect.y + oldRect.height / 2)
+            if (!win.snapped)
+                win.normalGeometry = oldRect
+            win.maximized = true
+            win.snapped = false
+            animateGeometryTo(target, "maximize")
+        } else {
+            const target = win.normalGeometry
+            win.maximized = false
+            win.snapped = false
+            animateGeometryTo(target, "restore")
+        }
     }
 
-    // Pure scene-graph settle (<=130ms): the window is already at its final
-    // geometry, so only the surface transform/opacity animates.
+    Connections {
+        target: App
+        function onWindowGeometryAnimationFinished(targetWindow) {
+            if (targetWindow === win)
+                win.maxAnimating = false
+        }
+    }
+
+    // Scene-graph settle overlaying the geometry interpolation.
     ParallelAnimation {
         id: maxAnim
         NumberAnimation {
@@ -325,7 +325,6 @@ Window {
             duration: 120
             easing.type: Easing.OutCubic
         }
-        onStopped: win.maxAnimating = false
     }
 
     // Frameless window resize handles (8 edges/corners). Thin strips so they

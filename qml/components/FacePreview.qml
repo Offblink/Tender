@@ -14,6 +14,8 @@ Item {
     readonly property bool activeState: Lock.faceState === "starting"
         || Lock.faceState === "scanning" || Lock.faceState === "enrolling"
     readonly property bool matchedState: Lock.faceState === "matched"
+    readonly property bool successState: Lock.faceState === "matched"
+        || Lock.faceState === "done"
 
     implicitWidth: previewWidth
     implicitHeight: previewHeight
@@ -23,7 +25,7 @@ Item {
         radius: root.cornerRadius
         color: root.placeholderColor
         border.width: 1
-        border.color: root.matchedState
+        border.color: root.successState
             ? Expressive.withAlpha(App.accentColor, 0.75)
             : Expressive.withAlpha(Expressive.outline, 0.35)
 
@@ -35,11 +37,11 @@ Item {
             anchors.centerIn: parent
             width: root.iconSize
             height: root.iconSize
-            kind: "face"
-            color: root.matchedState ? App.accentColor : root.glyphColor
+            kind: root.successState ? "check" : "face"
+            color: root.successState ? App.accentColor : root.glyphColor
             accentColor: App.accentColor
-            active: root.activeState
-            hovered: root.activeState
+            active: root.activeState && !root.successState
+            hovered: root.activeState && !root.successState
         }
     }
 }

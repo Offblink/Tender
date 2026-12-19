@@ -150,13 +150,10 @@ Window {
             height: 44
             color: "transparent"
 
-            MouseArea {
+            WindowSnapDrag {
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
-                onPressed: (mouse) => {
-                    if (mouse.button === Qt.LeftButton)
-                        win.startSystemMove()
-                }
+                targetWindow: win
+                supportsSnap: false
             }
 
             Row {

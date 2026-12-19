@@ -346,8 +346,31 @@ Item {
             drawWebsearch(ctx)
         else if (k === "face")
             drawFace(ctx)
+        else if (k === "check")
+            drawCheck(ctx)
         else if (k === "help")
             drawHelp(ctx)
+        ctx.restore()
+    }
+
+    // Circled check mark shown briefly when face recognition succeeds.
+    function drawCheck(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        ctx.save()
+        ctx.scale(1 + 0.04 * h, 1 + 0.04 * h)
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        ctx.strokeStyle = paintColor(root.color, 0.98)
+        ctx.lineWidth = 1.6
+        ctx.beginPath()
+        ctx.arc(0, 0, 9.0, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.lineWidth = 2.0
+        ctx.beginPath()
+        ctx.moveTo(-4.2, 0.2)
+        ctx.lineTo(-1.2, 3.2)
+        ctx.lineTo(4.6, -3.0)
+        ctx.stroke()
         ctx.restore()
     }
 

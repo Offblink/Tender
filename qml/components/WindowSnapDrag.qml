@@ -101,7 +101,8 @@ MouseArea {
         pressGlobalY = p.y
         draggingFlag = false
         snapKind = ""
-        restorePending = !!(targetWindow.maximized || targetWindow.snapped)
+        restorePending = root.supportsSnap
+            && !!(targetWindow.maximized || targetWindow.snapped)
         dragOffX = p.x - targetWindow.x
         dragOffY = p.y - targetWindow.y
     }
@@ -114,6 +115,8 @@ MouseArea {
             if (Math.abs(p.x - pressGlobalX) < 4 && Math.abs(p.y - pressGlobalY) < 4)
                 return
             draggingFlag = true
+            if (targetWindow.cancelMaxAnimation)
+                targetWindow.cancelMaxAnimation()
             if (restorePending) {
                 var normal = targetWindow.normalGeometry
                 if (!normal || normal.width < 160 || normal.height < 120)
@@ -121,8 +124,6 @@ MouseArea {
                                      targetWindow.width, targetWindow.height)
                 var ratio = Math.max(0.05, Math.min(0.95,
                     (pressGlobalX - targetWindow.x) / Math.max(1, targetWindow.width)))
-                if (targetWindow.cancelMaxAnimation)
-                    targetWindow.cancelMaxAnimation()
                 targetWindow.maximized = false
                 targetWindow.snapped = false
                 targetWindow.width = normal.width
@@ -167,7 +168,7 @@ MouseArea {
     }
 
     onDoubleClicked: {
-        if (targetWindow && !targetWindow.maxAnimating && targetWindow.toggleMaximize)
+        if (targetWindow && targetWindow.toggleMaximize)
             targetWindow.toggleMaximize()
     }
 
