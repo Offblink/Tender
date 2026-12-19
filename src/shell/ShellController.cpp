@@ -19,6 +19,8 @@
 #include "core/FileShellWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
+#include "core/TerminalService.h"
+#include "core/WindowRaise.h"
 #include "core/TrayProbe.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
@@ -71,6 +73,27 @@
 #include <functional>
 
 namespace {
+
+bool shellLaunchPath(const QString &file, const QString &params, DWORD *pidOut)
+{
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"open";
+    const std::wstring wfile = file.toStdWString();
+    const std::wstring wparams = params.toStdWString();
+    sei.lpFile = wfile.c_str();
+    sei.lpParameters = params.isEmpty() ? nullptr : wparams.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei))
+        return false;
+    if (sei.hProcess) {
+        if (pidOut)
+            *pidOut = GetProcessId(sei.hProcess);
+        CloseHandle(sei.hProcess);
+    }
+    return true;
+}
 
 void forceForeground(QWindow *window)
 {
@@ -272,6 +295,20 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_usage = new UsageService(m_settings, icons, this);
 
     m_file = new FileManagerService(icons, m_settings, this);
+    m_terminal = new TerminalService(this);
+    connect(m_file, &FileManagerService::terminalRequested, this,
+            [this](const QString &directory) { openTerminal(directory); });
+    m_dragOverlayTimer.setInterval(16);
+    connect(&m_dragOverlayTimer, &QTimer::timeout, this, [this]() {
+        if (m_dragOverlayMode == QStringLiteral("own")) {
+            const QString act = desktopDragActionModifier();
+            if (act != m_dragOverlayAction) {
+                m_dragOverlayAction = act;
+                updateDragOverlayState();
+            }
+        }
+        positionDragOverlayWindow();
+    });
     connect(m_file, &FileManagerService::pathChanged, this, [this]() {
         emit fileWindowTitleChanged();
         if (m_file && !m_file->path().isEmpty() && !FileManagerService::isRecyclePath(m_file->path()))
@@ -474,9 +511,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::explorerTapped, this, [this]() { openFileWindow(); });
     connect(m_hook, &HotkeyHook::windowSnapRequested, this, [this](const QString &direction) {
-        if (!m_fileWindow || !m_fileWindow->isVisible())
-            return;
-        QMetaObject::invokeMethod(m_fileWindow, "snapWindow", Q_ARG(QVariant, direction));
+        QQuickWindow *target = nullptr;
+        if (m_terminalWindow && m_terminalWindow->isVisible() && m_terminalWindow->isActive())
+            target = m_terminalWindow;
+        else if (m_fileWindow && m_fileWindow->isVisible() && m_fileWindow->isActive())
+            target = m_fileWindow;
+        if (target)
+            QMetaObject::invokeMethod(target, "snapWindow", Q_ARG(QVariant, direction));
     });
     connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
         if (m_runWindow && m_runWindow->isVisible())
@@ -691,18 +732,28 @@ void ShellController::initWindows(bool galleryOnly)
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
     m_fileWindow = findWindow(QStringLiteral("fileWindow"));
+    m_terminalWindow = findWindow(QStringLiteral("terminalWindow"));
+    auto updateSnap = [this]() {
+        if (!m_hook)
+            return;
+        const bool fileActive = m_fileWindow && m_fileWindow->isVisible()
+            && m_fileWindow->isActive();
+        const bool terminalActive = m_terminalWindow && m_terminalWindow->isVisible()
+            && m_terminalWindow->isActive();
+        m_hook->setWindowSnapEnabled(fileActive || terminalActive);
+    };
     if (m_fileWindow) {
-        auto updateSnap = [this]() {
-            if (m_hook)
-                m_hook->setWindowSnapEnabled(m_fileWindow && m_fileWindow->isVisible()
-                                             && m_fileWindow->isActive());
-        };
         connect(m_fileWindow, &QQuickWindow::activeChanged, this, updateSnap);
         connect(m_fileWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+    }
+    if (m_terminalWindow) {
+        connect(m_terminalWindow, &QQuickWindow::activeChanged, this, updateSnap);
+        connect(m_terminalWindow, &QQuickWindow::visibleChanged, this, updateSnap);
     }
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
+    m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
     if (m_transferWindow) {
         connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
             if (!m_transferWindow || !m_transferWindow->isVisible())
@@ -860,10 +911,10 @@ void ShellController::openFileResult(const QString &path)
     const QString native = QDir::toNativeSeparators(path);
     if (native.isEmpty())
         return;
-    const HINSTANCE res = ShellExecuteW(
-        nullptr, L"open", reinterpret_cast<LPCWSTR>(native.toStdWString().c_str()), nullptr,
-        nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(res) <= 32)
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        return shellLaunchPath(native, QString(), pid);
+    });
+    if (!ok)
         return;
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
@@ -880,15 +931,12 @@ void ShellController::openFileLocation(const QString &path)
     const QString native = QDir::toNativeSeparators(path);
     if (native.isEmpty())
         return;
-    if (QFileInfo(native).isDir()) {
-        ShellExecuteW(nullptr, L"open", reinterpret_cast<LPCWSTR>(native.toStdWString().c_str()),
-                      nullptr, nullptr, SW_SHOWNORMAL);
-    } else {
-        const QString params = QStringLiteral("/select,\"%1\"").arg(native);
-        ShellExecuteW(nullptr, L"open", L"explorer.exe",
-                      reinterpret_cast<LPCWSTR>(params.toStdWString().c_str()), nullptr,
-                      SW_SHOWNORMAL);
-    }
+    const QString explorerParams = QFileInfo(native).isDir()
+        ? QStringLiteral("\"%1\"").arg(native)
+        : QStringLiteral("/select,\"%1\"").arg(native);
+    winraise::launchAndRaise([&](DWORD *pid) {
+        return shellLaunchPath(QStringLiteral("explorer.exe"), explorerParams, pid);
+    });
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
             m_startWindow->hide();
@@ -906,7 +954,7 @@ void ShellController::openWebSearch(const QString &query)
         return;
     const QUrl url(QStringLiteral("https://www.bing.com/search?q=")
                    + QString::fromLatin1(QUrl::toPercentEncoding(q)));
-    QDesktopServices::openUrl(url);
+    winraise::launchAndRaise([&](DWORD *) { return QDesktopServices::openUrl(url); });
     ++m_webSearchTick;
     emit webSearchTickChanged();
     if (m_settings->closeOnLaunch()) {
@@ -1880,14 +1928,224 @@ bool ShellController::desktopDragShouldStartNative() const
     return true;
 }
 
-void ShellController::startFileDrag(const QStringList &paths)
+void ShellController::startFileDrag(const QStringList &paths, const QString &action)
 {
-    startFileDragFrom(m_fileWindow, paths, QString());
+    startFileDragFrom(m_fileWindow, paths, action);
 }
 
 void ShellController::startDesktopFileDrag(const QStringList &paths, const QString &action)
 {
     startFileDragFrom(m_desktopWindow, paths, action);
+}
+
+void ShellController::openTerminal(const QString &directory, const QString &command)
+{
+    if (lockActive() || !m_terminal)
+        return;
+    m_terminal->start(directory, command);
+    if (!m_terminalWindow)
+        return;
+    if (!m_terminalPlaced) {
+        const QRect avail = primaryGeometry();
+        const int w = qMin(1040, qMax(640, avail.width() - 200));
+        const int h = qMin(660, qMax(400, avail.height() - 180));
+        m_terminalWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
+                                      avail.y() + (avail.height() - h) / 2, w, h);
+        m_terminalPlaced = true;
+    }
+    if (m_terminalWindow->visibility() == QWindow::Minimized)
+        m_terminalWindow->showNormal();
+    if (m_terminalWindow->property("closingRequested").toBool())
+        m_terminalWindow->setProperty("closingRequested", false);
+    if (!m_terminalWindow->isVisible()) {
+        m_terminalWindow->show();
+        const HWND hwnd = reinterpret_cast<HWND>(m_terminalWindow->winId());
+        const DWORD cornerPref = 1;
+        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
+                              sizeof(cornerPref));
+        const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
+                              sizeof(borderColor));
+        if (m_tracker)
+            m_tracker->registerOwnWindow(hwnd, QStringLiteral("终端"),
+                                         QStringLiteral("glyph:tender"));
+    }
+    forceForeground(m_terminalWindow);
+}
+
+void ShellController::closeTerminal()
+{
+    if (!m_terminalWindow || !m_terminalWindow->isVisible()) {
+        if (m_terminal)
+            m_terminal->stop();
+        return;
+    }
+    if (reducedMotion() || !m_terminalWindow->property("closingRequested").isValid()) {
+        finishCloseTerminal();
+        return;
+    }
+    m_terminalWindow->setProperty("closingRequested", true);
+}
+
+void ShellController::finishCloseTerminal()
+{
+    if (!m_terminalWindow)
+        return;
+    if (m_terminal)
+        m_terminal->stop();
+    if (m_terminalWindow->isVisible()) {
+        m_terminalWindow->hide();
+        if (m_tracker)
+            m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_terminalWindow->winId()));
+    }
+    if (m_terminalWindow->property("closingRequested").toBool())
+        m_terminalWindow->setProperty("closingRequested", false);
+}
+
+QString ShellController::dragOverlayText() const
+{
+    if (m_dragOverlayMode.isEmpty())
+        return {};
+    if (m_dragOverlayTrash || m_dragOverlayAction == QStringLiteral("delete"))
+        return QStringLiteral("移入回收站");
+    const QString target = m_dragOverlayTarget;
+    if (m_dragOverlayAction == QStringLiteral("copy"))
+        return target.isEmpty() ? QStringLiteral("复制") : (QStringLiteral("复制到 ") + target);
+    if (m_dragOverlayAction == QStringLiteral("link"))
+        return target.isEmpty() ? QStringLiteral("创建快捷方式")
+                                : (QStringLiteral("在 ") + target + QStringLiteral(" 创建快捷方式"));
+    return target.isEmpty() ? QStringLiteral("移动") : (QStringLiteral("移到 ") + target);
+}
+
+void ShellController::updateDragOverlayState()
+{
+    if (!m_dragOverlayWindow)
+        return;
+    const bool visible = !m_dragOverlayMode.isEmpty();
+    if (visible) {
+        const HWND hwnd = reinterpret_cast<HWND>(m_dragOverlayWindow->winId());
+        const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        const LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+            | WS_EX_TRANSPARENT;
+        if (want != ex)
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+        if (!m_dragOverlayWindow->isVisible()) {
+            m_dragOverlayWindow->show();
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+        positionDragOverlayWindow();
+    } else if (m_dragOverlayWindow->isVisible()) {
+        m_dragOverlayWindow->hide();
+    }
+    emit dragOverlayChanged();
+}
+
+void ShellController::positionDragOverlayWindow()
+{
+    if (!m_dragOverlayWindow || m_dragOverlayMode.isEmpty())
+        return;
+    POINT pt{};
+    if (!GetCursorPos(&pt))
+        return;
+    qreal dpr = 1.0;
+    if (QScreen *primary = QGuiApplication::primaryScreen())
+        dpr = primary->devicePixelRatio();
+    QPoint logical(qRound(pt.x / dpr), qRound(pt.y / dpr));
+    QScreen *screen = QGuiApplication::screenAt(logical);
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (screen) {
+        dpr = screen->devicePixelRatio();
+        logical = QPoint(qRound(pt.x / dpr), qRound(pt.y / dpr));
+    }
+    const QRect avail = screen ? screen->availableGeometry() : primaryGeometry();
+    const int w = m_dragOverlayWindow->width() > 0 ? m_dragOverlayWindow->width() : 220;
+    const int h = m_dragOverlayWindow->height() > 0 ? m_dragOverlayWindow->height() : 36;
+    int x = logical.x() + 18;
+    if (x + w > avail.right() - 8)
+        x = avail.right() - w - 8;
+    if (x < avail.left() + 8)
+        x = avail.left() + 8;
+    int y = logical.y() + 22;
+    if (y + h > avail.bottom() - 8)
+        y = logical.y() - h - 12;
+    if (y < avail.top() + 8)
+        y = avail.top() + 8;
+    m_dragOverlayWindow->setPosition(x, y);
+}
+
+void ShellController::finishDragOverlay()
+{
+    m_dragOverlayTimer.stop();
+    if (m_dragOverlayMode.isEmpty() && m_dragOverlayTarget.isEmpty())
+        return;
+    m_dragOverlayMode.clear();
+    m_dragOverlayTarget.clear();
+    m_dragOverlayAction = QStringLiteral("move");
+    m_dragOverlayTrash = false;
+    updateDragOverlayState();
+}
+
+void ShellController::beginExternalDragHint(const QString &label, const QString &action)
+{
+    if (m_dragOverlayMode == QStringLiteral("own")) {
+        if (action == QStringLiteral("delete")) {
+            m_dragOverlayTrash = true;
+            m_dragOverlayTarget.clear();
+        } else {
+            m_dragOverlayTrash = false;
+            m_dragOverlayTarget = label;
+        }
+        updateDragOverlayState();
+        return;
+    }
+    const bool wasEmpty = m_dragOverlayMode.isEmpty();
+    m_dragOverlayMode = QStringLiteral("external");
+    m_dragOverlayTarget = action == QStringLiteral("delete") ? QString() : label;
+    const QString act = action == QStringLiteral("copy") ? QStringLiteral("copy")
+        : (action == QStringLiteral("link") ? QStringLiteral("link")
+           : (action == QStringLiteral("delete") ? QStringLiteral("delete")
+                                                 : QStringLiteral("move")));
+    m_dragOverlayAction = act;
+    m_dragOverlayTrash = act == QStringLiteral("delete");
+    updateDragOverlayState();
+    if (!m_dragOverlayTimer.isActive())
+        m_dragOverlayTimer.start();
+    Q_UNUSED(wasEmpty);
+}
+
+void ShellController::updateExternalDragHint(const QString &label, const QString &action)
+{
+    beginExternalDragHint(label, action);
+}
+
+void ShellController::endExternalDragHint()
+{
+    if (m_dragOverlayMode == QStringLiteral("external")) {
+        finishDragOverlay();
+        return;
+    }
+    if (m_dragOverlayMode == QStringLiteral("own")) {
+        if (!m_dragOverlayTarget.isEmpty() || m_dragOverlayTrash) {
+            m_dragOverlayTarget.clear();
+            m_dragOverlayTrash = false;
+            updateDragOverlayState();
+        }
+        return;
+    }
+    finishDragOverlay();
+}
+
+void ShellController::setDragOverlayTarget(const QString &target)
+{
+    if (m_dragOverlayMode != QStringLiteral("own"))
+        return;
+    if (m_dragOverlayTarget == target)
+        return;
+    m_dragOverlayTarget = target;
+    m_dragOverlayTrash = false;
+    updateDragOverlayState();
 }
 
 void ShellController::startFileDragFrom(QObject *source, const QStringList &paths,
@@ -1904,17 +2162,29 @@ void ShellController::startFileDragFrom(QObject *source, const QStringList &path
     if (urls.isEmpty())
         return;
     // Let the native OLE cursor carry copy/move/link feedback outside the
-    // source window (no 1x1 transparent pixmap / cursor override).
+    // source window (no 1x1 transparent pixmap / cursor override); the
+    // topmost non-activating DragOverlay window supplies Tender's action pill.
     auto *mime = new QMimeData;
     mime->setUrls(urls);
     QDrag drag(source);
     drag.setMimeData(mime);
     Qt::DropAction defaultAction = Qt::MoveAction;
-    if (action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0)
+    QString initialAction = QStringLiteral("move");
+    if (action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0) {
         defaultAction = Qt::CopyAction;
-    else if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0)
+        initialAction = QStringLiteral("copy");
+    } else if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0) {
         defaultAction = Qt::LinkAction;
+        initialAction = QStringLiteral("link");
+    }
+    m_dragOverlayMode = QStringLiteral("own");
+    m_dragOverlayAction = initialAction;
+    m_dragOverlayTarget.clear();
+    m_dragOverlayTrash = false;
+    updateDragOverlayState();
+    m_dragOverlayTimer.start();
     drag.exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, defaultAction);
+    finishDragOverlay();
 }
 
 void ShellController::finishCloseFileWindow()
@@ -2547,6 +2817,23 @@ bool ShellController::runRawInput(const QString &text, bool asAdmin)
         return false;
     if (m_runService->query() != text)
         m_runService->setQuery(text);
+    // Embedded ConPTY terminal: cmd / powershell typed into Win+R never opens
+    // an external console window (whose z-order/focus Tender cannot manage).
+    const QString lower = text.trimmed().toLower();
+    if (!asAdmin && (lower == QStringLiteral("cmd") || lower == QStringLiteral("cmd.exe")
+                     || lower == QStringLiteral("powershell")
+                     || lower == QStringLiteral("powershell.exe")
+                     || lower == QStringLiteral("pwsh") || lower == QStringLiteral("pwsh.exe"))) {
+        if (m_runWindow->isVisible())
+            m_runWindow->hide();
+        QString shellCmd;
+        if (lower.startsWith(QStringLiteral("powershell")))
+            shellCmd = QStringLiteral("powershell.exe -NoLogo");
+        else if (lower.startsWith(QStringLiteral("pwsh")))
+            shellCmd = QStringLiteral("pwsh.exe -NoLogo");
+        openTerminal(QDir::homePath(), shellCmd);
+        return true;
+    }
     m_runHiding = true;
     const bool ok = m_runService->executeRaw(asAdmin);
     if (ok) {
@@ -3067,6 +3354,9 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
         if (m_fileWindow && m_fileWindow->isVisible()
             && hwnd == reinterpret_cast<HWND>(m_fileWindow->winId()))
             QMetaObject::invokeMethod(m_fileWindow, "playMinimize");
+        else if (m_terminalWindow && m_terminalWindow->isVisible()
+                 && hwnd == reinterpret_cast<HWND>(m_terminalWindow->winId()))
+            QMetaObject::invokeMethod(m_terminalWindow, "playMinimize");
         else
             WindowTracker::minimizeWindow(hwnd);
     } else {
@@ -3957,6 +4247,15 @@ void ShellController::updateLockWindowState()
             if (m_tracker)
                 m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_fileWindow->winId()));
         }
+        if (m_terminalWindow && m_terminalWindow->isVisible()) {
+            m_terminalWindow->hide();
+            if (m_terminalWindow->property("closingRequested").toBool())
+                m_terminalWindow->setProperty("closingRequested", false);
+            if (m_tracker)
+                m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_terminalWindow->winId()));
+        }
+        if (m_terminal)
+            m_terminal->stop();
         if (m_notifyWindow && m_notifyWindow->isVisible())
             m_notifyWindow->hide();
         if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()) {
@@ -4022,7 +4321,9 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow}) {
+    if (m_terminal)
+        m_terminal->stop();
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow, m_dragOverlayWindow, m_terminalWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

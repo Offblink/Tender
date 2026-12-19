@@ -232,6 +232,7 @@ signals:
                              const QString &destDir, const QString &newName, bool permanent);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
+    void terminalRequested(const QString &directory);
 
 private:
     void loadDirectory(const QString &target, HistoryMode mode,

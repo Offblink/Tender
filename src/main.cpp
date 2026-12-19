@@ -18,6 +18,8 @@
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
 #include "core/TaskManagerService.h"
+#include "core/TerminalService.h"
+#include "core/WindowRaise.h"
 #include "core/TrayProbe.h"
 #include "core/WeatherService.h"
 #include "core/WindowTracker.h"
@@ -282,6 +284,23 @@ int main(int argc, char **argv)
     QCommandLineOption dynSecondsOpt(QStringLiteral("dyn-seconds"),
                                      QStringLiteral("Wait milliseconds before stopping --dyn-apply"),
                                      QStringLiteral("ms"));
+    QCommandLineOption showTerminalOpt(QStringLiteral("show-terminal"),
+                                       QStringLiteral("Show the embedded terminal page on launch"));
+    QCommandLineOption terminalCommandOpt(QStringLiteral("terminal-command"),
+                                          QStringLiteral("Command line for the embedded terminal (--show-terminal / --terminal-probe)"),
+                                          QStringLiteral("command"));
+    QCommandLineOption terminalInputOpt(QStringLiteral("terminal-input"),
+                                        QStringLiteral("Input typed into --terminal-probe terminal"),
+                                        QStringLiteral("text"));
+    QCommandLineOption terminalProbeOpt(QStringLiteral("terminal-probe"),
+                                        QStringLiteral("Run a ConPTY terminal probe and write JSON to a file, then exit"),
+                                        QStringLiteral("file"));
+    QCommandLineOption dragOverlayProbeOpt(QStringLiteral("drag-overlay-probe"),
+                                           QStringLiteral("Show the global drag action pill (copy|move|link|delete) on launch"),
+                                           QStringLiteral("action"));
+    QCommandLineOption launchProbeOpt(QStringLiteral("launch-probe"),
+                                      QStringLiteral("Launch --file-path via launchAndRaise, wait, write foreground JSON and exit"),
+                                      QStringLiteral("file"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        noDesktopLayerOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
@@ -304,7 +323,9 @@ int main(int argc, char **argv)
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
-                       dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt});
+                       dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
+                       showTerminalOpt, terminalCommandOpt, terminalInputOpt, terminalProbeOpt,
+                       dragOverlayProbeOpt, launchProbeOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -555,6 +576,70 @@ int main(int argc, char **argv)
 
     if (parser.isSet(notifyProbeOpt)) {
         return NotificationService::probeToFile(parser.value(notifyProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(launchProbeOpt)) {
+        const QString target = QDir::toNativeSeparators(parser.value(filePathOpt));
+        if (target.isEmpty()) {
+            qWarning("Tender launch-probe: --file-path required");
+            return 1;
+        }
+        const HWND beforeFg = GetForegroundWindow();
+        DWORD launchedPid = 0;
+        const bool ok = winraise::launchAndRaise([&](DWORD *pid) -> bool {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+            sei.lpVerb = L"open";
+            const std::wstring wfile = target.toStdWString();
+            sei.lpFile = wfile.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&sei))
+                return false;
+            if (sei.hProcess) {
+                const DWORD p = GetProcessId(sei.hProcess);
+                if (pid)
+                    *pid = p;
+                launchedPid = p;
+                CloseHandle(sei.hProcess);
+            }
+            return true;
+        });
+        if (ok) {
+            QEventLoop loop;
+            QTimer::singleShot(3200, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
+        const HWND afterFg = GetForegroundWindow();
+        DWORD fgPid = 0;
+        if (afterFg)
+            GetWindowThreadProcessId(afterFg, &fgPid);
+        QJsonObject root;
+        root.insert(QStringLiteral("ok"), ok);
+        root.insert(QStringLiteral("target"), target);
+        root.insert(QStringLiteral("launchedPid"), static_cast<int>(launchedPid));
+        root.insert(QStringLiteral("foregroundPid"), static_cast<int>(fgPid));
+        root.insert(QStringLiteral("foregroundTitle"), afterFg ? winraise::windowTitle(afterFg) : QString());
+        root.insert(QStringLiteral("foregroundClass"), afterFg ? winutil::windowClass(afterFg) : QString());
+        root.insert(QStringLiteral("beforeTitle"), beforeFg ? winraise::windowTitle(beforeFg) : QString());
+        root.insert(QStringLiteral("raised"), afterFg && afterFg != beforeFg
+                    && (launchedPid == 0 || fgPid == launchedPid
+                        || !winutil::isWindowOurs(afterFg)));
+        writeJsonFile(parser.value(launchProbeOpt), root);
+        return ok ? 0 : 1;
+    }
+
+    if (parser.isSet(terminalProbeOpt)) {
+        QString err;
+        const bool ok = TerminalService::probeToFile(
+            parser.value(terminalProbeOpt),
+            parser.value(terminalCommandOpt),
+            parser.value(terminalInputOpt),
+            parser.isSet(quitAfterOpt) ? parser.value(quitAfterOpt).toInt() : 6000,
+            &err);
+        if (!err.isEmpty())
+            qWarning("Tender terminal: %s", qPrintable(err));
+        return ok ? 0 : 1;
     }
 
     if (parser.isSet(runProbeOpt)) {
@@ -851,7 +936,10 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.addImageProvider(QStringLiteral("terminal"),
+                            new TerminalImageProvider(controller.terminalService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
+    engine.rootContext()->setContextProperty(QStringLiteral("Terminal"), controller.terminalService());
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);
     engine.rootContext()->setContextProperty(QStringLiteral("Lock"), controller.lockService());
@@ -877,7 +965,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "TerminalWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -910,6 +998,14 @@ int main(int argc, char **argv)
             controller.showSwitcher(parser.value(switcherOpt), false);
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
+        if (parser.isSet(dragOverlayProbeOpt)) {
+            const QString act = parser.value(dragOverlayProbeOpt).trimmed().toLower();
+            controller.beginExternalDragHint(QStringLiteral("桌面"), act.isEmpty() ? QStringLiteral("copy") : act);
+        }
+        if (parser.isSet(showTerminalOpt))
+            controller.openTerminal(parser.isSet(filePathOpt) ? parser.value(filePathOpt)
+                                                              : QDir::currentPath(),
+                                    parser.value(terminalCommandOpt));
         if (parser.isSet(showFileWindowOpt))
             controller.openFileWindow(parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QString());
         if (parser.isSet(showPickerOpt))

@@ -23,9 +23,6 @@ Window {
     property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
     property Item draggingCard: null
     property string dragTargetLabel: ""
-    property string dragOverlayAction: "move"
-    property real dragCursorX: 0
-    property real dragCursorY: 0
     property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
@@ -162,6 +159,7 @@ Window {
     }
 
     function acceptDrop(drop, targetPath, recycleTarget) {
+        win.dragHintEnded()
         var paths = []
         if (drop.source && drop.source.dragPaths && drop.source.dragPaths.length > 0) {
             paths = drop.source.dragPaths
@@ -191,21 +189,26 @@ Window {
         return "当前目录"
     }
 
-    function updateDragPointer() {
-        if (!win.draggingCard)
-            return
-        var p = App.fileWindowCursorPos()
-        win.dragCursorX = p.x
-        win.dragCursorY = p.y
-        win.dragOverlayAction = App.dragActionModifier()
+    function externalActionName(proposed) {
+        if (proposed === Qt.CopyAction)
+            return "copy"
+        if (proposed === Qt.LinkAction)
+            return "link"
+        return "move"
     }
 
-    function dragOverlayLabel() {
-        var act = win.dragOverlayAction
-        var prefix = act === "copy" ? "复制" : (act === "link" ? "快捷方式" : "移动")
-        if (win.dragTargetLabel.length > 0)
-            return prefix + "到 " + win.dragTargetLabel
-        return prefix
+    function dragHintTarget(label, proposed) {
+        App.updateExternalDragHint(label || "", externalActionName(proposed))
+        dragHintEndTimer.restart()
+    }
+
+    function dragHintExited() {
+        dragHintEndTimer.restart()
+    }
+
+    function dragHintEnded() {
+        dragHintEndTimer.stop()
+        App.endExternalDragHint()
     }
 
     function cancelMaxAnimation() {
@@ -495,12 +498,10 @@ Window {
     }
 
     Timer {
-        id: dragPollTimer
-        interval: 40
-        repeat: true
-        running: win.draggingCard !== null
-        triggeredOnStart: true
-        onTriggered: win.updateDragPointer()
+        id: dragHintEndTimer
+        interval: 120
+        repeat: false
+        onTriggered: App.endExternalDragHint()
     }
 
     Timer {
@@ -1078,10 +1079,14 @@ Window {
             onEntered: (drag) => {
                 if (sr.rowData)
                     win.dragTargetLabel = sr.rowData.name
+                win.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
             }
+            onPositionChanged: (drag) => win.dragHintTarget(
+                sr.rowData ? sr.rowData.name : "", drag.proposedAction)
             onExited: {
                 if (sr.rowData && win.dragTargetLabel === sr.rowData.name)
                     win.dragTargetLabel = ""
+                win.dragHintExited()
             }
             onDropped: (drop) => {
                 if (sr.rowData && sr.rowData.path)
@@ -1348,9 +1353,11 @@ Window {
                         win.handleDroppedPaths(paths, target, false, action)
                 }
                 onDragTargetEntered: (name) => { win.dragTargetLabel = name }
+                onDragTargetMoved: (name, proposed) => win.dragHintTarget(name, proposed)
                 onDragTargetExited: (name) => {
                     if (win.dragTargetLabel === name)
                         win.dragTargetLabel = ""
+                    win.dragHintExited()
                 }
             }
         }
@@ -1568,11 +1575,17 @@ Window {
                                             onEntered: (drag) => {
                                                 if (quickSlot.item)
                                                     win.dragTargetLabel = quickSlot.item.name
+                                                win.dragHintTarget(quickSlot.item ? quickSlot.item.name : "",
+                                                                   drag.proposedAction)
                                             }
+                                            onPositionChanged: (drag) => win.dragHintTarget(
+                                                quickSlot.item ? quickSlot.item.name : "",
+                                                drag.proposedAction)
                                             onExited: {
                                                 if (quickSlot.item
                                                         && win.dragTargetLabel === quickSlot.item.name)
                                                     win.dragTargetLabel = ""
+                                                win.dragHintExited()
                                             }
                                             onDropped: (drop) => {
                                                 if (quickSlot.item && quickSlot.item.path)
@@ -1683,10 +1696,16 @@ Window {
                     DropArea {
                         anchors.fill: parent
                         enabled: !win.recycleView
-                        onEntered: (drag) => { win.dragTargetLabel = win.currentFolderLabel() }
+                        onEntered: (drag) => {
+                            win.dragTargetLabel = win.currentFolderLabel()
+                            win.dragHintTarget(win.dragTargetLabel, drag.proposedAction)
+                        }
+                        onPositionChanged: (drag) => win.dragHintTarget(
+                            win.currentFolderLabel(), drag.proposedAction)
                         onExited: {
                             if (win.dragTargetLabel === win.currentFolderLabel())
                                 win.dragTargetLabel = ""
+                            win.dragHintExited()
                         }
                         onDropped: (drop) => win.acceptDrop(drop, File.path, false)
                     }
@@ -1751,18 +1770,16 @@ Window {
                                 onDragStarting: {
                                     win.draggingCard = card
                                     win.dragTargetLabel = ""
-                                    win.updateDragPointer()
-                                    dragPollTimer.restart()
                                 }
                                 onDragRequested: {
                                     var dragPathsCopy = card.dragPaths
+                                    var dragAction = App.dragActionModifier()
                                     Qt.callLater(function() {
                                         if (card.dragging && dragPathsCopy && dragPathsCopy.length > 0)
-                                            App.startFileDrag(dragPathsCopy)
+                                            App.startFileDrag(dragPathsCopy, dragAction)
                                         if (win.draggingCard === card) {
                                             win.draggingCard = null
                                             win.dragTargetLabel = ""
-                                            dragPollTimer.stop()
                                         }
                                         card.dragging = false
                                         card.dragged = true
@@ -1772,7 +1789,6 @@ Window {
                                     if (!card.dragging && win.draggingCard === card) {
                                         win.draggingCard = null
                                         win.dragTargetLabel = ""
-                                        dragPollTimer.stop()
                                     }
                                 }
                                 onClicked: (ctrl, shift, onName) => {
@@ -1820,10 +1836,16 @@ Window {
                                 anchors.fill: parent
                                 enabled: cardSlot.isDir && !win.recycleView
                                     && win.renamePath.length === 0
-                                onEntered: (drag) => { win.dragTargetLabel = cardSlot.name }
+                                onEntered: (drag) => {
+                                    win.dragTargetLabel = cardSlot.name
+                                    win.dragHintTarget(cardSlot.name, drag.proposedAction)
+                                }
+                                onPositionChanged: (drag) => win.dragHintTarget(
+                                    cardSlot.name, drag.proposedAction)
                                 onExited: {
                                     if (win.dragTargetLabel === cardSlot.name)
                                         win.dragTargetLabel = ""
+                                    win.dragHintExited()
                                 }
                                 onDropped: (drop) => win.acceptDrop(drop, cardSlot.path, false)
                             }
@@ -2025,48 +2047,6 @@ Window {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
-            }
-        }
-
-        // ---------------- drag action indicator (native-like tooltip) ----------------
-        Item {
-            id: dragOverlay
-            z: 3000
-            visible: win.draggingCard !== null
-            x: Math.min(Math.max(4, win.dragCursorX + 18), Math.max(4, surface.width - width - 4))
-            y: Math.min(Math.max(4, win.dragCursorY + 18), Math.max(4, surface.height - height - 4))
-            width: dragOverlayRow.implicitWidth + 24
-            height: 34
-            Rectangle {
-                anchors.fill: parent
-                radius: Expressive.shapeFull
-                color: Expressive.surfaceContainerHighest
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.8)
-                opacity: 0.97
-            }
-            Row {
-                id: dragOverlayRow
-                anchors.centerIn: parent
-                spacing: 8
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: win.dragOverlayAction === "copy"
-                        ? "＋"
-                        : (win.dragOverlayAction === "link" ? "↗" : "→")
-                    color: App.accentColor
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 16
-                    font.weight: 700
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: win.dragOverlayLabel()
-                    color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelMedium.size
-                    font.weight: 500
-                }
             }
         }
 

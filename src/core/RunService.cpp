@@ -1,4 +1,5 @@
 #include "core/RunService.h"
+#include "core/WindowRaise.h"
 
 #include "core/RunMatcher.h"
 #include "core/Settings.h"
@@ -496,16 +497,29 @@ bool RunService::executeLine(const QString &line, bool asAdmin)
     std::wstring wdir = home.toStdWString();
     std::wstring wverb = asAdmin ? L"runas" : L"open";
 
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_FLAG_NO_UI;
-    sei.lpVerb = wverb.c_str();
-    sei.lpFile = wfile.c_str();
-    sei.lpParameters = params.isEmpty() ? nullptr : wparams.c_str();
-    sei.lpDirectory = wdir.empty() ? nullptr : wdir.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) {
-        const DWORD err = GetLastError();
+    DWORD launchErr = 0;
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = wverb.c_str();
+        sei.lpFile = wfile.c_str();
+        sei.lpParameters = params.isEmpty() ? nullptr : wparams.c_str();
+        sei.lpDirectory = wdir.empty() ? nullptr : wdir.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&sei)) {
+            launchErr = GetLastError();
+            return false;
+        }
+        if (sei.hProcess) {
+            if (pid)
+                *pid = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    });
+    if (!ok) {
+        const DWORD err = launchErr;
         switch (err) {
         case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:

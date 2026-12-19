@@ -27,6 +27,8 @@
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "core/Win32Util.h"
+#include "core/TerminalEmulator.h"
+#include "core/TerminalService.h"
 #include "shell/HotkeyState.h"
 
 #include <QDir>
@@ -197,6 +199,9 @@ private slots:
     void usageStoreQueriesAndLegacyImport();
     void connectivityGlyph();
     void attentionTrackerShellMessages();
+    void terminalEmulatorParsing();
+    void terminalEmulatorScreenScrollAndUnicode();
+    void terminalConPtySession();
 };
 
 namespace {
@@ -5069,6 +5074,123 @@ void TestCore::trayProbeHelpers()
     QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.1"), QStringLiteral("26300.10251"), invokable));
     QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10252"), invokable));
     QVERIFY(sig1 != TrayProbe::signature(QStringLiteral("0.2.0"), QStringLiteral("26300.10251"), nonInvokable));
+}
+
+
+void TestCore::terminalEmulatorParsing()
+{
+    TerminalEmulator emu(20, 5);
+    QByteArray responses;
+    emu.setResponder([&responses](const QByteArray &b) { responses += b; });
+
+    emu.feed("hello\r\nworld");
+    QCOMPARE(emu.lines().at(0), QStringLiteral("hello"));
+    QCOMPARE(emu.lines().at(1), QStringLiteral("world"));
+    QCOMPARE(emu.cursorRow(), 1);
+    QCOMPARE(emu.cursorCol(), 5);
+
+    // Cursor positioning + erase line/display.
+    emu.feed("\x1b[2;3Hxyz");
+    QCOMPARE(emu.lines().at(1), QStringLiteral("woxyz"));
+    emu.feed("\x1b[2K"); // erase whole line
+    QCOMPARE(emu.lines().at(1), QString());
+
+    // SGR attributes.
+    emu.feed("\x1b[2;1H\x1b[1;31mR\x1b[0mG\x1b[38;2;10;20;30mT");
+    const auto &row = emu.displayRow(1);
+    QVERIFY(row.size() >= 3);
+    QVERIFY(row[0].bold);
+    QCOMPARE(row[0].fg.type, TerminalEmulator::Color::Indexed);
+    QCOMPARE(row[0].fg.index, 1);
+    QVERIFY(!row[1].bold);
+    QCOMPARE(row[1].fg.type, TerminalEmulator::Color::Default);
+    QCOMPARE(row[2].fg.type, TerminalEmulator::Color::Rgb);
+    QCOMPARE(row[2].fg.rgb, qRgb(10, 20, 30));
+
+    // Title (OSC 2 BEL and ST variants).
+    emu.feed("\x1b]2;My Terminal\x07");
+    QCOMPARE(emu.title(), QStringLiteral("My Terminal"));
+    emu.feed("\x1b]0;Second\x1b\\");
+    QCOMPARE(emu.title(), QStringLiteral("Second"));
+
+    // DSR cursor report (1-based).
+    responses.clear();
+    emu.feed("\x1b[2;2H\x1b[6n");
+    QCOMPARE(responses, QByteArray("\x1b[2;2R"));
+
+    // Alternate screen keeps main screen intact.
+    emu.feed("\x1b[?1049h\x1b[HALT");
+    QCOMPARE(emu.lines().at(0), QStringLiteral("ALT"));
+    emu.feed("\x1b[?1049l");
+    QCOMPARE(emu.lines().at(0), QStringLiteral("hello"));
+
+    // Split UTF-8 sequence across feeds.
+    const QByteArray cn = QString::fromUtf8("你好").toUtf8();
+    emu.feed("\x1b[3;1H" + cn.left(2));
+    emu.feed(cn.mid(2));
+    QCOMPARE(emu.lines().at(2), QString::fromUtf8("你好"));
+}
+
+void TestCore::terminalEmulatorScreenScrollAndUnicode()
+{
+    TerminalEmulator emu(10, 3);
+    emu.feed("1\r\n2\r\n3\r\n4");
+    // 4th line scrolls the first line into scrollback.
+    QCOMPARE(emu.scrollbackCount(), 1);
+    QCOMPARE(emu.lines().at(0), QStringLiteral("2"));
+    QCOMPARE(emu.lines().at(2), QStringLiteral("4"));
+    emu.scrollBy(1);
+    QCOMPARE(emu.scrollOffset(), 1);
+    QCOMPARE(emu.lines().at(0), QStringLiteral("1"));
+    QCOMPARE(emu.lines().at(1), QStringLiteral("2"));
+    QVERIFY(!emu.cursorVisible());
+    emu.scrollBy(-1);
+    QCOMPARE(emu.scrollOffset(), 0);
+    QVERIFY(emu.cursorVisible());
+
+    // Wide characters occupy two columns.
+    emu.feed("\x1b[2J\x1b[H中A");
+    const auto &row = emu.displayRow(0);
+    QCOMPARE(row[0].text, QString::fromUtf8("中"));
+    QVERIFY(row[0].wide);
+    QVERIFY(row[1].cont);
+    QCOMPARE(row[2].text, QStringLiteral("A"));
+
+    // Resize keeps content and clamps cursor.
+    emu.resize(6, 2);
+    QCOMPARE(emu.cols(), 6);
+    QCOMPARE(emu.rows(), 2);
+    QCOMPARE(emu.displayRow(0)[0].text, QString::fromUtf8("中"));
+    QVERIFY(emu.cursorRow() < 2);
+    QVERIFY(emu.cursorCol() < 6);
+}
+
+void TestCore::terminalConPtySession()
+{
+    TerminalService service;
+    service.resize(80, 24);
+    QEventLoop loop;
+    bool exited = false;
+    QObject::connect(&service, &TerminalService::runningChanged, &loop, [&]() {
+        if (service.exited() && !exited) {
+            exited = true;
+            QTimer::singleShot(250, &loop, &QEventLoop::quit);
+        }
+    });
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    service.start(QDir::tempPath(),
+                  QStringLiteral("cmd.exe /d /c echo TENDER_CONPTY_OK"));
+    QVERIFY2(service.error().isEmpty(), qPrintable(service.error()));
+    if (service.running())
+        timeout.start(6000);
+    else
+        QTimer::singleShot(250, &loop, &QEventLoop::quit);
+    loop.exec();
+    const QString text = service.screenText();
+    QVERIFY2(text.contains(QStringLiteral("TENDER_CONPTY_OK")), qPrintable(text));
+    service.stop();
 }
 
 QTEST_MAIN(TestCore)

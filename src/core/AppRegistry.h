@@ -56,7 +56,7 @@ private:
 
     static ScanResult scan();
     void applyScan(ScanResult result);
-    bool launchUwp(const QString &aumid);
+    bool launchUwp(const QString &aumid, quint32 *pidOut = nullptr);
 
     IconStore *m_icons = nullptr;
     QVariantList m_apps;

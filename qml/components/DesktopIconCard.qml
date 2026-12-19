@@ -37,6 +37,8 @@ Item {
     signal renameCommitted(string text)
     signal renameCancelled()
     signal droppedPaths(var paths, string action)
+    signal dragHover(int proposedAction)
+    signal dragExited()
 
     width: 96
     height: 108
@@ -272,10 +274,18 @@ Item {
     DropArea {
         anchors.fill: parent
         enabled: root.isDir
-        onEntered: (drag) => { root.dropHighlight = true }
-        onExited: { root.dropHighlight = false }
+        onEntered: (drag) => {
+            root.dropHighlight = true
+            root.dragHover(drag.proposedAction)
+        }
+        onPositionChanged: (drag) => root.dragHover(drag.proposedAction)
+        onExited: {
+            root.dropHighlight = false
+            root.dragExited()
+        }
         onDropped: (drop) => {
             root.dropHighlight = false
+            root.dragExited()
             var paths = []
             if (drop.hasUrls) {
                 for (var i = 0; i < drop.urls.length; ++i) {

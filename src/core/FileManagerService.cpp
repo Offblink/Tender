@@ -1,4 +1,5 @@
 #include "core/FileManagerService.h"
+#include "core/WindowRaise.h"
 
 #include "core/FileContextMenuClient.h"
 #include "core/FileIconTheme.h"
@@ -1029,15 +1030,25 @@ bool FileManagerService::openWithExecutable(const QString &exePath, const QStrin
     const std::wstring wparams = params.toStdWString();
     const QString workDir = QFileInfo(target).absolutePath();
     const std::wstring wdir = QDir::toNativeSeparators(workDir).toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
-    sei.lpVerb = L"open";
-    sei.lpFile = wexe.c_str();
-    sei.lpParameters = wparams.c_str();
-    sei.lpDirectory = wdir.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei)) {
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = L"open";
+        sei.lpFile = wexe.c_str();
+        sei.lpParameters = wparams.c_str();
+        sei.lpDirectory = wdir.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&sei))
+            return false;
+        if (sei.hProcess) {
+            if (pid)
+                *pid = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    });
+    if (!ok) {
         setError(QStringLiteral("无法使用所选程序打开文件：%1").arg(exeInfo.fileName()));
         return false;
     }
@@ -2163,10 +2174,29 @@ void FileManagerService::setSelectedPaths(const QStringList &paths)
 
 void FileManagerService::openInExplorer(const QString &target)
 {
+    auto launchExplorer = [](const QString &params) {
+        winraise::launchAndRaise([&](DWORD *pid) {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+            sei.lpVerb = L"open";
+            sei.lpFile = L"explorer.exe";
+            const std::wstring wparams = params.toStdWString();
+            sei.lpParameters = wparams.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&sei))
+                return false;
+            if (sei.hProcess) {
+                if (pid)
+                    *pid = GetProcessId(sei.hProcess);
+                CloseHandle(sei.hProcess);
+            }
+            return true;
+        });
+    };
     if (isShellPath(target)) {
         emit explorerLaunched(target);
-        const std::wstring params = target.toStdWString();
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+        launchExplorer(target);
         return;
     }
     const QString normalized = normalizeInputPath(target);
@@ -2174,14 +2204,12 @@ void FileManagerService::openInExplorer(const QString &target)
         return;
     if (attributeIsDir(pathAttributes(normalized))) {
         emit explorerLaunched(normalized);
-        const std::wstring params = QStringLiteral("\"%1\"").arg(normalized).toStdWString();
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+        launchExplorer(QStringLiteral("\"%1\"").arg(normalized));
     } else {
         const QString parent = normalizeInputPath(QFileInfo(normalized).absolutePath());
         if (!parent.isEmpty())
             emit explorerLaunched(parent);
-        const std::wstring params = QStringLiteral("/select,\"%1\"").arg(normalized).toStdWString();
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+        launchExplorer(QStringLiteral("/select,\"%1\"").arg(normalized));
     }
 }
 
@@ -2425,13 +2453,16 @@ void FileManagerService::runAsAdmin(const QString &path)
     if (path.isEmpty())
         return;
     const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.lpVerb = L"runas";
-    sei.lpFile = wpath.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei))
+    const bool ok = winraise::launchAndRaise([&](DWORD *) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST;
+        sei.lpVerb = L"runas";
+        sei.lpFile = wpath.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        return ShellExecuteExW(&sei) != FALSE;
+    });
+    if (!ok)
         setError(QStringLiteral("无法以管理员身份运行：") + QFileInfo(path).fileName());
 }
 
@@ -2453,13 +2484,23 @@ void FileManagerService::openItem(const QString &path, const QString &name)
     }
     const bool admin = isAdminRun(path);
     const std::wstring wpath = path.toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.nShow = SW_SHOWNORMAL;
-    sei.lpVerb = admin ? L"runas" : L"open";
-    sei.lpFile = wpath.c_str();
-    if (!ShellExecuteExW(&sei)) {
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.nShow = SW_SHOWNORMAL;
+        sei.lpVerb = admin ? L"runas" : L"open";
+        sei.lpFile = wpath.c_str();
+        if (!ShellExecuteExW(&sei))
+            return false;
+        if (sei.hProcess) {
+            if (pid)
+                *pid = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    });
+    if (!ok) {
         setError((admin ? QStringLiteral("无法以管理员身份运行：")
                         : QStringLiteral("无法打开："))
                  + (name.isEmpty() ? QFileInfo(path).fileName() : name));
@@ -2655,15 +2696,9 @@ void FileManagerService::openTerminalAt(const QString &path)
     const QFileInfo info(path);
     const QString dir = QDir::toNativeSeparators(info.isDir() ? info.absoluteFilePath()
                                                               : info.absolutePath());
-    if (QProcess::startDetached(QStringLiteral("wt.exe"),
-                                {QStringLiteral("-d"), dir}, dir))
-        return;
-    QString escaped = dir;
-    escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
-    QProcess::startDetached(QStringLiteral("powershell.exe"),
-                            {QStringLiteral("-NoExit"), QStringLiteral("-Command"),
-                             QStringLiteral("Set-Location -LiteralPath '%1'").arg(escaped)},
-                            dir);
+    // Embedded ConPTY terminal (Tender terminal page), never an external
+    // wt.exe/powershell window.
+    emit terminalRequested(dir);
 }
 
 void FileManagerService::invokeContextMenu(const QString &action, const QString &path)

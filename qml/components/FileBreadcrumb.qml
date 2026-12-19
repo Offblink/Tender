@@ -11,6 +11,7 @@ Item {
     signal pathsDropped(var paths, string target, string action)
     signal dragTargetEntered(string name)
     signal dragTargetExited(string name)
+    signal dragTargetMoved(string name, int proposedAction)
     implicitHeight: 40
 
     readonly property real sepWidth: 16
@@ -141,8 +142,14 @@ Item {
                         enabled: root.dropEnabled && !root.editing
                             && !!(crumb.seg && crumb.seg.path)
                         onEntered: (drag) => {
-                            if (crumb.seg)
+                            if (crumb.seg) {
                                 root.dragTargetEntered(crumb.seg.name)
+                                root.dragTargetMoved(crumb.seg.name, drag.proposedAction)
+                            }
+                        }
+                        onPositionChanged: (drag) => {
+                            if (crumb.seg)
+                                root.dragTargetMoved(crumb.seg.name, drag.proposedAction)
                         }
                         onExited: {
                             if (crumb.seg)

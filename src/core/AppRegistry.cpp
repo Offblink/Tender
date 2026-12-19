@@ -1,4 +1,5 @@
 #include "core/AppRegistry.h"
+#include "core/WindowRaise.h"
 
 #include "core/IconProvider.h"
 #include "core/SearchService.h"
@@ -383,7 +384,7 @@ QString AppRegistry::appIdForPath(const QString &path) const
     return QStringLiteral("path:") + absolute;
 }
 
-bool AppRegistry::launchUwp(const QString &aumid)
+bool AppRegistry::launchUwp(const QString &aumid, quint32 *pidOut)
 {
     IApplicationActivationManager *manager = nullptr;
     const HRESULT hr = CoCreateInstance(CLSID_ApplicationActivationManager, nullptr,
@@ -394,19 +395,40 @@ bool AppRegistry::launchUwp(const QString &aumid)
     const HRESULT activate = manager->ActivateApplication(
         reinterpret_cast<LPCWSTR>(aumid.toStdWString().c_str()), nullptr, AO_NONE, &pid);
     manager->Release();
+    if (SUCCEEDED(activate) && pidOut)
+        *pidOut = static_cast<quint32>(pid);
     return SUCCEEDED(activate);
 }
 
 bool AppRegistry::launch(const QString &appId)
 {
+    auto shellLaunch = [](const QString &file, const QString &params, DWORD *pidOut) -> bool {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.lpVerb = L"open";
+        const std::wstring wfile = file.toStdWString();
+        const std::wstring wparams = params.toStdWString();
+        sei.lpFile = wfile.c_str();
+        sei.lpParameters = params.isEmpty() ? nullptr : wparams.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&sei))
+            return false;
+        if (sei.hProcess) {
+            if (pidOut)
+                *pidOut = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    };
     if (appId.startsWith(QStringLiteral("path:"))) {
         const QString target = QDir::toNativeSeparators(appId.mid(5));
         if (target.isEmpty())
             return false;
-        const std::wstring wtarget = target.toStdWString();
-        const HINSTANCE res = ShellExecuteW(nullptr, nullptr, wtarget.c_str(), nullptr, nullptr,
-                                            SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(res) > 32)
+        const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+            return shellLaunch(target, QString(), pid);
+        });
+        if (ok)
             return true;
         emit launchFailed(QStringLiteral("无法启动：") + QFileInfo(target).fileName());
         return false;
@@ -416,22 +438,29 @@ bool AppRegistry::launch(const QString &appId)
         return false;
     const Entry &entry = it.value();
     if (entry.kind == QStringLiteral("uwp")) {
-        if (launchUwp(entry.aumid))
+        bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+            quint32 upid = 0;
+            const bool launched = launchUwp(entry.aumid, &upid);
+            if (launched && pid)
+                *pid = static_cast<DWORD>(upid);
+            return launched;
+        });
+        if (ok)
             return true;
         const QString param = QStringLiteral("shell:AppsFolder\\") + entry.aumid;
-        const HINSTANCE res = ShellExecuteW(
-            nullptr, L"open", L"explorer.exe",
-            reinterpret_cast<LPCWSTR>(param.toStdWString().c_str()), nullptr, SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(res) > 32)
+        ok = winraise::launchAndRaise([&](DWORD *pid) {
+            return shellLaunch(QStringLiteral("explorer.exe"), param, pid);
+        });
+        if (ok)
             return true;
         emit launchFailed(QStringLiteral("无法启动：") + entry.name);
         return false;
     }
     const QString target = QDir::toNativeSeparators(entry.launchTarget);
-    const HINSTANCE res = ShellExecuteW(
-        nullptr, nullptr, reinterpret_cast<LPCWSTR>(target.toStdWString().c_str()),
-        nullptr, nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(res) > 32)
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        return shellLaunch(target, QString(), pid);
+    });
+    if (ok)
         return true;
     emit launchFailed(QStringLiteral("无法启动：") + entry.name);
     return false;
@@ -458,8 +487,22 @@ bool AppRegistry::openLocation(const QString &appId)
     }
     const QString native = QDir::toNativeSeparators(target);
     const QString params = QStringLiteral("/select,\"%1\"").arg(native);
-    const HINSTANCE res = ShellExecuteW(
-        nullptr, L"open", L"explorer.exe",
-        reinterpret_cast<LPCWSTR>(params.toStdWString().c_str()), nullptr, SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(res) > 32;
+    return winraise::launchAndRaise([&](DWORD *pid) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.lpVerb = L"open";
+        sei.lpFile = L"explorer.exe";
+        const std::wstring wparams = params.toStdWString();
+        sei.lpParameters = wparams.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (!ShellExecuteExW(&sei))
+            return false;
+        if (sei.hProcess) {
+            if (pid)
+                *pid = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    });
 }

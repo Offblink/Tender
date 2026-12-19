@@ -458,3 +458,11 @@ CLI（对齐现有风格）：
 
 - 用户确认：现吸附生硬、没有中间态；方案见 `SPEC-FILE-MANAGER.md` §34（连续跟手底 + 磁吸混合/滞回 + 弹簧阻尼跟随 + 松手收尾动画；仅 Alt 排序，文件拖动仍 1:1 跟手）。
 - 本项只记录，用户明确「别实现，写进文档」。
+
+## 14. 2026-12-19 第十四轮实现记录（桌面相关）
+
+- **Alt 排序磁吸顺滑化（§13.10，已落地）**：`DesktopLayer.qml` 新增连续 raw 坐标、滞回网格目标槽（40ms dwell）、`smoothstep` 磁吸混合、弹簧阻尼视觉跟随与松手收尾动画；多选块保持同一视觉位移增量；`autoArrange=true` 禁用；`reducedMotion` 无动画；默认文件拖动仍 1:1 跟手。
+- **拖放动作浮层（§35，已落地）**：新增顶层无激活 `DragOverlay.qml` 窗口（`dragOverlayWindow`），在桌面/文件窗口自身拖动与外部 OLE 拖放进出 Tender 时跟随光标显示「移到/复制到/创建快捷方式/回收站」动作 pill；`ShellController` 每 16ms 置顶跟随、不抢焦点；`DesktopLayer`/`FileWindow` 的 DropArea 与卡片更新/结束/取消提示。
+- **桌面「在终端中打开」**：改为打开独立窗口式嵌入终端 `TerminalWindow.qml`（ConPTY，支持拖动/8 向缩放/最大化/最小化/Win+方向键贴半屏/还原动画）；`RunWindow` 输入 `cmd`/`powershell` 同样打开该窗口；详见 `SPEC-FILE-MANAGER.md` §36。
+- **启动/打开置顶**：`DesktopIconService::activate/openInExplorer/runAsAdminOnce` 接 `WindowRaise`（启动后跟踪新窗口并可靠置前）。详见 `SPEC-FILE-MANAGER.md` §36。
+- 验证：ctest core 78 passed + tokens；dist 已部署（SHA256 `aab351ad7a0d65332602557e7be37385791a9abba1eabc632fe96d94cdb02eb4`），终端探针/输入与窗口截图通过。

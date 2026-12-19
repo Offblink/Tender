@@ -13,6 +13,7 @@
 #include "core/Settings.h"
 #include "core/UnlockService.h"
 #include "core/Win32Util.h"
+#include "core/WindowRaise.h"
 
 #include <windows.h>
 #include <knownfolders.h>
@@ -1138,17 +1139,28 @@ void DesktopIconService::activate(const QString &path)
             }
         }
     }
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.nShow = SW_SHOWNORMAL;
     const bool admin = isAdminRun(it->key);
-    sei.lpVerb = admin ? L"runas" : L"open";
     const std::wstring wpath = QDir::toNativeSeparators(it->key).toStdWString();
-    sei.lpFile = wpath.c_str();
-    if (!ShellExecuteExW(&sei))
+    const QString itemName = it->name;
+    const bool ok = winraise::launchAndRaise([&](DWORD *pid) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.nShow = SW_SHOWNORMAL;
+        sei.lpVerb = admin ? L"runas" : L"open";
+        sei.lpFile = wpath.c_str();
+        if (!ShellExecuteExW(&sei))
+            return false;
+        if (sei.hProcess) {
+            if (pid)
+                *pid = GetProcessId(sei.hProcess);
+            CloseHandle(sei.hProcess);
+        }
+        return true;
+    });
+    if (!ok)
         setError((admin ? QStringLiteral("无法以管理员身份运行：") : QStringLiteral("无法打开："))
-                 + it->name);
+                 + itemName);
 }
 
 void DesktopIconService::copyPath(const QString &path)
@@ -1251,16 +1263,34 @@ void DesktopIconService::openInExplorer(const QString &path)
         target = m_desktopDir;
     if (target.isEmpty())
         return;
+    auto launchExplorer = [](const QString &params) {
+        winraise::launchAndRaise([&](DWORD *pid) {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+            sei.lpVerb = L"open";
+            sei.lpFile = L"explorer.exe";
+            const std::wstring wparams = params.toStdWString();
+            sei.lpParameters = wparams.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&sei))
+                return false;
+            if (sei.hProcess) {
+                if (pid)
+                    *pid = GetProcessId(sei.hProcess);
+                CloseHandle(sei.hProcess);
+            }
+            return true;
+        });
+    };
     if (target.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0) {
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", L"shell:RecycleBinFolder", nullptr,
-                      SW_SHOWNORMAL);
+        launchExplorer(QStringLiteral("shell:RecycleBinFolder"));
         return;
     }
     const QString native = QDir::toNativeSeparators(target);
     const QString params = QFileInfo(native).isDir()
         ? QStringLiteral("\"%1\"").arg(native) : QStringLiteral("/select,\"%1\"").arg(native);
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", params.toStdWString().c_str(), nullptr,
-                  SW_SHOWNORMAL);
+    launchExplorer(params);
 }
 
 bool DesktopIconService::isAdminRun(const QString &path) const
@@ -1306,14 +1336,18 @@ void DesktopIconService::runAsAdminOnce(const QString &path)
     if (!it->isLnk && it->extension.compare(QStringLiteral("exe"), Qt::CaseInsensitive) != 0)
         return;
     const std::wstring wpath = QDir::toNativeSeparators(it->key).toStdWString();
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_INVOKEIDLIST;
-    sei.lpVerb = L"runas";
-    sei.lpFile = wpath.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei))
-        setError(QStringLiteral("无法以管理员身份运行：") + it->name);
+    const QString itemName = it->name;
+    const bool ok = winraise::launchAndRaise([&](DWORD *) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_INVOKEIDLIST;
+        sei.lpVerb = L"runas";
+        sei.lpFile = wpath.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        return ShellExecuteExW(&sei) != FALSE;
+    });
+    if (!ok)
+        setError(QStringLiteral("无法以管理员身份运行：") + itemName);
 }
 
 void DesktopIconService::toggleHidden(const QString &path)

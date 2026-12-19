@@ -1141,3 +1141,21 @@
   3. 外部文件拖入桌面层/文件窗口 DropArea 缺统一「复制/移动/创建快捷方式」落点 hint 浮层（目前仅 DropArea 高亮）。
 - 待实现方向：OLE 拖放期间用独立置顶无激活跟随小窗（Tool + NOACTIVATE，随光标、显示 Tender 动作 pill，按 `GetAsyncKeyState` 实时切换 copy/link/move）或保留原生 cursor + 自建 drag image；结束/Esc/取消清理、不抢焦点；`reducedMotion` 简化。用户点名后排期。
 
+## 36. 2026-12-19 第十四轮实现记录（ConPTY 窗口终端、置顶激活、拖放浮层、Alt 排序顺滑化）
+
+> 已实现、ctest 78 passed + tokens、部署 dist（SHA256 `aab351ad7a0d65332602557e7be37385791a9abba1eabc632fe96d94cdb02eb4`）。
+
+- **内嵌窗口式终端（ConPTY，采用独立窗口，不是全屏页面）**
+  - `TerminalEmulator`（VT 解析：CSI 光标/擦除/SGR 16/256/truecolor/宽字符/DEC 模式/OSC 标题/DSR；scrollback）与 `TerminalService`（`CreatePseudoConsole` + 管道线程 + 尺寸同步 + 输入/粘贴 + 重启/关闭 + `--terminal-probe` JSON 探针），`TerminalImageProvider` 输出帧。
+  - `TerminalWindow.qml`：窗口式（objectName `terminalWindow`，可拖动、8 向 `ResizeHandle` 缩放、最小化/最大化/关闭、双击标题栏最大化、`snapWindow(direction)` 接 Win+方向键（左右贴半屏、上最大化、下还原）；最大化/还原/贴半边带缩放过渡动画与圆角/不透明切换（`reducedMotion` 尊重）；标题显示命令与 cols×rows；`App.openTerminal`/`closeTerminal`，RunWindow 输入 `cmd`/`powershell` 直接打开；文件窗口/桌面「在终端中打开」也进入该窗口。旧全屏 `TerminalPage.qml` 已删除/不再使用。
+- **唤起即置顶（`WindowRaise`）**
+  - `winraise::launchAndRaise(launcher)`：启动前快照可见应用窗口，`AllowSetForegroundWindow(ASFW_ANY)` 后调用 `ShellExecuteExW`（取 PID）；2.8 秒内每 35ms 扫新窗口或同 PID 窗口并 `raiseWindow`（SW_RESTORE、AttachThreadInput、SetForegroundWindow、失败时 TOPMOST/NOTOPMOST 往返兜底、SwitchToThisWindow）。接入 `AppRegistry::launch`（含 UWP + shell 回退）、`AppRegistry::openLocation`、`DesktopIconService::activate/openInExplorer/runAsAdminOnce`、`FileManagerService::openWithExecutable/openInExplorer`、`main.cpp` 的启动/打开路径。
+- **全局拖放动作浮层（`DragOverlay`）**
+  - `DragOverlay.qml`（objectName `dragOverlayWindow`，Frameless + StaysOnTop + Tool + WindowDoesNotAcceptFocus + TransparentForInput；胶囊显示 `→ 移到 X` / `＋ 复制到 X` / `↗ 在 X 创建快捷方式` / `🗑`），`ShellController` 16ms 跟随光标并保持置顶、不抢焦点；桌面/文件窗口自身拖动与外部 OLE 拖放进入 Tender 时统一通过 `App.beginExternalDragHint/updateExternalDragHint/endExternalDragHint` 驱动；`FileWindow`/`DesktopLayer` 的 DropArea 与卡片路径更新提示、离开后延迟收尾，结束/取消清理状态。删除了旧窗口内 `dragOverlay` 元素。
+- **Alt 排序磁吸顺滑化（SPEC-FILE-MANAGER §34 / SPEC-DESKTOP-ICONS §13.10 已落地）**
+  - `DesktopLayer.qml`：连续跟手底 `reorderRawX/Y` + 滞回目标槽（40ms dwell）+ 磁吸 `smoothstep` 混合 `reorderBlendX/Y` + 弹簧阻尼 `reorderVisX/Y`（40ms 计时器）+ 松手 120ms 收尾动画；多选块跟随同一视觉位移增量；`autoArrange` 禁用；`reducedMotion` 无动画。文件拖动仍 1:1 跟手。
+- **修复/收尾**
+  - `WindowTracker` 缓存进程路径、`RunService` 终端命令拦截、`WindowRaise` 相关调用方补齐头文件与 pid 输出（UWP pid 用 `quint32` 中转）。
+  - 探针实测：`--terminal-probe` 收到 `TENDER_PTY_OK` 且输入 `echo TENDER_INPUT_OK` 正常回显；窗口 `term3.png` 视觉验收为窗口式终端；`ctest`：core 78 passed + tokens。
+  - 未实现项：§34 已并入本轮落地；剩余待办为桌面翻页（§12，默认关）、旧 §4 中「外部 Explorer 窗口本身置前」持续审计；用户曾问「能否继承当前终端外观（omp TUI）」后暂决定「别急着砍掉，先试试」，因此终端保持为实验性窗口功能。
+

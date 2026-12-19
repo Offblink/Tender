@@ -46,6 +46,7 @@ class FolderAssociation;
 class FileShellWatcher;
 class DesktopIconService;
 class DesktopShellHost;
+class TerminalService;
 class IconStore;
 
 class ShellController : public QObject
@@ -138,6 +139,10 @@ class ShellController : public QObject
     Q_PROPERTY(bool desktopIconsShowRecycleBin READ desktopIconsShowRecycleBin NOTIFY desktopIconsChanged)
     Q_PROPERTY(QString desktopIconsStatus READ desktopIconsStatus NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopLayerActive READ desktopLayerActive NOTIFY desktopIconsChanged)
+    Q_PROPERTY(bool dragOverlayVisible READ dragOverlayVisible NOTIFY dragOverlayChanged)
+    Q_PROPERTY(QString dragOverlayText READ dragOverlayText NOTIFY dragOverlayChanged)
+    Q_PROPERTY(QString dragOverlayAction READ dragOverlayAction NOTIFY dragOverlayChanged)
+    Q_PROPERTY(bool dragOverlayTrash READ dragOverlayTrash NOTIFY dragOverlayChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -154,6 +159,7 @@ public:
     UsageService *usageService() const { return m_usage; }
     FileManagerService *fileManagerService() const { return m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
+    TerminalService *terminalService() const { return m_terminal; }
     bool desktopIconsEnabled() const;
     bool desktopIconsAutoArrange() const;
     bool desktopIconsShowRecycleBin() const;
@@ -164,6 +170,17 @@ public:
     Q_INVOKABLE void setDesktopIconsShowRecycleBin(bool value);
     Q_INVOKABLE void restoreNativeDesktop();
     Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths, const QString &action = QString());
+    Q_INVOKABLE void openTerminal(const QString &directory = QString(), const QString &command = QString());
+    Q_INVOKABLE void closeTerminal();
+    Q_INVOKABLE void finishCloseTerminal();
+    Q_INVOKABLE void beginExternalDragHint(const QString &label, const QString &action);
+    Q_INVOKABLE void updateExternalDragHint(const QString &label, const QString &action);
+    Q_INVOKABLE void endExternalDragHint();
+    Q_INVOKABLE void setDragOverlayTarget(const QString &target);
+    Q_INVOKABLE bool dragOverlayVisible() const { return !m_dragOverlayMode.isEmpty(); }
+    QString dragOverlayText() const;
+    QString dragOverlayAction() const { return m_dragOverlayAction; }
+    bool dragOverlayTrash() const { return m_dragOverlayTrash; }
     Q_INVOKABLE bool desktopDragShouldStartNative() const;
     Q_INVOKABLE QString desktopDragActionModifier() const;
     Q_INVOKABLE void openDynForImage(const QString &path);
@@ -187,7 +204,7 @@ public:
     Q_INVOKABLE QRect screenAvailableGeometry(int x, int y) const;
     Q_INVOKABLE QPoint fileWindowCursorPos() const;
     Q_INVOKABLE QString dragActionModifier() const;
-    Q_INVOKABLE void startFileDrag(const QStringList &paths);
+    Q_INVOKABLE void startFileDrag(const QStringList &paths, const QString &action = QString());
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
     Q_INVOKABLE void setFolderHandlerEnabled(bool enabled);
     Q_INVOKABLE void setRedirectWindowsEnabled(bool enabled);
@@ -443,6 +460,7 @@ signals:
     void fileWindowTitleChanged();
     void assocChanged();
     void desktopIconsChanged();
+    void dragOverlayChanged();
     void pickerResult(const QString &requester, bool accepted, const QString &path);
 
 private slots:
@@ -511,6 +529,7 @@ private:
     FileTransferService *m_transfer = nullptr;
     DesktopIconService *m_desktop = nullptr;
     DesktopShellHost *m_desktopHost = nullptr;
+    TerminalService *m_terminal = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
     QTimer m_assocTimer;
@@ -538,6 +557,9 @@ private:
     QQuickWindow *m_pickerWindow = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
     QQuickWindow *m_desktopWindow = nullptr;
+    QQuickWindow *m_dragOverlayWindow = nullptr;
+    QQuickWindow *m_terminalWindow = nullptr;
+    bool m_terminalPlaced = false;
     QString m_pickerRequester;
     QString m_pickerContext;
     bool m_runHiding = false;
@@ -575,7 +597,15 @@ private:
     void disableDesktopLayer(bool persistSetting);
     void applyDesktopLayerGeometry();
     void startFileDragFrom(QObject *source, const QStringList &paths, const QString &action);
+    void updateDragOverlayState();
+    void positionDragOverlayWindow();
+    void finishDragOverlay();
     bool m_noDesktopLayer = false;
+    QTimer m_dragOverlayTimer;
+    QString m_dragOverlayMode; // "" | "own" | "external"
+    QString m_dragOverlayAction = QStringLiteral("move");
+    QString m_dragOverlayTarget;
+    bool m_dragOverlayTrash = false;
     QString m_switcherMode;
     QString m_flyoutPage;
     QString m_trayMenuKind;

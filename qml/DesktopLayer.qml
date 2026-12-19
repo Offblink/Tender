@@ -51,6 +51,25 @@ Window {
     property string dragHintText: ""
     property string dragAction: "move"
 
+    // §34 Alt-sort magnetic smoothing: continuous raw position + hysteretic
+    // discrete target slot + smoothstep magnetic blend + spring follower.
+    property real reorderRawX: 0
+    property real reorderRawY: 0
+    property real reorderVisX: 0
+    property real reorderVisY: 0
+    property real reorderVelX: 0
+    property real reorderVelY: 0
+    property real reorderBlendX: 0
+    property real reorderBlendY: 0
+    property var reorderTargetSlot: null
+    property var reorderPendingSlot: null
+    property double reorderPendingSince: 0
+    property var reorderSettleOffsets: ({})
+    property real reorderSettleT: 0
+
+    // §35 external drag hint grace state (DropArea -> DropArea transfers)
+    property double externalHintAt: 0
+
     // Ctrl+drag smudge selection (matches FileWindow Ctrl+drag semantics)
     property bool smudgePressed: false
     property bool smudgeActive: false
@@ -376,6 +395,88 @@ Window {
         return ""
     }
 
+    function externalActionName(proposed) {
+        if (proposed === Qt.CopyAction)
+            return "copy"
+        if (proposed === Qt.LinkAction)
+            return "link"
+        return "move"
+    }
+
+    function externalDragHintAction(label, action) {
+        win.externalHintAt = Date.now()
+        App.updateExternalDragHint(label || "", action || "move")
+        externalHintTimer.restart()
+    }
+
+    function externalDragHint(label, proposed) {
+        externalDragHintAction(label, externalActionName(proposed))
+    }
+
+    function externalDragHintExited() {
+        externalHintTimer.restart()
+    }
+
+    function externalDragHintEnded() {
+        externalHintTimer.stop()
+        App.endExternalDragHint()
+    }
+
+    function updateReorderTarget(rawCx, rawCy) {
+        var c = Math.max(1, cols)
+        var cur = reorderTargetSlot || origSlot(dragPath)
+        var candCol = Math.max(0, Math.min(c - 1, Math.floor((rawCx - pad) / cellW)))
+        var candRow = Math.max(0, Math.floor((rawCy - pad) / cellH))
+        if (candCol === cur[0] && candRow === cur[1]) {
+            reorderPendingSlot = null
+            return
+        }
+        var now = Date.now()
+        var fx = (rawCx - (pad + cur[0] * cellW)) / cellW
+        var fy = (rawCy - (pad + cur[1] * cellH)) / cellH
+        var margin = 0.08
+        var outside = fx < -margin || fx > 1 + margin || fy < -margin || fy > 1 + margin
+        if (outside) {
+            reorderTargetSlot = [candCol, candRow]
+            reorderPendingSlot = null
+            return
+        }
+        if (!reorderPendingSlot || reorderPendingSlot[0] !== candCol
+                || reorderPendingSlot[1] !== candRow) {
+            reorderPendingSlot = [candCol, candRow]
+            reorderPendingSince = now
+        } else if (now - reorderPendingSince >= 40) {
+            reorderTargetSlot = [candCol, candRow]
+            reorderPendingSlot = null
+        }
+    }
+
+    function updateReorderBlend() {
+        var tslot = reorderTargetSlot || origSlot(dragPath)
+        var tx = pad + tslot[0] * cellW
+        var ty = pad + tslot[1] * cellH
+        var rawX = reorderRawX
+        var rawY = reorderRawY
+        var dx = (rawX + cellW / 2 - (tx + cellW / 2)) / cellW
+        var dy = (rawY + cellH / 2 - (ty + cellH / 2)) / cellH
+        var dist = Math.sqrt(dx * dx + dy * dy)
+        var weight = 0
+        if (dist <= 0.25) {
+            weight = 1
+        } else if (dist < 0.85) {
+            var t = (dist - 0.25) / 0.60
+            weight = 1 - (t * t * (3 - 2 * t))
+        }
+        reorderBlendX = rawX + (tx - rawX) * weight
+        reorderBlendY = rawY + (ty - rawY) * weight
+        if (App.reducedMotion) {
+            reorderVisX = reorderBlendX
+            reorderVisY = reorderBlendY
+            reorderVelX = 0
+            reorderVelY = 0
+        }
+    }
+
     function nearestSlotForPoint(gx, gy) {
         var c = Math.max(1, cols)
         var col = Math.max(0, Math.min(c - 1, Math.floor((gx - pad) / cellW)))
@@ -523,6 +624,12 @@ Window {
         trashHover = false
         dragHintText = ""
         dragAction = "move"
+        reorderTargetSlot = null
+        reorderPendingSlot = null
+        reorderVelX = 0
+        reorderVelY = 0
+        reorderBlendX = reorderRawX
+        reorderBlendY = reorderRawY
     }
 
     function beginDrag(path, mods) {
@@ -556,6 +663,21 @@ Window {
         fileDropTarget = ""
         trashHover = false
         dragHintText = ""
+        var baseX = pad + basePos[0] * cellW
+        var baseY = pad + basePos[1] * cellH
+        reorderRawX = baseX
+        reorderRawY = baseY
+        reorderBlendX = baseX
+        reorderBlendY = baseY
+        reorderVisX = baseX
+        reorderVisY = baseY
+        reorderVelX = 0
+        reorderVelY = 0
+        reorderTargetSlot = [basePos[0], basePos[1]]
+        reorderPendingSlot = null
+        reorderSettleAnim.stop()
+        reorderSettleOffsets = ({})
+        reorderSettleT = 0
         hideTooltip()
     }
 
@@ -661,14 +783,21 @@ Window {
                     previewMap = ({})
                 return
             }
-            var cx = gx - dragOffsetX + cellW / 2
-            var cy = gy - dragOffsetY + cellH / 2
-            var col = Math.max(0, Math.min(cols - 1, Math.floor((cx - pad) / cellW)))
-            var row = Math.max(0, Math.floor((cy - pad) / cellH))
+            var srcSlot = dragOrigins[path] || origSlot(path)
+            var rawX = pad + srcSlot[0] * cellW + (gx - dragPressX)
+            var rawY = pad + srcSlot[1] * cellH + (gy - dragPressY)
+            reorderRawX = rawX
+            reorderRawY = rawY
+            if (!reorderTargetSlot)
+                reorderTargetSlot = [srcSlot[0], srcSlot[1]]
+            updateReorderTarget(rawX + cellW / 2, rawY + cellH / 2)
+            var tslot = reorderTargetSlot
             var next = dragPaths.length > 1
-                ? computeBlockPreview(dragPaths, path, [col, row])
-                : computePreview(path, [col, row])
+                ? computeBlockPreview(dragPaths, path, tslot)
+                : computePreview(path, tslot)
             setPreviewIfChanged(next)
+            // Magnetic blend: 1:1 raw base + smoothstep weight toward slot.
+            updateReorderBlend()
         } else {
             refreshFileDrag(gx, gy)
         }
@@ -704,12 +833,39 @@ Window {
                 for (var p in preview)
                     entries.push({ path: p, col: preview[p][0], row: preview[p][1] })
             }
-            // Commit positions first, then clear the drag state: the dragged
-            // card lands directly on its target slot in the same frame (no
-            // settle animation, no old-slot intermediate frame).
+            // Compute release offsets from the current smooth visual position
+            // to the committed slot centres before clearing the drag state.
+            var offsets = {}
+            if (!autoArrangeValue && !App.reducedMotion) {
+                for (var pi = 0; pi < paths.length; ++pi) {
+                    var pp = paths[pi]
+                    var dst = (preview && preview[pp]) ? preview[pp] : origSlot(pp)
+                    var targetX = pad + dst[0] * cellW
+                    var targetY = pad + dst[1] * cellH
+                    var curX = 0
+                    var curY = 0
+                    if (pp === path) {
+                        curX = reorderVisX
+                        curY = reorderVisY
+                    } else {
+                        var bs = dragOrigins[pp] || origSlot(pp)
+                        curX = pad + bs[0] * cellW + dragDx + (reorderVisX - reorderRawX)
+                        curY = pad + bs[1] * cellH + dragDy + (reorderVisY - reorderRawY)
+                    }
+                    var ox = curX - targetX
+                    var oy = curY - targetY
+                    if (Math.abs(ox) > 0.5 || Math.abs(oy) > 0.5)
+                        offsets[pp] = [ox, oy]
+                }
+            }
             if (entries.length > 0)
                 Desktop.commitLayout(entries)
             endDrag()
+            if (Object.keys(offsets).length > 0) {
+                reorderSettleOffsets = offsets
+                reorderSettleT = 0
+                reorderSettleAnim.restart()
+            }
             return
         }
         var action = App.desktopDragActionModifier()
@@ -964,6 +1120,7 @@ Window {
     }
 
     function handleDroppedPaths(paths, targetPath, action) {
+        win.externalDragHintEnded()
         if (!paths || paths.length === 0)
             return
         var isRecycle = String(targetPath).toLowerCase() === "shell:recyclebinfolder"
@@ -1116,6 +1273,72 @@ Window {
         repeat: true
         running: win.dragMoved && win.dragMode === "files" && !win.draggingExternal
         onTriggered: win.refreshFileDrag(win.pointerX, win.pointerY)
+    }
+
+    // §34 spring follower for the Alt-sort magnetic visual position.
+    Timer {
+        id: reorderTimer
+        interval: 16
+        repeat: true
+        running: win.dragMoved && win.dragMode === "reorder" && !win.autoArrangeValue
+        onTriggered: {
+            // 40ms dwell: switch the hysteretic target even when the pointer
+            // stopped just past the slot boundary.
+            if (win.reorderPendingSlot && win.dragPath.length > 0) {
+                var curT = win.reorderTargetSlot || win.origSlot(win.dragPath)
+                var pend = win.reorderPendingSlot
+                if ((pend[0] !== curT[0] || pend[1] !== curT[1])
+                        && Date.now() - win.reorderPendingSince >= 40) {
+                    win.reorderTargetSlot = [pend[0], pend[1]]
+                    win.reorderPendingSlot = null
+                    var next = win.dragPaths.length > 1
+                        ? win.computeBlockPreview(win.dragPaths, win.dragPath,
+                                                  win.reorderTargetSlot)
+                        : win.computePreview(win.dragPath, win.reorderTargetSlot)
+                    win.setPreviewIfChanged(next)
+                    win.updateReorderBlend()
+                }
+            }
+            if (App.reducedMotion) {
+                win.reorderVisX = win.reorderBlendX
+                win.reorderVisY = win.reorderBlendY
+                win.reorderVelX = 0
+                win.reorderVelY = 0
+                return
+            }
+            var k = 260
+            var c = 28
+            for (var i = 0; i < 2; ++i) {
+                var dt = 0.008
+                win.reorderVelX += (k * (win.reorderBlendX - win.reorderVisX)
+                                    - c * win.reorderVelX) * dt
+                win.reorderVisX += win.reorderVelX * dt
+                win.reorderVelY += (k * (win.reorderBlendY - win.reorderVisY)
+                                    - c * win.reorderVelY) * dt
+                win.reorderVisY += win.reorderVelY * dt
+            }
+        }
+    }
+
+    NumberAnimation {
+        id: reorderSettleAnim
+        target: win
+        property: "reorderSettleT"
+        from: 0
+        to: 1
+        duration: App.reducedMotion ? 1 : 115
+        easing.type: Easing.OutCubic
+        onFinished: {
+            win.reorderSettleOffsets = ({})
+            win.reorderSettleT = 0
+        }
+    }
+
+    Timer {
+        id: externalHintTimer
+        interval: 120
+        repeat: false
+        onTriggered: App.endExternalDragHint()
     }
 
     Timer {
@@ -1280,7 +1503,11 @@ Window {
         DropArea {
             anchors.fill: parent
             z: 0
+            onEntered: (drag) => win.externalDragHint("桌面", drag.proposedAction)
+            onPositionChanged: (drag) => win.externalDragHint("桌面", drag.proposedAction)
+            onExited: win.externalDragHintExited()
             onDropped: (drop) => {
+                win.externalDragHintEnded()
                 var paths = win.collectDropPaths(drop)
                 if (paths.length === 0)
                     return
@@ -1308,6 +1535,12 @@ Window {
             color: Expressive.withAlpha(App.accentColor, 0.10)
             border.width: 1.5
             border.color: App.accentColor
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 120
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
 
         Repeater {
@@ -1323,17 +1556,33 @@ Window {
                     && win.dragPaths.indexOf(itemPath) >= 0
                 readonly property var baseSlot: win.dragOrigins[itemPath]
                     ? win.dragOrigins[itemPath] : win.origSlot(itemPath)
+                readonly property bool settling: win.reorderSettleOffsets
+                    && win.reorderSettleOffsets[itemPath] !== undefined
+                readonly property var settleOff: settling ? win.reorderSettleOffsets[itemPath]
+                                                          : [0, 0]
+                readonly property real smoothDeltaX: win.reorderVisX - win.reorderRawX
+                readonly property real smoothDeltaY: win.reorderVisY - win.reorderRawY
                 x: isReorderDragged
-                    ? win.pad + slot[0] * win.cellW
+                    ? (itemPath === win.dragPath
+                       ? win.reorderVisX
+                       : win.pad + baseSlot[0] * win.cellW + win.dragDx + smoothDeltaX)
                     : (isDragCard
                        ? win.pad + baseSlot[0] * win.cellW + win.dragDx
-                       : win.pad + slot[0] * win.cellW)
+                       : (settling
+                          ? win.pad + slot[0] * win.cellW
+                            + settleOff[0] * (1 - win.reorderSettleT)
+                          : win.pad + slot[0] * win.cellW))
                 y: isReorderDragged
-                    ? win.pad + slot[1] * win.cellH
+                    ? (itemPath === win.dragPath
+                       ? win.reorderVisY
+                       : win.pad + baseSlot[1] * win.cellH + win.dragDy + smoothDeltaY)
                     : (isDragCard
                        ? win.pad + baseSlot[1] * win.cellH + win.dragDy
-                       : win.pad + slot[1] * win.cellH)
-                z: isDragCard ? 30 : 1
+                       : (settling
+                          ? win.pad + slot[1] * win.cellH
+                            + settleOff[1] * (1 - win.reorderSettleT)
+                          : win.pad + slot[1] * win.cellH))
+                z: (isDragCard || settling) ? 30 : 1
 
                 name: modelData.name
                 path: itemPath
@@ -1386,6 +1635,8 @@ Window {
                 onRightClicked: (gx, gy) => win.cardRightClicked(itemPath, gx, gy)
                 onRenameCommitted: (text) => win.commitRename(text)
                 onRenameCancelled: win.cancelRename()
+                onDragHover: (proposed) => win.externalDragHint(modelData.name, proposed)
+                onDragExited: win.externalDragHintExited()
                 onDroppedPaths: (paths, action) => win.handleDroppedPaths(paths, itemPath, action)
             }
         }
@@ -1469,12 +1720,18 @@ Window {
             onEntered: (drag) => {
                 win.externalTrashActive = true
                 win.externalTrashHover = true
+                win.externalDragHintAction("", "delete")
+            }
+            onPositionChanged: (drag) => {
+                win.externalDragHintAction("", "delete")
             }
             onExited: {
                 win.externalTrashActive = false
                 win.externalTrashHover = false
+                win.externalDragHintExited()
             }
             onDropped: (drop) => {
+                win.externalDragHintEnded()
                 var paths = win.collectDropPaths(drop)
                 win.externalTrashActive = false
                 win.externalTrashHover = false

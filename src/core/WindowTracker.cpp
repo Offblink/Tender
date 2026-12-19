@@ -2,6 +2,7 @@
 
 #include "core/IconProvider.h"
 #include "core/WindowFilter.h"
+#include "core/WindowRaise.h"
 
 #include <dwmapi.h>
 
@@ -425,23 +426,10 @@ void WindowTracker::onAttentionTimeout()
 
 void WindowTracker::activateWindow(HWND hwnd)
 {
-    if (!hwnd || !IsWindow(hwnd))
-        return;
-    if (IsIconic(hwnd))
-        ShowWindow(hwnd, SW_RESTORE);
-    if (GetForegroundWindow() == hwnd)
-        return;
-    const HWND fg = GetForegroundWindow();
-    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-    const DWORD curThread = GetCurrentThreadId();
-    const bool attached = fgThread && fgThread != curThread
-        && AttachThreadInput(curThread, fgThread, TRUE);
-    if (!SetForegroundWindow(hwnd)) {
-        BringWindowToTop(hwnd);
-        SetActiveWindow(hwnd);
-    }
-    if (attached)
-        AttachThreadInput(curThread, fgThread, FALSE);
+    // Robust activation: restores minimized windows, works around the Windows
+    // foreground lock (AllowSetForegroundWindow + AttachThreadInput + topmost
+    // round-trip) so "activating a window" always puts it on top.
+    winraise::raiseWindow(hwnd);
 }
 
 void WindowTracker::minimizeWindow(HWND hwnd)
