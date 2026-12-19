@@ -32,6 +32,10 @@ set(APP_SOURCES
     src/core/FileIconTheme.cpp
     src/core/FileManagerService.h
     src/core/FileManagerService.cpp
+    src/core/ContextMenuHost.h
+    src/core/ContextMenuHost.cpp
+    src/core/FileContextMenuClient.h
+    src/core/FileContextMenuClient.cpp
     src/core/FilePickerService.h
     src/core/FilePickerService.cpp
     src/core/FileTransferService.h
@@ -175,6 +179,8 @@ if(BUILD_TESTING)
         src/core/FileListModel.h src/core/FileListModel.cpp
         src/core/FileIconTheme.h src/core/FileIconTheme.cpp
         src/core/FileManagerService.h src/core/FileManagerService.cpp
+        src/core/ContextMenuHost.h src/core/ContextMenuHost.cpp
+        src/core/FileContextMenuClient.h src/core/FileContextMenuClient.cpp
         src/core/FilePickerService.h src/core/FilePickerService.cpp
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp

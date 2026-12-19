@@ -155,6 +155,7 @@ public:
     Q_INVOKABLE QRect screenAvailableGeometry(int x, int y) const;
     Q_INVOKABLE QPoint fileWindowCursorPos() const;
     Q_INVOKABLE QString dragActionModifier() const;
+    Q_INVOKABLE void startFileDrag(const QStringList &paths);
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
 
     QString accentName() const;

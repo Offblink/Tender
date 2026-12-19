@@ -224,3 +224,5 @@
 - **【待返工】最大化/还原动画仍然很卡**：第三轮的 `surface.grabToImage` 快照 + 顶层透明覆盖窗（`fileSnapWindow`）140ms 方案在真机上仍不流畅（用户原话「最大化/还原现在的问题是很卡」）；快照读回 + 临时顶层窗口创建有启动卡顿。待办方向：去掉 readback/额外窗口，改纯 scene-graph transform/瞬时切换（例如几何一次到位 + 130ms 以内 surface scale/opacity 过渡），并在真机录屏验证帧率。
 - **用户自测项（未改）**：左上角不明物（暂缓）；唤起 T 窗口不在顶层（用户明确「这个老问题由我来测」）；`forceForeground` 保持现状。
 - **上一轮（§10）已交付仍待真机复测**：拖放提示浮标/Alt 快捷方式 .lnk、回收站拖出还原到目标文件夹、行内重命名框、Ctrl+X 取消剪切、失败/取消任务不留传输窗、Unlock 冲突不弹传输窗。
+
+> 2026-12-19 第五轮已修复上述两条：拖拽期间隐藏 Qt 原光标（C++ QDrag + 透明 pixmap 全动作 setDragCursor）、最大化/还原改为几何一次到位 + 120ms 纯 scene-graph scale/opacity 过渡；并完成 M2 系统右键菜单。详见 `docs/SPEC-FILE-MANAGER.md` §19。

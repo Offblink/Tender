@@ -13,6 +13,7 @@
 
 class IconStore;
 class Settings;
+class FileContextMenuClient;
 class QFileSystemWatcher;
 class QTimer;
 
@@ -130,6 +131,9 @@ public:
 
     Q_INVOKABLE QVariantList contextMenuItems(const QString &path, bool backdrop);
     Q_INVOKABLE void invokeContextMenu(const QString &action, const QString &path);
+    Q_INVOKABLE int requestShellContextItems(const QString &path, bool backdrop);
+    Q_INVOKABLE void invokeShellContext(const QString &itemId, const QString &path, bool backdrop);
+    Q_INVOKABLE bool isPathSelected(const QString &path) const;
     Q_INVOKABLE bool isQuickAccessPinned(const QString &path) const;
     Q_INVOKABLE void toggleQuickAccessPin(const QString &path);
     Q_INVOKABLE QString customIconFor(const QString &path) const;
@@ -180,6 +184,7 @@ signals:
     void renameRequested(const QString &path, const QString &newName);
     void newFolderRequested(const QString &dir, const QString &name);
     void restoreRequested(const QStringList &sources);
+    void shellContextItemsReady(int requestId, const QVariantList &items);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
 
@@ -201,8 +206,12 @@ private:
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
     void applyCustomIcons(QVector<FileEntry> &entries) const;
+    void resolveShellMenuContext(const QString &path, bool backdrop, QString *folder,
+                                 QStringList *paths) const;
 
     Settings *m_settings = nullptr;
+    FileContextMenuClient *m_contextMenu = nullptr;
+    int m_shellMenuRequestId = 0;
     FileListModel m_model;
     QVariantList m_locations;
     QVariantList m_quickAccess;

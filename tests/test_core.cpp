@@ -5,6 +5,7 @@
 #include "core/ConnectivityGlyph.h"
 #include "core/EverythingSearch.h"
 #include "core/FileListModel.h"
+#include "core/FileContextMenuClient.h"
 #include "core/FileIconTheme.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
@@ -166,6 +167,7 @@ private slots:
     void transferServiceQueueConflictAndUnlock();
     void fileManagerF5Actions();
     void fileManagerAutoRefresh();
+    void fileContextMenuClientParsingAndFallback();
     void transferCopySameDirAndRestoreTask();
     void recycleBinRestorePermanentDeleteAndDrop();
     void weatherCityMapping();
@@ -4139,6 +4141,93 @@ void TestCore::recycleBinRestorePermanentDeleteAndDrop()
 
     if (SUCCEEDED(comHr))
         CoUninitialize();
+}
+
+void TestCore::fileContextMenuClientParsingAndFallback()
+{
+    // 1. JSON Lines parsing: nested Shell tree flattened to one submenu
+    //    level, properties verb filtered, separators trimmed, ids prefixed.
+    const QByteArray output =
+        "{\"type\":\"item\",\"separator\":true,\"id\":\"\",\"label\":\"\"}\n"
+        "{\"type\":\"item\",\"id\":\"verb:open\",\"label\":\"Open\",\"enabled\":true,"
+        "\"checked\":false,\"separator\":false,\"submenu\":[]}\n"
+        "{\"type\":\"item\",\"separator\":true,\"id\":\"\",\"label\":\"\"}\n"
+        "{\"type\":\"item\",\"id\":\"\",\"label\":\"Send to\",\"enabled\":true,\"checked\":false,"
+        "\"separator\":false,\"submenu\":["
+        "{\"id\":\"verb:sendto.desktop\",\"label\":\"Desktop\",\"enabled\":true,"
+        "\"separator\":false,\"submenu\":[]},"
+        "{\"id\":\"\",\"label\":\"More\",\"enabled\":true,\"checked\":false,\"separator\":false,"
+        "\"submenu\":[{\"id\":\"verb:deep.leaf\",\"label\":\"Leaf\",\"enabled\":true,"
+        "\"separator\":false,\"submenu\":[]}]}]}\n"
+        "{\"type\":\"item\",\"id\":\"verb:properties\",\"label\":\"Properties\",\"enabled\":true,"
+        "\"separator\":false,\"submenu\":[]}\n"
+        "{\"type\":\"item\",\"id\":\"verb:delete\",\"label\":\"Delete\",\"enabled\":false,"
+        "\"checked\":true,\"separator\":false,\"submenu\":[]}\n"
+        "{\"type\":\"item\",\"separator\":true,\"id\":\"\",\"label\":\"\"}\n"
+        "{\"type\":\"done\",\"ok\":true,\"needFallback\":true,\"error\":\"\"}\n";
+    bool ok = false;
+    bool needFallback = false;
+    QString error;
+    const QVariantList items = FileContextMenuClient::parseHostLines(output, &ok, &needFallback,
+                                                                     &error);
+    QVERIFY(ok);
+    QVERIFY(needFallback);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(items.size(), 4);
+    QVERIFY(!items.at(0).toMap().value(QStringLiteral("separator")).toBool());
+    QCOMPARE(items.at(0).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("shell:verb:open"));
+    QVERIFY(items.at(1).toMap().value(QStringLiteral("separator")).toBool());
+    const QVariantMap sendTo = items.at(2).toMap();
+    QCOMPARE(sendTo.value(QStringLiteral("label")).toString(), QStringLiteral("Send to"));
+    const QVariantList sub = sendTo.value(QStringLiteral("submenu")).toList();
+    QCOMPARE(sub.size(), 2);
+    QCOMPARE(sub.at(0).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("shell:verb:sendto.desktop"));
+    QCOMPARE(sub.at(1).toMap().value(QStringLiteral("label")).toString(),
+             QStringLiteral("More › Leaf"));
+    QCOMPARE(sub.at(1).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("shell:verb:deep.leaf"));
+    const QVariantMap del = items.at(3).toMap();
+    QCOMPARE(del.value(QStringLiteral("id")).toString(), QStringLiteral("shell:verb:delete"));
+    QCOMPARE(del.value(QStringLiteral("enabled")).toBool(), false);
+    QCOMPARE(del.value(QStringLiteral("checked")).toBool(), true);
+    for (const QVariant &v : items)
+        QVERIFY(!v.toMap().value(QStringLiteral("id")).toString().contains(
+            QStringLiteral("properties")));
+
+    // 2. Missing done line / garbage output is a failure that requests fallback.
+    const QVariantList bad = FileContextMenuClient::parseHostLines("not json\n", &ok,
+                                                                   &needFallback, &error);
+    QVERIFY(!ok);
+    QVERIFY(needFallback);
+    QVERIFY(!error.isEmpty());
+    QVERIFY(bad.isEmpty());
+
+    // 3. Request shape for the helper subprocess.
+    const QJsonObject req = FileContextMenuClient::buildRequest(
+        QStringLiteral("invoke"), QStringLiteral("C:/tmp"),
+        {QStringLiteral("C:/tmp/a.txt")}, false, QStringLiteral("verb:open"), 10, 20);
+    QCOMPARE(req.value(QStringLiteral("mode")).toString(), QStringLiteral("invoke"));
+    QCOMPARE(req.value(QStringLiteral("folder")).toString(), QStringLiteral("C:/tmp"));
+    QCOMPARE(req.value(QStringLiteral("paths")).toArray().size(), 1);
+    QCOMPARE(req.value(QStringLiteral("background")).toBool(), false);
+    QCOMPARE(req.value(QStringLiteral("id")).toString(), QStringLiteral("verb:open"));
+    QCOMPARE(req.value(QStringLiteral("x")).toInt(), 10);
+    QCOMPARE(req.value(QStringLiteral("y")).toInt(), 20);
+
+    // 4. Helper crash/non-zero exit never propagates: ok=false + fallback.
+    FileContextMenuClient client;
+    ok = true;
+    needFallback = false;
+    error.clear();
+    const QVariantList fellBack = client.enumerateItems(
+        QDir::tempPath(), {}, true, &ok, &needFallback, &error, 1500,
+        QStringLiteral("C:\\Windows\\System32\\where.exe"));
+    QVERIFY(!ok);
+    QVERIFY(needFallback);
+    QVERIFY(!error.isEmpty());
+    QVERIFY(fellBack.isEmpty());
 }
 
 QTEST_MAIN(TestCore)

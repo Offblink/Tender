@@ -35,7 +35,9 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDrag>
 #include <QEasingCurve>
+#include <QMimeData>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -1437,6 +1439,40 @@ QString ShellController::dragActionModifier() const
     if (alt)
         return QStringLiteral("link");
     return QStringLiteral("move");
+}
+
+void ShellController::startFileDrag(const QStringList &paths)
+{
+    if (paths.isEmpty() || !m_fileWindow)
+        return;
+    QList<QUrl> urls;
+    urls.reserve(paths.size());
+    for (const QString &p : paths) {
+        if (!p.isEmpty())
+            urls.append(QUrl::fromLocalFile(QDir::toNativeSeparators(p)));
+    }
+    if (urls.isEmpty())
+        return;
+    // Qt/Windows' native drag cursor (arrow + copy/link badge) would sit on
+    // top of Tender's own action pill, so suppress it for every feedback
+    // action (including no-drop) by giving QWindowsDrag a transparent cursor
+    // pixmap. A 1x1 transparent drag pixmap also enables the IgnoreAction
+    // cursor slot in QWindowsDrag::createCursors.
+    auto *mime = new QMimeData;
+    mime->setUrls(urls);
+    QDrag drag(m_fileWindow);
+    drag.setMimeData(mime);
+    QPixmap blank(1, 1);
+    blank.fill(Qt::transparent);
+    drag.setPixmap(blank);
+    drag.setHotSpot(QPoint(0, 0));
+    drag.setDragCursor(blank, Qt::CopyAction);
+    drag.setDragCursor(blank, Qt::MoveAction);
+    drag.setDragCursor(blank, Qt::LinkAction);
+    drag.setDragCursor(blank, Qt::IgnoreAction);
+    drag.exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::MoveAction);
+    // Restore the system pointer after DoDragDrop leaves the invisible cursor.
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
 }
 
 void ShellController::finishCloseFileWindow()

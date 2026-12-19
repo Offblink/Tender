@@ -1,5 +1,6 @@
 #include "core/FileManagerService.h"
 
+#include "core/FileContextMenuClient.h"
 #include "core/FileIconTheme.h"
 #include "core/FileTransferService.h"
 #include "core/Settings.h"
@@ -480,6 +481,46 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
 {
     Q_UNUSED(icons);
     m_pool.setMaxThreadCount(2);
+
+    m_contextMenu = new FileContextMenuClient(this);
+    connect(m_contextMenu, &FileContextMenuClient::finished, this, [this]() {
+        QTimer::singleShot(80, this, [this]() { refresh(); });
+    });
+    connect(m_contextMenu, &FileContextMenuClient::enumerated, this,
+            [this](int requestId, const QVariantList &shellItems, bool ok, bool needFallback,
+                   const QString &) {
+        if (requestId != m_shellMenuRequestId)
+            return;
+        auto makeSep = []() {
+            QVariantMap m;
+            m.insert(QStringLiteral("id"), QString());
+            m.insert(QStringLiteral("label"), QString());
+            m.insert(QStringLiteral("shortcut"), QString());
+            m.insert(QStringLiteral("enabled"), false);
+            m.insert(QStringLiteral("checked"), false);
+            m.insert(QStringLiteral("separator"), true);
+            m.insert(QStringLiteral("submenu"), QVariantList());
+            return m;
+        };
+        QVariantList out;
+        out.append(makeSep());
+        for (const QVariant &v : shellItems)
+            out.append(v);
+        if (!ok || needFallback || shellItems.isEmpty()) {
+            if (!shellItems.isEmpty())
+                out.append(makeSep());
+            QVariantMap more;
+            more.insert(QStringLiteral("id"), QStringLiteral("shellMore"));
+            more.insert(QStringLiteral("label"), QStringLiteral("更多选项（系统菜单）"));
+            more.insert(QStringLiteral("shortcut"), QString());
+            more.insert(QStringLiteral("enabled"), true);
+            more.insert(QStringLiteral("checked"), false);
+            more.insert(QStringLiteral("separator"), false);
+            more.insert(QStringLiteral("submenu"), QVariantList());
+            out.append(more);
+        }
+        emit shellContextItemsReady(requestId, out);
+    });
 
     if (m_settings) {
         m_sortKey = m_settings->fileManagerSortKey();
@@ -2227,6 +2268,73 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
     } else if (action == QStringLiteral("openTerminal")) {
         openTerminalAt(path.isEmpty() ? m_path : path);
     }
+}
+
+void FileManagerService::resolveShellMenuContext(const QString &path, bool backdrop,
+                                                 QString *folder, QStringList *paths) const
+{
+    folder->clear();
+    paths->clear();
+    if (backdrop) {
+        *folder = m_path;
+        return;
+    }
+    const QStringList selected = selectedPaths();
+    if (!path.isEmpty() && selected.contains(path) && selected.size() > 1)
+        *paths = selected;
+    else if (!path.isEmpty())
+        paths->append(path);
+    if (paths->isEmpty())
+        return;
+    if (isRecyclePath(m_path) || isRecyclePath(paths->first()))
+        *folder = QStringLiteral("shell:RecycleBinFolder");
+    else
+        *folder = QFileInfo(paths->first()).absolutePath();
+}
+
+bool FileManagerService::isPathSelected(const QString &path) const
+{
+    return !path.isEmpty() && m_model.selectedPaths().contains(path);
+}
+
+int FileManagerService::requestShellContextItems(const QString &path, bool backdrop)
+{
+    if (!m_contextMenu)
+        return 0;
+    QString folder;
+    QStringList paths;
+    resolveShellMenuContext(path, backdrop, &folder, &paths);
+    if (!backdrop && paths.isEmpty())
+        return 0;
+    if (folder.isEmpty() || (backdrop && isShellPath(folder) && !isRecyclePath(folder)))
+        return 0;
+    const int requestId = ++m_shellMenuRequestId;
+    m_contextMenu->enumerateAsync(requestId, folder, paths, backdrop, 3000);
+    return requestId;
+}
+
+void FileManagerService::invokeShellContext(const QString &itemId, const QString &path,
+                                            bool backdrop)
+{
+    if (!m_contextMenu)
+        return;
+    QString folder;
+    QStringList paths;
+    resolveShellMenuContext(path, backdrop, &folder, &paths);
+    if (!backdrop && paths.isEmpty())
+        return;
+    if (folder.isEmpty() || (backdrop && isShellPath(folder) && !isRecyclePath(folder)))
+        return;
+    if (itemId == QStringLiteral("shellMore")) {
+        m_contextMenu->popupNative(folder, paths, backdrop);
+        return;
+    }
+    if (!itemId.startsWith(QStringLiteral("shell:")))
+        return;
+    const QString rawId = itemId.mid(6);
+    if (rawId.isEmpty())
+        return;
+    m_contextMenu->invokeCommand(folder, paths, backdrop, rawId);
 }
 
 bool FileManagerService::isQuickAccessPinned(const QString &path) const

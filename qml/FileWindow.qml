@@ -20,7 +20,6 @@ Window {
     property bool maximized: false
     property bool maxAnimating: false
     property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
-    property var grabResult: null
     property Item draggingCard: null
     property string dragTargetLabel: ""
     property string dragOverlayAction: "move"
@@ -39,6 +38,8 @@ Window {
     property bool menuBackdrop: false
     property string menuPath: ""
     property var menuItems: []
+    property var menuBaseItems: []
+    property int menuRequestId: 0
     property int cardMinWidth: 124
     property int cardHeight: 142
 
@@ -177,23 +178,20 @@ Window {
     function cancelMaxAnimation() {
         if (!win.maxAnimating)
             return
-        snapAnim.stop()
-        snapWin.visible = false
-        snapImage.source = ""
-        win.grabResult = null
+        maxAnim.stop()
         win.maxAnimating = false
+        surface.scale = 1
         surface.opacity = 1
     }
 
-    function finishMaximizeInstant(newMax, target, oldRect, keepNormal) {
-        if (keepNormal)
+    function applyMaxGeometry(newMax, target, oldRect) {
+        if (newMax)
             win.normalGeometry = oldRect
         win.maximized = newMax
         win.x = target.x
         win.y = target.y
         win.width = target.width
         win.height = target.height
-        win.maxAnimating = false
     }
 
     function toggleMaximize() {
@@ -207,99 +205,36 @@ Window {
                                                  oldRect.y + oldRect.height / 2)
         else
             target = win.normalGeometry
-        if (App.reducedMotion) {
-            finishMaximizeInstant(newMax, target, oldRect, newMax)
+        // Geometry lands in one step: no readback, no extra top-level window.
+        applyMaxGeometry(newMax, target, oldRect)
+        if (App.reducedMotion)
             return
-        }
         win.maxAnimating = true
-        // Snapshot the current content, switch the real window instantly and
-        // animate a single GPU-scaled image over a topmost overlay window.
-        // (Resizing the layered QML window per frame caused the jank/slow feel.)
-        surface.grabToImage(function(result) {
-            if (!win.maxAnimating || !win.visible) {
-                if (win.grabResult) {
-                    win.grabResult = null
-                    surface.opacity = 1
-                }
-                return
-            }
-            if (!result) {
-                finishMaximizeInstant(newMax, target, oldRect, newMax)
-                return
-            }
-            win.grabResult = result
-            snapImage.source = result.url
-            const ux = Math.min(oldRect.x, target.x)
-            const uy = Math.min(oldRect.y, target.y)
-            const uw = Math.max(oldRect.x + oldRect.width, target.x + target.width) - ux
-            const uh = Math.max(oldRect.y + oldRect.height, target.y + target.height) - uy
-            snapWin.x = ux
-            snapWin.y = uy
-            snapWin.width = Math.max(1, uw)
-            snapWin.height = Math.max(1, uh)
-            snapImage.x = oldRect.x - ux
-            snapImage.y = oldRect.y - uy
-            snapImage.width = oldRect.width
-            snapImage.height = oldRect.height
-            snapWin.visible = true
-            surface.opacity = 0
-            if (newMax)
-                win.normalGeometry = oldRect
-            win.maximized = newMax
-            win.x = target.x
-            win.y = target.y
-            win.width = target.width
-            win.height = target.height
-            snapAnim.stop()
-            snapX.from = snapImage.x
-            snapX.to = target.x - ux
-            snapY.from = snapImage.y
-            snapY.to = target.y - uy
-            snapW.from = snapImage.width
-            snapW.to = target.width
-            snapH.from = snapImage.height
-            snapH.to = target.height
-            snapAnim.start()
-        })
+        maxAnim.stop()
+        surface.scale = newMax ? 0.97 : 1.03
+        surface.opacity = 0.9
+        maxAnim.start()
     }
 
+    // Pure scene-graph settle (<=130ms): the window is already at its final
+    // geometry, so only the surface transform/opacity animates.
     ParallelAnimation {
-        id: snapAnim
+        id: maxAnim
         NumberAnimation {
-            id: snapX
-            target: snapImage
-            property: "x"
-            duration: 140
+            target: surface
+            property: "scale"
+            to: 1
+            duration: 120
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
-            id: snapY
-            target: snapImage
-            property: "y"
-            duration: 140
+            target: surface
+            property: "opacity"
+            to: 1
+            duration: 120
             easing.type: Easing.OutCubic
         }
-        NumberAnimation {
-            id: snapW
-            target: snapImage
-            property: "width"
-            duration: 140
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
-            id: snapH
-            target: snapImage
-            property: "height"
-            duration: 140
-            easing.type: Easing.OutCubic
-        }
-        onStopped: {
-            snapWin.visible = false
-            snapImage.source = ""
-            win.grabResult = null
-            surface.opacity = 1
-            win.maxAnimating = false
-        }
+        onStopped: win.maxAnimating = false
     }
 
     // Frameless window resize handles (8 edges/corners). Thin strips so they
@@ -471,24 +406,6 @@ Window {
         App.closeFileWindow()
     }
 
-    // Topmost transient overlay used only during maximize/restore: it shows a
-    // single snapshot image and animates its geometry on the GPU instead of
-    // resizing the layered QML window frame by frame.
-    Window {
-        id: snapWin
-        objectName: "fileSnapWindow"
-        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-        color: "transparent"
-        visible: false
-        Image {
-            id: snapImage
-            fillMode: Image.Stretch
-            smooth: true
-            cache: false
-        }
-    }
-
     Timer {
         id: dragPollTimer
         interval: 40
@@ -503,7 +420,24 @@ Window {
         sortMenu.close()
         menuPath = path
         menuBackdrop = backdrop
-        menuItems = File.contextMenuItems(path, backdrop)
+        var base = []
+        var baseItems = File.contextMenuItems(path, backdrop)
+        for (var i = 0; i < baseItems.length; ++i)
+            base.push(baseItems[i])
+        win.menuBaseItems = base
+        win.menuRequestId = File.requestShellContextItems(path, backdrop)
+        if (win.menuRequestId > 0) {
+            var merged = []
+            for (var j = 0; j < base.length; ++j)
+                merged.push(base[j])
+            merged.push({ id: "", label: "", shortcut: "", enabled: false, checked: false,
+                          separator: true, submenu: [] })
+            merged.push({ id: "", label: "加载系统菜单…", shortcut: "", enabled: false,
+                          checked: false, separator: false, submenu: [] })
+            menuItems = merged
+        } else {
+            menuItems = base
+        }
         contextMenu.show(x, y)
     }
 
@@ -615,6 +549,10 @@ Window {
         }
         if (action === "newFolder") {
             triggerNewFolder()
+            return
+        }
+        if (action === "shellMore" || action.indexOf("shell:") === 0) {
+            File.invokeShellContext(action, path, win.menuBackdrop)
             return
         }
         File.invokeContextMenu(action, path)
@@ -1398,6 +1336,20 @@ Window {
                                     win.updateDragPointer()
                                     dragPollTimer.restart()
                                 }
+                                onDragRequested: {
+                                    var dragPathsCopy = card.dragPaths
+                                    Qt.callLater(function() {
+                                        if (card.dragging && dragPathsCopy && dragPathsCopy.length > 0)
+                                            App.startFileDrag(dragPathsCopy)
+                                        if (win.draggingCard === card) {
+                                            win.draggingCard = null
+                                            win.dragTargetLabel = ""
+                                            dragPollTimer.stop()
+                                        }
+                                        card.dragging = false
+                                        card.dragged = true
+                                    })
+                                }
                                 onDraggingChanged: {
                                     if (!card.dragging && win.draggingCard === card) {
                                         win.draggingCard = null
@@ -1527,9 +1479,12 @@ Window {
                                 return
                             var p = mapToItem(surface, mouse.x, mouse.y)
                             if (idx >= 0) {
-                                File.selectRow(idx, false, false)
-                                grid.currentIndex = idx
-                                win.showContextMenu(File.rowPath(idx), false, p.x, p.y)
+                                var clickPath = File.rowPath(idx)
+                                if (!File.isPathSelected(clickPath)) {
+                                    File.selectRow(idx, false, false)
+                                    grid.currentIndex = idx
+                                }
+                                win.showContextMenu(clickPath, false, p.x, p.y)
                             } else {
                                 if (win.renamePath.length > 0)
                                     win.commitRename()
@@ -1807,6 +1762,18 @@ Window {
                 newFolderRenameTimer.stop()
                 win.startRename(File.firstSelectedPath())
             }
+        }
+        function onShellContextItemsReady(requestId, items) {
+            if (requestId !== win.menuRequestId)
+                return
+            if (!(contextMenu.open || contextMenu.closing))
+                return
+            var merged = []
+            for (var i = 0; i < win.menuBaseItems.length; ++i)
+                merged.push(win.menuBaseItems[i])
+            for (var j = 0; j < items.length; ++j)
+                merged.push(items[j])
+            win.menuItems = merged
         }
     }
 

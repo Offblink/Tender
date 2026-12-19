@@ -1,5 +1,7 @@
 #include "core/AppRegistry.h"
+#include "core/ContextMenuHost.h"
 #include "core/EverythingSearch.h"
+#include "core/FileContextMenuClient.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
@@ -26,6 +28,7 @@
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QFile>
@@ -43,6 +46,12 @@
 
 int main(int argc, char **argv)
 {
+    // M2 helper subprocess: run headless before creating any GUI/event state.
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], "--context-menu-host") == 0)
+            return ContextMenuHost::runCli();
+    }
+
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
     QCoreApplication::setApplicationName(QStringLiteral("Tender"));
@@ -107,6 +116,9 @@ int main(int argc, char **argv)
     QCommandLineOption fileProbeOpt(QStringLiteral("file-probe"),
                                     QStringLiteral("Write a directory listing JSON to a file and exit"),
                                     QStringLiteral("file"));
+    QCommandLineOption fileContextProbeOpt(QStringLiteral("file-context-probe"),
+                                           QStringLiteral("Enumerate shell context menu (single|multi|background|recycle) and write JSON; positional: <out.json> <paths...>"),
+                                           QStringLiteral("mode"));
     QCommandLineOption pickerProbeOpt(QStringLiteral("picker-probe"),
                                       QStringLiteral("Write picker listing JSON to a file and exit (--picker-probe <mode> <filter> <json>)"),
                                       QStringLiteral("mode"));
@@ -235,6 +247,7 @@ int main(int argc, char **argv)
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
+                       fileContextProbeOpt,
                        pickerProbeOpt, showPickerOpt, pickerFilterOpt, pickerPathOpt,
                        pickerRequesterOpt,
                        showTransferOpt, transferProbeOpt, conflictProbeOpt, conflictProbeOutOpt,
@@ -270,6 +283,61 @@ int main(int argc, char **argv)
     if (parser.isSet(fileProbeOpt)) {
         const QString dir = parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QDir::homePath();
         return FileManagerService::probeToFile(dir, parser.value(fileProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(fileContextProbeOpt)) {
+        const QString mode = parser.value(fileContextProbeOpt);
+        const QStringList pos = parser.positionalArguments();
+        if (pos.isEmpty()) {
+            qWarning("Tender file-context-probe: missing output path");
+            return 1;
+        }
+        const QString outFile = pos.at(0);
+        QStringList paths = pos.mid(1);
+        bool background = false;
+        QString folder;
+        if (mode == QStringLiteral("background")) {
+            background = true;
+            folder = !paths.isEmpty()
+                ? paths.takeFirst()
+                : (parser.isSet(filePathOpt) ? parser.value(filePathOpt) : QDir::currentPath());
+        } else if (mode == QStringLiteral("recycle")) {
+            folder = QStringLiteral("shell:RecycleBinFolder");
+            if (paths.isEmpty() && parser.isSet(filePathOpt))
+                paths.append(parser.value(filePathOpt));
+        } else {
+            if (paths.isEmpty() && parser.isSet(filePathOpt))
+                paths.append(parser.value(filePathOpt));
+            if (!paths.isEmpty())
+                folder = QFileInfo(paths.first()).absolutePath();
+        }
+        if (mode != QStringLiteral("background") && paths.isEmpty()) {
+            qWarning("Tender file-context-probe: missing path(s)");
+            return 1;
+        }
+        FileContextMenuClient client;
+        QElapsedTimer timer;
+        timer.start();
+        bool ok = false;
+        bool needFallback = false;
+        QString error;
+        const QVariantList items = client.enumerateItems(folder, paths, background, &ok,
+                                                         &needFallback, &error, 2500);
+        QJsonObject root;
+        root.insert(QStringLiteral("mode"), mode);
+        root.insert(QStringLiteral("ok"), ok);
+        root.insert(QStringLiteral("needFallback"), needFallback);
+        root.insert(QStringLiteral("error"), error);
+        root.insert(QStringLiteral("elapsedMs"), timer.elapsed());
+        root.insert(QStringLiteral("paths"), QJsonArray::fromStringList(paths));
+        root.insert(QStringLiteral("folder"), folder);
+        root.insert(QStringLiteral("itemCount"), items.size());
+        root.insert(QStringLiteral("items"), QJsonArray::fromVariantList(items));
+        QFile out(outFile);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+            return 1;
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        return ok ? 0 : 1;
     }
 
     if (parser.isSet(pickerProbeOpt)) {

@@ -309,7 +309,7 @@
 - 行为：§4.6 全量字段；文件/文件夹（递归大小异步）/快捷方式/回收站项/隐藏只读属性；不弹系统属性对话框；全部自绘图标与 M3 圆角。
 - 验收：上述四类对象属性窗截图；`--property-probe` JSON 断言；快捷方式目标/参数正确；文件夹大小异步可取消；无 Shell 属性窗口出现。
 
-### M2 · 系统/第三方右键菜单（helper 子进程）
+### M2 · 系统/第三方右键菜单（helper 子进程）（已实现 2026-12-19，见 §19）
 - 落盘：`ContextMenuHost.cpp`（`--context-menu-host`，STA COM，`IContextMenu(2/3)` 枚举 JSON Lines + `TrackPopupMenuEx` 回退）、`FileContextMenuClient`、`FileMenu.qml` 子菜单/渐显统一；`--file-context-probe`。
 - 行为：Tender 顶项之后追加运行时枚举的 Shell 动词树（单/多选/背景；回收站条目还原/删除）；helper 崩溃/超时只关菜单回退原生；菜单动作后刷新。
 - 验收：`--file-context-probe` 四组；点击系统动词（属性除外——属性走 M-P）；helper 崩溃不拖垮 Tender；菜单渐显/子菜单截图。
@@ -504,3 +504,17 @@
 - 拖拽：Qt 自带拖拽光标（带 +/快捷方式角标）仍与自绘提示浮标并存，需去掉原光标只留浮标（未改）。
 - 最大化/还原：快照覆盖层方案仍卡，需去掉 grabToImage 读回/临时窗口重做（未改）。
 - 用户自测：左上角不明物、唤起 T 窗口不在顶层。HEAD 保持 `ba8c5cf`。
+
+## 19. 2026-12-19 第五轮修复 + M2 系统右键菜单（已实现、已部署）
+
+- **拖拽原光标去掉**：`FileCard` 不再用 QML `Drag.Automatic`（无法设置自定义光标），改为 6px 阈值发 `dragRequested()` → `ShellController::startFileDrag(paths)` 用 C++ `QDrag`（`QMimeData::setUrls` → Windows CF_HDROP）。用 1×1 透明 pixmap 同时设 `setPixmap`（启用 `QWindowsDrag::createCursors` 的 IgnoreAction 槽）与 `setDragCursor(blank, Copy/Move/Link/Ignore)`，整个拖拽期间（含无效落点）只显示自绘 `＋复制到/→移动到/↗快捷方式到` 浮标；`exec` 返回后 `SetCursor(IDC_ARROW)` 恢复系统指针。落点仍走 `DropArea`（`drop.urls` → `File.localPathFromUrl`）。
+- **最大化/还原动画返工**：删除 `grabToImage` 快照、`fileSnapWindow` 顶层透明覆盖窗与 `snapAnim`；`toggleMaximize()` 先一次到位设置 `x/y/width/height`（`applyMaxGeometry`，保存 `normalGeometry`），再用 120ms `OutCubic` 纯 scene-graph `surface.scale`（0.97→1 最大化 / 1.03→1 还原）+ `surface.opacity` 0.9→1 收敛；`reducedMotion` 直切；`cancelMaxAnimation` 停动画并复位 scale/opacity。
+- **M2 系统/第三方右键菜单（helper 子进程隔离）**：
+  - `src/core/ContextMenuHost.{h,cpp}`：`Tender.exe --context-menu-host`（在 `QApplication` 创建前分流）从 stdin 读请求，STA COM 查询 `IContextMenu(2/3)`（`SHBindToParent`/`GetUIObjectOf`/`CreateViewObject`，回收站项按 `$R` 枚举真实 `IShellItem`）；枚举输出 JSON Lines（`item` 行 + `done` 行，含子菜单树、enabled/checked、`verb:`/`cmd:` id）；过滤系统「属性」动词；`WM_INITMENUPOPUP` 调 `HandleMenuMsg2/HandleMenuMsg`；`invoke` 模式用 `CMINVOKECOMMANDINFOEX` 执行；`popup` 模式建隐藏 owner 窗口转发 `WM_INITMENUPOPUP/WM_DRAWITEM/WM_MEASUREITEM` + `TrackPopupMenuEx` 回退原生菜单。
+  - `src/core/FileContextMenuClient.{h,cpp}`：右击用异步 `enumerateAsync`（3s 超时）避免阻塞 UI；输出规范化为一级子菜单（更深层折叠成 `Parent › Child`）、去首尾/连续分隔线、过滤属性、leaf id 加 `shell:` 前缀；`invokeCommand`/`popupNative` 异步执行，进程结束（含崩溃/超时/启动失败）后发 `finished` 供刷新；`TENDER_CONTEXT_HOST_PROGRAM` 可覆盖 helper 程序（测试/验收用）。
+  - `FileManagerService`：`requestShellContextItems(path, backdrop)` / `invokeShellContext(itemId, path, backdrop)` / `isPathSelected(path)`；`resolveShellMenuContext` 处理单选/多选/背景/回收站视图；枚举失败、owner-draw 或空结果追加「更多选项（系统菜单）」（`shellMore` → 原生 `TrackPopupMenuEx`）；shell 动作完成后 80ms refresh。
+  - `FileWindow.qml`：右击先显示 Tender 顶项 + `加载系统菜单…` 占位，异步结果到达后替换/追加（requestId 防串台）；多选时右击已选中卡片保持选区（`isPathSelected`）；子菜单/渐显复用既有 `FileMenu`/`FileSubMenu`。
+  - 测试：新增 `fileContextMenuClientParsingAndFallback`（JSON Lines 规范化/子菜单折叠/属性过滤/分隔线清理/请求形状/helper 失败回退）；core **66 passed** + tokens 绿。
+  - 真机/CLI 验收：`--file-context-probe` 四组全 ok（single 30 项 / multi 27 项 / background 8 项 / recycle：还原、剪切、删除；elapsed 0.2–1.8s，异步不阻塞 UI；properties 均不出现）；`TENDER_CONTEXT_HOST_PROGRAM=where.exe` 时 ok=false fallback=true 且 Tender 正常退出 0 逻辑/不崩溃；`fileWindow` QML 冒烟无报错。
+- 已部署 `dist\Tender.exe`：SHA256 `E394DFA41578343D73CDC5E8DD1DB78590E5717900F8C55D9B4E59BDA96EEEBD`，pid `19028`，Responding，`Shell_TrayWnd` exstyle `0x800A8`。
+- 待用户真机自测：拖拽只留浮标（含外部拖入/拖出）、最大化/还原流畅度、右键菜单 Shell 动词/子菜单/更多选项与动作后刷新、回收站菜单；左上角不明物与唤起 T 不在顶层仍由用户自测。

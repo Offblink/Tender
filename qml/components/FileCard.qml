@@ -23,28 +23,10 @@ Item {
 
     signal clicked(bool ctrl, bool shift)
     signal dragStarting()
+    signal dragRequested()
     signal nameClicked(bool ctrl, bool shift)
     signal doubleClicked(bool ctrl, bool shift)
     signal rightClicked(real localX, real localY)
-
-    // Out-of-app / in-app file drag (Qt's drag support creates CF_HDROP on Windows).
-    function uriList() {
-        var list = (root.dragPaths && root.dragPaths.length > 0)
-            ? root.dragPaths : (root.path.length > 0 ? [root.path] : [])
-        var out = []
-        for (var i = 0; i < list.length; ++i)
-            out.push(File.fileUrlForPath(list[i]))
-        return out.join("\r\n")
-    }
-
-    Drag.active: root.dragging
-    Drag.dragType: Drag.Automatic
-    Drag.source: root
-    Drag.hotSpot: Qt.point(root.width / 2, 36)
-    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-    Drag.proposedAction: Qt.MoveAction
-    Drag.mimeData: ({ "text/uri-list": root.uriList() })
-    Drag.onDragFinished: root.dragging = false
 
     readonly property bool hovered: hover.hovered
 
@@ -157,9 +139,10 @@ Item {
             if (!pressed || !root.dragEnabled || root.dragging)
                 return
             if (Math.abs(event.x - root.pressX) > 6 || Math.abs(event.y - root.pressY) > 6) {
+                root.dragged = true
                 root.dragStarting()
                 root.dragging = true
-                root.dragged = true
+                root.dragRequested()
             }
         }
         onReleased: {
