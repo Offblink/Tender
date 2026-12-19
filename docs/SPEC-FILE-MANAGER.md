@@ -1410,3 +1410,47 @@
 
 - 用户 2026-12-20 明确「现在别做 M5」：**M5（更新免疫验收 + 收尾）暂停**，不再排期直到用户点名。
 - 已起步的未完成改动已按暂停处理：`tools/install.ps1` 撤下未提交；`main.cpp` 的 `--restore-banners` 辅助保留（仅从备份恢复系统通知横幅、不改 `notify.takeover`）。
+- 2026-12-20 本轮用户点名「所有，除了真人录入与解锁验收」：§42.1 / §42.2 已实现，M5 已恢复并完成；另修复 Dyn 壁纸占用原图问题。完整记录见 §43。
+
+## 43. 2026-12-20 第二十三轮实现记录（人脸界面简化 + 对勾、统一窗口几何动画、Dyn 壁纸副本、M5 验收）
+
+### 43.1 人脸界面简化与成功对勾
+
+- `qml/LockOverlay.qml`：`overlayFaceUsable` 时用 `TenderGlyph kind:"face"` 占据原锁图标（`\uE72E`）位置（不可用时保留锁图标）；删除标题下方的人脸预览/状态文字/「重试人脸」行与底部「只遮挡屏幕，不会停止程序运行」；`faceState` 进入 `mismatch/timeout/error` 时笑脸左右摇头（`faceShakeAnim`，`reducedMotion` 跳过）；点击图标调用 `Lock.retryFaceVerify()`；识别成功时图标换成 `TenderGlyph kind:"check"`。
+- `qml/pages/LockPage.qml`：删除安全卡片里整个「人脸识别」区块（预览、标题/徽标、说明、`重新录入`/`删除人脸`、`锁定后自动识别人脸`、`未单独录入人脸的应用使用主人脸`）；规则卡片上的 `录入人脸`/`删除人脸`/人脸状态、PIN 验证弹窗与录入弹窗保持不变（预览移除后仅笑脸/对勾 + 文字/阶段进度）。
+- `qml/components/TenderGlyph.qml`：新增 `kind:"check"`（圆圈 + 对勾，24×24 线描）。`qml/components/FacePreview.qml` 在 `Lock.faceState === "matched" || "done"` 时显示对勾替代笑脸，边框/图标用强调色。
+- `src/core/LockService.{h,cpp}`：`onFaceVerified` 不再立即解锁/发 `faceGranted`，而是保留 `matched` 状态 650ms（`m_faceSuccessTimer` / `finishFaceSuccess()`）：遮罩在 `overlayFaceUsable` 下显示对勾后解锁，主 PIN 弹窗显示对勾后发 `faceGranted` 并关闭；`startFaceVerify`/`cancelFaceVerify`/`hideOverlay` 清理挂起定时器；遮罩在挂起期间被隐藏或规则切换则忽略；录入完成 `done` 状态持续显示对勾。真人录入与解锁验收按用户要求不做。
+- 验证（scratch，`TENDER_CONFIG_DIR` 隔离，预置含 DPAPI 假模板与 PIN 的 `lock.json`）：`--show-page lock --grab-window pageWindow` 截图确认安全卡片只剩 修改 PIN / 修改密保问题 / 生成恢复码 与文字，无人脸区块；规则卡片仍显示「录入人脸/删除人脸」与人脸来源；`--lock-preview --lock-preview-name 记事本 --grab-window lockOverlayWindow` 截图确认笑脸位于原锁图标位置、无摄像头画面/状态文字/重试按钮/底部一句。
+
+### 43.2 统一平滑窗口几何调整动画
+
+- `src/shell/ShellController.{h,cpp}` 新增通用入口 `animateWindowGeometry(QObject *window, x, y, w, h, durationMs = 200)`、`cancelWindowGeometryAnimation(QObject *)` 与信号 `windowGeometryAnimationFinished(QObject *)`：`QVariantAnimation` 以窗口为父对象逐帧 `QWindow::setGeometry`；缓动 `cubic-bezier(0.2, 0, 0, 1)`（`Expressive.curveMain`）；最小尺寸钳制；新目标到达时停止旧动画并从当前实时几何继续；`reducedMotion()` 或 `durationMs <= 1` 立即到位并同步发完成信号。
+- `qml/FileWindow.qml`：所有入口统一走 `animateGeometryTo(target, settleKind)`（`applySnapGeometry`、`snapWindow` 四方向、`toggleMaximize`、标题栏双击、窗口按钮最大化/还原、`WindowSnapDrag` 松手落位）；`maximized/snapped/normalGeometry` 在动画前确定；移除 `maxAnimating` 早退，支持连续按键打断；`Connections` 监听完成信号复位 `maxAnimating`；`cancelMaxAnimation` 同时取消 C++ 几何动画。
+- `qml/components/WindowSnapDrag.qml`：拖动开始先取消在途几何动画；`supportsSnap` 守卫贴靠恢复；双击不再被 `maxAnimating` 拒绝。
+- `qml/FilePickerWindow.qml`：补齐 `maximized/snapped/normalGeometry/maxAnimating` 与同一套几何函数；标题栏改为 `WindowSnapDrag`；最大化时圆角 0（180ms 过渡）；`ResizeHandle` 在动画/最大化时禁用；`ShellController` 在文件选择窗口激活时启用 Win+方向键并将其作为目标；打开/隐藏时重置状态并取消动画。
+- `qml/TransferWindow.qml`：标题栏改为 `WindowSnapDrag { supportsSnap: false }`（自绘移动、不进系统 Snap，保留自动高度）；`TransferConflictDialog` / `TransferErrorDialog` 仍为小型瞬态窗口，保留 `startSystemMove()`（评估结论：不纳入贴靠）。
+- 验证（scratch，`TENDER_CONFIG_DIR` 隔离，`--show-file-window`，采样 `GetWindowRect`）：Win+Left 1120×720 → 760×893，约 189ms 内 9 个不同几何（宽 1120→1087→970→861→807→777→764→760；最小宽 760 钳制，半屏 746）；Win+Right x 连续 0→733（采样尾段 600→733）；Win+Up 宽 760→1493 约 205ms/9 几何；Win+Down 还原到 (186,106,1120×720) 6 个几何；Win+Left 后 80ms 再 Win+Right 中断重入：14 个不同几何，从 (111,63,976×789) 不间断过渡到 (733,0,760×893)；`motion.reduced=true` 时仅 2 个几何（立即跳变）。
+
+### 43.3 Dyn 壁纸改用 Tender 自有副本（用户新反馈 2026-12-20）
+
+- 根因：`WallpaperService::Impl::loadGif` 用 `Gdiplus::Bitmap::FromFile(原图)` 持有文件句柄直到停止/切换壁纸，导致资源管理器移动/删除/重命名触发占用并弹 Unlock。
+- 修复：`src/core/WallpaperService.cpp` 新增 `ownedWallpaperDir()` / `ownedWallpaperPath()`：`apply()` 把用户选择的图片复制到 `<configDir>/dyn-wallpaper/wallpaper.<ext>`（`.tmp` 写入后改名；清理其它 `wallpaper.*` 旧副本），由副本 `loadGif` 渲染，并把 `dyn.path` 写为副本路径；已在副本目录内的路径直接复用；`startFromSettings()` 对旧配置（`dyn.path` 指向原图）启动自动调用 `apply()` 迁移为副本；`qml/pages/DynSettingsPage.qml` 应用成功后把 `selectedPath`/预览切到 `Wallpaper.gifPath`（副本），避免页面 `Image` 继续持有原图。
+- 验证（scratch，`TENDER_CONFIG_DIR` 隔离）：`--dyn-apply` 动画 GIF 运行期间原图可独占打开（share=0 成功）、可原地重命名并删除，进程继续运行；`--dyn-probe` 输出 `gifPath=<cfg>/dyn-wallpaper/wallpaper.gif`，副本 SHA256 与原图一致，配置 `dyn.path` 指向副本；旧配置迁移用例（`dyn.active=true`、`dyn.path` 指向原 PNG）启动后副本生成、配置改写、原图可重命名/删除，副本哈希一致。
+- 说明：真实用户配置当前 `dyn.active=false`、`dyn.path` 指向已不在桌面的 `Tender图标设计.png`（用户已自行移动），本轮未手工改真实配置；重新应用壁纸即走副本。
+
+### 43.4 M5 · 更新免疫验收 + 收尾
+
+- `tools/install.ps1`：默认固定安装路径 `%LOCALAPPDATA%\Programs\Tender`（当前用户目录，无需管理员/HKLM）；参数 `-Source`、`-Target`、`-NoStart`、`-Check`、`-AppArgs`；流程：只停止从目标路径运行的 Tender → 复制 `dist/` 内容（失败重试 10 次）→ 校验 `Tender.exe` SHA256 → 启动；不读写 `%APPDATA%\Tender`。
+- 验收证据（scratch 目标，隔离配置，`evidence.json`）：安装/首次启动/运行中更新 → 替换 → 启动全流程 rc=0；`-Check` 与安装后哈希一致 `F46BCF678A3689B118113922C6CCA6AF4404F1AE49989C904458D43BDFF3747F`；更新时旧 pid `10508` 被停止、新 pid `15992` 启动并退出；运行前后注册表快照完全一致（`HKCU\Run`、`HKCU\Software\Classes\Folder\shell\open`、`HKCU\Console\%%Startup`、`HKLM\Run`）；真实 `%APPDATA%\Tender\config.ini` 哈希不变；`whoami /groups` 显示 `Mandatory Label\Medium Mandatory Level`（S-1-16-8192）且 `BUILTIN\Administrators`（S-1-5-32-544）仅用于拒绝（Deny-only，未提权）。
+- `ctest --preset windows-msvc-release`：2/2 通过；core **78 passed**（23541ms）+ tokens 通过；README 已补安装/更新、文件窗口平滑贴靠、人脸界面口径与 Dyn 副本说明。
+
+### 43.5 观察点
+
+- **QQ 闪窗**：用户后来说「QQ算了」，不再做真机 QQ；此前已用 live Tender 任务栏 + 合成探测窗口做 tooltip 探针：tipWindow 可见时位于任务栏上方（(8,853,94×32)、(155,853,383×32)、(456,853,152×32)），全程无左上角闪烁；关闭探测窗口触发窗口列表结构变化后 tip 隐藏（`structural_hidden_after=true`），无左上角可见窗口。真实 QQ 主窗口当时均为隐藏（`IsWindowVisible=false`），任务栏无 QQ 按钮。
+- **开始按钮**：live Tender 任务栏 PrintWindow 采样：悬停 12 帧 / 7 个不同像素差异（max 47.96，T→斜旋翼+强调色轴心+胶囊）；点击开始 14 帧 / 10 个不同差异（max 62.13，轴心高亮 + 对齐状态）；放大裁剪目检确认；Esc 关闭开始屏并恢复正常前台。
+- **多显示器**：本机只有 `DISPLAY1` 1493×933（工作区 1493×893）；多屏 Snap 预览未在本机硬件验证（几何目标使用窗口中心所在屏的 `screenAvailableGeometry` 逻辑坐标）。
+
+### 43.6 构建与部署
+
+- `TenderTests` 构建 + `ctest` 全绿；`Tender` 构建成功（QML 全量 qmlcachegen 后增量 60s）。
+- 最终部署：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `F46BCF678A3689B118113922C6CCA6AF4404F1AE49989C904458D43BDFF3747F`；部署后 dist Tender 运行中（pid `3204`，Responding=True）。

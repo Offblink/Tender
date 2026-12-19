@@ -17,8 +17,9 @@ Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Q
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 先渐隐再收起并从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。Win+N 打开右侧滑入的通知历史面板（列出当前提醒与历史通知，支持点击打开来源应用、单条清除与全部清除，历史持久化到 `notification-history.json`）。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Tender 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
-- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。可选**人脸识别便捷解锁**（OpenCV YuNet + SFace）：在应用锁页录入多角度人脸模板（正面 / 稍向左 / 稍向右），模板经 DPAPI 以当前 Windows 用户加密保存、不保存照片；识别全程只在后台采集，锁屏与铜雀界面不显示摄像头画面；锁屏出现后立即自动识别，连续稳定匹配直接解锁，歪脸与轻度侧脸可识别，遮挡/背光/陌生人/超时/无摄像头自动回退 PIN；主 PIN 的验证弹窗也支持人脸自动确认。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
-- **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。
+- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。可选**人脸识别便捷解锁**（OpenCV YuNet + SFace）：在应用锁页录入多角度人脸模板（正面 / 稍向左 / 稍向右），模板经 DPAPI 以当前 Windows 用户加密保存、不保存照片；识别全程只在后台采集，锁屏与铜雀界面不显示摄像头画面；锁屏出现后立即自动识别，连续稳定匹配直接解锁，歪脸与轻度侧脸可识别，遮挡/背光/陌生人/超时/无摄像头自动回退 PIN；主 PIN 的验证弹窗也支持人脸自动确认。解锁界面的笑脸图标位于原锁图标位置，识别失败会摇头且可点击重试，识别成功后短暂显示对勾；铜雀管理页不展示主人脸设置块（规则卡片仍可录入 / 删除各规则人脸）。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
+- **文件窗口与桌面图标层**：Win+E 打开 Tender 自绘卡片式文件窗口（圆角、自绘图标、面包屑、排序下拉、快速访问磁吸排序、框选、拖放、右键菜单与回收站视图）；可选桌面图标层（`desktopIcons.enabled`，默认关）与实验性桌面翻页（默认关）。文件窗口与文件选择窗口的贴靠 / 最大化 / 还原（Win+方向键、拖到屏幕边缘、双击标题栏）统一走 200ms 可中断几何动画，`motion.reduced` 时立即到位；标题栏为 Tender 自绘拖动（不进系统 Snap 菜单），传输窗口标题栏同样自绘拖动但不贴靠。
+- **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。选择图片作为壁纸时，Tender 会把图片复制到 `%APPDATA%\Tender\dyn-wallpaper\` 并由副本渲染，原图片不会被占用，可自由移动 / 删除 / 重命名；旧配置启动时自动迁移为副本。
 - **文件解锁（设置 → 扩展工具）**：选择文件或文件夹后扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页与组件画廊。
@@ -38,6 +39,17 @@ powershell -NoProfile -File tools/package.ps1
 ```
 
 产物在 `dist/`（含 windeployqt 复制的 Qt 运行时），直接运行 `dist\Tender.exe`。配置位于 `%APPDATA%\Tender\config.ini`，状态数据位于 `%APPDATA%\Tender\states.json`（迁移前旧文件 `schedules.json` 保留不删），提醒数据位于 `%APPDATA%\Tender\routines.json`，使用时长统计位于 `%APPDATA%\Tender\usage.db`，可用环境变量 `TENDER_CONFIG_DIR` 覆盖目录（首次启动自动从旧 `%APPDATA%\Wag` 复制配置与数据）。
+
+## 安装 / 更新
+
+`tools/install.ps1` 把 `dist/` 安装或更新到固定路径 `%LOCALAPPDATA%\Programs\Tender`（当前用户目录，无需管理员、不写 HKLM）：先停止从目标路径运行的 Tender，再原地覆盖文件并校验 `Tender.exe` 的 SHA256，最后启动新版本；`%APPDATA%\Tender` 下的配置与数据不受影响。
+
+```powershell
+powershell -NoProfile -File tools/install.ps1                 # 安装/更新并启动
+powershell -NoProfile -File tools/install.ps1 -NoStart         # 只替换文件
+powershell -NoProfile -File tools/install.ps1 -Check           # 只检查源/目标路径与哈希
+powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路径（用于验收）
+```
 
 ## 命令行
 
@@ -81,7 +93,7 @@ powershell -NoProfile -File tools/package.ps1
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
 | `usage.enabled` | `true` | 凤辣子使用时长统计开关 |
-| `start.cardOrder` | 6 项默认 | 开始屏顶部卡片顺序（缺省排布与新增卡片补齐依据） |
+| `start.cardOrder` | 7 项默认 | 开始屏顶部卡片顺序（缺省排布与新增卡片补齐依据） |
 | `taskbar.trayOrder` | 连接/音量/亮度/电池 | 任务栏托盘图标拖拽重排后的顺序 |
 | `start.cardLayout` | 空 | 开始屏卡片自由位置 `id:x:y` 列表（拖拽后写入） |
 | `start.appOrder` | 空 | 开始屏各组应用卡片的自定义顺序（appId 列表） |
