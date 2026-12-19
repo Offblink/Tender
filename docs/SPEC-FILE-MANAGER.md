@@ -575,3 +575,15 @@
   - `--apply-folder-association` → `HKCR\Folder\shell\open\command` 合并视图变为 `"<exe>" --open-folder "%1"` + 空 `DelegateExecute`；`--folder-association-probe` `ok=true/applied=true/backupPresent=true/settingFolderHandler=true`；`--restore-folder-association` 后 HKCR 回到 `%SystemRoot%\Explorer.exe` + `{11dbb47c-...}`、HKCU 键删除、probe `disabled`、备份文件移除（与 apply 前快照一致）。
   - `fileWindow` QML 冒烟（dist-smoke，`--no-folder-redirect`）：stderr 无 QML 错误/警告；截图确认文件卡片显示关联应用图标（txt=Notepad、docx=Word、pdf=PDF 应用、xlsx=Excel、md 关联应用），文件夹仍为自绘 glyph。
   - 已部署 `dist\Tender.exe`（SHA256 `4DF40DBC49CD8BFB13449872CFDCEB1393D0A25B530E1E0201AF8694A76AA19B`，pid 18692，Responding；metro 任务栏模式，`Shell_TrayWnd` exstyle `0x800A0`）。
+
+## 23. 2026-12-19 下轮追加需求（用户列表，仅记录，未改代码/未构建/未部署）
+
+> 用户本轮明确要求：以上内容记进 handoff 并修改 spec（不在此轮实现）。
+
+1. **【右键菜单去重】屏蔽 Shell 传回的、Tender 已实现的对应项**：如果 Tender 右键菜单已经提供了对应选项，就过滤掉（屏蔽）系统菜单传回的同名/同义项，避免上下重复。截图证据：文件菜单里系统项的「打开」「打开方式」被勾掉（Tender 顶项已有「打开」「打开方式…」）；背景菜单里系统的「新建 ▸」被勾掉（Tender 已有「新建目录」）。保留 Tender 未实现的第三方动词（Notepad++/DevEco/IntelliJ IDEA/PyCharm/Unlock/安全扫描等）与其余系统项。落点预计 `ContextMenuHost` 枚举层或 `FileContextMenuClient::parseHostLines` 规范化过滤（按 verb/命令/canonical 标签匹配，注意不要误杀「使用 XX 打开」「Open with XX」类动词；「新建」子菜单需要整棵过滤或按需求只过滤对应项）。
+2. **【右键菜单限高+可滚动】**：右键菜单（及子菜单）限制最大高度，超出时可在菜单内滚动；沿用 Tender `FileMenu`/`FileSubMenu` 渐显/键盘可达样式，不能切成系统菜单皮肤。
+3. **【Ctrl+Z 撤销】未实现**：用户指出「你没做 Ctrl+Z」。需要补文件操作撤销（至少覆盖重命名/移动/复制/删除到回收站/新建目录/回收站还原等，具体覆盖范围与栈深度待确认）；快捷键需遵守现有编辑/菜单/Dialog 守卫。
+4. **【视频首帧缩略图替代图标】**：用户问「视频能否取首帧缩略图替代图标？」——视频文件卡片优先显示首帧缩略图，取帧失败再回落关联应用图标/FileGlyph。技术路线待选（Windows Shell 缩略图 / `IShellItemImageFactory` / Media Foundation / ffmpeg；缓存策略与异步加载需评估）。
+5. **【左侧栏右键取消固定 + 左下大小/右下路径】**：给左侧栏（快速访问 / 经常访问各项）加右键菜单「取消固定」（经常访问项的对应动作是「从经常访问移除」还是「取消固定」待确认）；并加左下角「大小」与右下角「路径」（用户原话「和视图的目录同逻辑」；当前文件窗口状态栏已有左下 `statusLeft`=项数/已选数/选中大小、右下 `statusRight`=唯一选中项全路径，需下一轮确认落点是侧栏底部还是调整现有状态栏为当前视图目录逻辑）。
+6. **【再次点击取消选择】**：再次点击已选中的文件或目录的**非名称区域**（图标/卡片空白）→ 取消选择该卡片；名称区域保留慢双击重命名语义；空白点击清选逻辑不变。
+7. **【涂抹模式从文件卡片起手 + 屏蔽复制拖放】**：当前 Ctrl+涂抹多选只能从空白处起手，在文件卡片上按下会走 `FileCard` 拖动/复制拖放。改为：涂抹模式（Ctrl+按下拖动）下屏蔽卡片拖放/复制拖放，从文件卡片上起手也直接进入涂抹多选（参考 Feel 选择模式覆盖在卡片上的涂抹）；普通拖动仍为文件拖拽。
