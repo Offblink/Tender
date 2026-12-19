@@ -521,3 +521,4 @@ CLI（对齐现有风格）：
 - **§18.2 设置页文案**：`SettingsPage.qml` 翻页开关标签简化为「桌面翻页」、删除桌面长说明段，其余括号/长说明清理见 `SPEC-FILE-MANAGER.md` §40。
 - **开始按钮（§39.1-3）**：`TenderGlyph.qml` `drawWin` 重设计为 T/竹蜻蜓（静止 T 字横杆 + 竖柄，悬停/启动双叶旋转摆动 + 光环/影子，激活轴心强调色，`reducedMotion` 静帧）；`Taskbar.qml` 开始按钮补无障碍名称/角色，保留悬停胶囊与命中区。
 - **QQ 悬停左上角闪窗（§39.6）**：`Taskbar.qml` `tipWindow` 改为 C++ `showTooltipAt` 先 `setGeometry` 后 `show`（初始位置 `-10000`），增加 hover item 有效性/坐标范围守卫、窗口列表结构变化 `hideTip()`、`Qt.callLater(refreshTip)` 重锚、hover 移动更新锚点；`NotificationToast.qml` 初始位置移出屏外（详见 `SPEC-FILE-MANAGER.md` §40）。
+- **终端功能整体移除（2026-12-19）**：按用户要求删除内嵌终端、Win+R 终端路由、系统默认终端 handoff 与设置页终端段（详见 `SPEC-FILE-MANAGER.md` §40.2）。

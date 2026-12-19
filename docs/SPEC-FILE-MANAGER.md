@@ -1310,3 +1310,19 @@
   - **Windows 11 默认终端 handoff（已实现并实测）**：新增 `src/core/DefaultTerminal.{h,cpp}`：定位已安装 Windows Terminal 包内 `OpenConsoleProxy.dll` 并复制到配置目录；写 HKCU `Console\%%Startup`（`DelegationConsole={2EACA947-...}` WT OpenConsole，`DelegationTerminal={D6E1F8E2-...}` Tender）及 HKCU 类/接口代理注册（`LocalServer32 = "<exe>" --defterm-handoff`）；进程内注册 COM 类工厂实现 `ITerminalHandoff3::EstablishPtyHandoff`（创建双向重叠命名管道，返回 client 端句柄，保留 server 端；复制 signal/reference/server/client 句柄并 queued 投递到 GUI 线程）；`TerminalService::attachHandoff` 接入已有 ConPTY（OVERLAPPED 读、输入写同一双向管道、resize 写 `(8, cols, rows)` 信号包、watcher 等 client 进程退出、关闭时先关闭 signal/ref 让 OpenConsole 发 CTRL_CLOSE，超时才终止 client）；设置页新增「接管系统默认终端」开关与状态文本；`--defterm-restore` CLI；启用前备份原值到 `defterm-backup.json`，正常退出/关闭开关恢复原值，崩溃残留由下次启动 `recoverStale()` 恢复；Tender 已有终端会话运行时拒绝 handoff（返回 E_FAIL，回退原生控制台）。
   - 实测（scratch `dist-smoke` + `TENDER_CONFIG_DIR`）：`--terminal-probe --terminal-command "wt -d C:/tmp cmd /c echo TENDER_WT_OK"` 与 `"omp --version"` 输出正确；`--show-terminal --terminal-command "omp --version"` 截图确认窗口式终端显示 `omp/19.8.4`；启用默认终端后新开 `cmd /c echo DEFFTERM2_OK` 被 Tender `TerminalWindow` 接管显示输出，退出后 `HKCU\Console\%%Startup` 恢复为 `{00000000-...}`、备份文件删除。
 - **验证**：`ctest --preset windows-msvc-release` 全绿（core + tokens，新增 `terminalCommandResolution`、`hotkeyWinComboConsumedByWheel`）；scratch PostMessage 拖动 `fileWindow` 到左边缘：拖动中 `snapPreviewWindow` 与目标左半屏矩形一致，松手后 `fileWindow` 落位 `(0,0,746,885)`（左半屏）。
+
+### 40.1 修正：Win+R 终端路由独立开关
+
+- 用户反馈取消「接管系统默认终端」后 Win+R 输入 `omp` 仍由 Tender 终端打开。根因：`RunService::executeLine` 的终端路由之前无条件启用，不受系统默认终端开关控制。
+- 修复：新增 `Settings::terminalRunTakeoverEnabled()`（键 `terminal.runTakeover`，新配置默认 true；旧配置若显式写有 `terminal.defaultTerminalEnabled` 且无新键则迁移为该值；用户当前 false 配置迁移为 false）；`RunService::setTerminalTakeoverEnabled(bool)` 控制是否走终端路由，关闭后终端类命令回退原生 ShellExecute；设置页新增「Win+R / 运行框终端命令由 Tender 运行」开关；单测 `terminalRunTakeoverSettingMigration`。文件管理器「在终端中打开」仍按配置 shell 打开 Tender 终端（显式操作）。
+
+### 40.2 2026-12-19 用户要求：整体移除终端功能
+
+- 用户原话：「我真的好想去掉一整个终端，你来做吧」。**已整体移除**内嵌 ConPTY 终端及所有接管路径：
+  - 删除 `src/core/TerminalEmulator.{h,cpp}`、`TerminalService.{h,cpp}`、`TerminalCommand.{h,cpp}`、`DefaultTerminal.{h,cpp}`、`qml/TerminalWindow.qml` 及对应单测/CMake 源项。
+  - `main.cpp` 移除 `--show-terminal`、`--terminal-command`、`--terminal-input`、`--terminal-probe`、`--defterm-handoff`、`--defterm-restore` 与 `terminal` image provider / `Terminal` QML context 属性；不再加载 `TerminalWindow.qml`。
+  - `RunService` 移除终端路由（Win+R `cmd/powershell/pwsh/wsl/omp/wt` 恢复系统原生 ShellExecute，由系统默认终端/Windows Terminal/conhost 承载）。
+  - `ShellController` 移除终端窗口、终端服务、终端设置与默认终端 handoff 相关成员/属性/方法/接线（含任务栏最小化、锁定时隐藏、shutdown 清理）。
+  - `FileManagerService` 移除「在终端中打开」菜单项、`openTerminalAt`、`terminalRequested` 信号；`FileContextMenuClient` 不再过滤系统 Shell 的「Open in Terminal」项（恢复显示外部终端入口）；更新菜单单测。
+  - `Settings` 移除 `terminalShell` / `terminalDefaultEnabled` / `terminalRunTakeoverEnabled` 及键写入；`SettingsPage.qml` 移除整个「终端」设置段。
+  - 默认终端注册表已确认恢复为 `{00000000-...}` 且 Tender COM 类键不存在；用户配置中的旧 `terminal.*` 键与 `defterm/` 目录清理（不影响功能）。
