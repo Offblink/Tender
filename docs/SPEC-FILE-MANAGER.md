@@ -1159,3 +1159,34 @@
   - 探针实测：`--terminal-probe` 收到 `TENDER_PTY_OK` 且输入 `echo TENDER_INPUT_OK` 正常回显；窗口 `term3.png` 视觉验收为窗口式终端；`ctest`：core 78 passed + tokens。
   - 未实现项：§34 已并入本轮落地；剩余待办为桌面翻页（§12，默认关）、旧 §4 中「外部 Explorer 窗口本身置前」持续审计；用户曾问「能否继承当前终端外观（omp TUI）」后暂决定「别急着砍掉，先试试」，因此终端保持为实验性窗口功能。
 
+
+## 37. 2026-12-19 用户追加待办：cmd 接管 powershell / 控制台 / 终端 / WSL（至少 Win+R omp）（仅记录，未实现）
+
+> 用户原话：「使用cmd接管当前的powershell、控制台、终端和wsl（或者至少实现在winr输入omp打开的是我们这个）」。本轮只写文档，不改代码、不构建、不部署。
+
+- **目标分层**：
+  1. **最小必达**：Win+R 输入 `omp`（含 `omp --help` 等参数/路径）由 Tender 接管，打开 Tender 的窗口式 ConPTY 终端 `TerminalWindow` 并运行 `omp`，不弹外部 Windows Terminal / conhost；解析 `omp` 来源走 PATH / `where.exe` / 常见安装位置（含 `.cmd` shim），透传参数与起始目录，失败给出明确错误（找不到命令/启动失败）而不静默无反应。
+  2. **扩展接管**：Tender 自身入口的 `cmd`、`powershell`、`pwsh`、`wsl`/`wsl.exe`（含 `-d <distro>` 等参数）统一进入 `TerminalWindow`：文件管理器/桌面「在终端中打开」、`RunWindow` 输入命令、Win+R 命令路由；`TerminalService` 支持可配置 shell/argv（默认 `cmd.exe`/`powershell.exe`，新增 `wsl.exe` 等）、起始目录与环境变量，ConPTY 交互、resize、退出/重启行为与现有一致。
+  3. **边界**：不改系统默认终端/终端委托（不写注册表 `HKCU\Console\%%Startup`），不劫持系统 Explorer/开始菜单启动的外部 conhost/Windows Terminal；仅 Tender 自己的入口与 Win+R 路由接管，避免影响系统其它应用。
+- **实现落点（建议）**：`RunService` 命令解析与 `RunWindow` 拦截（现仅 `cmd`/`powershell`，`ShellController::openTerminal`/`RunService` runCommand）；`ShellController` Win+R 拦截路径与 `HotkeyHook::runTapped`；`TerminalService::start` 接受完整命令行/argv + startDir（ConPTY 已具备）；`main.cpp` CLI 探针（`--terminal-command` 已可指定命令，验证用 `omp --help` / `wsl -l -q`）。
+- **验收**：
+  - Win+R 输入 `omp` 回车 → 出现 Tender `TerminalWindow`，其中正在运行 omp；任务栏/Alt+Tab 不出现外部 Windows Terminal/conhost；带参数（如 `omp --version`）与起始目录生效。
+  - `RunWindow` 输入 `cmd` / `powershell` / `pwsh` / `wsl` 分别进入窗口终端；wsl 提示符可交互、exit 后窗口行为一致；WSL 不可用时提示错误不崩溃。
+  - `TerminalService` 重启/关闭/8 向缩放/Win+方向键不回归；`ctest` 加新命令解析单测；系统默认终端注册表未被修改。
+  - 注：**不继承 omp TUI 外观**，见 §36 开放问题；「继承当前终端外观」属另一项设计。
+
+## 38. 2026-12-19 用户追加待办：桌面移动浮层 + Alt 排序去预选框/提速（仅记录，未实现）
+
+> 用户原话：「桌面目前还缺少移动的浮层，小补一下」「Alt 排序：不要预选框（即吸附位置），且移动速度加快（我指的是被拖动的图标）」。本轮只写文档，不改代码、不构建、不部署。
+
+### 38.1 桌面自身文件拖动的顶层跟随浮层
+
+- **现状**：桌面默认（`files`）拖动的提示只在 `DesktopLayer.qml` 内部 `dragHint`（z:850，`DesktopLayer.qml:1810`）显示，且 `dragHintFor()` 在空白桌面上对 `move` 返回空字符串（只有悬停文件夹/垃圾桶、或 copy/link 才有文字）；`DesktopLayer` 位于桌面层底部（z-order 不变量），浮层可能被普通窗口遮挡。第十四轮的顶层无激活 `DragOverlay` 目前只被外部 OLE 拖入与文件窗口拖出等路径使用，桌面自身拖动没有统一走顶层浮层。
+- **要求**：桌面自身 `files` 拖动（move / copy / link / 垃圾桶、多选）统一显示顶层置顶无激活跟随 pill（复用 `qml/DragOverlay.qml` + `ShellController` 的跟随/定时清理机制，不抢焦点、不改焦点）：至少有动作与目标文案，例如「移动」「移动（N 项）」「移到 X」「复制到 X」「在 X 创建快捷方式」「移入回收站」；目标为空时也显示「移动 / 移动 N 项」；拖动开始、目标变化（按 Ctrl/Alt）、垃圾桶高亮、松手/取消/出窗/窗口失焦均同步更新与清理；避免与窗口内旧 `dragHint` 重复（移除/隐藏旧内层提示；外部 OLE 拖入行为不回归）；`reducedMotion` 可简化动画；多显示器 DPR 与光标偏移沿用现有原则。
+- **验收**：桌面拖动任意图标（空白处/文件夹/垃圾桶、move/copy/link、单选/多选）时顶层 pill 持续跟随光标且不被其它窗口遮挡；进入/离开文件夹或垃圾桶、按/松 Ctrl/Alt 文案实时切换；松手/取消/Esc/拖出桌面层后 pill 立即消失；文件窗口与外部拖入既有浮层不回归。
+
+### 38.2 Alt 排序：去掉吸附目标预选框 + 加快被拖动图标移动
+
+- **去掉预选框**：删除 `DesktopLayer.qml` 的 `reorderIndicator` 吸附目标槽高亮框（`qml/DesktopLayer.qml:1523-1543`，绑定 `previewMap[dragPath]` 的圆角矩形/描边），Alt 排序过程中不再绘制任何「吸附位置」预览框；网格目标槽计算、`previewMap` 让位/交换与松手落盘保持。
+- **加快被拖动图标**：当前 `reorderTimer` 弹簧参数 `k = 260, c = 28`（`qml/DesktopLayer.qml:1284-1320`），视觉跟随/跨格响应约 120–160ms，用户反馈被拖动图标偏慢；提高跟随速度（如 `k ≈ 520–650`、`c ≈ 34–42`，或降低阻尼/提高步长，令跨格视觉到位约 60–90ms 且无明显过冲）；多选块保持同一视觉位移增量同步提速；松手收尾 `reorderSettleAnim` 115ms 可缩短至约 80–100ms（OutCubic/OutBack 1.02）；`reducedMotion` 仍立即到位；仅 Alt 排序生效，普通文件拖动维持 1:1 跟手；滞回 40ms dwell 与 smoothstep 磁吸仍保留，仅调整响应速度与移除预选框。
+- **验收**：Alt 拖动全程无目标槽矩形/描边/预选框；被拖动图标跟手明显更紧、跨格响应 ≤约 90ms、无瞬移/抖动/松手回弹；松手落点与 `desktop-icons.json` 一致；多选块、占用让位、边界夹紧、`autoArrange` / `reducedMotion` 回归通过。

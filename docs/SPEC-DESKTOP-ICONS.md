@@ -466,3 +466,28 @@ CLI（对齐现有风格）：
 - **桌面「在终端中打开」**：改为打开独立窗口式嵌入终端 `TerminalWindow.qml`（ConPTY，支持拖动/8 向缩放/最大化/最小化/Win+方向键贴半屏/还原动画）；`RunWindow` 输入 `cmd`/`powershell` 同样打开该窗口；详见 `SPEC-FILE-MANAGER.md` §36。
 - **启动/打开置顶**：`DesktopIconService::activate/openInExplorer/runAsAdminOnce` 接 `WindowRaise`（启动后跟踪新窗口并可靠置前）。详见 `SPEC-FILE-MANAGER.md` §36。
 - 验证：ctest core 78 passed + tokens；dist 已部署（SHA256 `aab351ad7a0d65332602557e7be37385791a9abba1eabc632fe96d94cdb02eb4`），终端探针/输入与窗口截图通过。
+
+## 15. 2026-12-19 用户追加待办（桌面相关；仅记录，未实现）
+
+- **桌面自身移动浮层（小补）**：用户原话「桌面目前还缺少移动的浮层，小补一下」。当前桌面 `files` 拖动仅在层内 `dragHint`（z:850，空白桌面 move 无文案，且层在底部可能被窗口遮挡）显示；需统一接入顶层无激活跟随 `DragOverlay`，覆盖 move/copy/link/垃圾桶/多选/空白目标，更新与清理同 §14；详见 `SPEC-FILE-MANAGER.md` §38.1。
+- **Alt 排序微调**：用户原话「Alt 排序：不要预选框（即吸附位置），且移动速度加快（我指的是被拖动的图标）」。删除 `DesktopLayer.qml` 的 `reorderIndicator` 目标槽高亮框；保留磁吸/滞回/让位/落盘逻辑，提高弹簧跟随速度（当前 k=260/c=28 → 目标跨格响应约 60–90ms）、多选块同步提速、松手收尾略缩短、`reducedMotion` 立即；详见 `SPEC-FILE-MANAGER.md` §38.2。
+- 另：cmd 接管 powershell/控制台/终端/WSL 与 Win+R `omp` 打开 Tender 窗口终端，见 `SPEC-FILE-MANAGER.md` §37。
+
+## 16. 2026-12-19 用户新反馈（桌面菜单与快捷方式角标；仅记录，未实现）
+
+> 用户原话：「马上停止手头工作，以下内容记入handoff和spec：菜单穿透到任务栏底下了，请重新locate菜单」「快捷方式在图标左下角标识快捷方式图标」。截图：`pasted-image-8822eb8b29b4cffa.png`（桌面右键菜单底部「显示更多选项」被底部任务栏覆盖/菜单穿到任务栏下方）。
+
+1. **桌面右键菜单被任务栏遮挡（重新定位菜单）**
+   - 现象：桌面背景下在靠近屏幕底部的位置右键，上下文菜单（`DesktopLayer` 内 `contextOverlay`/`FileMenu`）向下超出桌面可见区域，底部条目「显示更多选项」穿透/被底部任务栏覆盖（任务栏文字与菜单重叠）。
+   - 根因线索：`DesktopLayer` 是位于所有普通窗口之下（z-order 不变量）的底层窗口，其内部弹出的 `FileMenu` 也在底层；堆叠在桌面层之上的任务栏窗口会盖住菜单超出桌面区的部分；且 `showContextMenu(x, y)` / `FileMenu` 按鼠标点定位，未按桌面可用区域（`availableGeometry` / 任务栏上沿）做垂直翻转或夹紧。
+   - 要求：重新定位桌面右键菜单——按桌面**可用区域**（任务栏上沿之上、屏幕左右/上边距内）定位并夹紧；下方空间不足时向上翻转（菜单底边不越过任务栏），必要时限制最大高度/滚动；菜单显示期间不能被任务栏遮挡（可选：菜单改由顶层无激活弹层承载或提升宿主层级但不得破坏 §13.1 桌面层 z-order 不变量）；同样适用于二级子菜单（「显示更多选项」）。文件窗口右键菜单不受影响。
+2. **快捷方式图标左下角角标**
+   - 现象/需求：快捷方式（`.lnk`）在图标左下角显示快捷方式角标（小箭头 overlay），而不是只有原图标/无标识。
+   - 范围：桌面图标卡（`DesktopIconCard`）与文件窗口卡片（`FileCard`）中 `.lnk` 项；角标位于图标（48px 区域）左下角，带底色/描边以保证在深浅壁纸与主题下可读；桌面名称白色样式不变；`isDirShortcut`（文件夹快捷方式）也属于快捷方式应加角标；不影响真实 Shell 图标/缩略图显示。缓存 key 不需变更（角标为 QML 叠加绘制）。
+
+## 17. 2026-12-19 第十五轮实现记录（桌面翻页 + §15/§16）
+
+- **桌面翻页（§12，已落地）**：`desktop-icons.json` v2（`version:2`、顶层 `pageCount/currentPage`、`items[].page`，兼容旧 `paging` 子对象）；`DesktopIconService` 多页 `computeLayout`（当前页优先/容量分页/autoArrange 逐页）、`setCurrentPage/nextPage/prevPage/ensureAdjacentPage/cancelTemporaryPage`、临时新页（append/prepend）与 `commitLayout` 空页归一化；`Settings.desktopIconsPagingEnabled`（默认 false）、`HotkeyState` Win+PgUp/PgDn 与桌面激活态 Win+1..9、`ShellController` 接线与 `--desktop-page <n>` CLI；`DesktopLayer.qml` 连续 `pageOffset` 轨道（380ms Bezier、松手/提交压缩时禁用动画防抖）、边缘 150ms 悬浮翻页按钮、瞬态圆点胶囊（1.5s 淡出/可点击）、Win+滚轮、拖动 600ms 边缘 dwell + 自动建页、跨页提交与取消回滚、页面 ±1.5 懒渲染；`--desktop-probe` 输出 `pagingEnabled/pageCount/currentPage/items[].page`；`SettingsPage` 实验性开关。
+- **§15**：桌面 files 拖动统一接入顶层 `DragOverlay`（`refreshFileDrag` → `App.updateExternalDragHint`，`endDrag` 清理；移除层内 `dragHint`）；删除 `reorderIndicator` 预选框；Alt 排序弹簧 k=520/c=42，收尾 90ms。
+- **§16**：`ShellController::desktopSafeBottom()` 计算任务栏上沿，`FileMenu`/`FileSubMenu` 增加 `bottomInset` 并夹紧主/子菜单（下方不足自动上翻）；`DesktopIconCard`/`FileCard` 增加 `.lnk` 左下角箭头角标（`FileWindow` delegate 补 `extension` 角色与 `path` 判定）。
+- 验证：ctest 78 passed + tokens（新增 paging 布局/持久化断言）；dist-smoke scratch 截图（普通桌面、page 2、快捷方式角标、文件窗口）、底部右键菜单夹紧在任务栏上方、`--desktop-probe` pageCount=2/currentPage=0 且 page1 项正确。
