@@ -207,3 +207,11 @@
 - **传输窗口失败/取消不保留（问题 8）**：`onWorkerFinished` 对非 probe 的 `failed`/`cancelled` 直接移除任务；`cancelTask` 排队项立即移除、运行项标取消等 worker 结束移除；`cancelAll` 同步移除排队项；新增 `maybeCloseWhenIdle`：队列空闲（仅剩 done 或空）500ms 后清任务并 `closeWindowRequested`；非 probe 无效入队不落任务；`TransferWindow.qml` 删除「重试」按钮。probe 模式保留 failed/cancelled 状态供脚本断言。
 - **FileWindow 最大化/还原动画（问题 10）**：改为 QML 自管 `maximized`/`normalGeometry` + `ParallelAnimation` 对 `x/y/width/height` 240ms `Expressive.curveMain` 过渡到 `ShellController::screenAvailableGeometry`（新增 Q_INVOKABLE）；按钮 glyph/圆角/标题栏拖动/8 向 ResizeHandle 跟随 `maximized`；`finishCloseFileWindow` 在最大化时保存 `normalGeometry` 并在隐藏后复位 `maximized`。
 - **待用户验证**：问题 1（左上角不明物）用户已要求暂缓；真机交互（拖放光标/快捷键/回收站拖出/最大化手感）由用户复测。
+
+## 10. 2026-12-19 凌晨第三轮修复（拖放图标提示 / 最大化动画 / 解锁冲突不弹传输窗）
+
+- **拖放动作图标/提示（效仿原生）**：Qt Windows 的 `QWindowsDrag` 本身按动作切换 cursor（日志实测：无修饰 MoveAction/effect 2、Ctrl CopyAction/effect 1、Alt LinkAction/effect 4），但光标角标很小不够直观。新增 FileWindow 内拖拽提示浮标：`FileCard` 在超过 6px 阈值时先发 `dragStarting()` 再置 `dragging=true`（`Drag.Automatic` 的 `startDrag` 同步阻塞 OLE 拖放，必须在之前设置提示状态）；`ShellController::fileWindowCursorPos()`（GetCursorPos + GetWindowRect / DPR）与 `dragActionModifier()`（GetAsyncKeyState，按 Qt defaultAction 规则 Ctrl+Shift/Alt→link、Ctrl→copy、Shift→move、默认 move）每 40ms 轮询；浮标显示 `＋ 复制到 <目标>` / `→ 移动到 <目标>` / `↗ 快捷方式到 <目标>`（目标名来自 DropArea enter/exit：文件夹卡片、快速访问、侧栏、面包屑、网格空白/当前目录）。grab 验证截图：`drag-copy.png` / `drag-link.png`；`qt.qpa.mime` 日志三动作 `effect` = 1/2/4。
+- **最大化/还原动画重做**：旧的 X/Y/W/H 逐帧改 layered QML 窗口几何 + 网格重排产生卡顿且 240ms 太慢。改为**快照覆盖层**：点击时 `surface.grabToImage` → 在顶层透明 `Window`（`fileSnapWindow`，`WindowStaysOnTopHint|Tool|WindowDoesNotAcceptFocus|WindowTransparentForInput`）里用单个 `Image` 做 GPU 几何动画（140ms `OutCubic`），同时真实窗口瞬间切换几何与布局（`surface.opacity=0` 被快照遮住，结束恢复 1）；`snapAnim` 结束后隐藏并释放 grab；`reducedMotion` 直接切换；关闭/最小化/隐藏时 `cancelMaxAnimation()`。
+- **Unlock 冲突不再弹传输窗口**：`FileTransferService::pumpQueue` 的 1.2s 延时显示检查任务当前状态，`waitingUnlock/waitingConflict/waitingError` 一律不弹传输窗；`kind=="rename"` 永不弹传输窗。移动/删除/重命名的占用/冲突由 UnlockWindow 接管；只有真正的长耗时复制/移动/删除进度才出现传输窗。单测在 locked move 与 locked rename 场景等待 1.35s 断言 `windowRequested` 次数为 0。
+- **左上角不明物 / 唤起 T 窗口不在顶层**：用户本轮明确「这个老问题由我来测」，未改动 `forceForeground`。
+- 验证：core 65 passed + tokens；`qt.qpa.mime` 拖放三动作日志；桌面截图确认提示浮标与最大化中间帧/结束帧；QML 冒烟 fileWindow/transferWindow 无报错；已部署（见 handoff）。

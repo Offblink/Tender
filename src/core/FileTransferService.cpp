@@ -1543,9 +1543,23 @@ void FileTransferService::pumpQueue()
 
     if (!exec->probeMode) {
         // 传输窗口仅在操作耗时较长（>1.2s）时出现，避免小文件操作闪窗。
+        // 等待 Unlock / 等待冲突 / 等待错误处理的项由对应窗口接管，不弹传输窗；
+        // 重命名只可能因占用走 Unlock，也永远不弹传输窗。
         QTimer::singleShot(1200, this, [this, id]() {
-            if (m_runningTaskId == id)
-                emit windowRequested();
+            if (m_runningTaskId != id)
+                return;
+            const int taskIndex = indexOfTask(id);
+            if (taskIndex < 0)
+                return;
+            const QVariantMap t = m_tasks.at(taskIndex).toMap();
+            const QString state = t.value(QStringLiteral("state")).toString();
+            if (state == QStringLiteral("waitingUnlock")
+                || state == QStringLiteral("waitingConflict")
+                || state == QStringLiteral("waitingError"))
+                return;
+            if (t.value(QStringLiteral("kind")).toString() == QStringLiteral("rename"))
+                return;
+            emit windowRequested();
         });
     }
 }

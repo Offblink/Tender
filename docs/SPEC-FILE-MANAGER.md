@@ -491,3 +491,10 @@
 - Alt 透传（仅 Alt+Tab 拦截）；拖放 Ctrl=Copy / Alt=Link（`FileCard` supportedActions 含 LinkAction，`dropPaths("link")` 建 `.lnk`）。
 - 行内重命名修正：隐藏卡片名称、预填原名称；回收站还原/永久删除改为枚举真实 recycle `IShellItem`；回收站卡片可拖出还原到目标文件夹；快速访问 DropArea；面包屑落点悬停高亮；Ctrl+X 再加一次取消剪切；失败/取消任务不留传输窗口；FileWindow 最大化/还原几何动画。
 - 问题 1（左上角不明物）用户暂缓待测。
+
+## 17. 2026-12-19 凌晨第三轮修复
+
+- 拖拽提示浮标（原生风格 `＋ 复制到 X` / `→ 移动到 X` / `↗ 快捷方式到 X`），`FileCard.dragStarting` 先于阻塞式 OLE 拖放发信号；ShellController 提供 `fileWindowCursorPos`/`dragActionModifier`。
+- FileWindow 最大化/还原改为快照 + 顶层透明覆盖窗 GPU 缩放动画（140ms OutCubic），不再逐帧改窗口几何。
+- 传输窗口 1.2s 延时弹出对 `waitingUnlock/waitingConflict/waitingError` 与 `kind=rename` 抑制，冲突全部由 UnlockWindow 接管（详见 `SPEC-FILE-DIALOGS.md` §10）。
+- 用户暂缓/自测项：左上角不明物、唤起 T 窗口不在顶层。

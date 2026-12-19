@@ -1406,6 +1406,39 @@ QRect ShellController::screenAvailableGeometry(int x, int y) const
     return QRect(0, 0, 1920, 1080);
 }
 
+QPoint ShellController::fileWindowCursorPos() const
+{
+    if (!m_fileWindow)
+        return {};
+    POINT p{};
+    if (!GetCursorPos(&p))
+        return {};
+    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+    RECT rc{};
+    if (!GetWindowRect(hwnd, &rc))
+        return {};
+    const qreal dpr = m_fileWindow->devicePixelRatio() > 0 ? m_fileWindow->devicePixelRatio() : 1.0;
+    return QPoint(qRound((p.x - rc.left) / dpr), qRound((p.y - rc.top) / dpr));
+}
+
+QString ShellController::dragActionModifier() const
+{
+    // Mirror QPlatformDrag::defaultAction: Ctrl+Shift / Alt -> Link,
+    // Ctrl -> Copy, Shift -> Move, none -> Move.
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    if (ctrl && shift)
+        return QStringLiteral("link");
+    if (ctrl)
+        return QStringLiteral("copy");
+    if (shift)
+        return QStringLiteral("move");
+    if (alt)
+        return QStringLiteral("link");
+    return QStringLiteral("move");
+}
+
 void ShellController::finishCloseFileWindow()
 {
     if (!m_fileWindow)

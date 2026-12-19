@@ -22,6 +22,7 @@ Item {
     property real pressY: 0
 
     signal clicked(bool ctrl, bool shift)
+    signal dragStarting()
     signal nameClicked(bool ctrl, bool shift)
     signal doubleClicked(bool ctrl, bool shift)
     signal rightClicked(real localX, real localY)
@@ -43,6 +44,7 @@ Item {
     Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
     Drag.proposedAction: Qt.MoveAction
     Drag.mimeData: ({ "text/uri-list": root.uriList() })
+    Drag.onDragFinished: root.dragging = false
 
     readonly property bool hovered: hover.hovered
 
@@ -155,6 +157,7 @@ Item {
             if (!pressed || !root.dragEnabled || root.dragging)
                 return
             if (Math.abs(event.x - root.pressX) > 6 || Math.abs(event.y - root.pressY) > 6) {
+                root.dragStarting()
                 root.dragging = true
                 root.dragged = true
             }

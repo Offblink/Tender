@@ -3752,11 +3752,15 @@ void TestCore::transferServiceQueueConflictAndUnlock()
                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         QVERIFY(h != INVALID_HANDLE_VALUE);
         QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+        QSignalSpy windowSpy(&svc, &FileTransferService::windowRequested);
         const int id3 = svc.enqueueMove({locked}, destDir);
         QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
         QCOMPARE(unlockSpy.at(0).at(0).toString(), locked);
         QCOMPARE(unlockSpy.at(0).at(1).toString(), QStringLiteral("move"));
         QVERIFY(svc.conflictInfo().isEmpty());
+        // Waiting for Unlock must not pop the transfer window after 1.2s.
+        QTest::qWait(1350);
+        QCOMPARE(windowSpy.count(), 0);
         svc.handleUnlockResult(locked, false);
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 5000);
         // Failed/cancelled tasks are discarded (not kept in the window).
@@ -3769,13 +3773,26 @@ void TestCore::transferServiceQueueConflictAndUnlock()
         QVERIFY(QFileInfo::exists(locked));
         QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 1, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+
+        // Rename lock conflict also goes straight to Unlock, never the transfer window.
+        const int unlockBefore = unlockSpy.count();
+        svc.enqueueRename(locked, QStringLiteral("locked2.txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == unlockBefore + 1, 5000);
+        QCOMPARE(unlockSpy.at(unlockBefore).at(1).toString(), QStringLiteral("rename"));
+        QTest::qWait(1350);
+        QCOMPARE(windowSpy.count(), 0);
+        svc.handleUnlockResult(locked, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 4, 5000);
+        QVERIFY(QFileInfo::exists(locked));
+        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 2, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
         CloseHandle(h);
 
         const int id3b = svc.enqueueMove({locked}, destDir);
-        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 4, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 5, 5000);
         QVERIFY(!QFileInfo::exists(locked));
         QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt")))));
-        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 2, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 3, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
         Q_UNUSED(id1);
         Q_UNUSED(id3b);

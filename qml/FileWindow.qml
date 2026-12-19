@@ -20,6 +20,12 @@ Window {
     property bool maximized: false
     property bool maxAnimating: false
     property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
+    property var grabResult: null
+    property Item draggingCard: null
+    property string dragTargetLabel: ""
+    property string dragOverlayAction: "move"
+    property real dragCursorX: 0
+    property real dragCursorY: 0
     property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
@@ -143,84 +149,157 @@ Window {
         win.handleDroppedPaths(paths, targetPath, recycleTarget, action)
     }
 
+    function currentFolderLabel() {
+        if (File.recycleView)
+            return "回收站"
+        if (File.breadcrumb && File.breadcrumb.length > 0)
+            return File.breadcrumb[File.breadcrumb.length - 1].name
+        return "当前目录"
+    }
+
+    function updateDragPointer() {
+        if (!win.draggingCard)
+            return
+        var p = App.fileWindowCursorPos()
+        win.dragCursorX = p.x
+        win.dragCursorY = p.y
+        win.dragOverlayAction = App.dragActionModifier()
+    }
+
+    function dragOverlayLabel() {
+        var act = win.dragOverlayAction
+        var prefix = act === "copy" ? "复制" : (act === "link" ? "快捷方式" : "移动")
+        if (win.dragTargetLabel.length > 0)
+            return prefix + "到 " + win.dragTargetLabel
+        return prefix
+    }
+
+    function cancelMaxAnimation() {
+        if (!win.maxAnimating)
+            return
+        snapAnim.stop()
+        snapWin.visible = false
+        snapImage.source = ""
+        win.grabResult = null
+        win.maxAnimating = false
+        surface.opacity = 1
+    }
+
+    function finishMaximizeInstant(newMax, target, oldRect, keepNormal) {
+        if (keepNormal)
+            win.normalGeometry = oldRect
+        win.maximized = newMax
+        win.x = target.x
+        win.y = target.y
+        win.width = target.width
+        win.height = target.height
+        win.maxAnimating = false
+    }
+
     function toggleMaximize() {
         if (win.maxAnimating)
             return
+        const oldRect = Qt.rect(win.x, win.y, win.width, win.height)
+        const newMax = !win.maximized
+        let target
+        if (newMax)
+            target = App.screenAvailableGeometry(oldRect.x + oldRect.width / 2,
+                                                 oldRect.y + oldRect.height / 2)
+        else
+            target = win.normalGeometry
         if (App.reducedMotion) {
-            win.maximized = !win.maximized
-            if (win.maximized) {
-                win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
-                var a = App.screenAvailableGeometry(win.x + win.width / 2,
-                                                    win.y + win.height / 2)
-                win.x = a.x
-                win.y = a.y
-                win.width = a.width
-                win.height = a.height
-            } else {
-                var g = win.normalGeometry
-                win.x = g.x
-                win.y = g.y
-                win.width = g.width
-                win.height = g.height
-            }
+            finishMaximizeInstant(newMax, target, oldRect, newMax)
             return
         }
-        var target
-        if (!win.maximized) {
-            win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
-            target = App.screenAvailableGeometry(win.x + win.width / 2,
-                                                 win.y + win.height / 2)
-        } else {
-            target = win.normalGeometry
-        }
-        win.maximized = !win.maximized
         win.maxAnimating = true
-        maxAnimX.from = win.x
-        maxAnimX.to = target.x
-        maxAnimY.from = win.y
-        maxAnimY.to = target.y
-        maxAnimW.from = win.width
-        maxAnimW.to = target.width
-        maxAnimH.from = win.height
-        maxAnimH.to = target.height
-        maxAnim.restart()
+        // Snapshot the current content, switch the real window instantly and
+        // animate a single GPU-scaled image over a topmost overlay window.
+        // (Resizing the layered QML window per frame caused the jank/slow feel.)
+        surface.grabToImage(function(result) {
+            if (!win.maxAnimating || !win.visible) {
+                if (win.grabResult) {
+                    win.grabResult = null
+                    surface.opacity = 1
+                }
+                return
+            }
+            if (!result) {
+                finishMaximizeInstant(newMax, target, oldRect, newMax)
+                return
+            }
+            win.grabResult = result
+            snapImage.source = result.url
+            const ux = Math.min(oldRect.x, target.x)
+            const uy = Math.min(oldRect.y, target.y)
+            const uw = Math.max(oldRect.x + oldRect.width, target.x + target.width) - ux
+            const uh = Math.max(oldRect.y + oldRect.height, target.y + target.height) - uy
+            snapWin.x = ux
+            snapWin.y = uy
+            snapWin.width = Math.max(1, uw)
+            snapWin.height = Math.max(1, uh)
+            snapImage.x = oldRect.x - ux
+            snapImage.y = oldRect.y - uy
+            snapImage.width = oldRect.width
+            snapImage.height = oldRect.height
+            snapWin.visible = true
+            surface.opacity = 0
+            if (newMax)
+                win.normalGeometry = oldRect
+            win.maximized = newMax
+            win.x = target.x
+            win.y = target.y
+            win.width = target.width
+            win.height = target.height
+            snapAnim.stop()
+            snapX.from = snapImage.x
+            snapX.to = target.x - ux
+            snapY.from = snapImage.y
+            snapY.to = target.y - uy
+            snapW.from = snapImage.width
+            snapW.to = target.width
+            snapH.from = snapImage.height
+            snapH.to = target.height
+            snapAnim.start()
+        })
     }
 
     ParallelAnimation {
-        id: maxAnim
+        id: snapAnim
         NumberAnimation {
-            id: maxAnimX
-            target: win
+            id: snapX
+            target: snapImage
             property: "x"
-            duration: 240
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
+            duration: 140
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
-            id: maxAnimY
-            target: win
+            id: snapY
+            target: snapImage
             property: "y"
-            duration: 240
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
+            duration: 140
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
-            id: maxAnimW
-            target: win
+            id: snapW
+            target: snapImage
             property: "width"
-            duration: 240
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
+            duration: 140
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
-            id: maxAnimH
-            target: win
+            id: snapH
+            target: snapImage
             property: "height"
-            duration: 240
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
+            duration: 140
+            easing.type: Easing.OutCubic
         }
-        onStopped: win.maxAnimating = false
+        onStopped: {
+            snapWin.visible = false
+            snapImage.source = ""
+            win.grabResult = null
+            surface.opacity = 1
+            win.maxAnimating = false
+        }
     }
 
     // Frameless window resize handles (8 edges/corners). Thin strips so they
@@ -258,6 +337,7 @@ Window {
     }
 
     function playClose() {
+        win.cancelMaxAnimation()
         openAnim.stop()
         minimizeAnim.stop()
         if (App.reducedMotion) {
@@ -270,6 +350,7 @@ Window {
     function playMinimize() {
         if (win.visibility === Window.Minimized || win.minimizeRequested)
             return
+        win.cancelMaxAnimation()
         openAnim.stop()
         closeAnim.stop()
         if (App.reducedMotion) {
@@ -285,6 +366,8 @@ Window {
             win.closingRequested = false
             if (!win.wasMinimized)
                 win.playOpen(false)
+        } else {
+            win.cancelMaxAnimation()
         }
     }
     onVisibilityChanged: (visibility) => {
@@ -386,6 +469,33 @@ Window {
     onClosing: function(close) {
         close.accepted = false
         App.closeFileWindow()
+    }
+
+    // Topmost transient overlay used only during maximize/restore: it shows a
+    // single snapshot image and animates its geometry on the GPU instead of
+    // resizing the layered QML window frame by frame.
+    Window {
+        id: snapWin
+        objectName: "fileSnapWindow"
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        visible: false
+        Image {
+            id: snapImage
+            fillMode: Image.Stretch
+            smooth: true
+            cache: false
+        }
+    }
+
+    Timer {
+        id: dragPollTimer
+        interval: 40
+        repeat: true
+        running: win.draggingCard !== null
+        triggeredOnStart: true
+        onTriggered: win.updateDragPointer()
     }
 
     // ---------------- menus / dialogs ----------------
@@ -628,6 +738,14 @@ Window {
             enabled: !!(sr.rowData && sr.rowData.path) && !sr.current
                 && !(win.recycleView
                     && String(sr.rowData.path).toLowerCase() === "shell:recyclebinfolder")
+            onEntered: (drag) => {
+                if (sr.rowData)
+                    win.dragTargetLabel = sr.rowData.name
+            }
+            onExited: {
+                if (sr.rowData && win.dragTargetLabel === sr.rowData.name)
+                    win.dragTargetLabel = ""
+            }
             onDropped: (drop) => {
                 if (sr.rowData && sr.rowData.path)
                     win.acceptDrop(drop, sr.rowData.path,
@@ -892,6 +1010,11 @@ Window {
                     if (!win.recycleView)
                         win.handleDroppedPaths(paths, target, false, action)
                 }
+                onDragTargetEntered: (name) => { win.dragTargetLabel = name }
+                onDragTargetExited: (name) => {
+                    if (win.dragTargetLabel === name)
+                        win.dragTargetLabel = ""
+                }
             }
         }
 
@@ -1099,6 +1222,15 @@ Window {
                                             anchors.fill: parent
                                             enabled: !!(quickSlot.item && quickSlot.item.path)
                                                 && !quickSlot.current
+                                            onEntered: (drag) => {
+                                                if (quickSlot.item)
+                                                    win.dragTargetLabel = quickSlot.item.name
+                                            }
+                                            onExited: {
+                                                if (quickSlot.item
+                                                        && win.dragTargetLabel === quickSlot.item.name)
+                                                    win.dragTargetLabel = ""
+                                            }
                                             onDropped: (drop) => {
                                                 if (quickSlot.item && quickSlot.item.path)
                                                     win.acceptDrop(drop, quickSlot.item.path, false)
@@ -1207,6 +1339,11 @@ Window {
                     DropArea {
                         anchors.fill: parent
                         enabled: !win.recycleView
+                        onEntered: (drag) => { win.dragTargetLabel = win.currentFolderLabel() }
+                        onExited: {
+                            if (win.dragTargetLabel === win.currentFolderLabel())
+                                win.dragTargetLabel = ""
+                        }
                         onDropped: (drop) => win.acceptDrop(drop, File.path, false)
                     }
 
@@ -1255,6 +1392,19 @@ Window {
                                 renaming: win.renamePath === cardSlot.path
                                 dragEnabled: win.renamePath.length === 0
                                 dragPaths: cardSlot.selected ? File.selectedPaths() : [cardSlot.path]
+                                onDragStarting: {
+                                    win.draggingCard = card
+                                    win.dragTargetLabel = ""
+                                    win.updateDragPointer()
+                                    dragPollTimer.restart()
+                                }
+                                onDraggingChanged: {
+                                    if (!card.dragging && win.draggingCard === card) {
+                                        win.draggingCard = null
+                                        win.dragTargetLabel = ""
+                                        dragPollTimer.stop()
+                                    }
+                                }
                                 onClicked: (ctrl, shift) => {
                                     File.selectRow(cardSlot.index, ctrl, shift)
                                     grid.currentIndex = cardSlot.index
@@ -1292,6 +1442,11 @@ Window {
                                 anchors.fill: parent
                                 enabled: cardSlot.isDir && !win.recycleView
                                     && win.renamePath.length === 0
+                                onEntered: (drag) => { win.dragTargetLabel = cardSlot.name }
+                                onExited: {
+                                    if (win.dragTargetLabel === cardSlot.name)
+                                        win.dragTargetLabel = ""
+                                }
                                 onDropped: (drop) => win.acceptDrop(drop, cardSlot.path, false)
                             }
 
@@ -1448,6 +1603,48 @@ Window {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
+            }
+        }
+
+        // ---------------- drag action indicator (native-like tooltip) ----------------
+        Item {
+            id: dragOverlay
+            z: 3000
+            visible: win.draggingCard !== null
+            x: Math.min(Math.max(4, win.dragCursorX + 18), Math.max(4, surface.width - width - 4))
+            y: Math.min(Math.max(4, win.dragCursorY + 18), Math.max(4, surface.height - height - 4))
+            width: dragOverlayRow.implicitWidth + 24
+            height: 34
+            Rectangle {
+                anchors.fill: parent
+                radius: Expressive.shapeFull
+                color: Expressive.surfaceContainerHighest
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.8)
+                opacity: 0.97
+            }
+            Row {
+                id: dragOverlayRow
+                anchors.centerIn: parent
+                spacing: 8
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: win.dragOverlayAction === "copy"
+                        ? "＋"
+                        : (win.dragOverlayAction === "link" ? "↗" : "→")
+                    color: App.accentColor
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 16
+                    font.weight: 700
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: win.dragOverlayLabel()
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.labelMedium.size
+                    font.weight: 500
+                }
             }
         }
 

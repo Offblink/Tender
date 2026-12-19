@@ -9,6 +9,8 @@ Item {
     property bool dropEnabled: true
     signal navigateRequested(string target)
     signal pathsDropped(var paths, string target, string action)
+    signal dragTargetEntered(string name)
+    signal dragTargetExited(string name)
     implicitHeight: 40
 
     readonly property real sepWidth: 16
@@ -138,6 +140,14 @@ Item {
                         anchors.fill: parent
                         enabled: root.dropEnabled && !root.editing
                             && !!(crumb.seg && crumb.seg.path)
+                        onEntered: (drag) => {
+                            if (crumb.seg)
+                                root.dragTargetEntered(crumb.seg.name)
+                        }
+                        onExited: {
+                            if (crumb.seg)
+                                root.dragTargetExited(crumb.seg.name)
+                        }
                         onDropped: (drop) => {
                             var paths = []
                             if (drop.source && drop.source.dragPaths

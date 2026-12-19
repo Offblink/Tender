@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QList>
 #include <QObject>
+#include <QPoint>
 #include <QRect>
 #include <QString>
 #include <QTimer>
@@ -152,6 +153,8 @@ public:
     Q_INVOKABLE void closeFileWindow();
     Q_INVOKABLE void finishCloseFileWindow();
     Q_INVOKABLE QRect screenAvailableGeometry(int x, int y) const;
+    Q_INVOKABLE QPoint fileWindowCursorPos() const;
+    Q_INVOKABLE QString dragActionModifier() const;
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
 
     QString accentName() const;
