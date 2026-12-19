@@ -11,8 +11,6 @@
 
 #include "core/UnlockService.h"
 
-#include "core/Settings.h"
-
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -1303,7 +1301,9 @@ private:
     const std::atomic_bool *m_cancel = nullptr;
 };
 
-// ---------------- Explorer context menu registry ----------------
+// ---------------- Legacy Explorer context menu cleanup ----------------
+// Unlock is triggered automatically on conflicts, so the old right-click
+// "Unlock" submenu (Tender and Explorer) is retired; remove stale keys once.
 
 const wchar_t *const kUnlockMounts[] = {
     L"Software\\Classes\\*\\shell\\Unlock",
@@ -1311,22 +1311,6 @@ const wchar_t *const kUnlockMounts[] = {
     L"Software\\Classes\\lnkfile\\shell\\Unlock",
 };
 const wchar_t *const kUnlockSubMenu = L"Software\\Classes\\Unlock.Menu";
-
-bool regSetString(HKEY root, const QString &subKey, const QString &valueName, const QString &value)
-{
-    HKEY key = nullptr;
-    const QString nativeKey = QDir::toNativeSeparators(subKey);
-    if (RegCreateKeyExW(root, reinterpret_cast<LPCWSTR>(nativeKey.utf16()), 0, nullptr, 0,
-                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-        return false;
-    const std::wstring name = valueName.toStdWString();
-    const std::wstring data = value.toStdWString();
-    const LONG rc = RegSetValueExW(key, name.c_str(), 0, REG_SZ,
-                                   reinterpret_cast<const BYTE *>(data.c_str()),
-                                   static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
-    RegCloseKey(key);
-    return rc == ERROR_SUCCESS;
-}
 
 void regDeleteTree(const wchar_t *subKey)
 {
@@ -1342,63 +1326,19 @@ bool regKeyExists(const wchar_t *subKey)
     return true;
 }
 
-bool unlockMenuInstalled()
+void removeLegacyUnlockContextMenu()
 {
+    bool any = false;
     for (const wchar_t *mount : kUnlockMounts) {
         if (regKeyExists(mount))
-            return true;
-    }
-    return false;
-}
-
-bool writeUnlockContextMenu(bool enabled, const QString &exePath, QString *error)
-{
-    if (error) error->clear();
-    for (const wchar_t *mount : kUnlockMounts)
+            any = true;
         regDeleteTree(mount);
+    }
+    if (regKeyExists(kUnlockSubMenu))
+        any = true;
     regDeleteTree(kUnlockSubMenu);
-    if (!enabled) {
+    if (any)
         SHChangeNotify(0x08000000, 0, nullptr, nullptr);
-        return true;
-    }
-    const QString exe = QDir::toNativeSeparators(exePath);
-    if (exe.isEmpty()) {
-        if (error) *error = QStringLiteral("无法确定 Tender.exe 路径");
-        return false;
-    }
-    const QString icon = QStringLiteral("\"%1\",0").arg(exe);
-    bool ok = true;
-    for (const wchar_t *mount : kUnlockMounts) {
-        const QString key = QString::fromWCharArray(mount);
-        ok = regSetString(HKEY_CURRENT_USER, key, QStringLiteral("MUIVerb"),
-                          QStringLiteral("Unlock(&U)")) && ok;
-        ok = regSetString(HKEY_CURRENT_USER, key, QStringLiteral("Icon"), icon) && ok;
-        ok = regSetString(HKEY_CURRENT_USER, key, QStringLiteral("ExtendedSubCommandsKey"),
-                          QStringLiteral("Unlock.Menu")) && ok;
-        ok = regSetString(HKEY_CURRENT_USER, key, QStringLiteral("MultiSelectModel"),
-                          QStringLiteral("Single")) && ok;
-    }
-    struct Verb { const wchar_t *id; const wchar_t *label; const wchar_t *hint; };
-    const Verb verbs[] = {
-        {L"01move", L"强制移动到…", L"move"},
-        {L"02delete", L"强制删除", L"delete"},
-        {L"03rename", L"强制重命名…", L"rename"},
-    };
-    for (const Verb &verb : verbs) {
-        const QString base = QString::fromWCharArray(kUnlockSubMenu)
-            + QStringLiteral("\\shell\\") + QString::fromWCharArray(verb.id);
-        ok = regSetString(HKEY_CURRENT_USER, base, QStringLiteral("MUIVerb"),
-                          QString::fromWCharArray(verb.label)) && ok;
-        const QString cmd = QLatin1Char('"') + exe
-            + QStringLiteral("\" --unlock-context \"%1\" --unlock-action-hint ")
-            + QString::fromWCharArray(verb.hint);
-        ok = regSetString(HKEY_CURRENT_USER, base + QStringLiteral("\\command"),
-                          QString(), cmd) && ok;
-    }
-    SHChangeNotify(0x08000000, 0, nullptr, nullptr);
-    if (!ok && error)
-        *error = QStringLiteral("写入右键菜单注册表失败");
-    return ok;
 }
 
 } // namespace
@@ -1563,43 +1503,10 @@ int UnlockService::runScheduleSync(const QString &manifestPath, const QString &l
 
 // ---------------- QObject wrapper for QML ----------------
 
-UnlockService::UnlockService(Settings *settings, QObject *parent)
+UnlockService::UnlockService(QObject *parent)
     : QObject(parent)
-    , m_settings(settings)
 {
-    bool enabled = false;
-    if (m_settings) {
-        if (m_settings->hasUnlockContextMenuSetting()) {
-            enabled = m_settings->unlockContextMenu();
-        } else {
-            enabled = unlockMenuInstalled();
-            m_settings->setUnlockContextMenu(enabled);
-        }
-    } else {
-        enabled = unlockMenuInstalled();
-    }
-    m_contextMenuEnabled = enabled;
-    QString err;
-    if (!writeUnlockContextMenu(enabled, QCoreApplication::applicationFilePath(), &err)) {
-        m_contextMenuError = err;
-        m_contextMenuEnabled = false;
-    }
-}
-
-bool UnlockService::setContextMenuEnabled(bool enabled)
-{
-    QString err;
-    if (!writeUnlockContextMenu(enabled, QCoreApplication::applicationFilePath(), &err)) {
-        m_contextMenuError = err;
-        emit contextMenuChanged();
-        return false;
-    }
-    m_contextMenuError.clear();
-    m_contextMenuEnabled = enabled;
-    if (m_settings)
-        m_settings->setUnlockContextMenu(enabled);
-    emit contextMenuChanged();
-    return true;
+    removeLegacyUnlockContextMenu();
 }
 
 void UnlockService::setContextPath(const QString &path, const QString &actionHint)

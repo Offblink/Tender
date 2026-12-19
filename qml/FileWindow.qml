@@ -226,7 +226,7 @@ Window {
     function animateGeometryTo(target, settleKind) {
         win.maxAnimating = true
         App.animateWindowGeometry(win, target.x, target.y, target.width, target.height,
-                                  App.reducedMotion ? 1 : 200)
+                                  App.reducedMotion ? 1 : 120)
         if (App.reducedMotion) {
             maxAnim.stop()
             surface.scale = 1
@@ -315,14 +315,14 @@ Window {
             target: surface
             property: "scale"
             to: 1
-            duration: 120
+            duration: 90
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: surface
             property: "opacity"
             to: 1
-            duration: 120
+            duration: 90
             easing.type: Easing.OutCubic
         }
     }

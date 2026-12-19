@@ -186,6 +186,9 @@ bool FileContextMenuClient::isDuplicateShellItem(const QVariantMap &item, bool b
     if (verb == QStringLiteral("copyaspath") || label == QStringLiteral("复制文件地址")
         || lower == QStringLiteral("copy as path"))
         return true;
+    // Unlock opens automatically on conflicts; hide legacy shell verbs.
+    if (verb.startsWith(QStringLiteral("unlock")) || lower.startsWith(QStringLiteral("unlock")))
+        return true;
     return false;
 }
 

@@ -21,6 +21,7 @@ public:
     static constexpr int KeyRight = 0x27;
     static constexpr int KeyDown = 0x28;
     static constexpr int KeyC = 0x43;
+    static constexpr int KeyD = 0x44;
     static constexpr int KeyE = 0x45;
     static constexpr int KeyS = 0x53;
     static constexpr int KeyR = 0x52;
@@ -111,6 +112,7 @@ private:
     bool m_settingsKeyDown = false;
     bool m_runKeyDown = false;
     bool m_notificationsKeyDown = false;
+    bool m_showDesktopKeyDown = false;
 
     bool m_altDown = false;
     bool m_altCombo = false;

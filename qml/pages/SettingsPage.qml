@@ -585,7 +585,7 @@ Rectangle {
                 font.weight: Expressive.type.titleMedium.weight
             }
 
-            // Sub-options: dynamic wallpaper (Dyn) and file unlock (Unlock).
+            // Sub-options: dynamic wallpaper (Dyn).
             Rectangle {
                 width: parent.width
                 height: 64
@@ -824,31 +824,6 @@ Rectangle {
                         App.openPage("lock")
                     }
                 }
-            }
-
-            ToggleRow {
-                label: "文件解锁（资源管理器右键菜单）"
-                checked: Unlock.contextMenuEnabled
-                onToggled: (c) => Unlock.setContextMenuEnabled(c)
-            }
-
-            Text {
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "在资源管理器右键菜单中添加 Unlock 入口。"
-                color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
-            }
-
-            Text {
-                width: parent.width
-                wrapMode: Text.Wrap
-                visible: Unlock.contextMenuError.length > 0
-                text: Unlock.contextMenuError
-                color: Expressive.error
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }

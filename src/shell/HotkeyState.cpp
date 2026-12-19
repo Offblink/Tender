@@ -71,6 +71,7 @@ HotkeyState::Result HotkeyState::reset()
     m_settingsKeyDown = false;
     m_runKeyDown = false;
     m_notificationsKeyDown = false;
+    m_showDesktopKeyDown = false;
     m_altDown = false;
     m_altCombo = false;
     m_altInjected = false;
@@ -155,6 +156,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_settingsKeyDown = false;
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
+            m_showDesktopKeyDown = false;
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
@@ -177,6 +179,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_settingsKeyDown = false;
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
+            m_showDesktopKeyDown = false;
         }
         return r;
     }
@@ -293,6 +296,22 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     const bool swallowedModifier = m_winDown || m_altDown;
     if (!swallowedModifier)
         return r; // ordinary key, pass through
+
+    // Win+D -> Tender show desktop toggle (handled here, not forwarded: the
+    // OS Show Desktop skips Tender's topmost tool windows, leaving them on top).
+    if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk == KeyD) {
+        r.swallow = true;
+        if (down) {
+            if (!m_showDesktopKeyDown) {
+                m_showDesktopKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("showDesktop");
+            }
+        } else {
+            m_showDesktopKeyDown = false;
+        }
+        return r;
+    }
 
     // Win+Tab
     if (m_winDown && vk == KeyTab) {

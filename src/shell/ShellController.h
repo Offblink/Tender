@@ -186,7 +186,7 @@ public:
     /// Win+Arrow, maximize/restore). Targets are QWindow logical rects.
     /// Interrupts any in-flight transition from the current live geometry.
     Q_INVOKABLE void animateWindowGeometry(QObject *window, int x, int y, int w, int h,
-                                           int durationMs = 200);
+                                           int durationMs = 120);
     Q_INVOKABLE void cancelWindowGeometryAnimation(QObject *window);
     /// Show a top-level helper window at an exact geometry (position set
     /// BEFORE show() so the first frame never flashes at the stale origin).
@@ -487,6 +487,7 @@ private slots:
     void onHotkeyStart();
     void onHotkeyCharms();
     void onHotkeyNotifications();
+    void onHotkeyShowDesktop();
     void onWinTabShow();
     void onAltTabShow(bool backward);
     void onAltTabStep(int delta);
@@ -500,6 +501,8 @@ private:
     QRect primaryGeometry() const;
     void rememberForeground();
     void restorePreviousForeground();
+    void enterShowDesktop();
+    void leaveShowDesktop();
     void hideSwitcher();
     void updateThumbnails();
     void unregisterThumbnails();
@@ -599,6 +602,15 @@ private:
     bool m_notificationCenterClosing = false;
 
     HWND m_prevForeground = nullptr;
+
+    bool m_showDesktopActive = false;
+    QString m_showDesktopPage;
+    bool m_showDesktopPickerVisible = false;
+    bool m_showDesktopTransferVisible = false;
+    bool m_showDesktopUnlockVisible = false;
+    QList<HWND> m_showDesktopMinimized;
+    HWND m_showDesktopPrevForeground = nullptr;
+    QQuickWindow *m_showDesktopFocusWindow = nullptr;
 
     QString m_page;
     int m_pageDirection = 1;

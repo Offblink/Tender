@@ -51,6 +51,7 @@ signals:
     void volumeDownTapped();
     void muteTapped();
     void explorerTapped();
+    void showDesktopTapped();
     void windowSnapRequested(const QString &direction);
     void desktopPageRequested(const QString &command);
     void winTabShow();

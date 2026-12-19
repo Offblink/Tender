@@ -161,7 +161,6 @@ signals:
     void errorChanged();
     void openFolderRequested(const QString &path);
     void revealRequested(const QString &path, const QString &select);
-    void unlockRequested(const QString &path, const QString &hint);
     void pinRequested(const QString &path, const QString &target);
     void lockAppRequested(const QString &path);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,

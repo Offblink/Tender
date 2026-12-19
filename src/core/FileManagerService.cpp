@@ -2337,7 +2337,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
 {
     QVariantList items;
     QVariantList more;
-    const QString unlockLabel = QStringLiteral("Unlock");
 
     auto makeItem = [](const QString &id, const QString &label, const QString &shortcut,
                        bool enabled, const QVariantList &submenu, bool checked) {
@@ -2350,16 +2349,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("submenu"), submenu);
         map.insert(QStringLiteral("checked"), checked);
         return map;
-    };
-    auto unlockSubmenu = [&makeItem]() {
-        QVariantList sub;
-        sub.append(makeItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…"),
-                            QString(), true, QVariantList(), false));
-        sub.append(makeItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除"),
-                            QString(), true, QVariantList(), false));
-        sub.append(makeItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…"),
-                            QString(), true, QVariantList(), false));
-        return sub;
     };
     auto add = [&items, &makeItem](const QString &id, const QString &label,
                                    const QString &shortcut = QString(), bool enabled = true,
@@ -2386,7 +2375,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         }
         add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
-        addMore(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
         addMore(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"));
         addMoreContainer();
         return items;
@@ -2440,7 +2428,6 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         addMore(QStringLiteral("resetIcon"), QStringLiteral("恢复默认图标"));
     addMore(QStringLiteral("hideFile"), QStringLiteral("隐藏文件"), QString(), true, QVariantList(),
             (fileAttrs & FILE_ATTRIBUTE_HIDDEN) != 0);
-    addMore(QStringLiteral("unlock"), unlockLabel, QString(), true, unlockSubmenu());
     addMore(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
     addMoreContainer();
     return items;
@@ -2778,12 +2765,6 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             loadDirectory(parent, HistoryMode::NewEntry, {name});
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
-    } else if (action == QStringLiteral("unlockMove")) {
-        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("move"));
-    } else if (action == QStringLiteral("unlockDelete")) {
-        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("delete"));
-    } else if (action == QStringLiteral("unlockRename")) {
-        emit unlockRequested(path.isEmpty() ? m_path : path, QStringLiteral("rename"));
     } else if (action == QStringLiteral("newFolder")) {
         createNewFolder();
     } else if (action == QStringLiteral("refresh")) {

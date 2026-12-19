@@ -2117,16 +2117,6 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
         map.insert(QStringLiteral("checked"), checked);
         return map;
     };
-    auto unlockSubmenu = [&makeItem]() {
-        QVariantList sub;
-        sub.append(makeItem(QStringLiteral("unlockMove"), QStringLiteral("强制移动到…"),
-                            QString(), true, QVariantList(), false));
-        sub.append(makeItem(QStringLiteral("unlockDelete"), QStringLiteral("强制删除"),
-                            QString(), true, QVariantList(), false));
-        sub.append(makeItem(QStringLiteral("unlockRename"), QStringLiteral("强制重命名…"),
-                            QString(), true, QVariantList(), false));
-        return sub;
-    };
     auto add = [&items, &makeItem](const QString &id, const QString &label,
                                    const QString &shortcut = QString(), bool enabled = true,
                                    const QVariantList &submenu = QVariantList(),
@@ -2206,7 +2196,6 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
         addMore(QStringLiteral("pinQuick"),
                 pinned ? QStringLiteral("取消固定快速访问") : QStringLiteral("固定到快速访问"));
     }
-    addMore(QStringLiteral("unlock"), QStringLiteral("Unlock"), QString(), true, unlockSubmenu());
     addMore(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"));
     addMoreContainer();
     return items;
@@ -2286,12 +2275,6 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
         emit revealRequested(parent, name);
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
-    } else if (action == QStringLiteral("unlockMove")) {
-        emit unlockRequested(path, QStringLiteral("move"));
-    } else if (action == QStringLiteral("unlockDelete")) {
-        emit unlockRequested(path, QStringLiteral("delete"));
-    } else if (action == QStringLiteral("unlockRename")) {
-        emit unlockRequested(path, QStringLiteral("rename"));
     } else if (action == QStringLiteral("newFolder")) {
         m_pendingKnownKeys.clear();
         for (const Item &it : m_items)

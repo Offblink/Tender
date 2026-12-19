@@ -133,6 +133,7 @@ private slots:
     void windowFilter();
     void hotkeyWinTap();
     void hotkeyWinComboForwards();
+    void hotkeyShowDesktop();
     void hotkeyWinCharms();
     void hotkeyWinSettings();
     void hotkeyWinN();
@@ -733,6 +734,42 @@ void TestCore::hotkeyWinComboForwards()
     r = st.onKey(HotkeyState::KeyLWin, true, true);
     QVERIFY(!r.swallow);
     QVERIFY(r.inject.isEmpty());
+}
+
+void TestCore::hotkeyShowDesktop()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyD, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("showDesktop"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat must not retrigger while D is held.
+    r = st.onKey(HotkeyState::KeyD, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyD, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Win release after a handled combo must not open the start screen.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Win released before D: D key-up passes through, next press fires again.
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyD, true, false);
+    QCOMPARE(r.action, QStringLiteral("showDesktop"));
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, false, false).swallow);
+    r = st.onKey(HotkeyState::KeyD, false, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QCOMPARE(st.onKey(HotkeyState::KeyD, true, false).action, QStringLiteral("showDesktop"));
 }
 
 void TestCore::hotkeyWinCharms()
@@ -1903,7 +1940,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(!itemTop.contains(QStringLiteral("unlock")));
         QVERIFY(itemIds.contains(QStringLiteral("pinQuick")));
         QVERIFY(!itemIds.contains(QStringLiteral("compress")));
-        QVERIFY(itemIds.contains(QStringLiteral("unlock")));
+        QVERIFY(!itemIds.contains(QStringLiteral("unlock")));
         QVERIFY(!itemIds.contains(QStringLiteral("properties")));
         QVERIFY(!itemIds.contains(QStringLiteral("runAsAdmin")));
         const QStringList backdropTop = topIds(QString(), true);
@@ -1920,7 +1957,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(backdropTop.contains(QStringLiteral("moreOptions")));
         QVERIFY(!backdropTop.contains(QStringLiteral("openTerminal")));
         QVERIFY(!backdropIds.contains(QStringLiteral("openTerminal")));
-        QVERIFY(backdropIds.contains(QStringLiteral("unlock")));
+        QVERIFY(!backdropIds.contains(QStringLiteral("unlock")));
 
         // lnk item (even an empty one) still gets the regular file menu.
         const QString lnkPath = d.filePath(QStringLiteral("short.lnk"));
@@ -1947,7 +1984,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QVERIFY(exeIds.contains(QStringLiteral("openLocation")));
         QVERIFY(lnkIds.contains(QStringLiteral("lockApp")));
 
-        // R0.1: Unlock is a submenu labelled exactly "Unlock" (no bare action).
+        // Unlock opens automatically on conflicts; no Unlock menu entry remains.
         auto findItem = [](const QVariantList &list, const QString &id) {
             for (const QVariant &v : list) {
                 if (v.toMap().value(QStringLiteral("id")).toString() == id)
@@ -1959,16 +1996,7 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         const QVariantMap moreItem = findItem(itemMenu, QStringLiteral("moreOptions"));
         QVERIFY(!moreItem.isEmpty());
         const QVariantList moreSub = moreItem.value(QStringLiteral("submenu")).toList();
-        const QVariantMap unlockItem = findItem(moreSub, QStringLiteral("unlock"));
-        QCOMPARE(unlockItem.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
-        const QVariantList unlockSub = unlockItem.value(QStringLiteral("submenu")).toList();
-        QCOMPARE(unlockSub.size(), 3);
-        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockMove")).value(QStringLiteral("label")).toString(),
-                 QStringLiteral("强制移动到…"));
-        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockDelete")).value(QStringLiteral("label")).toString(),
-                 QStringLiteral("强制删除"));
-        QCOMPARE(findItem(unlockSub, QStringLiteral("unlockRename")).value(QStringLiteral("label")).toString(),
-                 QStringLiteral("强制重命名…"));
+        QVERIFY(findItem(moreSub, QStringLiteral("unlock")).isEmpty());
         auto findDeep = [&findItem, &svc](const QString &path, bool backdrop, const QString &id) {
             const QVariantList list = svc.contextMenuItems(path, backdrop);
             const QVariantMap direct = findItem(list, id);
@@ -1977,34 +2005,18 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
             const QVariantMap more = findItem(list, QStringLiteral("moreOptions"));
             return findItem(more.value(QStringLiteral("submenu")).toList(), id);
         };
-        const QVariantMap backdropUnlock = findDeep(QString(), true, QStringLiteral("unlock"));
-        QCOMPARE(backdropUnlock.value(QStringLiteral("label")).toString(), QStringLiteral("Unlock"));
-        QCOMPARE(backdropUnlock.value(QStringLiteral("submenu")).toList().size(), 3);
+        QVERIFY(findDeep(QString(), true, QStringLiteral("unlock")).isEmpty());
+        QVERIFY(findDeep(txtPath, false, QStringLiteral("unlock")).isEmpty());
         QVERIFY(!txtIds.contains(QStringLiteral("lockApp")));
         QVERIFY(!txtIds.contains(QStringLiteral("unlockMove")));
+        QVERIFY(!txtIds.contains(QStringLiteral("unlockDelete")));
+        QVERIFY(!txtIds.contains(QStringLiteral("unlockRename")));
         QCOMPARE(findDeep(exePath, false, QStringLiteral("lockApp"))
                      .value(QStringLiteral("label")).toString(),
                  QStringLiteral("设置应用锁"));
         QCOMPARE(findDeep(lnkPath, false, QStringLiteral("lockApp"))
                      .value(QStringLiteral("label")).toString(),
                  QStringLiteral("设置应用锁"));
-
-        // R0.1: unlock submenu hints + lockApp signal.
-        QSignalSpy unlockSpy(&svc, &FileManagerService::unlockRequested);
-        svc.invokeContextMenu(QStringLiteral("unlock"), txtPath);
-        QCOMPARE(unlockSpy.count(), 0);
-        svc.invokeContextMenu(QStringLiteral("unlockMove"), txtPath);
-        QCOMPARE(unlockSpy.count(), 1);
-        QCOMPARE(unlockSpy.at(0).at(0).toString(), txtPath);
-        QCOMPARE(unlockSpy.at(0).at(1).toString(), QStringLiteral("move"));
-        svc.invokeContextMenu(QStringLiteral("unlockDelete"), txtPath);
-        svc.invokeContextMenu(QStringLiteral("unlockRename"), txtPath);
-        QCOMPARE(unlockSpy.count(), 3);
-        QCOMPARE(unlockSpy.at(1).at(1).toString(), QStringLiteral("delete"));
-        QCOMPARE(unlockSpy.at(2).at(1).toString(), QStringLiteral("rename"));
-        svc.invokeContextMenu(QStringLiteral("unlockDelete"), QString());
-        QCOMPARE(unlockSpy.count(), 4);
-        QCOMPARE(unlockSpy.at(3).at(0).toString(), svc.path());
 
         QSignalSpy lockSpy(&svc, &FileManagerService::lockAppRequested);
         svc.invokeContextMenu(QStringLiteral("lockApp"), exePath);
@@ -4826,6 +4838,7 @@ void TestCore::fileContextMenuDuplicateFilter()
     fileItems << item(QStringLiteral("shell:verb:notepadpp"), QStringLiteral("使用 Notepad++ 打开"));
     fileItems << item(QStringLiteral("shell:verb:rename"), QStringLiteral("重命名"));
     fileItems << item(QStringLiteral("shell:verb:copyaspath"), QStringLiteral("复制文件地址"));
+    fileItems << item(QStringLiteral("shell:verb:Unlock"), QStringLiteral("Unlock(&U)"));
     fileItems << item(QStringLiteral("shell:verb:sendto"), QStringLiteral("发送到"));
     fileItems << item(QString(), QString(), true);
     const QVariantList filtered = FileContextMenuClient::filterDuplicateShellItems(fileItems, false);
@@ -4843,6 +4856,8 @@ void TestCore::fileContextMenuDuplicateFilter()
         item(QStringLiteral("shell:verb:openas"), QStringLiteral("Open with…")), false));
     QVERIFY(FileContextMenuClient::isDuplicateShellItem(
         item(QStringLiteral("shell:verb:rename"), QStringLiteral("Rename")), false));
+    QVERIFY(FileContextMenuClient::isDuplicateShellItem(
+        item(QStringLiteral("shell:verb:Unlock"), QStringLiteral("Unlock(&U)")), false));
 
     QVariantList backdropItems;
     backdropItems << item(QStringLiteral("shell:verb:new"), QStringLiteral("新建"));

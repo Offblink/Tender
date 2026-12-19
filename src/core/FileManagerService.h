@@ -215,7 +215,6 @@ signals:
     void statusChanged();
     void sortChanged();
     void locationsChanged();
-    void unlockRequested(const QString &path, const QString &hint);
     void pinRequested(const QString &path, const QString &target);
     void lockAppRequested(const QString &path);
     void revealRequested(int row);

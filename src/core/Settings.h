@@ -165,10 +165,6 @@ public:
     bool usageEnabled() const;
     void setUsageEnabled(bool value);
 
-    bool unlockContextMenu() const;
-    void setUnlockContextMenu(bool value);
-    bool hasUnlockContextMenuSetting() const;
-
 signals:
     void accentChanged();
     void themeModeChanged();

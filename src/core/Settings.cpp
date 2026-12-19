@@ -872,11 +872,6 @@ void Settings::setDynActive(bool value)
     m_settings.sync();
 }
 
-bool Settings::unlockContextMenu() const
-{
-    return m_settings.value(QStringLiteral("unlock.contextMenu"), false).toBool();
-}
-
 bool Settings::usageEnabled() const
 {
     return m_settings.value(QStringLiteral("usage.enabled"), true).toBool();
@@ -889,19 +884,6 @@ void Settings::setUsageEnabled(bool value)
     m_settings.setValue(QStringLiteral("usage.enabled"), value);
     m_settings.sync();
     emit usageEnabledChanged();
-}
-
-void Settings::setUnlockContextMenu(bool value)
-{
-    if (unlockContextMenu() == value && hasUnlockContextMenuSetting())
-        return;
-    m_settings.setValue(QStringLiteral("unlock.contextMenu"), value);
-    m_settings.sync();
-}
-
-bool Settings::hasUnlockContextMenuSetting() const
-{
-    return m_settings.contains(QStringLiteral("unlock.contextMenu"));
 }
 
 void Settings::writeAutostartRegistry(bool enabled)

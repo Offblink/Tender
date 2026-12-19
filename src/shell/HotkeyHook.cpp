@@ -460,6 +460,8 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit muteTapped();
     else if (action == QStringLiteral("explorer"))
         emit explorerTapped();
+    else if (action == QStringLiteral("showDesktop"))
+        emit showDesktopTapped();
     else if (action == QStringLiteral("winSnapLeft"))
         emit windowSnapRequested(QStringLiteral("left"));
     else if (action == QStringLiteral("winSnapRight"))

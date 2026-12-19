@@ -290,7 +290,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_lock, &LockService::overlayVisibleChanged, this,
             &ShellController::updateLockWindowState);
     m_wallpaper = new WallpaperService(m_settings, this);
-    m_unlock = new UnlockService(m_settings, this);
+    m_unlock = new UnlockService(this);
     m_usage = new UsageService(m_settings, icons, this);
 
     m_file = new FileManagerService(icons, m_settings, this);
@@ -311,8 +311,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             m_settings->setFileManagerLastPath(m_file->path());
         updateFileWindowTitle();
     });
-    connect(m_file, &FileManagerService::unlockRequested, this,
-            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
     connect(m_file, &FileManagerService::pinRequested, this,
             [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
     connect(m_file, &FileManagerService::lockAppRequested, this, [this](const QString &path) {
@@ -425,8 +423,6 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this](const QString &path, const QString &select) {
                 openFileWindow(path, select);
             });
-    connect(m_desktop, &DesktopIconService::unlockRequested, this,
-            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
     connect(m_desktop, &DesktopIconService::pinRequested, this,
             [this](const QString &path, const QString &where) {
                 if (where == QStringLiteral("quick")) {
@@ -519,6 +515,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     });
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::explorerTapped, this, [this]() { openFileWindow(); });
+    connect(m_hook, &HotkeyHook::showDesktopTapped, this, &ShellController::onHotkeyShowDesktop);
     connect(m_hook, &HotkeyHook::windowSnapRequested, this, [this](const QString &direction) {
         QQuickWindow *target = nullptr;
         if (m_fileWindow && m_fileWindow->isVisible() && m_fileWindow->isActive())
@@ -3103,6 +3100,7 @@ void ShellController::showTestNotification()
 {
     if (m_notifyService)
         m_notifyService->injectTestNotification();
+    MessageBeep(MB_ICONASTERISK);
 }
 
 void ShellController::updateNotificationWindow()
@@ -3464,6 +3462,185 @@ void ShellController::onAltTabCancel()
 {
     if (m_switcherMode == QStringLiteral("alt"))
         switcherCancel();
+}
+
+void ShellController::onHotkeyShowDesktop()
+{
+    if (lockActive())
+        return;
+    if (m_showDesktopActive) {
+        m_tracker->refreshNow();
+        bool reopened = false;
+        for (const QVariant &v : m_tracker->windows()) {
+            const QVariantMap item = v.toMap();
+            if (item.value(QStringLiteral("minimized")).toBool())
+                continue;
+            const HWND hwnd = winutil::stringToHwnd(item.value(QStringLiteral("hwnd")).toString());
+            if (hwnd && IsWindow(hwnd) && IsWindowVisible(hwnd)) {
+                reopened = true;
+                break;
+            }
+        }
+        if (!reopened) {
+            QQuickWindow *managed[] = {m_startWindow, m_charmsWindow, m_switcherWindow,
+                                       m_pageWindow, m_flyoutWindow, m_trayMenuWindow,
+                                       m_notificationCenterWindow, m_runWindow, m_unlockWindow,
+                                       m_pickerWindow, m_transferWindow};
+            for (QQuickWindow *w : managed) {
+                if (w && w->isVisible()) {
+                    reopened = true;
+                    break;
+                }
+            }
+        }
+        if (reopened) {
+            // Something was opened again after Show Desktop: restore the old
+            // snapshot, then take a fresh one covering the current state.
+            leaveShowDesktop();
+            enterShowDesktop();
+        } else {
+            leaveShowDesktop();
+        }
+        return;
+    }
+    enterShowDesktop();
+}
+
+void ShellController::enterShowDesktop()
+{
+    m_showDesktopPrevForeground = GetForegroundWindow();
+    QQuickWindow *focus = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow());
+    m_showDesktopFocusWindow = (focus == m_desktopWindow || focus == m_taskbarWindow) ? nullptr
+                                                                                     : focus;
+    m_showDesktopPage.clear();
+    m_showDesktopPickerVisible = false;
+    m_showDesktopTransferVisible = false;
+    m_showDesktopUnlockVisible = false;
+    m_showDesktopMinimized.clear();
+    m_showDesktopActive = true;
+
+    // Dismiss transient shell surfaces (not restored on the second Win+D).
+    if (m_startClosing) {
+        m_startClosing = false;
+        emit startClosingChanged();
+    }
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    if (m_charmsClosing) {
+        m_charmsClosing = false;
+        emit charmsClosingChanged();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        m_charmsWindow->hide();
+    if (m_switcherWindow && m_switcherWindow->isVisible())
+        hideSwitcher();
+    m_flyoutAutoHideTimer.stop();
+    m_flyoutQuick = false;
+    if (m_flyoutClosing) {
+        m_flyoutClosing = false;
+        emit flyoutClosingChanged();
+    }
+    if (m_flyoutWindow && m_flyoutWindow->isVisible())
+        m_flyoutWindow->hide();
+    if (m_trayMenuClosing) {
+        m_trayMenuClosing = false;
+        emit trayMenuClosingChanged();
+    }
+    if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
+        m_trayMenuWindow->hide();
+    if (m_notificationCenterClosing) {
+        m_notificationCenterClosing = false;
+        emit notificationCenterClosingChanged();
+    }
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        m_notificationCenterWindow->hide();
+    if (m_runWindow && m_runWindow->isVisible())
+        hideRunWindow(false);
+
+    // App-like Tender windows: remember and restore on the second Win+D.
+    if (m_pageWindow && m_pageWindow->isVisible()) {
+        m_showDesktopPage = m_page;
+        closePage();
+    }
+    if (m_pickerWindow && m_pickerWindow->isVisible()) {
+        m_showDesktopPickerVisible = true;
+        finishHidePicker();
+    }
+    if (m_transferWindow && m_transferWindow->isVisible()) {
+        m_showDesktopTransferVisible = true;
+        QMetaObject::invokeMethod(m_transferWindow, "cancelFadeOut");
+        m_transferWindow->hide();
+    }
+    if (m_unlockWindow && m_unlockWindow->isVisible()) {
+        m_showDesktopUnlockVisible = true;
+        m_unlockWindow->hide();
+    }
+
+    // Minimize every open app window; FileWindow is registered with the
+    // tracker, so it participates like a regular window.
+    m_tracker->refreshNow();
+    for (const QVariant &v : m_tracker->windows()) {
+        const QVariantMap item = v.toMap();
+        if (item.value(QStringLiteral("minimized")).toBool())
+            continue;
+        const HWND hwnd = winutil::stringToHwnd(item.value(QStringLiteral("hwnd")).toString());
+        if (!hwnd || !IsWindow(hwnd) || IsIconic(hwnd))
+            continue;
+        WindowTracker::minimizeWindow(hwnd);
+        m_showDesktopMinimized.append(hwnd);
+    }
+    if (!m_showDesktopMinimized.isEmpty())
+        m_tracker->refreshNow();
+}
+
+void ShellController::leaveShowDesktop()
+{
+    if (!m_showDesktopActive)
+        return;
+    m_showDesktopActive = false;
+    const QList<HWND> toRestore = m_showDesktopMinimized;
+    m_showDesktopMinimized.clear();
+    const QString page = m_showDesktopPage;
+    m_showDesktopPage.clear();
+    const bool picker = m_showDesktopPickerVisible;
+    m_showDesktopPickerVisible = false;
+    const bool transfer = m_showDesktopTransferVisible;
+    m_showDesktopTransferVisible = false;
+    const bool unlock = m_showDesktopUnlockVisible;
+    m_showDesktopUnlockVisible = false;
+
+    for (HWND hwnd : toRestore) {
+        if (hwnd && IsWindow(hwnd) && IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+    }
+    if (!page.isEmpty() && m_pageWindow && !m_pageWindow->isVisible())
+        openPage(page);
+    if (picker && m_pickerWindow) {
+        m_pickerWindow->show();
+        forceForeground(m_pickerWindow);
+    }
+    if (transfer && m_transferWindow) {
+        m_transferWindow->show();
+        forceForeground(m_transferWindow);
+    }
+    if (unlock && m_unlockWindow) {
+        m_unlockWindow->show();
+        forceForeground(m_unlockWindow);
+    }
+
+    HWND target = nullptr;
+    if (m_showDesktopFocusWindow && m_showDesktopFocusWindow->isVisible())
+        target = reinterpret_cast<HWND>(m_showDesktopFocusWindow->winId());
+    if (!target && m_showDesktopPrevForeground
+        && !winutil::isWindowOurs(m_showDesktopPrevForeground)
+        && IsWindow(m_showDesktopPrevForeground)
+        && IsWindowVisible(m_showDesktopPrevForeground))
+        target = m_showDesktopPrevForeground;
+    if (target && IsWindow(target) && IsWindowVisible(target))
+        WindowTracker::activateWindow(target);
+    m_showDesktopFocusWindow = nullptr;
+    m_showDesktopPrevForeground = nullptr;
+    m_tracker->refreshNow();
 }
 
 // ---------------- Taskbar ----------------
