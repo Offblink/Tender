@@ -398,6 +398,7 @@ public:
     Q_INVOKABLE bool powerAction(const QString &action);
     Q_INVOKABLE void setTaskbarDrag(bool active);
     QRect primaryGeometryPublic() const { return primaryGeometry(); }
+    Q_INVOKABLE int desktopSafeBottom() const;
     Q_INVOKABLE void requestQuit();
 
     void showStart();

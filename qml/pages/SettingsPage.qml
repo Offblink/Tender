@@ -533,6 +533,12 @@ Rectangle {
                 onToggled: (c) => App.setDesktopIconsAutoArrange(c)
             }
 
+            ToggleRow {
+                label: "实验性：桌面翻页（Win+PgUp/PgDn、Win+1..9、Win+滚轮、边缘按钮与跨页拖动）"
+                checked: App.desktopIconsPagingEnabled
+                onToggled: (c) => App.setDesktopIconsPagingEnabled(c)
+            }
+
             Rectangle {
                 width: parent.width
                 height: 60

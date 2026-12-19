@@ -23,6 +23,25 @@ Window {
     readonly property var selectedPaths: Desktop.selectedPaths
     readonly property var cutPaths: Desktop.cutPaths
     readonly property bool autoArrangeValue: Desktop.autoArrange
+    readonly property bool pagingEnabled: Desktop.pagingEnabled
+    readonly property int pageCount: Desktop.pageCount
+    readonly property int currentPage: Desktop.currentPage
+    // Continuous page offset: integer at rest, fractional while sliding.
+    property real pageOffset: 0
+    property bool pageAnimEnabled: true
+    readonly property bool pageSettled: Math.abs(pageOffset - currentPage) < 0.01
+    property bool pageIndicatorVisible: false
+    property bool pageIndicatorHovered: false
+    property string edgeHoverSide: ""
+    property string edgeButtonSide: ""
+    property string dragEdgeSide: ""
+    property bool dragEdgeConsumed: false
+    property int dragStartPage: 0
+    property real dragEdgeProgress: 0
+    readonly property int edgeZoneW: 24
+    readonly property int edgeBtnSize: 44
+    readonly property int safeBottom: Math.min(height, App.desktopSafeBottom())
+    property string lastDragOverlayKey: ""
 
     // interaction state
     property string renamePath: ""
@@ -153,27 +172,44 @@ Window {
         return null
     }
 
+    function pageOf(path) {
+        var p = positions[path]
+        if (p && p.length >= 3)
+            return p[2]
+        var it = itemFor(path)
+        return it && it.page !== undefined ? it.page : 0
+    }
+
+    function isOnCurrentPage(path) {
+        return !pagingEnabled || pageOf(path) === currentPage
+    }
+
     function slotFor(path) {
         if (previewMap && previewMap[path])
             return previewMap[path]
         var p = positions[path]
-        return p ? p : [0, 0]
+        return p ? p : [0, 0, 0]
     }
 
     function computePreview(dragP, targetSlot) {
         var c = Math.max(1, cols)
+        var curPage = currentPage
+        var crossPage = pagingEnabled && pageOf(dragP) !== curPage
         var occ = ({})
         for (var i = 0; i < items.length; ++i) {
             var p = items[i].path
             if (p === dragP)
                 continue
+            if (!isOnCurrentPage(p))
+                continue
             var s = positions[p] || [items[i].col, items[i].row]
             occ[Math.max(0, s[1]) * c + Math.max(0, Math.min(c - 1, s[0]))] = p
         }
         var srcSlot = positions[dragP] || [0, 0]
-        var src = Math.max(0, srcSlot[1]) * c + Math.max(0, Math.min(c - 1, srcSlot[0]))
+        var src = crossPage ? -1
+            : Math.max(0, srcSlot[1]) * c + Math.max(0, Math.min(c - 1, srcSlot[0]))
         var tgt = Math.max(0, targetSlot[1]) * c + Math.max(0, Math.min(c - 1, targetSlot[0]))
-        if (tgt === src) {
+        if (!crossPage && tgt === src) {
             var same = {}
             same[dragP] = [tgt % c, Math.floor(tgt / c)]
             return same
@@ -183,17 +219,30 @@ Window {
             only[dragP] = [tgt % c, Math.floor(tgt / c)]
             return only
         }
-        var dir = tgt > src ? 1 : -1
-        var chain = []
-        for (var s = src + dir; dir > 0 ? s <= tgt : s >= tgt; s += dir) {
-            if (occ[s] !== undefined)
-                chain.push({ slot: s, path: occ[s] })
-        }
         var out = {}
-        var prevSlot = src
-        for (var j = 0; j < chain.length; ++j) {
-            out[chain[j].path] = [prevSlot % c, Math.floor(prevSlot / c)]
-            prevSlot = chain[j].slot
+        var chain = []
+        if (crossPage) {
+            // No vacated slot on the target page: push blockers forward.
+            var s2 = tgt
+            while (occ[s2] !== undefined && chain.length < 20000) {
+                chain.push({ slot: s2, path: occ[s2] })
+                ++s2
+            }
+            for (var cj = 0; cj < chain.length; ++cj) {
+                var dstSlot = cj + 1 < chain.length ? chain[cj + 1].slot : s2
+                out[chain[cj].path] = [dstSlot % c, Math.floor(dstSlot / c)]
+            }
+        } else {
+            var dir = tgt > src ? 1 : -1
+            for (var s = src + dir; dir > 0 ? s <= tgt : s >= tgt; s += dir) {
+                if (occ[s] !== undefined)
+                    chain.push({ slot: s, path: occ[s] })
+            }
+            var prevSlot = src
+            for (var j = 0; j < chain.length; ++j) {
+                out[chain[j].path] = [prevSlot % c, Math.floor(prevSlot / c)]
+                prevSlot = chain[j].slot
+            }
         }
         out[dragP] = [tgt % c, Math.floor(tgt / c)]
         return out
@@ -232,6 +281,8 @@ Window {
     // along the drag direction into the next free slot.
     function computeBlockPreview(selPaths, anchorPath, targetSlot) {
         var c = Math.max(1, cols)
+        var curPage = currentPage
+        var anchorOnPage = !pagingEnabled || pageOf(anchorPath) === curPage
         var sel = {}
         var list = []
         for (var i = 0; i < selPaths.length; ++i) {
@@ -277,18 +328,22 @@ Window {
         }
         // Vacated selected slots (row-major).
         var vacated = []
-        for (var v = 0; v < list.length; ++v) {
-            var vs = origSlot(list[v])
-            var vk = slotKey(vs[0], vs[1])
-            if (!tKeys[vk])
-                vacated.push({ col: vs[0], row: vs[1], idx: vs[1] * c + vs[0] })
+        if (anchorOnPage) {
+            for (var v = 0; v < list.length; ++v) {
+                var vs = origSlot(list[v])
+                var vk = slotKey(vs[0], vs[1])
+                if (!tKeys[vk])
+                    vacated.push({ col: vs[0], row: vs[1], idx: vs[1] * c + vs[0] })
+            }
         }
         vacated.sort(function(x, y) { return x.idx - y.idx })
-        // Blockers: non-selected items sitting on selected targets.
+        // Blockers: non-selected items sitting on selected targets (current page only).
         var blockers = []
         for (var b = 0; b < items.length; ++b) {
             var bp = items[b].path
             if (sel[bp])
+                continue
+            if (!isOnCurrentPage(bp))
                 continue
             var bs = origSlot(bp)
             var bk = slotKey(bs[0], bs[1])
@@ -296,13 +351,15 @@ Window {
                 blockers.push({ path: bp, col: bs[0], row: bs[1], idx: bs[1] * c + bs[0] })
         }
         blockers.sort(function(x, y) { return x.idx - y.idx })
-        // Occupied slots after the selected group moves.
+        // Occupied slots after the selected group moves (target page only).
         var occupied = {}
         for (var tk in tKeys)
             occupied[tk] = true
         for (var oi = 0; oi < items.length; ++oi) {
             var op = items[oi].path
             if (sel[op])
+                continue
+            if (!isOnCurrentPage(op))
                 continue
             var os = origSlot(op)
             occupied[slotKey(os[0], os[1])] = true
@@ -358,6 +415,8 @@ Window {
         for (var i = 0; i < items.length; ++i) {
             var it = items[i]
             if (!it.isDir)
+                continue
+            if (!isOnCurrentPage(it.path))
                 continue
             if (dragPaths.indexOf(it.path) >= 0)
                 continue
@@ -484,12 +543,31 @@ Window {
         return [col, row]
     }
 
+    function updateFileDragOverlay(folderPath, overTrash, count, act) {
+        var key = overTrash ? ("delete|" + count)
+            : (act + "|" + folderPath + "|" + count)
+        if (key === lastDragOverlayKey)
+            return
+        lastDragOverlayKey = key
+        if (overTrash) {
+            App.updateExternalDragHint("", "delete")
+        } else {
+            var label = ""
+            if (folderPath.length > 0) {
+                var it = itemFor(folderPath)
+                label = it ? it.name : ""
+            }
+            App.updateExternalDragHint(label, act)
+        }
+    }
+
     function refreshFileDrag(gx, gy) {
         var act = App.desktopDragActionModifier()
         dragAction = act
         trashHover = inTrashZone(gx, gy)
         fileDropTarget = trashHover ? "" : findFolderTarget(gx, gy)
         dragHintText = dragHintFor(fileDropTarget, trashHover, dragPaths.length, act)
+        updateFileDragOverlay(fileDropTarget, trashHover, dragPaths.length, act)
         if (Object.keys(previewMap).length > 0)
             previewMap = ({})
     }
@@ -505,6 +583,8 @@ Window {
         var range = {}
         for (var i = 0; i < items.length; ++i) {
             var p = items[i].path
+            if (!isOnCurrentPage(p))
+                continue
             var s = origSlot(p)
             var idx = s[1] * c + s[0]
             if (idx >= lo && idx <= hi)
@@ -530,6 +610,8 @@ Window {
             }
             for (var k = 0; k < items.length; ++k) {
                 var ip = items[k].path
+                if (!isOnCurrentPage(ip))
+                    continue
                 if (range[ip] && !seen[ip]) {
                     seen[ip] = true
                     out.push(ip)
@@ -613,7 +695,113 @@ Window {
         hideTooltip()
     }
 
+    function showPageIndicator() {
+        if (!pagingEnabled || pageCount <= 1)
+            return
+        pageIndicatorVisible = true
+        pageIndicatorHideTimer.restart()
+    }
+
+    function flipPage(dir) {
+        if (!pagingEnabled || dragMoved || !pageSettled)
+            return
+        var before = currentPage
+        if (dir > 0)
+            Desktop.nextPage()
+        else
+            Desktop.prevPage()
+        if (currentPage !== before)
+            showPageIndicator()
+    }
+
+    function jumpToPage(index) {
+        if (!pagingEnabled || dragMoved || !pageSettled)
+            return
+        Desktop.setCurrentPage(index)
+        showPageIndicator()
+    }
+
+    function cancelDragEdge() {
+        dragEdgeTimer.stop()
+        dragEdgeProgressAnim.stop()
+        dragEdgeSide = ""
+        dragEdgeConsumed = false
+        dragEdgeProgress = 0
+    }
+
+    function updateDragEdgeDwell(gx, gy) {
+        if (!pagingEnabled || !dragMoved) {
+            cancelDragEdge()
+            return
+        }
+        var side = ""
+        if (gx >= 0 && gx <= win.width && gy >= 0 && gy <= win.height) {
+            if (gx <= edgeZoneW)
+                side = "left"
+            else if (gx >= win.width - edgeZoneW)
+                side = "right"
+        }
+        if (side !== dragEdgeSide) {
+            dragEdgeTimer.stop()
+            dragEdgeProgressAnim.stop()
+            dragEdgeSide = side
+            dragEdgeConsumed = false
+            dragEdgeProgress = 0
+        }
+        if (side.length === 0 || dragEdgeConsumed) {
+            dragEdgeTimer.stop()
+            dragEdgeProgressAnim.stop()
+            dragEdgeProgress = 0
+            return
+        }
+        if (!dragEdgeTimer.running) {
+            dragEdgeProgress = 0
+            dragEdgeTimer.restart()
+            dragEdgeProgressAnim.restart()
+        }
+        showPageIndicator()
+    }
+
+    function finishDragEdgeDwell() {
+        if (!win.pagingEnabled || !win.dragMoved || win.dragEdgeSide.length === 0)
+            return
+        var dir = win.dragEdgeSide === "right" ? 1 : -1
+        if (!Desktop.ensureAdjacentPage(dir))
+            return
+        win.dragEdgeConsumed = true
+        win.dragEdgeProgressAnim.stop()
+        win.dragEdgeProgress = 0
+        win.showPageIndicator()
+        if (win.dragMode === "reorder" && !win.autoArrangeValue) {
+            var c = Math.max(1, win.cols)
+            var cx = win.reorderRawX + win.cellW / 2
+            var cy = win.reorderRawY + win.cellH / 2
+            win.reorderTargetSlot = [
+                Math.max(0, Math.min(c - 1, Math.floor((cx - win.pad) / win.cellW))),
+                Math.max(0, Math.floor((cy - win.pad) / win.cellH))
+            ]
+            var next = win.dragPaths.length > 1
+                ? win.computeBlockPreview(win.dragPaths, win.dragPath, win.reorderTargetSlot)
+                : win.computePreview(win.dragPath, win.reorderTargetSlot)
+            win.setPreviewIfChanged(next)
+            win.updateReorderBlend()
+        } else if (win.dragMode === "files") {
+            win.refreshFileDrag(win.pointerX, win.pointerY)
+        }
+    }
+
+    function cancelDrag() {
+        if (pagingEnabled) {
+            if (Desktop.isTempPage())
+                Desktop.cancelTemporaryPage(true)
+            else if (currentPage !== dragStartPage)
+                Desktop.setCurrentPage(dragStartPage)
+        }
+        endDrag()
+    }
+
     function endDrag() {
+        var wasFiles = dragMode === "files"
         dragPath = ""
         dragMoved = false
         dragMode = ""
@@ -624,6 +812,13 @@ Window {
         trashHover = false
         dragHintText = ""
         dragAction = "move"
+        lastDragOverlayKey = ""
+        if (wasFiles)
+            App.endExternalDragHint()
+        dragEdgeTimer.stop()
+        dragEdgeSide = ""
+        dragEdgeConsumed = false
+        dragEdgeProgress = 0
         reorderTargetSlot = null
         reorderPendingSlot = null
         reorderVelX = 0
@@ -635,6 +830,10 @@ Window {
     function beginDrag(path, mods) {
         var alt = (mods & Qt.AltModifier) !== 0
         dragMode = alt ? "reorder" : "files"
+        dragStartPage = currentPage
+        dragEdgeSide = ""
+        dragEdgeConsumed = false
+        dragEdgeProgress = 0
         dragAction = alt ? "move" : App.desktopDragActionModifier()
         var paths = []
         if (Desktop.isSelected(path) && Desktop.selectedPaths.length >= 2) {
@@ -774,6 +973,7 @@ Window {
             }
             return
         }
+        updateDragEdgeDwell(gx, gy)
         if (dragMode === "reorder") {
             fileDropTarget = ""
             trashHover = false
@@ -827,16 +1027,25 @@ Window {
         var preview = previewMap
         var folder = fileDropTarget
         var trash = trashHover
+        var releasePage = currentPage
+        var wasTemp = Desktop.isTempPage()
         if (mode === "reorder") {
             var entries = []
             if (preview && !autoArrangeValue) {
                 for (var p in preview)
-                    entries.push({ path: p, col: preview[p][0], row: preview[p][1] })
+                    entries.push({ path: p, col: preview[p][0], row: preview[p][1],
+                                   page: pagingEnabled ? releasePage : 0 })
+            }
+            if (pagingEnabled && entries.length === 0 && releasePage !== dragStartPage) {
+                for (var dp = 0; dp < paths.length; ++dp) {
+                    var ds = origSlot(paths[dp])
+                    entries.push({ path: paths[dp], col: ds[0], row: ds[1], page: releasePage })
+                }
             }
             // Compute release offsets from the current smooth visual position
             // to the committed slot centres before clearing the drag state.
             var offsets = {}
-            if (!autoArrangeValue && !App.reducedMotion) {
+            if (!autoArrangeValue && !App.reducedMotion && releasePage === dragStartPage) {
                 for (var pi = 0; pi < paths.length; ++pi) {
                     var pp = paths[pi]
                     var dst = (preview && preview[pp]) ? preview[pp] : origSlot(pp)
@@ -858,9 +1067,17 @@ Window {
                         offsets[pp] = [ox, oy]
                 }
             }
+            if (pagingEnabled)
+                pageAnimEnabled = false
             if (entries.length > 0)
                 Desktop.commitLayout(entries)
+            if (pagingEnabled) {
+                pageOffset = currentPage
+                pageAnimEnabled = true
+            }
             endDrag()
+            if (wasTemp && Desktop.isTempPage())
+                Desktop.cancelTemporaryPage(true)
             if (Object.keys(offsets).length > 0) {
                 reorderSettleOffsets = offsets
                 reorderSettleT = 0
@@ -874,6 +1091,8 @@ Window {
         else if ((mods & Qt.AltModifier) !== 0)
             action = "link"
         endDrag()
+        if (wasTemp && Desktop.isTempPage())
+            Desktop.cancelTemporaryPage(true)
         if (trash) {
             Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
         } else if (folder.length > 0) {
@@ -975,6 +1194,8 @@ Window {
         for (var i = 0; i < items.length; ++i) {
             var p = items[i].path
             if (p === cur)
+                continue
+            if (!isOnCurrentPage(p))
                 continue
             var s = positions[p]
             if (!s)
@@ -1090,6 +1311,8 @@ Window {
         }
         for (var i = 0; i < items.length; ++i) {
             var path = items[i].path
+            if (!isOnCurrentPage(path))
+                continue
             var s = positions[path] || [items[i].col, items[i].row]
             var ix1 = pad + s[0] * cellW
             var iy1 = pad + s[1] * cellH
@@ -1190,7 +1413,7 @@ Window {
                 return true
             }
             if (dragPath.length > 0) {
-                endDrag()
+                cancelDrag()
                 return true
             }
             if (renamePath.length > 0) {
@@ -1267,6 +1490,68 @@ Window {
         return false
     }
 
+    Behavior on pageOffset {
+        enabled: win.pagingEnabled && win.pageAnimEnabled
+        NumberAnimation {
+            duration: App.reducedMotion ? 1 : 380
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Expressive.curveMain
+        }
+    }
+
+    onCurrentPageChanged: {
+        if (!win.pagingEnabled)
+            return
+        win.pageOffset = win.currentPage
+        win.showPageIndicator()
+    }
+    onPagingEnabledChanged: {
+        win.edgeHoverSide = ""
+        win.edgeButtonSide = ""
+        win.cancelDragEdge()
+        win.pageOffset = win.pagingEnabled ? win.currentPage : 0
+    }
+
+    Timer {
+        id: pageIndicatorHideTimer
+        interval: 1500
+        repeat: false
+        onTriggered: {
+            if (!win.pageIndicatorHovered)
+                win.pageIndicatorVisible = false
+        }
+    }
+
+    Timer {
+        id: edgeShowTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (win.edgeHoverSide.length > 0 && win.pagingEnabled && !win.dragMoved
+                    && !win.menuOpen && win.renamePath.length === 0) {
+                win.edgeButtonSide = win.edgeHoverSide
+                win.showPageIndicator()
+            }
+        }
+    }
+
+    Timer {
+        id: dragEdgeTimer
+        interval: 600
+        repeat: false
+        onTriggered: win.finishDragEdgeDwell()
+    }
+
+    PropertyAnimation {
+        id: dragEdgeProgressAnim
+        target: win
+        property: "dragEdgeProgress"
+        from: 0
+        to: 1
+        duration: 600
+        easing.type: Easing.Linear
+    }
+
     Timer {
         id: dragModifierTimer
         interval: 40
@@ -1306,8 +1591,8 @@ Window {
                 win.reorderVelY = 0
                 return
             }
-            var k = 260
-            var c = 28
+            var k = 520
+            var c = 42
             for (var i = 0; i < 2; ++i) {
                 var dt = 0.008
                 win.reorderVelX += (k * (win.reorderBlendX - win.reorderVisX)
@@ -1326,7 +1611,7 @@ Window {
         property: "reorderSettleT"
         from: 0
         to: 1
-        duration: App.reducedMotion ? 1 : 115
+        duration: App.reducedMotion ? 1 : 90
         easing.type: Easing.OutCubic
         onFinished: {
             win.reorderSettleOffsets = ({})
@@ -1405,6 +1690,23 @@ Window {
         Keys.onPressed: (event) => {
             if (win.handleKey(event))
                 event.accepted = true
+        }
+
+        WheelHandler {
+            id: pageWheel
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (event) => {
+                if (!win.pagingEnabled || win.dragMoved || win.menuOpen)
+                    return
+                var meta = ((event.modifiers & Qt.MetaModifier) !== 0) || App.winKeyDown()
+                if (!meta)
+                    return
+                var dy = event.angleDelta.y
+                if (dy === 0)
+                    return
+                event.accepted = true
+                win.flipPage(dy < 0 ? 1 : -1)
+            }
         }
 
         // Blank background: marquee selection / backdrop menu / blank drop.
@@ -1519,30 +1821,6 @@ Window {
             }
         }
 
-        // Alt reorder target slot indicator (magnetic snap preview).
-        Rectangle {
-            id: reorderIndicator
-            visible: win.dragMoved && win.dragMode === "reorder" && !win.autoArrangeValue
-                     && win.previewMap && win.previewMap[win.dragPath] !== undefined
-            z: 1
-            readonly property var targetSlot: (win.previewMap && win.previewMap[win.dragPath])
-                ? win.previewMap[win.dragPath] : [0, 0]
-            x: win.pad + targetSlot[0] * win.cellW + 2
-            y: win.pad + targetSlot[1] * win.cellH + 2
-            width: win.cellW - 4
-            height: win.cellH - 4
-            radius: Expressive.shapeLgInc
-            color: Expressive.withAlpha(App.accentColor, 0.10)
-            border.width: 1.5
-            border.color: App.accentColor
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: App.reducedMotion ? 1 : 120
-                    easing.type: Easing.OutCubic
-                }
-            }
-        }
-
         Repeater {
             model: win.items
             delegate: DesktopIconCard {
@@ -1556,12 +1834,15 @@ Window {
                     && win.dragPaths.indexOf(itemPath) >= 0
                 readonly property var baseSlot: win.dragOrigins[itemPath]
                     ? win.dragOrigins[itemPath] : win.origSlot(itemPath)
+                readonly property int itemPage: win.pageOf(itemPath)
                 readonly property bool settling: win.reorderSettleOffsets
                     && win.reorderSettleOffsets[itemPath] !== undefined
                 readonly property var settleOff: settling ? win.reorderSettleOffsets[itemPath]
                                                           : [0, 0]
                 readonly property real smoothDeltaX: win.reorderVisX - win.reorderRawX
                 readonly property real smoothDeltaY: win.reorderVisY - win.reorderRawY
+                visible: Math.abs(itemPage - win.pageOffset) <= 1.5 || isDragCard
+                enabled: win.pageSettled || isDragCard
                 x: isReorderDragged
                     ? (itemPath === win.dragPath
                        ? win.reorderVisX
@@ -1571,7 +1852,9 @@ Window {
                        : (settling
                           ? win.pad + slot[0] * win.cellW
                             + settleOff[0] * (1 - win.reorderSettleT)
-                          : win.pad + slot[0] * win.cellW))
+                            + (itemPage - win.pageOffset) * win.width
+                          : win.pad + slot[0] * win.cellW
+                            + (itemPage - win.pageOffset) * win.width))
                 y: isReorderDragged
                     ? (itemPath === win.dragPath
                        ? win.reorderVisY
@@ -1592,6 +1875,8 @@ Window {
                 iconKey: Desktop.iconKeys && Desktop.iconKeys[itemPath]
                     ? String(Desktop.iconKeys[itemPath]) : ""
                 isDir: modelData.isDir
+                isLnk: modelData.isLnk === true
+                       || String(modelData.extension || "").toLowerCase() === "lnk"
                 isRecycle: modelData.isRecycle
                 selected: win.selectedPaths.indexOf(itemPath) >= 0
                 cut: win.cutPaths && win.cutPaths.indexOf(itemPath) >= 0
@@ -1603,7 +1888,7 @@ Window {
 
                 Behavior on x {
                     enabled: win.dragMoved && win.dragMode === "reorder"
-                             && win.dragPaths.indexOf(itemPath) < 0
+                             && win.dragPaths.indexOf(itemPath) < 0 && win.pageSettled
                     NumberAnimation {
                         duration: App.reducedMotion ? 1 : 180
                         easing.type: Easing.OutBack
@@ -1612,7 +1897,7 @@ Window {
                 }
                 Behavior on y {
                     enabled: win.dragMoved && win.dragMode === "reorder"
-                             && win.dragPaths.indexOf(itemPath) < 0
+                             && win.dragPaths.indexOf(itemPath) < 0 && win.pageSettled
                     NumberAnimation {
                         duration: App.reducedMotion ? 1 : 180
                         easing.type: Easing.OutBack
@@ -1652,6 +1937,229 @@ Window {
             color: Expressive.withAlpha(App.accentColor, 0.14)
             border.width: 1.5
             border.color: App.accentColor
+        }
+
+        // Paging (experimental): edge hover hot zones reveal flip buttons.
+        MouseArea {
+            id: leftEdgeHot
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: win.edgeZoneW
+            height: Math.min(win.height, 640)
+            z: 90
+            hoverEnabled: true
+            visible: win.pagingEnabled && !win.dragMoved && !win.menuOpen
+                     && win.renamePath.length === 0 && win.pageSettled
+            enabled: visible && win.currentPage > 0
+            onEntered: {
+                win.edgeHoverSide = "left"
+                edgeShowTimer.restart()
+            }
+            onExited: {
+                if (win.edgeHoverSide === "left")
+                    win.edgeHoverSide = ""
+                if (win.edgeButtonSide === "left")
+                    win.edgeButtonSide = ""
+                edgeShowTimer.stop()
+            }
+            onClicked: win.flipPage(-1)
+        }
+
+        MouseArea {
+            id: rightEdgeHot
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: win.edgeZoneW
+            height: Math.min(win.height, 640)
+            z: 90
+            hoverEnabled: true
+            visible: win.pagingEnabled && !win.dragMoved && !win.menuOpen
+                     && win.renamePath.length === 0 && win.pageSettled
+            enabled: visible && win.currentPage + 1 < win.pageCount
+            onEntered: {
+                win.edgeHoverSide = "right"
+                edgeShowTimer.restart()
+            }
+            onExited: {
+                if (win.edgeHoverSide === "right")
+                    win.edgeHoverSide = ""
+                if (win.edgeButtonSide === "right")
+                    win.edgeButtonSide = ""
+                edgeShowTimer.stop()
+            }
+            onClicked: win.flipPage(1)
+        }
+
+        // Edge flip buttons (M3 glass circles).
+        Rectangle {
+            id: leftEdgeBtn
+            z: 95
+            width: win.edgeBtnSize
+            height: win.edgeBtnSize
+            radius: width / 2
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
+            x: win.edgeButtonSide === "left" ? 6 : -win.edgeBtnSize - 4
+            y: Math.round((win.height - height) / 2)
+            opacity: win.edgeButtonSide === "left" && win.pagingEnabled && !win.dragMoved ? 1 : 0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 120
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on x {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 160
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                text: "‹"
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 28
+                font.weight: 600
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    win.edgeButtonSide = ""
+                    win.flipPage(-1)
+                }
+            }
+        }
+
+        Rectangle {
+            id: rightEdgeBtn
+            z: 95
+            width: win.edgeBtnSize
+            height: win.edgeBtnSize
+            radius: width / 2
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
+            x: win.edgeButtonSide === "right" ? win.width - width - 6
+                                            : win.width + 4
+            y: Math.round((win.height - height) / 2)
+            opacity: win.edgeButtonSide === "right" && win.pagingEnabled && !win.dragMoved ? 1 : 0
+            visible: opacity > 0.01
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 120
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on x {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 160
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Text {
+                anchors.centerIn: parent
+                text: "›"
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 28
+                font.weight: 600
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    win.edgeButtonSide = ""
+                    win.flipPage(1)
+                }
+            }
+        }
+
+        // Cross-page drag dwell feedback (progress bar at the active edge).
+        Rectangle {
+            visible: win.pagingEnabled && win.dragMoved && win.dragEdgeSide.length > 0
+                     && win.dragEdgeProgress > 0.01
+            z: 96
+            width: 4
+            height: Math.max(4, 240 * win.dragEdgeProgress)
+            radius: 2
+            color: App.accentColor
+            x: win.dragEdgeSide === "left" ? 2 : win.width - width - 2
+            y: Math.round((win.height - height) / 2)
+        }
+
+        // Transient page indicator capsule (dots; appears on page interaction).
+        Rectangle {
+            id: pageDots
+            z: 100
+            visible: win.pagingEnabled && win.pageCount > 1
+                     && (win.pageIndicatorVisible || opacity > 0.01)
+            opacity: win.pageIndicatorVisible ? 1 : 0
+            width: dotsRow.implicitWidth + 20
+            height: 28
+            radius: 14
+            color: Expressive.glassRegularBg
+            border.width: 1
+            border.color: Expressive.glassBorder
+            x: Math.round((win.width - width) / 2)
+            y: win.trashVisible ? (win.trashY - 12 - height)
+                                : (win.height - 56 - height)
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 150
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on y {
+                NumberAnimation {
+                    duration: App.reducedMotion ? 1 : 150
+                    easing.type: Easing.OutCubic
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                onEntered: {
+                    win.pageIndicatorHovered = true
+                    pageIndicatorHideTimer.stop()
+                }
+                onExited: {
+                    win.pageIndicatorHovered = false
+                    pageIndicatorHideTimer.restart()
+                }
+            }
+            Row {
+                id: dotsRow
+                anchors.centerIn: parent
+                spacing: 6
+                Repeater {
+                    model: win.pageCount
+                    delegate: Item {
+                        width: 18
+                        height: 18
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: index === win.currentPage ? 18 : 6
+                            height: 6
+                            radius: 3
+                            color: index === win.currentPage
+                                ? App.accentColor
+                                : Expressive.withAlpha(Expressive.content, 0.45)
+                            Behavior on width {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : 150
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: win.jumpToPage(index)
+                        }
+                    }
+                }
+            }
         }
 
         // Bottom trash can (Android-launcher style): appears for file drags and
@@ -1805,32 +2313,6 @@ Window {
             }
         }
 
-        // Drag hint pill for file drags (folder target / recycle bin).
-        Rectangle {
-            id: dragHint
-            visible: win.dragMoved && win.dragMode === "files"
-                     && win.dragHintText.length > 0
-            z: 850
-            width: Math.min(360, hintLabel.implicitWidth + 24)
-            height: 32
-            radius: 16
-            color: Expressive.surfaceContainerHigh
-            border.width: 1
-            border.color: win.trashHover
-                ? Expressive.error
-                : Expressive.withAlpha(App.accentColor, 0.5)
-            x: Math.max(8, Math.min(win.pointerX + 16, win.width - width - 8))
-            y: Math.max(8, Math.min(win.pointerY + 20, win.height - height - 8))
-
-            Text {
-                id: hintLabel
-                anchors.centerIn: parent
-                text: win.dragHintText
-                color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
-            }
-        }
     }
 
     // ---------------- context menu overlay ----------------
@@ -1852,6 +2334,7 @@ Window {
         FileMenu {
             id: contextMenu
             items: win.menuItems
+            bottomInset: Math.max(0, win.height - win.safeBottom)
             onTriggered: (id) => win.runMenuAction(id)
         }
     }
@@ -1865,6 +2348,7 @@ Window {
     }
 
     Component.onCompleted: {
+        win.pageOffset = win.pagingEnabled ? win.currentPage : 0
         if (rootItem)
             rootItem.forceActiveFocus()
     }

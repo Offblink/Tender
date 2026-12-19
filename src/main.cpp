@@ -92,6 +92,9 @@ int main(int argc, char **argv)
                                        QStringLiteral("file"));
     QCommandLineOption showDesktopOpt(QStringLiteral("show-desktop"),
                                       QStringLiteral("Show the Tender desktop icon layer on launch (scratch verification)"));
+    QCommandLineOption desktopPageOpt(QStringLiteral("desktop-page"),
+                                      QStringLiteral("Jump to desktop page N on launch (paging enabled)"),
+                                      QStringLiteral("page"));
     QCommandLineOption noDesktopLayerOpt(QStringLiteral("no-desktop-layer"),
                                          QStringLiteral("Do not take over the desktop icon layer this run"));
     QCommandLineOption restoreNotifyOpt(QStringLiteral("restore-notifications"),
@@ -303,7 +306,8 @@ int main(int argc, char **argv)
                                       QStringLiteral("file"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
-                       noDesktopLayerOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
+                       desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, notifyProbeOpt,
+                       showNotificationOpt,
                        showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        taskProbeOpt, taskEndOpt,
@@ -1037,6 +1041,8 @@ int main(int argc, char **argv)
             controller.toggleTrayOverflowSync();
         if (parser.isSet(showDesktopOpt))
             controller.showDesktopForCli();
+        if (parser.isSet(desktopPageOpt))
+            controller.desktopPageGo(parser.value(desktopPageOpt).toInt());
         if (parser.isSet(showNotificationOpt))
             controller.showTestNotification();
         if (parser.isSet(showNotificationCenterOpt))

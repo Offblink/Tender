@@ -9,6 +9,7 @@ Item {
     property string iconKind: "file"
     property string iconFile: ""
     property string iconKey: ""
+    property bool isLnk: false
     property bool selected: false
     property bool hidden: false
     property bool cut: false
@@ -117,6 +118,27 @@ Item {
             width: 52
             height: 52
             kind: root.iconKind
+        }
+
+        // Shortcut corner badge (bottom-left of the 52px icon).
+        Rectangle {
+            visible: root.isLnk
+            x: parent.width / 2 - 29
+            y: 59
+            width: 16
+            height: 16
+            radius: 8
+            color: Expressive.withAlpha(Expressive.surfaceContainerHighest, 0.92)
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.8)
+            Text {
+                anchors.centerIn: parent
+                text: "↗"
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 10
+                font.weight: 700
+            }
         }
 
         Text {

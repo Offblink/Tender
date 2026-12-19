@@ -791,6 +791,23 @@ QRect ShellController::primaryGeometry() const
     return QRect(0, 0, 1920, 1080);
 }
 
+int ShellController::desktopSafeBottom() const
+{
+    int bottom = primaryGeometry().height();
+    if (QScreen *screen = QGuiApplication::primaryScreen()) {
+        const QRect avail = screen->availableGeometry();
+        if (avail.isValid())
+            bottom = qMin(bottom, avail.bottom() + 1 - screen->geometry().top());
+    }
+    if (m_taskbarWindow && m_taskbarWindow->isVisible()) {
+        const int taskbarTop = m_taskbarWindow->y()
+            - (m_desktopWindow ? m_desktopWindow->y() : 0);
+        if (taskbarTop > 0)
+            bottom = qMin(bottom, taskbarTop);
+    }
+    return qMax(80, bottom);
+}
+
 void ShellController::rememberForeground()
 {
     const HWND fg = GetForegroundWindow();

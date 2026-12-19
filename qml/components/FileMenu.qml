@@ -19,6 +19,8 @@ Item {
     property real menuWidth: 264
     property real pad: 8
     property real submenuWidth: 220
+    // Reserved space at the bottom (e.g. Tender taskbar) the menu must stay above.
+    property real bottomInset: 0
     // §23.2: long context menus (Shell + third-party verbs) are capped and
     // scroll inside the card instead of overflowing the window.
     property real maxHeight: 420
@@ -31,11 +33,12 @@ Item {
 
     readonly property int highlightIndex: activeIndex
     readonly property real contentHeight: column.implicitHeight
-    readonly property real viewportMax: Math.max(52, Math.min(maxHeight, (parent ? parent.height : maxHeight + 16) - 16))
+    readonly property real viewportMax: Math.max(52, Math.min(maxHeight,
+        (parent ? parent.height : maxHeight + 16) - bottomInset - 16))
     readonly property real listH: Math.min(contentHeight, Math.max(0, viewportMax - pad * 2))
     readonly property real cardH: listH + pad * 2
     readonly property real cardX: Math.max(8, Math.min(anchorX, width - menuWidth - 8))
-    readonly property real cardY: Math.max(8, Math.min(anchorY, height - cardH - 8))
+    readonly property real cardY: Math.max(8, Math.min(anchorY, height - bottomInset - cardH - 8))
     readonly property bool shown: open || closing
     readonly property bool submenuPointerInside: subMenu.pointerInside
 
@@ -146,13 +149,13 @@ Item {
         var subPy = root.cardY + root.pad + root.rowTop(index) - flick.contentY
         var subW = root.submenuWidth
         var subListH = Math.min(root.listHeight(it.submenu),
-                                Math.max(0, Math.min(subMenu.maxHeight, root.height - 16) - subMenu.pad * 2))
+                                Math.max(0, Math.min(subMenu.maxHeight, root.height - root.bottomInset - 16) - subMenu.pad * 2))
         var subH = subMenu.pad * 2 + subListH
         if (px + subW > root.width - 6)
             px = root.cardX - subW - 4
         var py = subPy
-        if (py + subH > root.height - 6)
-            py = Math.max(6, root.height - subH - 6)
+        if (py + subH > root.height - root.bottomInset - 6)
+            py = Math.max(6, root.height - root.bottomInset - subH - 6)
         if (px < 6)
             px = 6
         if (py < 6)
@@ -500,6 +503,7 @@ Item {
     FileSubMenu {
         id: subMenu
         menuWidth: root.submenuWidth
+        bottomInset: root.bottomInset
         highlightIndex: root.submenuOwner >= 0 ? root.activeSubIndex : -1
         onTriggered: (id) => {
             root.close()

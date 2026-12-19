@@ -313,7 +313,7 @@ bool DesktopIconService::savePositions(const QString &file, const QVariantMap &p
     grid.insert(QStringLiteral("cellH"), kCellH);
     grid.insert(QStringLiteral("padding"), kPadding);
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), 2);
     root.insert(QStringLiteral("grid"), grid);
     root.insert(QStringLiteral("items"), itemsObj);
     root.insert(QStringLiteral("hidden"), QJsonArray());
@@ -882,6 +882,10 @@ void DesktopIconService::relayout()
     emit layoutChanged();
 }
 
+        if (m_pageCount >= 12)
+            return false;
+    if (m_pageCount >= 12)
+        return false;
 void DesktopIconService::saveCurrentLayout()
 {
     if (!m_persistLayout)

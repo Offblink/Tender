@@ -14,13 +14,14 @@ Item {
     property real menuWidth: 220
     property real pad: 8
     property real maxHeight: 400
+    property real bottomInset: 0
     property int highlightIndex: -1
     property int hoverIndex: -1
 
     readonly property bool shown: open || closing
     readonly property bool pointerInside: selfHover.hovered
     readonly property real contentHeight: column.implicitHeight
-    readonly property real listH: Math.min(contentHeight, Math.max(0, Math.min(maxHeight, (parent ? parent.height : maxHeight + 16) - 16) - pad * 2))
+    readonly property real listH: Math.min(contentHeight, Math.max(0, Math.min(maxHeight, (parent ? parent.height : maxHeight + 16) - bottomInset - 16) - pad * 2))
     readonly property real cardH: listH + pad * 2
 
     signal triggered(string id)

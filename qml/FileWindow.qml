@@ -1739,6 +1739,7 @@ Window {
                             required property string iconKind
                             required property string iconFile
                             required property string iconKey
+                            required property string extension
                             required property bool selected
                             required property bool hidden
                             required property bool cut
@@ -1758,6 +1759,8 @@ Window {
                                 iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
                                 iconFile: cardSlot.iconFile
                                 iconKey: cardSlot.iconKey
+                                isLnk: String(cardSlot.extension || "").toLowerCase() === "lnk"
+                                       || String(cardSlot.path || "").toLowerCase().endsWith(".lnk")
                                 selected: cardSlot.selected
                                 hidden: cardSlot.hidden
                                 cut: cardSlot.cut

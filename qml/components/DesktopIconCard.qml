@@ -14,6 +14,7 @@ Item {
     property bool selected: false
     property bool cut: false
     property bool isDir: false
+    property bool isLnk: false
     property bool isRecycle: false
     property bool renaming: false
     property bool dragging: false
@@ -152,6 +153,27 @@ Item {
             width: 48
             height: 48
             kind: root.iconKind
+        }
+
+        // Shortcut corner badge (bottom-left of the 48px icon).
+        Rectangle {
+            visible: root.isLnk
+            x: parent.width / 2 - 26
+            y: 50
+            width: 16
+            height: 16
+            radius: 8
+            color: Expressive.withAlpha(Expressive.surfaceContainerHighest, 0.92)
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.8)
+            Text {
+                anchors.centerIn: parent
+                text: "↗"
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 10
+                font.weight: 700
+            }
         }
 
         Text {

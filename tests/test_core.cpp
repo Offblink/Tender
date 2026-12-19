@@ -4949,10 +4949,13 @@ void TestCore::desktopIconLayoutAndPersistence()
         Settings s;
         QVERIFY(!s.desktopIconsEnabled());
         QVERIFY(!s.desktopIconsAutoArrange());
+        QVERIFY(!s.desktopIconsPagingEnabled());
         QVERIFY(s.desktopIconsShowRecycleBin());
         QCOMPARE(s.desktopIconsStatus(), QStringLiteral("disabled"));
         s.setDesktopIconsShowRecycleBin(false);
         QVERIFY(!s.desktopIconsShowRecycleBin());
+        s.setDesktopIconsPagingEnabled(true);
+        QVERIFY(s.desktopIconsPagingEnabled());
         s.setDesktopIconsStatus(QStringLiteral("ok"));
         QCOMPARE(s.desktopIconsStatus(), QStringLiteral("ok"));
     }
@@ -5023,8 +5026,58 @@ void TestCore::desktopIconLayoutAndPersistence()
     QFile f(file);
     QVERIFY(f.open(QIODevice::ReadOnly));
     const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 1);
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 2);
     QCOMPARE(root.value(QStringLiteral("grid")).toObject().value(QStringLiteral("cols")).toInt(), 7);
+    f.close();
+
+    // Paging layout: current page fills first, capacity splits pages.
+    const QStringList pkeys = {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"),
+                               QStringLiteral("D"), QStringLiteral("E"), QStringLiteral("F"),
+                               QStringLiteral("G"), QStringLiteral("H")};
+    int pc = 0;
+    int cp = 0;
+    const QVariantList paged = DesktopIconService::computeLayout(
+        pkeys, {}, 3, false, true, 0, 2, &pc, &cp);
+    QCOMPARE(paged.size(), 8);
+    QCOMPARE(pc, 2);
+    QCOMPARE(cp, 0);
+    auto pageOf = [&](const QVariantList &layout, const QString &key) {
+        for (const QVariant &v : layout) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("path")).toString() == key)
+                return m.value(QStringLiteral("page")).toInt();
+        }
+        return -1;
+    };
+    QCOMPARE(pageOf(paged, QStringLiteral("F")), 0);
+    QCOMPARE(pageOf(paged, QStringLiteral("G")), 1);
+    QCOMPARE(pageOf(paged, QStringLiteral("H")), 1);
+
+    // Saved page placements preserved; new items prefer currentPage.
+    QVariantMap savedPages;
+    savedPages.insert(QStringLiteral("a"), QVariantList{0, 0, 0});
+    savedPages.insert(QStringLiteral("b"), QVariantList{0, 0, 1});
+    int pc2 = 0;
+    int cp2 = 0;
+    const QVariantList paged2 = DesktopIconService::computeLayout(
+        {QStringLiteral("A"), QStringLiteral("NEW"), QStringLiteral("B")},
+        savedPages, 3, false, true, 1, 2, &pc2, &cp2);
+    QCOMPARE(pageOf(paged2, QStringLiteral("A")), 0);
+    QCOMPARE(pageOf(paged2, QStringLiteral("B")), 1);
+    QCOMPARE(pageOf(paged2, QStringLiteral("NEW")), 1);
+    QCOMPARE(cp2, 1);
+    QCOMPARE(pc2, 2);
+
+    // v2 paging state round-trip.
+    QVariantMap ppos;
+    ppos.insert(QStringLiteral("a"), QVariantList{1, 2, 3});
+    QVariantMap ppages;
+    ppages.insert(QStringLiteral("a"), 3);
+    QVERIFY(DesktopIconService::savePositions(file, ppos, 5, 4, 2, ppages, true));
+    const QVariantMap pstate = DesktopIconService::loadPagingState(file);
+    QCOMPARE(pstate.value(QStringLiteral("pageCount")).toInt(), 4);
+    QCOMPARE(pstate.value(QStringLiteral("currentPage")).toInt(), 2);
+    QCOMPARE(DesktopIconService::loadPages(file).value(QStringLiteral("a")).toInt(), 3);
 
     // DesktopShellHost probe shape (DefView present in an interactive session).
     const QJsonObject probe = DesktopShellHost::probeJson();
