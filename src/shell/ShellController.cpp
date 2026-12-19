@@ -478,6 +478,11 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::desktopIconsChanged);
     connect(m_settings, &Settings::desktopIconsShowRecycleBinChanged, this,
             &ShellController::desktopIconsChanged);
+    connect(m_settings, &Settings::desktopIconsPagingEnabledChanged, this, [this]() {
+        if (m_hook && m_settings)
+            m_hook->setDesktopPagingEnabled(m_settings->desktopIconsPagingEnabled());
+        emit desktopIconsChanged();
+    });
     connect(m_settings, &Settings::desktopIconsStatusChanged, this,
             &ShellController::desktopIconsChanged);
     if (QScreen *screen = QGuiApplication::primaryScreen()) {
@@ -507,6 +512,14 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             return;
         }
         openPage(QStringLiteral("settings"));
+    });
+    connect(m_hook, &HotkeyHook::desktopPageRequested, this, [this](const QString &cmd) {
+        if (cmd == QStringLiteral("desktopPageNext"))
+            desktopPageNext();
+        else if (cmd == QStringLiteral("desktopPagePrev"))
+            desktopPagePrev();
+        else if (cmd.startsWith(QStringLiteral("desktopPage:")))
+            desktopPageGo(cmd.mid(QStringLiteral("desktopPage:").length()).toInt());
     });
     connect(m_hook, &HotkeyHook::runTapped, this, [this]() { showRun(); });
     connect(m_hook, &HotkeyHook::explorerTapped, this, [this]() { openFileWindow(); });
@@ -741,6 +754,10 @@ void ShellController::initWindows(bool galleryOnly)
         const bool terminalActive = m_terminalWindow && m_terminalWindow->isVisible()
             && m_terminalWindow->isActive();
         m_hook->setWindowSnapEnabled(fileActive || terminalActive);
+        const bool desktopActive = m_desktopWindow && m_desktopWindow->isVisible()
+            && m_desktopWindow->isActive();
+        m_hook->setDesktopActive(desktopActive);
+        m_hook->setDesktopPagingEnabled(m_settings && m_settings->desktopIconsPagingEnabled());
     };
     if (m_fileWindow) {
         connect(m_fileWindow, &QQuickWindow::activeChanged, this, updateSnap);
@@ -753,6 +770,10 @@ void ShellController::initWindows(bool galleryOnly)
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
+    if (m_desktopWindow) {
+        connect(m_desktopWindow, &QQuickWindow::activeChanged, this, updateSnap);
+        connect(m_desktopWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+    }
     m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
     if (m_transferWindow) {
         connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
@@ -1459,6 +1480,40 @@ bool ShellController::desktopIconsAutoArrange() const
 bool ShellController::desktopIconsShowRecycleBin() const
 {
     return m_settings && m_settings->desktopIconsShowRecycleBin();
+}
+
+bool ShellController::desktopIconsPagingEnabled() const
+{
+    return m_settings && m_settings->desktopIconsPagingEnabled();
+}
+
+void ShellController::setDesktopIconsPagingEnabled(bool value)
+{
+    if (m_settings)
+        m_settings->setDesktopIconsPagingEnabled(value);
+}
+
+void ShellController::desktopPageNext()
+{
+    if (m_desktop && m_settings && m_settings->desktopIconsPagingEnabled())
+        m_desktop->nextPage();
+}
+
+void ShellController::desktopPagePrev()
+{
+    if (m_desktop && m_settings && m_settings->desktopIconsPagingEnabled())
+        m_desktop->prevPage();
+}
+
+void ShellController::desktopPageGo(int page)
+{
+    if (m_desktop && m_settings && m_settings->desktopIconsPagingEnabled())
+        m_desktop->setCurrentPage(page);
+}
+
+bool ShellController::winKeyDown() const
+{
+    return m_hook ? m_hook->winDown() : false;
 }
 
 QString ShellController::desktopIconsStatus() const

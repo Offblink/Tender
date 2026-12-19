@@ -14,6 +14,8 @@ class HotkeyState
 public:
     static constexpr int KeyTab = 0x09;
     static constexpr int KeyEscape = 0x1B;
+    static constexpr int KeyPageUp = 0x21;
+    static constexpr int KeyPageDown = 0x22;
     static constexpr int KeyLeft = 0x25;
     static constexpr int KeyUp = 0x26;
     static constexpr int KeyRight = 0x27;
@@ -58,6 +60,10 @@ public:
     /// (left/right half, maximize, restore/minimize) instead of being
     /// forwarded to the OS.
     void setWindowSnapEnabled(bool enabled) { m_windowSnapEnabled = enabled; }
+    /// When true, Win+PgUp/PgDn drive Tender desktop pages (global).
+    void setDesktopPagingEnabled(bool enabled) { m_desktopPagingEnabled = enabled; }
+    /// When true, Win+1..9 jump to desktop pages (only while the desktop is active).
+    void setDesktopActive(bool active) { m_desktopActive = active; }
     Result onKey(int vk, bool down, bool injected);
     /// Release every synthesized key still held and clear tracked state
     /// (hook uninstall, hotkey feature disabled).
@@ -90,6 +96,8 @@ private:
     bool m_mediaKeysEnabled = true;
     bool m_explorerEnabled = false;
     bool m_windowSnapEnabled = false;
+    bool m_desktopPagingEnabled = false;
+    bool m_desktopActive = false;
 
     bool m_winDown = false;
     bool m_winCombo = false;

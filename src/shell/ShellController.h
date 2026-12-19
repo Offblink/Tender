@@ -137,6 +137,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool desktopIconsEnabled READ desktopIconsEnabled NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopIconsAutoArrange READ desktopIconsAutoArrange NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopIconsShowRecycleBin READ desktopIconsShowRecycleBin NOTIFY desktopIconsChanged)
+    Q_PROPERTY(bool desktopIconsPagingEnabled READ desktopIconsPagingEnabled NOTIFY desktopIconsChanged)
     Q_PROPERTY(QString desktopIconsStatus READ desktopIconsStatus NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopLayerActive READ desktopLayerActive NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool dragOverlayVisible READ dragOverlayVisible NOTIFY dragOverlayChanged)
@@ -163,11 +164,17 @@ public:
     bool desktopIconsEnabled() const;
     bool desktopIconsAutoArrange() const;
     bool desktopIconsShowRecycleBin() const;
+    bool desktopIconsPagingEnabled() const;
     QString desktopIconsStatus() const;
     bool desktopLayerActive() const;
     Q_INVOKABLE void setDesktopIconsEnabled(bool enabled);
     Q_INVOKABLE void setDesktopIconsAutoArrange(bool value);
     Q_INVOKABLE void setDesktopIconsShowRecycleBin(bool value);
+    Q_INVOKABLE void setDesktopIconsPagingEnabled(bool value);
+    Q_INVOKABLE void desktopPageNext();
+    Q_INVOKABLE void desktopPagePrev();
+    Q_INVOKABLE void desktopPageGo(int page);
+    Q_INVOKABLE bool winKeyDown() const;
     Q_INVOKABLE void restoreNativeDesktop();
     Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths, const QString &action = QString());
     Q_INVOKABLE void openTerminal(const QString &directory = QString(), const QString &command = QString());

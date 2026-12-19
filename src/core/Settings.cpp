@@ -528,6 +528,20 @@ void Settings::setDesktopIconsShowRecycleBin(bool value)
     emit desktopIconsShowRecycleBinChanged();
 }
 
+bool Settings::desktopIconsPagingEnabled() const
+{
+    return m_settings.value(QStringLiteral("desktopIcons.paging.enabled"), false).toBool();
+}
+
+void Settings::setDesktopIconsPagingEnabled(bool value)
+{
+    if (desktopIconsPagingEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("desktopIcons.paging.enabled"), value);
+    m_settings.sync();
+    emit desktopIconsPagingEnabledChanged();
+}
+
 QString Settings::desktopIconsStatus() const
 {
     return m_settings.value(QStringLiteral("desktopIcons.status"),

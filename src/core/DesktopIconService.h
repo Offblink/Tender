@@ -38,6 +38,10 @@ class DesktopIconService : public QObject
     Q_PROPERTY(bool autoArrange READ autoArrange NOTIFY settingsChanged)
     Q_PROPERTY(bool showRecycleBin READ showRecycleBin NOTIFY settingsChanged)
     Q_PROPERTY(int columns READ columns NOTIFY layoutChanged)
+    Q_PROPERTY(int pageCount READ pageCount NOTIFY pageChanged)
+    Q_PROPERTY(int currentPage READ currentPage NOTIFY pageChanged)
+    Q_PROPERTY(bool pagingEnabled READ pagingEnabled NOTIFY pagingChanged)
+    Q_PROPERTY(int rowsPerPage READ rowsPerPage NOTIFY layoutChanged)
     Q_PROPERTY(int cellWidth READ cellWidth CONSTANT)
     Q_PROPERTY(int cellHeight READ cellHeight CONSTANT)
     Q_PROPERTY(int padding READ padding CONSTANT)
@@ -47,6 +51,7 @@ public:
     static constexpr int kCellW = 96;
     static constexpr int kCellH = 108;
     static constexpr int kPadding = 24;
+    static int computeRows(int height) { return qMax(1, (height - 2 * kPadding) / kCellH); }
 
     explicit DesktopIconService(Settings *settings, IconStore *icons = nullptr,
                                 QObject *parent = nullptr);
@@ -57,7 +62,18 @@ public:
     static QVariantList computeLayout(const QStringList &keys,
                                       const QVariantMap &savedPositionsLower,
                                       int columns, bool autoArrange);
+    static QVariantList computeLayout(const QStringList &keys,
+                                      const QVariantMap &savedPositionsLower,
+                                      int columns, bool autoArrange, bool paging,
+                                      int currentPage, int rowsPerPage,
+                                      int *pageCountOut,
+                                      int *currentPageOut);
     static QVariantMap loadPositions(const QString &file);
+    static QVariantMap loadPages(const QString &file);
+    static QVariantMap loadPagingState(const QString &file);
+    static bool savePositions(const QString &file, const QVariantMap &positionsByPath, int columns,
+                              int pageCount, int currentPage,
+                              const QVariantMap &pagesByPath, bool keepPages);
     static bool savePositions(const QString &file, const QVariantMap &positionsByPath, int columns);
     static QString desktopIconsJsonPath();
     static bool probeToFile(const QString &file);
@@ -79,6 +95,10 @@ public:
     bool autoArrange() const;
     bool showRecycleBin() const;
     int columns() const { return m_columns; }
+    int pageCount() const { return m_pageCount; }
+    int currentPage() const { return m_currentPage; }
+    bool pagingEnabled() const;
+    int rowsPerPage() const { return m_rowsPerPage; }
     int cellWidth() const { return kCellW; }
     int cellHeight() const { return kCellH; }
     int padding() const { return kPadding; }
@@ -100,6 +120,12 @@ public:
     Q_INVOKABLE void dropPaths(const QVariantList &paths, const QString &targetPath,
                                const QString &action);
     Q_INVOKABLE void commitLayout(const QVariantList &entries);
+    Q_INVOKABLE void setCurrentPage(int page);
+    Q_INVOKABLE void nextPage();
+    Q_INVOKABLE void prevPage();
+    Q_INVOKABLE bool ensureAdjacentPage(int direction);
+    Q_INVOKABLE bool isTempPage() const { return m_tempPage; }
+    Q_INVOKABLE void cancelTemporaryPage(bool returnToSource);
     Q_INVOKABLE void requestDirSize(const QString &path);
     Q_INVOKABLE void setAutoArrange(bool value);
     Q_INVOKABLE void copyPath(const QString &path);
@@ -120,6 +146,8 @@ public:
 signals:
     void itemsChanged();
     void layoutChanged();
+    void pageChanged();
+    void pagingChanged();
     void iconsChanged();
     void dirSizesChanged();
     void dirSizeReady(const QString &path, qint64 bytes, bool truncated);
@@ -157,6 +185,7 @@ private:
         bool isPublic = false;
         int col = 0;
         int row = 0;
+        int page = 0;
         qint64 size = 0;
         qint64 modified = 0;
     };
@@ -204,6 +233,13 @@ private:
     QString m_signature;
     QString m_error;
     int m_columns = 1;
+    int m_rowsPerPage = 1;
+    int m_pageCount = 1;
+    int m_currentPage = 0;
+    bool m_tempPage = false;
+    bool m_tempPrepend = false;
+    int m_tempSourcePage = 0;
+    QVariantMap m_storedPages;
     int m_lastSelectedIndex = -1;
     int m_shellMenuRequestId = 0;
     bool m_active = false;

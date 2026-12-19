@@ -266,6 +266,30 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
+    // Win+PageUp/PageDown (global while paging enabled) and Win+1..9 (only
+    // while the desktop layer is active; otherwise pass through to the OS).
+    if (m_winDown && !m_altDown && m_desktopPagingEnabled && down) {
+        if (vk == KeyPageDown || vk == KeyPageUp) {
+            r.swallow = true;
+            if (!m_swallowUps.contains(vk)) {
+                m_swallowUps.insert(vk);
+                m_winCombo = true;
+                r.action = vk == KeyPageDown ? QStringLiteral("desktopPageNext")
+                                             : QStringLiteral("desktopPagePrev");
+            }
+            return r;
+        }
+        if (m_desktopActive && vk >= 0x31 && vk <= 0x39) {
+            r.swallow = true;
+            if (!m_swallowUps.contains(vk)) {
+                m_swallowUps.insert(vk);
+                m_winCombo = true;
+                r.action = QStringLiteral("desktopPage:%1").arg(vk - 0x31);
+            }
+            return r;
+        }
+    }
+
     const bool swallowedModifier = m_winDown || m_altDown;
     if (!swallowedModifier)
         return r; // ordinary key, pass through

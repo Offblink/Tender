@@ -104,6 +104,8 @@ public:
     void setDesktopIconsAutoArrange(bool value);
     bool desktopIconsShowRecycleBin() const;
     void setDesktopIconsShowRecycleBin(bool value);
+    bool desktopIconsPagingEnabled() const;
+    void setDesktopIconsPagingEnabled(bool value);
     QString desktopIconsStatus() const;
     void setDesktopIconsStatus(const QString &status);
     bool mediaKeysEnabled() const;
@@ -201,6 +203,7 @@ signals:
     void desktopIconsEnabledChanged();
     void desktopIconsAutoArrangeChanged();
     void desktopIconsShowRecycleBinChanged();
+    void desktopIconsPagingEnabledChanged();
     void desktopIconsStatusChanged();
 
 private:

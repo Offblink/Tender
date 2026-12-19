@@ -41,6 +41,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QVector3D>
 
 #include <algorithm>
 #include <functional>
@@ -109,6 +110,19 @@ DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QOb
     m_iconPool.setMaxThreadCount(1);
     m_dirSizePool.setMaxThreadCount(1);
     m_columns = currentColumns();
+    if (m_settings) {
+        connect(m_settings, &Settings::desktopIconsPagingEnabledChanged, this, [this]() {
+            emit pagingChanged();
+            if (pagingEnabled())
+                m_currentPage = loadPagingState(desktopIconsJsonPath())
+                                    .value(QStringLiteral("currentPage"))
+                                    .toInt();
+            else
+                m_currentPage = 0;
+            relayout();
+            refresh();
+        });
+    }
 
     m_watcher = new QFileSystemWatcher(this);
     m_watchTimer = new QTimer(this);
@@ -220,55 +234,165 @@ QVariantList DesktopIconService::computeLayout(const QStringList &keys,
                                                const QVariantMap &savedPositionsLower,
                                                int columns, bool autoArrange)
 {
+    return computeLayout(keys, savedPositionsLower, columns, autoArrange, false, 0, 1,
+                         nullptr, nullptr);
+}
+
+QVariantList DesktopIconService::computeLayout(const QStringList &keys,
+                                               const QVariantMap &savedPositionsLower,
+                                               int columns, bool autoArrange, bool paging,
+                                               int currentPage, int rowsPerPage,
+                                               int *pageCountOut, int *currentPageOut)
+{
     const int cols = qMax(1, columns);
+    const int rows = qMax(1, rowsPerPage);
+    const int capacity = cols * rows;
     QVariantList out;
     out.reserve(keys.size());
-    if (autoArrange) {
-        for (int i = 0; i < keys.size(); ++i) {
-            QVariantMap m;
-            m.insert(QStringLiteral("path"), keys.at(i));
-            m.insert(QStringLiteral("col"), i % cols);
-            m.insert(QStringLiteral("row"), i / cols);
-            out.append(m);
+    int maxPage = 0;
+
+    if (!paging) {
+        if (autoArrange) {
+            for (int i = 0; i < keys.size(); ++i) {
+                QVariantMap m;
+                m.insert(QStringLiteral("path"), keys.at(i));
+                m.insert(QStringLiteral("col"), i % cols);
+                m.insert(QStringLiteral("row"), i / cols);
+                m.insert(QStringLiteral("page"), 0);
+                out.append(m);
+            }
+        } else {
+            QSet<int> occupied;
+            QHash<QString, QPoint> placed;
+            for (const QString &key : keys) {
+                const QVariant v = savedPositionsLower.value(key.toLower());
+                if (!v.isValid())
+                    continue;
+                const QVariantList pair = v.toList();
+                if (pair.size() < 2)
+                    continue;
+                const int col = pair.at(0).toInt();
+                const int row = pair.at(1).toInt();
+                if (col < 0 || col >= cols || row < 0)
+                    continue;
+                const int slot = row * cols + col;
+                if (occupied.contains(slot))
+                    continue;
+                occupied.insert(slot);
+                placed.insert(key, QPoint(col, row));
+            }
+            int slot = 0;
+            for (const QString &key : keys) {
+                if (placed.contains(key))
+                    continue;
+                while (occupied.contains(slot))
+                    ++slot;
+                occupied.insert(slot);
+                placed.insert(key, QPoint(slot % cols, slot / cols));
+            }
+            for (const QString &key : keys) {
+                const QPoint p = placed.value(key);
+                QVariantMap m;
+                m.insert(QStringLiteral("path"), key);
+                m.insert(QStringLiteral("col"), p.x());
+                m.insert(QStringLiteral("row"), p.y());
+                m.insert(QStringLiteral("page"), 0);
+                out.append(m);
+            }
         }
+        if (pageCountOut)
+            *pageCountOut = 1;
+        if (currentPageOut)
+            *currentPageOut = 0;
         return out;
     }
-    QSet<int> occupied;
-    QHash<QString, QPoint> placed;
-    for (const QString &key : keys) {
-        const QVariant v = savedPositionsLower.value(key.toLower());
-        if (!v.isValid())
-            continue;
-        const QVariantList pair = v.toList();
-        if (pair.size() != 2)
-            continue;
-        const int col = pair.at(0).toInt();
-        const int row = pair.at(1).toInt();
-        if (col < 0 || col >= cols || row < 0)
-            continue;
-        const int slot = row * cols + col;
-        if (occupied.contains(slot))
-            continue;
-        occupied.insert(slot);
-        placed.insert(key, QPoint(col, row));
+
+    if (autoArrange) {
+        for (int i = 0; i < keys.size(); ++i) {
+            const int page = i / capacity;
+            const int rem = i % capacity;
+            QVariantMap m;
+            m.insert(QStringLiteral("path"), keys.at(i));
+            m.insert(QStringLiteral("col"), rem % cols);
+            m.insert(QStringLiteral("row"), rem / cols);
+            m.insert(QStringLiteral("page"), page);
+            out.append(m);
+            maxPage = qMax(maxPage, page);
+        }
+    } else {
+        QSet<qint64> occupied;
+        struct Slot { int col; int row; int page; };
+        QHash<QString, Slot> placed;
+        auto slotKey = [cols](int page, int col, int row) -> qint64 {
+            return static_cast<qint64>(page) * 1000000LL + row * cols + col;
+        };
+        for (const QString &key : keys) {
+            const QVariant v = savedPositionsLower.value(key.toLower());
+            if (!v.isValid())
+                continue;
+            const QVariantList triple = v.toList();
+            if (triple.size() < 2)
+                continue;
+            const int col = triple.at(0).toInt();
+            const int row = triple.at(1).toInt();
+            const int page = triple.size() >= 3 ? qMax(0, triple.at(2).toInt()) : 0;
+            if (col < 0 || col >= cols || row < 0 || row >= rows)
+                continue;
+            const qint64 sk = slotKey(page, col, row);
+            if (occupied.contains(sk))
+                continue;
+            occupied.insert(sk);
+            placed.insert(key, Slot{col, row, page});
+        }
+        struct FreeSlot { int col; int row; int page; };
+        auto findSlotOnPage = [&](int page, FreeSlot *out) -> bool {
+            for (int slot = 0; slot < capacity; ++slot) {
+                const int col = slot % cols;
+                const int row = slot / cols;
+                if (!occupied.contains(slotKey(page, col, row))) {
+                    out->col = col;
+                    out->row = row;
+                    out->page = page;
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const QString &key : keys) {
+            if (placed.contains(key))
+                continue;
+            const int cur = qBound(0, currentPage, 11);
+            FreeSlot fs{0, 0, cur};
+            bool found = findSlotOnPage(cur, &fs);
+            for (int page = 0; page < 12 && !found; ++page) {
+                if (page != cur)
+                    found = findSlotOnPage(page, &fs);
+            }
+            if (!found) {
+                // All 12 pages full: fall back to the last page's first slot
+                // rather than dropping the item.
+                fs = FreeSlot{0, 0, 11};
+            }
+            occupied.insert(slotKey(fs.page, fs.col, fs.row));
+            placed.insert(key, Slot{fs.col, fs.row, fs.page});
+        }
+        for (const QString &key : keys) {
+            const Slot p = placed.value(key);
+            QVariantMap m;
+            m.insert(QStringLiteral("path"), key);
+            m.insert(QStringLiteral("col"), p.col);
+            m.insert(QStringLiteral("row"), p.row);
+            m.insert(QStringLiteral("page"), p.page);
+            out.append(m);
+            maxPage = qMax(maxPage, p.page);
+        }
     }
-    int slot = 0;
-    for (const QString &key : keys) {
-        if (placed.contains(key))
-            continue;
-        while (occupied.contains(slot))
-            ++slot;
-        occupied.insert(slot);
-        placed.insert(key, QPoint(slot % cols, slot / cols));
-    }
-    for (const QString &key : keys) {
-        const QPoint p = placed.value(key);
-        QVariantMap m;
-        m.insert(QStringLiteral("path"), key);
-        m.insert(QStringLiteral("col"), p.x());
-        m.insert(QStringLiteral("row"), p.y());
-        out.append(m);
-    }
+
+    const int count = qMax(1, maxPage + 1);
+    if (pageCountOut)
+        *pageCountOut = count;
+    if (currentPageOut)
+        *currentPageOut = qBound(0, currentPage, count - 1);
     return out;
 }
 
@@ -294,17 +418,70 @@ QVariantMap DesktopIconService::loadPositions(const QString &file)
     return out;
 }
 
+QVariantMap DesktopIconService::loadPages(const QString &file)
+{
+    QVariantMap out;
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return out;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject())
+        return out;
+    const QJsonObject items = doc.object().value(QStringLiteral("items")).toObject();
+    for (auto it = items.constBegin(); it != items.constEnd(); ++it) {
+        const QJsonObject obj = it.value().toObject();
+        if (obj.contains(QStringLiteral("page")))
+            out.insert(it.key().toLower(), obj.value(QStringLiteral("page")).toInt(0));
+    }
+    return out;
+}
+
+QVariantMap DesktopIconService::loadPagingState(const QString &file)
+{
+    QVariantMap out;
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly))
+        return out;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject())
+        return out;
+    const QJsonObject root = doc.object();
+    const QJsonObject legacy = root.value(QStringLiteral("paging")).toObject();
+    const int count = root.contains(QStringLiteral("pageCount"))
+        ? root.value(QStringLiteral("pageCount")).toInt(1)
+        : legacy.value(QStringLiteral("pageCount")).toInt(1);
+    const int current = root.contains(QStringLiteral("currentPage"))
+        ? root.value(QStringLiteral("currentPage")).toInt(0)
+        : legacy.value(QStringLiteral("currentPage")).toInt(0);
+    out.insert(QStringLiteral("pageCount"), qBound(1, count, 12));
+    out.insert(QStringLiteral("currentPage"), qBound(0, current, 11));
+    return out;
+}
+
 bool DesktopIconService::savePositions(const QString &file, const QVariantMap &positionsByPath,
                                        int columns)
+{
+    return savePositions(file, positionsByPath, columns, 1, 0, {}, true);
+}
+
+bool DesktopIconService::savePositions(const QString &file, const QVariantMap &positionsByPath,
+                                       int columns, int pageCount, int currentPage,
+                                       const QVariantMap &pagesByPath, bool keepPages)
 {
     QJsonObject itemsObj;
     for (auto it = positionsByPath.constBegin(); it != positionsByPath.constEnd(); ++it) {
         const QVariantList pair = it.value().toList();
-        if (pair.size() != 2)
+        if (pair.size() < 2)
             continue;
         QJsonObject obj;
         obj.insert(QStringLiteral("col"), pair.at(0).toInt());
         obj.insert(QStringLiteral("row"), pair.at(1).toInt());
+        if (keepPages) {
+            const int page = pagesByPath.contains(it.key().toLower())
+                ? pagesByPath.value(it.key().toLower()).toInt()
+                : (pair.size() >= 3 ? pair.at(2).toInt() : 0);
+            obj.insert(QStringLiteral("page"), qMax(0, page));
+        }
         itemsObj.insert(it.key(), obj);
     }
     QJsonObject grid;
@@ -315,6 +492,8 @@ bool DesktopIconService::savePositions(const QString &file, const QVariantMap &p
     QJsonObject root;
     root.insert(QStringLiteral("version"), 2);
     root.insert(QStringLiteral("grid"), grid);
+    root.insert(QStringLiteral("pageCount"), qBound(1, pageCount, 12));
+    root.insert(QStringLiteral("currentPage"), qBound(0, currentPage, 11));
     root.insert(QStringLiteral("items"), itemsObj);
     root.insert(QStringLiteral("hidden"), QJsonArray());
 
@@ -343,6 +522,10 @@ bool DesktopIconService::probeToFile(const QString &file)
     root.insert(QStringLiteral("autoArrange"), settings.desktopIconsAutoArrange());
     root.insert(QStringLiteral("showRecycleBin"), false); // deprecated/ignored in round 12
     root.insert(QStringLiteral("columns"), svc.columns());
+    root.insert(QStringLiteral("pagingEnabled"), svc.pagingEnabled());
+    root.insert(QStringLiteral("pageCount"), svc.pageCount());
+    root.insert(QStringLiteral("currentPage"), svc.currentPage());
+    root.insert(QStringLiteral("rowsPerPage"), svc.rowsPerPage());
     root.insert(QStringLiteral("jsonPath"), desktopIconsJsonPath());
     QJsonObject grid;
     grid.insert(QStringLiteral("cols"), svc.columns());
@@ -360,6 +543,7 @@ bool DesktopIconService::probeToFile(const QString &file)
         o.insert(QStringLiteral("iconKind"), it.iconKind);
         o.insert(QStringLiteral("col"), it.col);
         o.insert(QStringLiteral("row"), it.row);
+        o.insert(QStringLiteral("page"), it.page);
         o.insert(QStringLiteral("isDir"), it.isDir);
         o.insert(QStringLiteral("isLnk"), it.isLnk);
         o.insert(QStringLiteral("isRecycle"), it.isRecycle);
@@ -618,6 +802,11 @@ int DesktopIconService::currentColumns() const
 void DesktopIconService::start()
 {
     m_active = true;
+    if (pagingEnabled()) {
+        m_currentPage = loadPagingState(desktopIconsJsonPath())
+                            .value(QStringLiteral("currentPage"))
+                            .toInt();
+    }
     updateWatch();
     refresh();
 }
@@ -717,23 +906,104 @@ void DesktopIconService::refresh()
 
     const int cols = currentColumns();
     m_columns = cols;
+    int height = 1080;
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        height = screen->availableGeometry().height();
+    m_rowsPerPage = computeRows(height);
+    const bool paging = pagingEnabled();
+
     QStringList keys;
     keys.reserve(items.size());
     for (const Item &it : items)
         keys.append(it.key);
-    const QVariantMap saved = loadPositions(desktopIconsJsonPath());
-    const QVariantList layout = computeLayout(keys, saved, cols, autoArrange());
-    QHash<QString, QPoint> slotByLower;
+
+    const QString jsonFile = desktopIconsJsonPath();
+    const QVariantMap savedBase = loadPositions(jsonFile);
+    const QVariantMap savedPageMap = loadPages(jsonFile);
+    m_storedPages = savedPageMap;
+    QVariantMap savedForLayout;
+    int pageCountHint = 1;
+    int currentHint = 0;
+    if (paging) {
+        // Drop empty pages (including page 0) and remap to contiguous pages.
+        QSet<int> used;
+        for (const QString &key : keys) {
+            const QString lower = key.toLower();
+            if (savedBase.contains(lower))
+                used.insert(qMax(0, savedPageMap.value(lower, 0).toInt()));
+        }
+        QList<int> sorted = used.values();
+        std::sort(sorted.begin(), sorted.end());
+        QHash<int, int> remap;
+        for (int i = 0; i < sorted.size(); ++i)
+            remap.insert(sorted.at(i), i);
+        m_currentPage = remap.value(m_currentPage, qBound(0, m_currentPage, qMax(0, sorted.size() - 1)));
+        currentHint = m_currentPage;
+        if (m_tempPage && m_tempPrepend) {
+            currentHint = 0;
+        } else if (!m_tempPage && m_currentPage > 0 && !remap.contains(m_currentPage)) {
+            // current page was dropped: fall back to nearest earlier page
+            int fallback = 0;
+            for (int i = 0; i < sorted.size(); ++i) {
+                if (sorted.at(i) <= m_currentPage)
+                    fallback = i;
+            }
+            m_currentPage = fallback;
+            currentHint = fallback;
+        }
+        for (const QString &key : keys) {
+            const QString lower = key.toLower();
+            int page = 0;
+            if (savedBase.contains(lower)) {
+                page = remap.value(qMax(0, savedPageMap.value(lower, 0).toInt()), 0);
+                if (m_tempPage && m_tempPrepend)
+                    ++page;
+            }
+            QVariantList triple;
+            triple << savedBase.value(lower, QVariantList{0, 0}).toList().value(0, 0).toInt()
+                   << savedBase.value(lower, QVariantList{0, 0}).toList().value(1, 0).toInt()
+                   << page;
+            savedForLayout.insert(lower, triple);
+        }
+        pageCountHint = qMax(1, sorted.size());
+    } else {
+        for (auto it = savedBase.constBegin(); it != savedBase.constEnd(); ++it)
+            savedForLayout.insert(it.key(), it.value());
+    }
+
+    int computedPages = 1;
+    int computedCurrent = 0;
+    const QVariantList layout = computeLayout(keys, savedForLayout, cols, autoArrange(), paging,
+                                              currentHint, m_rowsPerPage, &computedPages,
+                                              &computedCurrent);
+    int newPageCount = paging ? computedPages : 1;
+    int newCurrentPage = paging ? computedCurrent : 0;
+    if (paging) {
+        if (m_tempPage && m_tempPrepend) {
+            newPageCount = qMax(newPageCount, 1);
+            newCurrentPage = 0;
+        } else if (m_tempPage && !m_tempPrepend) {
+            newPageCount = qMax(newPageCount, pageCountHint) + 1;
+            newCurrentPage = newPageCount - 1;
+        }
+    }
+    const bool pageStateChanged = newPageCount != m_pageCount || newCurrentPage != m_currentPage;
+    m_pageCount = newPageCount;
+    m_currentPage = newCurrentPage;
+
+    QHash<QString, QVector3D> slotByLower;
     for (const QVariant &v : layout) {
         const QVariantMap m = v.toMap();
         slotByLower.insert(m.value(QStringLiteral("path")).toString().toLower(),
-                           QPoint(m.value(QStringLiteral("col")).toInt(),
-                                  m.value(QStringLiteral("row")).toInt()));
+                           QVector3D(m.value(QStringLiteral("col")).toInt(),
+                                     m.value(QStringLiteral("row")).toInt(),
+                                     m.value(QStringLiteral("page")).toInt()));
     }
     for (Item &it : items) {
-        const QPoint p = slotByLower.value(it.key.toLower());
-        it.col = p.x();
-        it.row = p.y();
+        const QVector3D p = slotByLower.value(it.key.toLower());
+        it.col = int(p.x());
+        it.row = int(p.y());
+        it.page = paging ? int(p.z()) : 0;
     }
 
     // Detect a newly created folder (context menu "新建目录") to trigger rename.
@@ -779,10 +1049,13 @@ void DesktopIconService::refresh()
         m.insert(QStringLiteral("extension"), it.extension);
         m.insert(QStringLiteral("col"), it.col);
         m.insert(QStringLiteral("row"), it.row);
+        m.insert(QStringLiteral("page"), it.page);
         m.insert(QStringLiteral("size"), it.size);
         itemList.append(m);
         QVariantList pair;
         pair << it.col << it.row;
+        if (paging)
+            pair << it.page;
         positions.insert(it.key, pair);
         currentLower.insert(it.key.toLower(), pair);
         exactByLower.insert(it.key.toLower(), it.key);
@@ -807,12 +1080,29 @@ void DesktopIconService::refresh()
     m_savedPositions = currentLower;
     m_lastSelectedIndex = indexOfKey(firstSelectedPath());
 
-    if (currentLower != saved)
+    QVariantMap originalSaved;
+    if (paging) {
+        for (const QString &key : keys) {
+            const QString lower = key.toLower();
+            if (!savedBase.contains(lower))
+                continue;
+            const QVariantList basePair = savedBase.value(lower).toList();
+            QVariantList triple;
+            triple << basePair.value(0).toInt() << basePair.value(1).toInt()
+                   << savedPageMap.value(lower, 0).toInt();
+            originalSaved.insert(lower, triple);
+        }
+    } else {
+        originalSaved = savedBase;
+    }
+    if (!m_tempPage && currentLower != originalSaved)
         saveCurrentLayout();
     if (itemsDiffer)
         emit itemsChanged();
-    if (positionsDiffer)
+    if (positionsDiffer || pageStateChanged)
         emit layoutChanged();
+    if (pageStateChanged)
+        emit pageChanged();
     if (selectionChangedNow)
         emit selectionChanged();
     if (!m_dirSizes.isEmpty()) {
@@ -833,11 +1123,21 @@ void DesktopIconService::refresh()
 
 void DesktopIconService::relayout()
 {
+    const bool paging = pagingEnabled();
+    int height = 1080;
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        height = screen->availableGeometry().height();
+    m_rowsPerPage = computeRows(height);
     if (m_items.isEmpty()) {
         const int cols = currentColumns();
         if (cols != m_columns) {
             m_columns = cols;
             emit layoutChanged();
+        }
+        if (paging && (m_pageCount != 1 || m_currentPage != 0)) {
+            m_pageCount = 1;
+            m_currentPage = 0;
+            emit pageChanged();
         }
         return;
     }
@@ -847,9 +1147,47 @@ void DesktopIconService::relayout()
     keys.reserve(m_items.size());
     for (const Item &it : m_items)
         keys.append(it.key);
-    const QVariantMap saved = m_savedPositions.isEmpty()
+    QVariantMap saved = m_savedPositions.isEmpty()
         ? loadPositions(desktopIconsJsonPath()) : m_savedPositions;
-    const QVariantList layout = computeLayout(keys, saved, cols, autoArrange());
+    if (paging && m_tempPage && m_tempPrepend) {
+        QVariantMap shifted;
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
+            const QVariantList triple = it.value().toList();
+            QVariantList outTriple = triple;
+            const int page = triple.size() >= 3 ? triple.at(2).toInt() : 0;
+            if (outTriple.size() >= 3)
+                outTriple[2] = page + 1;
+            else
+                outTriple << page + 1;
+            shifted.insert(it.key(), outTriple);
+        }
+        saved = shifted;
+    }
+    int computedPages = 1;
+    int computedCurrent = m_currentPage;
+    const QVariantList layout = computeLayout(keys, saved, cols, autoArrange(), paging,
+                                              m_currentPage, m_rowsPerPage, &computedPages,
+                                              &computedCurrent);
+    const int oldPageCount = m_pageCount;
+    const int oldCurrentPage = m_currentPage;
+    if (paging) {
+        m_pageCount = computedPages;
+        m_currentPage = computedCurrent;
+        if (m_tempPage) {
+            if (m_tempPrepend) {
+                m_pageCount = qMax(m_pageCount, qMax(oldPageCount, 2));
+                m_currentPage = 0;
+            } else {
+                m_pageCount = qMax(m_pageCount, oldPageCount);
+                if (m_pageCount < 1)
+                    m_pageCount = 1;
+                m_currentPage = m_pageCount - 1;
+            }
+        }
+    } else {
+        m_pageCount = 1;
+        m_currentPage = 0;
+    }
     QVariantMap positions;
     QVariantMap currentLower;
     for (const QVariant &v : layout) {
@@ -857,14 +1195,18 @@ void DesktopIconService::relayout()
         const QString key = m.value(QStringLiteral("path")).toString();
         const int col = m.value(QStringLiteral("col")).toInt();
         const int row = m.value(QStringLiteral("row")).toInt();
+        const int page = paging ? m.value(QStringLiteral("page")).toInt() : 0;
         QVariantList pair;
         pair << col << row;
+        if (paging)
+            pair << page;
         positions.insert(key, pair);
         currentLower.insert(key.toLower(), pair);
         for (Item &it : m_items) {
             if (it.key == key) {
                 it.col = col;
                 it.row = row;
+                it.page = page;
                 break;
             }
         }
@@ -873,41 +1215,160 @@ void DesktopIconService::relayout()
         QVariantMap m = m_itemsList.at(i).toMap();
         m.insert(QStringLiteral("col"), m_items.at(i).col);
         m.insert(QStringLiteral("row"), m_items.at(i).row);
+        m.insert(QStringLiteral("page"), m_items.at(i).page);
         m_itemsList[i] = m;
     }
     m_positions = positions;
-    m_savedPositions = currentLower;
-    if (currentLower != loadPositions(desktopIconsJsonPath()) || autoArrange())
+    if (!m_tempPage)
+        m_savedPositions = currentLower;
+    if (!m_tempPage)
         saveCurrentLayout();
     emit layoutChanged();
+    if (paging && (oldPageCount != m_pageCount || oldCurrentPage != m_currentPage))
+        emit pageChanged();
 }
 
+bool DesktopIconService::pagingEnabled() const
+{
+    return m_settings ? m_settings->desktopIconsPagingEnabled() : false;
+}
+
+void DesktopIconService::setCurrentPage(int page)
+{
+    if (!pagingEnabled())
+        return;
+    if (m_tempPage) {
+        // Leaving a temporary page without dropping: discard it.
+        cancelTemporaryPage(false);
+    }
+    const int clamped = qBound(0, page, qMax(0, m_pageCount - 1));
+    if (clamped == m_currentPage)
+        return;
+    m_currentPage = clamped;
+    saveCurrentLayout();
+    emit pageChanged();
+}
+
+void DesktopIconService::nextPage()
+{
+    if (m_currentPage + 1 < m_pageCount)
+        setCurrentPage(m_currentPage + 1);
+}
+
+void DesktopIconService::prevPage()
+{
+    if (m_currentPage > 0)
+        setCurrentPage(m_currentPage - 1);
+}
+
+bool DesktopIconService::ensureAdjacentPage(int direction)
+{
+    if (!pagingEnabled())
+        return false;
+    if (direction > 0) {
+        if (m_tempPage && !m_tempPrepend)
+            return true;
+        m_tempPage = false;
+        m_tempPrepend = false;
+        if (m_currentPage + 1 < m_pageCount) {
+            const int next = m_currentPage + 1;
+            m_currentPage = next;
+            saveCurrentLayout();
+            emit pageChanged();
+            return true;
+        }
         if (m_pageCount >= 12)
             return false;
+        m_tempPage = true;
+        m_tempPrepend = false;
+        m_tempSourcePage = m_currentPage;
+        m_pageCount += 1;
+        m_currentPage = m_pageCount - 1;
+        emit pageChanged();
+        emit layoutChanged();
+        return true;
+    }
+    if (m_tempPage && m_tempPrepend)
+        return true;
+    if (!m_tempPage && m_currentPage > 0) {
+        const int prev = m_currentPage - 1;
+        m_currentPage = prev;
+        saveCurrentLayout();
+        emit pageChanged();
+        return true;
+    }
+    if (m_tempPage && !m_tempPrepend) {
+        // Leaving a trailing temporary page backwards: drop it and go back.
+        cancelTemporaryPage(false);
+        if (m_currentPage > 0) {
+            m_currentPage -= 1;
+            saveCurrentLayout();
+            emit pageChanged();
+        }
+        return true;
+    }
     if (m_pageCount >= 12)
         return false;
+    m_tempPage = true;
+    m_tempPrepend = true;
+    m_tempSourcePage = 0;
+    relayout();
+    if (m_currentPage != 0) {
+        m_currentPage = 0;
+        emit pageChanged();
+    }
+    return true;
+}
+
+void DesktopIconService::cancelTemporaryPage(bool returnToSource)
+{
+    if (!m_tempPage)
+        return;
+    const int source = m_tempSourcePage;
+    m_tempPage = false;
+    m_tempPrepend = false;
+    m_currentPage = returnToSource ? source : qBound(0, m_currentPage, qMax(0, m_pageCount - 1));
+    relayout();
+    m_currentPage = qBound(0, m_currentPage, qMax(0, m_pageCount - 1));
+    emit pageChanged();
+}
+
 void DesktopIconService::saveCurrentLayout()
 {
-    if (!m_persistLayout)
+    if (!m_persistLayout || m_tempPage)
         return;
+    const bool paging = pagingEnabled();
     QVariantMap exact;
+    QVariantMap pages;
     for (const Item &it : m_items) {
         QVariantList pair;
         pair << it.col << it.row;
+        if (paging) {
+            pair << it.page;
+            pages.insert(it.key.toLower(), it.page);
+        }
         exact.insert(it.key, pair);
     }
-    savePositions(desktopIconsJsonPath(), exact, m_columns);
+    savePositions(desktopIconsJsonPath(), exact, m_columns, m_pageCount, m_currentPage,
+                  paging ? pages : m_storedPages, true);
 }
 
 void DesktopIconService::migrateSavedPosition(const QString &oldKey, const QString &newKey)
 {
     QVariantMap saved = loadPositions(desktopIconsJsonPath());
+    const QVariantMap pages = loadPages(desktopIconsJsonPath());
     const QString oldLower = normalizedKey(oldKey).toLower();
     const QString newLower = normalizedKey(newKey).toLower();
     if (saved.contains(oldLower) && m_persistLayout) {
         const QVariant v = saved.take(oldLower);
         saved.insert(newLower, v);
-        savePositions(desktopIconsJsonPath(), saved, currentColumns());
+        QVariantMap outPages = pages;
+        if (pages.contains(oldLower)) {
+            const QVariant p = outPages.take(oldLower);
+            outPages.insert(newLower, p);
+        }
+        savePositions(desktopIconsJsonPath(), saved, currentColumns(), m_pageCount, m_currentPage,
+                      outPages, true);
     }
 }
 
@@ -1450,37 +1911,118 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
 
 void DesktopIconService::commitLayout(const QVariantList &entries)
 {
-    QHash<QString, QPoint> byLower;
+    const bool paging = pagingEnabled();
+    QHash<QString, QVector3D> byLower;
+    QSet<QString> seen;
     for (const QVariant &v : entries) {
         const QVariantMap m = v.toMap();
         const QString p = m.value(QStringLiteral("path")).toString();
         if (p.isEmpty())
             continue;
-        byLower.insert(p.toLower(),
-                       QPoint(qMax(0, m.value(QStringLiteral("col")).toInt()),
-                              qMax(0, m.value(QStringLiteral("row")).toInt())));
+        const QString lower = p.toLower();
+        int fallbackPage = m_currentPage;
+        for (const Item &it : m_items) {
+            if (it.key.toLower() == lower) {
+                fallbackPage = it.page;
+                break;
+            }
+        }
+        const int page = paging
+            ? (m.contains(QStringLiteral("page")) ? qMax(0, m.value(QStringLiteral("page")).toInt())
+                                                  : fallbackPage)
+            : 0;
+        byLower.insert(lower, QVector3D(qMax(0, m.value(QStringLiteral("col")).toInt()),
+                                        qMax(0, m.value(QStringLiteral("row")).toInt()), page));
+        seen.insert(lower);
     }
     if (byLower.isEmpty())
         return;
+    if (m_tempPage) {
+        m_tempPage = false;
+        m_tempPrepend = false;
+    }
     QVariantMap positions;
     QVariantMap currentLower;
     for (Item &it : m_items) {
-        const QPoint p = byLower.value(it.key.toLower(), QPoint(it.col, it.row));
-        it.col = p.x();
-        it.row = p.y();
+        const QString lower = it.key.toLower();
+        if (seen.contains(lower)) {
+            const QVector3D p = byLower.value(lower);
+            it.col = int(p.x());
+            it.row = int(p.y());
+            it.page = paging ? int(p.z()) : 0;
+        } else if (!paging) {
+            it.page = 0;
+        }
         QVariantList pair;
         pair << it.col << it.row;
+        if (paging)
+            pair << it.page;
         positions.insert(it.key, pair);
-        currentLower.insert(it.key.toLower(), pair);
+        currentLower.insert(lower, pair);
     }
     for (int i = 0; i < m_itemsList.size() && i < m_items.size(); ++i) {
         QVariantMap m = m_itemsList.at(i).toMap();
         m.insert(QStringLiteral("col"), m_items.at(i).col);
         m.insert(QStringLiteral("row"), m_items.at(i).row);
+        m.insert(QStringLiteral("page"), m_items.at(i).page);
         m_itemsList[i] = m;
     }
     m_positions = positions;
     m_savedPositions = currentLower;
+    if (paging) {
+        // Compact pages after an edit (drop pages that became empty and remap
+        // the rest to contiguous indices); keep the current page if it still
+        // exists, otherwise fall back to the nearest earlier page.
+        QList<int> used;
+        for (const Item &it : m_items) {
+            if (!used.contains(it.page))
+                used.append(it.page);
+        }
+        std::sort(used.begin(), used.end());
+        QHash<int, int> remap;
+        for (int i = 0; i < used.size(); ++i)
+            remap.insert(used.at(i), i);
+        const int oldPageCount = m_pageCount;
+        const int oldCurrentPage = m_currentPage;
+        int mappedCurrent = remap.value(m_currentPage, -1);
+        if (mappedCurrent < 0) {
+            int fallback = 0;
+            for (int i = 0; i < used.size(); ++i) {
+                if (used.at(i) <= m_currentPage)
+                    fallback = remap.value(used.at(i), i);
+            }
+            mappedCurrent = qMax(0, fallback);
+        }
+        if (!used.isEmpty()) {
+            m_pageCount = used.size();
+            m_currentPage = mappedCurrent;
+        } else {
+            m_pageCount = 1;
+            m_currentPage = 0;
+        }
+        for (int i = 0; i < m_items.size(); ++i) {
+            const int np = remap.value(m_items.at(i).page, 0);
+            if (m_items.at(i).page != np) {
+                m_items[i].page = np;
+                if (i < m_itemsList.size()) {
+                    QVariantMap m = m_itemsList.at(i).toMap();
+                    m.insert(QStringLiteral("page"), np);
+                    m_itemsList[i] = m;
+                }
+                QVariantList pair;
+                pair << m_items.at(i).col << m_items.at(i).row << np;
+                positions.insert(m_items.at(i).key, pair);
+                currentLower.insert(m_items.at(i).key.toLower(), pair);
+            }
+        }
+        m_positions = positions;
+        m_savedPositions = currentLower;
+        saveCurrentLayout();
+        emit layoutChanged();
+        if (oldPageCount != m_pageCount || oldCurrentPage != m_currentPage)
+            emit pageChanged();
+        return;
+    }
     saveCurrentLayout();
     emit layoutChanged();
 }
@@ -1567,6 +2109,12 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
     if (backdrop) {
         add(QStringLiteral("newFolder"), QStringLiteral("新建目录"), QStringLiteral("Ctrl+Shift+N"));
         add(QStringLiteral("refresh"), QStringLiteral("刷新"), QStringLiteral("F5"));
+        if (pagingEnabled()) {
+            add(QStringLiteral("pagePrev"), QStringLiteral("上一页"), QStringLiteral("Win+PgUp"),
+                m_currentPage > 0);
+            add(QStringLiteral("pageNext"), QStringLiteral("下一页"), QStringLiteral("Win+PgDn"),
+                m_currentPage + 1 < m_pageCount);
+        }
         addMore(QStringLiteral("autoArrange"), QStringLiteral("自动排列图标"), QString(), true,
                 QVariantList(), autoArrange());
         addMore(QStringLiteral("hideLayer"), QStringLiteral("隐藏桌面图标（恢复 Windows 桌面）"));
@@ -1715,6 +2263,10 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
         emit newFolderRequested(m_desktopDir);
     } else if (action == QStringLiteral("refresh")) {
         refresh();
+    } else if (action == QStringLiteral("pagePrev")) {
+        prevPage();
+    } else if (action == QStringLiteral("pageNext")) {
+        nextPage();
     } else if (action == QStringLiteral("autoArrange")) {
         setAutoArrange(!autoArrange());
     } else if (action == QStringLiteral("toggleRecycleBin")) {

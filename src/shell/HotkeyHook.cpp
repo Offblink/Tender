@@ -410,8 +410,30 @@ void HotkeyHook::setWindowSnapEnabled(bool enabled)
     m_state.setWindowSnapEnabled(enabled);
 }
 
+void HotkeyHook::setDesktopPagingEnabled(bool enabled)
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    m_state.setDesktopPagingEnabled(enabled);
+}
+
+void HotkeyHook::setDesktopActive(bool active)
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    m_state.setDesktopActive(active);
+}
+
+bool HotkeyHook::winDown() const
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    return m_state.winDown();
+}
+
 void HotkeyHook::dispatchAction(const QString &action)
 {
+    if (action.startsWith(QStringLiteral("desktopPage"))) {
+        emit desktopPageRequested(action);
+        return;
+    }
     if (action == QStringLiteral("start"))
         emit startTapped();
     else if (action == QStringLiteral("charms"))

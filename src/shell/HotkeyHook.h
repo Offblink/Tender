@@ -32,6 +32,11 @@ public:
     /// Thread-safe: tells the hook whether the Tender file window owns the
     /// foreground, so Win+Arrow snaps it instead of being forwarded to the OS.
     void setWindowSnapEnabled(bool enabled);
+    /// Thread-safe: enables Win+PgUp/PgDn and Win+1..9 desktop-page actions.
+    void setDesktopPagingEnabled(bool enabled);
+    void setDesktopActive(bool active);
+    /// Thread-safe: true while the hook holds Win down (for Win+wheel).
+    bool winDown() const;
 
 signals:
     void startTapped();
@@ -45,6 +50,7 @@ signals:
     void muteTapped();
     void explorerTapped();
     void windowSnapRequested(const QString &direction);
+    void desktopPageRequested(const QString &command);
     void winTabShow();
     void altTabShow(bool backward);
     void altTabStep(int delta);
