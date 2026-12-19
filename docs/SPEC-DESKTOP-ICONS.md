@@ -522,3 +522,22 @@ CLI（对齐现有风格）：
 - **开始按钮（§39.1-3）**：`TenderGlyph.qml` `drawWin` 重设计为 T/竹蜻蜓（静止 T 字横杆 + 竖柄，悬停/启动双叶旋转摆动 + 光环/影子，激活轴心强调色，`reducedMotion` 静帧）；`Taskbar.qml` 开始按钮补无障碍名称/角色，保留悬停胶囊与命中区。
 - **QQ 悬停左上角闪窗（§39.6）**：`Taskbar.qml` `tipWindow` 改为 C++ `showTooltipAt` 先 `setGeometry` 后 `show`（初始位置 `-10000`），增加 hover item 有效性/坐标范围守卫、窗口列表结构变化 `hideTip()`、`Qt.callLater(refreshTip)` 重锚、hover 移动更新锚点；`NotificationToast.qml` 初始位置移出屏外（详见 `SPEC-FILE-MANAGER.md` §40）。
 - **终端功能整体移除（2026-12-19）**：按用户要求删除内嵌终端、Win+R 终端路由、系统默认终端 handoff 与设置页终端段（详见 `SPEC-FILE-MANAGER.md` §40.2）。
+
+## 20. 2026-12-20 用户纠正与新增待办（**仅记录，尚未实现**；用户要求先写 handoff/spec）
+
+> 本节对应 `docs/SPEC-FILE-MANAGER.md` §44.3；未改代码、未构建、未部署、未提交。
+
+### 20.1 桌面目录快捷方式应接受文件直接拖入
+
+- **截图**：`C:\Users\37549\Pictures\Screenshots\屏幕截图 2026-12-20 012324.png`（把 `wallPaper.jpg` 拖向桌面上的目录快捷方式「屏幕截图」，出现「→ 移动」提示）。
+- **要求**：桌面目录快捷方式（`.lnk` 指向目录，`isDirShortcut=true`）应作为文件夹拖放落点：拖动文件经过时高亮并显示 `→ 移到 <名称>` / 复制 / 创建快捷方式提示；松手后默认移动、Ctrl=复制、Alt=创建快捷方式到该快捷方式解析出的目标目录；保持自身/子孙守卫；目标不是目录的普通快捷方式/文件不接收 drop。
+- **现状（代码已查证）**：
+  - `DesktopIconService::Item::isDirShortcut` 已由 `FileManagerService` 的 `FileEntry::isDirShortcut` 填入（`.lnk` 目标含 `FILE_ATTRIBUTE_DIRECTORY`），但 QML 项模型 `m_itemsList` 与 `--desktop-probe` JSON **未输出** `isDirShortcut`（也没有解析后的目标目录字段）。
+  - `qml/components/DesktopIconCard.qml` 的 `DropArea { enabled: root.isDir }` 对目录快捷方式为 false，直接拒绝 drop；delegate 也未绑定 `isDirShortcut`。
+  - `qml/DesktopLayer.qml::findFolderTarget()` 只检查 `it.isDir`，`dragHintFor` / `dropHighlight` 因此不把目录快捷方式当文件夹目标。
+  - `src/core/DesktopIconService.cpp::dropPaths()` 解析目标：`it->isDir ? it->key : it->dirPath`，目录快捷方式会错误落到其所在的桌面目录（`dirPath`）而非快捷方式目标目录。
+- **修复方向（待用户点名）**：
+  - `DesktopIconService` 在 `m_itemsList`（以及 `desktop-probe`）暴露 `isDirShortcut` 与解析后的目标目录（如 `shortcutTargetDir`，仅在目标目录存在且为目录时非空）；`DesktopIconCard` 增加 `isDirShortcut` 属性，`DropArea.enabled: root.isDir || root.isDirShortcut`；delegate 传入该属性。
+  - `DesktopLayer.findFolderTarget()` / 拖拽高亮 / 提示把目录快捷方式视作文件夹目标（高亮、名称提示同上）。
+  - `DesktopIconService::dropPaths()` 对 `isDirShortcut` 使用 `winutil::resolveShortcutTarget(it->key)` 并校验目标属性为目录作为 `dest`，其余 move/copy/link/自身子孙守卫逻辑复用；解析失败则回退当前行为或忽略。
+  - 涉及文件：`src/core/DesktopIconService.cpp/.h`、`qml/DesktopLayer.qml`、`qml/components/DesktopIconCard.qml`。
