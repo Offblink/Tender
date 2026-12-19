@@ -1373,3 +1373,40 @@
   - PostMessage 点击「重新录入」：PIN 验证弹窗显示人脸预览/「正在识别人脸…」；PostMessage 输入 PIN `123456` + 确定后进入录入弹窗，实时摄像头预览正常（三阶段进度：正面高亮，稍向左转/稍向右转）；另以未录入配置验证首次录入路径同样正常。
   - 真实人脸录入与自动解锁未在本轮机器上以真人完成（需用户本人面对摄像头）；离线探针与真机摄像头循环分别覆盖了特征提取/比对与采集状态机。
 - 部署：`dist/Tender.exe` = `build/release/Release/Tender.exe` SHA256 `D377848477FFA93D2E282774B7046C057C6931672E0B8065FF0D95F174A103EA`，已在 `dist/` 放入 `opencv_world4100.dll` 与 `opencv_videoio_msmf4100_64.dll`；启动后 pid 24316 Responding=True。
+
+## 42. 2026-12-20 第二十二轮追加需求（仅记录，未实现；用户要求先记入 spec / handoff）
+
+> 用户原话：「来你现在别做M5，跟我走，记进handoff和spec」。
+> 本轮只完成并记录了人脸识别「不显示摄像头预览」的移除（`FacePreview.qml` 仅保留笑脸图标/状态环，`image://face/preview` 预览管线已删除）；以下界面修改与窗口动画需求尚未实现，等用户点名。
+
+### 42.1 人脸识别与解锁界面简化（修改 §39.3 / §41 的界面口径）
+
+- **不显示摄像头画面**（延续 §3.9）：解锁遮罩、PIN 验证弹窗、铜雀 LockPage、录入弹窗都不显示实时摄像头预览——后台采集与识别保持不变。当前已落地的只有预览移除（`FacePreview.qml` 不再加载任何摄像头帧）；其余布局调整见下。
+- **解锁界面（`qml/LockOverlay.qml`）**：
+  - 笑脸图标放到**原先锁图标的位置**（`\uE72E` 所在处、标题「xxx 已被锁定」上方），不再在标题下方单独放人脸预览块。
+  - **识别失败时笑脸摇头**（左右摆动动画，可参考 LockPage 卡片图标 shake / 现有 LockCard `lockIconShake`）。
+  - **点击摇头图标重试**人脸识别（等价 `Lock.retryFaceVerify()`）。
+  - **不必显示现在右侧的文字与按钮**：删除人脸行右侧的「正在识别人脸…」「正对摄像头…」「重试人脸」等文字与按钮，只保留图标状态（扫描光环 / 摇头）。
+  - **去掉底部的「只遮挡屏幕，不会让程序停止运行」一句**。
+- **铜雀（`qml/pages/LockPage.qml`）**：截图（2026-12-20 00:53）圈出的**人脸识别整个区块直接去掉**——安全卡片内的：笑脸预览块、`人脸识别` 标题与 `已启用` 徽标、说明文字、`重新录入` / `删除人脸` 按钮、`锁定后自动识别人脸` 开关、`未单独录入人脸的应用使用主人脸` 开关。铜雀界面不再展示该人脸设置块（人脸录入/管理入口后续另行设计；规则卡片上的 `录入人脸` / `删除人脸` 按钮与 PIN 验证弹窗的显示口径按用户后续点名处理）。
+- **其他弹窗**：PIN 验证弹窗、人脸录入弹窗同样不显示摄像头画面，仅保留笑脸图标与文字/阶段进度引导。
+
+### 42.2 Tender 窗口统一平滑几何调整动画（新增需求）
+
+- **现象（用户 2026-12-20）**：Tender 窗口响应 Win+方向键时不能平滑切换长宽（瞬间跳变）。
+- **需求**：写一个**通用方法**，统一用于 Snap（拖到边缘 / 四分之一 / 半屏）、Win+方向键（左/右/上/下）、最大化/还原（含双击标题栏），让窗口 `x/y/width/height` 平滑过渡；不要每个入口各写一套。
+- **现状（代码事实，供实现参考）**：
+  - `qml/FileWindow.qml`：`applySnapGeometry(target)` 一步写 `win.x/y/width/height`（无动画）；`snapWindow(direction)` 左/右调 `applySnapGeometry`（瞬间），上走 `toggleMaximize()`，下直接恢复 `normalGeometry` 或最小化；`toggleMaximize()` / `applyMaxGeometry()` 只做几何一步到位 + 120ms `surface.scale/opacity` 场景图 settle（`maxAnim`，窗口实际长宽没有动画）；`WindowSnapDrag.qml` 松手调用 `applySnapGeometry(target)` 也是瞬间。
+  - `src/shell/HotkeyState.cpp` / `HotkeyHook.cpp` 拦截 Win+方向键并发出 `windowSnapRequested(direction)`；`ShellController.cpp` 仅对当前激活的 `fileWindow` 调 `snapWindow(direction)`；拖动边缘贴靠由 `WindowSnapDrag` + `ShellController::showSnapPreview()` 预览，松手后一步落位。
+  - 文件窗口缩放手柄仍走 `startSystemResize()`（用户手拖，无需接管）。
+- **设计方向（待实现）**：
+  - 提供统一动画入口（如 C++ `ShellController::animateWindowGeometry(QQuickWindow *win, const QRect &target, int durationMs = 200, QEasingCurve::Type curve = QEasingCurve::OutCubic)` 或 QML 共享组件/函数 `animateGeometryTo(rect)`）：内部用约 60fps 定时器/动画器对窗口顶层几何逐帧插值（`setGeometry`），`App.reducedMotion` 时 1ms 直达；
+  - 支持**中断/重入**：新目标到来时从当前实时几何继续过渡到新目标（连续按 Win+Left/Right、Win+Up/Down 不跳回起点）；状态（`maximized`/`snapped`/`normalGeometry`、圆角 0↔shapeXl）在动画开始前确定，避免动画过程中尺寸与圆角错位；
+  - 所有入口只计算目标 `rect` 与窗口状态，统一交给该方法：`WindowSnapDrag` 松手落位、`applySnapGeometry`、`snapWindow` 四方向、`toggleMaximize` / 双击标题栏最大化还原、窗口从最大化/贴靠拖出（恢复按指针比例还原时也应平滑或按现有语义接续）；
+  - 统一适用于所有 Tender 自有窗口（FileWindow，后续 FilePickerWindow / TransferWindow / UnlockWindow 等可复用）；注意 DPI 缩放与多显示器坐标（目标 rect 统一用 QWindow 逻辑坐标，与 `showSnapPreview` 的 `setGeometry` 一致）、最小尺寸钳制；最大化后窗口矩形可能与屏可用区域一致时 `maximized` 标记与圆角切换需与动画结束点一致。
+- **验收方向**：Win+Left/Right/Up/Down、拖到屏幕边缘贴靠、拖出最大化、双击标题栏最大化/还原，窗口长宽连续变化（非一帧跳变）；快速连按可平滑接续不卡死；`reducedMotion` 立即到位；scratch 抓帧/几何采样验证中间帧。
+
+### 42.3 M5 状态
+
+- 用户 2026-12-20 明确「现在别做 M5」：**M5（更新免疫验收 + 收尾）暂停**，不再排期直到用户点名。
+- 已起步的未完成改动已按暂停处理：`tools/install.ps1` 撤下未提交；`main.cpp` 的 `--restore-banners` 辅助保留（仅从备份恢复系统通知横幅、不改 `notify.takeover`）。
