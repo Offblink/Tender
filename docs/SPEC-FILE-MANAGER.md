@@ -694,3 +694,14 @@
    - 结论：需求仅记录；落地前需用户在 A/B 间确认（若选 A 即重新引入自绘面板的双向动画）。
 
 > 本轮用户明确「以上两个，都不涉及代码编写」：仅更新 SPEC/Handoff，未改源码、未构建、未部署。
+
+## 28. 2026-12-19 晚 用户反馈同步（仅记录，不改代码/不构建/不部署）
+
+- **托盘收回动效决定：接受方案 B** —— 保持原生托盘（`toggleTrayOverflow()` → `TrayProbe::toggleNativeOverflow()`），不给原生溢出岛加收回动画；§27.2 关闭，不再实现自绘面板收回动效。
+- **待修 Bug 1 · Ctrl+Z 撤销（实测）**：按 Ctrl+Z 撤销回收站删除时，窗口中央显示红字「无法撤销：回收站中找不到已删除的项目」，且该红字**不会消失**（一直停留在窗口中央）。
+  - 初步定位线索（待修，未改代码）：① 回收站项的 `System.Recycle.DeletedFrom` 返回原**目录**路径而非完整文件路径，`FileManagerService::undoLastAction()` 的 `byName` 索引只在 `originalPath` 为空时才填充 → 按完整路径查 `byOriginal` 失败且 `byName` 为空，导致找不到回收站项；应同时用 `originalPath + 文件名` 组合键与 `byName` 匹配。② `setError()` 设置的 `File.error` 只在下次 `loadDirectory` 时清空，错误红字因此常驻；撤销失败等操作错误应为瞬时提示（自动消失）或不应遮挡窗口中央。
+- **待改文案 · 设置页 Win+T 项**：去掉截图中的括号说明「（Ctrl+Shift+Esc 留给系统）」（`qml/pages/SettingsPage.qml` 当前 label：`Win+T 打开 Tender 任务管理器（Ctrl+Shift+Esc 留给系统）` → 改为 `Win+T 打开 Tender 任务管理器`）。
+- **待修 Bug 2 · 右下角路径显示**：既选择文件又选择目录时（一般是用户进入某目录选择某文件），右下角显示文件路径而非目录路径。
+  - 备注（待核实现场/构建）：当前源码 `qml/FileWindow.qml` 的 `statusRight` 已绑定 `File.viewPathText`（返回当前视图目录 `m_path` / 回收站 `shell:RecycleBinFolder`），旧绑定 `File.selectedFullName` 已在 `a0386f6` 移除；仍需按用户现场复核（是否旧实例/旧构建，或特定选择/导航路径下 `viewPathText` 不对）。
+
+> 以上为用户本轮「请同步文档」的原文同步，仅写入 SPEC/Handoff，未改源码、未构建、未部署。

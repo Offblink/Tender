@@ -54,3 +54,7 @@
 - 用户反馈：「现在的托盘，弹出有动效，但是收回没有；如果收回能有动效，遗憾会少一点」。
 - 现状：原生溢出岛 `TopLevelWindowForOverflowXamlIsland` 弹出由系统动画，收回为 `ShowWindow(SW_HIDE)` 瞬时隐藏；Tender 无法给 explorer 原生窗的隐藏过程加动画。
 - 若要收回动效需回到自绘面板路线（方案 A：恢复第八轮 `TrayOverflowPanel.qml` 思路并做弹出/收回双向 M3 动画，保留原生回退与右键；`reducedMotion` → 1ms）；或维持原生无收回动效（方案 B）。需用户拍板，本轮不改代码。详见 `docs/SPEC-FILE-MANAGER.md` §27.2。
+
+## 8. 决定（2026-12-19 晚）：托盘收回动效选方案 B
+
+- 用户确认「好，那接受 B」：保持原生托盘溢出岛，不做收回动效（§7 关闭）；不重新引入自绘托盘面板。详见 `docs/SPEC-FILE-MANAGER.md` §28。
