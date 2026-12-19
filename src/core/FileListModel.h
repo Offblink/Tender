@@ -88,6 +88,9 @@ public:
     void restoreSelection(const QSet<QString> &paths);
     void setCutPaths(const QSet<QString> &paths);
     QSet<QString> cutPaths() const { return m_cutPaths; }
+    /// Update one row's iconKey in place (async video thumbnails) without a
+    /// full directory rescan.
+    bool setIconKeyForPath(const QString &path, const QString &key);
 
 signals:
     void countChanged();

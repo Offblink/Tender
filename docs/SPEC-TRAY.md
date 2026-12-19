@@ -42,3 +42,9 @@
 - 缓存：`tray.capabilitySignature` = md5(Tender 版本 + Windows build + 排序后的常驻 UIA 形状)；启动（hook 开启）只探测常驻区并更新缓存，不开溢出面；版本/build/形状变化会重写签名；溢出项每次打开实时收集（UIA 顺序），Taskbar 自有状态图标仍按 `trayOrder`。
 - 验收证据见 `docs/SPEC-FILE-MANAGER.md` §25.3：`--tray-probe`（ok / 7 overflow / valid bounds / 岛自动关闭）、`--tray-action-probe` invoke/left/context 真机通过、`--show-tray-overflow` 截图与无 QML 错误、缓存写入 scratch config。
 - 已知边界：第三方图标使用首字符占位 glyph（用户已确认不要求原生位图）；右键经原生岛；Windows build 改变导致 UIA 树变化时靠 capability 降级到原生溢出岛。
+
+## 6. 变更（2026-12-19 第九轮）：用户要求托盘恢复原生
+
+- 用户指示「托盘还是恢复原生的吧」：**自绘溢出面板（M-T2 的 Tender 面板）已移除**（删除 `qml/TrayOverflowPanel.qml` 与 ShellController/Settings 中的面板接线与能力缓存），`toggleTrayOverflow()` 改回通过 `TrayProbe::toggleNativeOverflow()` 打开/关闭 Windows 原生溢出岛（UIA Invoke 常驻区箭头；隐藏直接 `ShowWindow(SW_HIDE)`；失败时对已存在隐藏岛 `ShowWindow(SW_SHOW)` 兜底）。
+- `src/core/TrayProbe.{h,cpp}` 与 CLI `--tray-probe` / `--tray-action-probe` 保留为只读诊断与探针工具，不再承载 Tender 托盘界面。
+- 详见 `docs/SPEC-FILE-MANAGER.md` §26。

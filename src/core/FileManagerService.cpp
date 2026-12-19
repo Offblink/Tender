@@ -22,6 +22,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -36,6 +37,7 @@
 #include <QProcess>
 #include <QRunnable>
 #include <QStandardPaths>
+#include <QThread>
 #include <QThreadPool>
 
 #include <algorithm>
@@ -48,38 +50,101 @@
 
 namespace {
 
-// Recursive size for status-bar selection summary. Reparse points are not
-// followed so junctions/symlinks cannot loop or escape the folder.
-qint64 selectionPathSize(const QString &path)
+struct BoundedSize {
+    qint64 bytes = 0;
+    bool truncated = false;
+};
+
+// Iterative, time/entry-bounded size scan for status-bar totals and
+// selection sizes. Reparse points are not followed so junctions/symlinks
+// cannot loop or escape the folder. A huge tree (C:\, Windows, …) stays
+// bounded and cancellable instead of pinning a worker thread forever.
+BoundedSize boundedPathsSize(const QStringList &paths,
+                             const std::shared_ptr<std::atomic<bool>> &cancel,
+                             qint64 budgetMs, int maxEntries)
 {
-    const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &fad))
-        return 0;
-    if (!(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-        return (qint64(fad.nFileSizeHigh) << 32) | qint64(fad.nFileSizeLow);
-    if (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        return 0;
-    WIN32_FIND_DATAW fd{};
-    const QString pattern = QDir(path).filePath(QStringLiteral("*"));
-    HANDLE h = FindFirstFileW(pattern.toStdWString().c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    qint64 total = 0;
-    do {
-        if (fd.cFileName[0] == L'.'
-            && (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0)))
-            continue;
-        const QString child = QDir(path).filePath(QString::fromWCharArray(fd.cFileName));
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-                total += selectionPathSize(child);
-        } else {
-            total += (qint64(fd.nFileSizeHigh) << 32) | qint64(fd.nFileSizeLow);
+    BoundedSize out;
+    if (cancel && cancel->load())
+        return out;
+    QElapsedTimer timer;
+    timer.start();
+    QStringList stack = paths;
+    int entries = 0;
+    while (!stack.isEmpty()) {
+        if (cancel && cancel->load()) {
+            out.truncated = true;
+            break;
         }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return total;
+        if (timer.elapsed() > budgetMs || entries > maxEntries) {
+            out.truncated = true;
+            break;
+        }
+        const QString path = stack.takeLast();
+        if (path.isEmpty()
+            || path.startsWith(QStringLiteral("shell:"), Qt::CaseInsensitive))
+            continue;
+        const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &fad))
+            continue;
+        if (!(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            out.bytes += (qint64(fad.nFileSizeHigh) << 32) | qint64(fad.nFileSizeLow);
+            ++entries;
+            continue;
+        }
+        if (fad.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            continue;
+        const QString pattern = QDir(path).filePath(QStringLiteral("*"));
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW(pattern.toStdWString().c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        do {
+            if (fd.cFileName[0] == L'.'
+                && (fd.cFileName[1] == 0
+                    || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0)))
+                continue;
+            ++entries;
+            if (entries > maxEntries || timer.elapsed() > budgetMs) {
+                out.truncated = true;
+                break;
+            }
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    stack.append(QDir(path).filePath(QString::fromWCharArray(fd.cFileName)));
+                }
+            } else {
+                out.bytes += (qint64(fd.nFileSizeHigh) << 32) | qint64(fd.nFileSizeLow);
+            }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        if (out.truncated)
+            break;
+    }
+    return out;
+}
+
+bool queryDriveUsageText(const QString &path, QString *text)
+{
+    QString root = QDir::toNativeSeparators(path);
+    while (root.size() > 3 && root.endsWith(QLatin1Char('\\')))
+        root.chop(1);
+    if (!root.endsWith(QLatin1Char('\\')))
+        root += QLatin1Char('\\');
+    ULARGE_INTEGER availToCaller{};
+    ULARGE_INTEGER totalBytes{};
+    ULARGE_INTEGER totalFree{};
+    if (!GetDiskFreeSpaceExW(root.toStdWString().c_str(), &availToCaller, &totalBytes,
+                             &totalFree))
+        return false;
+    const quint64 used = totalBytes.QuadPart > totalFree.QuadPart
+        ? totalBytes.QuadPart - totalFree.QuadPart
+        : 0;
+    if (text) {
+        *text = FileListModel::formatSize(qint64(used)) + QStringLiteral(" / ")
+            + FileListModel::formatSize(qint64(totalBytes.QuadPart));
+    }
+    return true;
 }
 
 bool thumbnailEligible(const FileEntry &e)
@@ -483,6 +548,8 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
     , m_icons(icons)
 {
     m_pool.setMaxThreadCount(2);
+    m_sizePool.setMaxThreadCount(1);
+    m_thumbPool.setMaxThreadCount(1);
 
     m_contextMenu = new FileContextMenuClient(this);
     connect(m_contextMenu, &FileContextMenuClient::finished, this, [this]() {
@@ -583,7 +650,14 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
 FileManagerService::~FileManagerService()
 {
     m_requestId.fetch_add(1);
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
+    if (m_totalSizeCancel)
+        m_totalSizeCancel->store(true);
+    ++m_thumbGeneration;
     m_pool.waitForDone();
+    m_sizePool.waitForDone();
+    m_thumbPool.waitForDone();
 }
 
 QVector<FileEntry> FileManagerService::scanDirectoryEntries(const QString &path, bool showHidden,
@@ -687,6 +761,28 @@ void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry
     }
 }
 
+bool FileManagerService::isDriveRootPath(const QString &path)
+{
+    QString p = QDir::fromNativeSeparators(path.trimmed());
+    while (p.size() > 3 && p.endsWith(QLatin1Char('/')))
+        p.chop(1);
+    if (p.size() == 2)
+        p += QLatin1Char('/');
+    return p.size() == 3 && p.at(0).isLetter() && p.at(1) == QLatin1Char(':')
+        && p.at(2) == QLatin1Char('/');
+}
+
+qint64 FileManagerService::boundedDirectorySize(const QString &path, qint64 budgetMs,
+                                                int maxEntries, bool *truncated)
+{
+    const QString normalized = normalizeInputPath(path);
+    const BoundedSize result =
+        boundedPathsSize({normalized}, nullptr, budgetMs, maxEntries);
+    if (truncated)
+        *truncated = result.truncated;
+    return result.bytes;
+}
+
 bool FileManagerService::isVideoExtension(const QString &ext)
 {
     QString e = ext.trimmed().toLower();
@@ -770,13 +866,18 @@ void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
     }
     if (jobs.isEmpty())
         return;
-    m_pool.start(new SizeRunnable([this, jobs]() {
+    const int generation = m_thumbGeneration.load();
+    m_thumbPool.start(new SizeRunnable([this, jobs, generation]() {
         for (const QVariant &v : jobs) {
+            if (generation != m_thumbGeneration.load())
+                break;
             const QVariantMap job = v.toMap();
             const QString path = job.value(QStringLiteral("path")).toString();
             const QString key = job.value(QStringLiteral("key")).toString();
             const qint64 modified = job.value(QStringLiteral("modified")).toLongLong();
             const qint64 size = job.value(QStringLiteral("size")).toLongLong();
+            if (QThread::currentThread()->isInterruptionRequested())
+                break;
             const QImage image = shellThumbnail(path, 96);
             QMetaObject::invokeMethod(
                 this,
@@ -791,7 +892,6 @@ void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
 void FileManagerService::finishVideoThumbnail(const QString &key, const QImage &image,
                                               const QString &path, qint64 modified, qint64 size)
 {
-    Q_UNUSED(path);
     Q_UNUSED(modified);
     Q_UNUSED(size);
     m_queuedVideoThumbs.remove(key);
@@ -801,8 +901,10 @@ void FileManagerService::finishVideoThumbnail(const QString &key, const QImage &
     }
     if (m_icons && !m_icons->contains(key))
         m_icons->setImage(key, image);
-    if (!m_path.isEmpty() && !m_loading)
-        refresh();
+    // Update just that row's iconKey — never rescan the directory here (a
+    // rescan per thumbnail previously flooded the scan pool and stuck the
+    // window on 正在加载…).
+    m_model.setIconKeyForPath(path, key);
 }
 
 void FileManagerService::sortEntriesBy(QVector<FileEntry> &entries, const QString &key,
@@ -1410,17 +1512,19 @@ QString FileManagerService::statusText() const
 QString FileManagerService::viewPathText() const
 {
     if (recycleView())
-        return QStringLiteral("回收站");
+        return QStringLiteral("shell:RecycleBinFolder");
     if (m_path.isEmpty())
         return QString();
     return QDir::toNativeSeparators(m_path);
 }
 
-void FileManagerService::applyTotalSizeResult(int requestId, qint64 bytes)
+void FileManagerService::applyTotalSizeResult(int requestId, qint64 bytes, bool truncated)
 {
     if (requestId != m_totalSizeRequestId.load())
         return;
-    const QString text = FileListModel::formatSize(bytes);
+    QString text = FileListModel::formatSize(bytes);
+    if (truncated)
+        text += QLatin1Char('+');
     if (m_totalSizeText == text)
         return;
     m_totalSizeText = text;
@@ -1442,6 +1546,9 @@ QString FileManagerService::selectedFullName() const
 void FileManagerService::updateSelectionSize()
 {
     const int id = ++m_sizeRequestId;
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
+    m_sizeCancel.reset();
     const QSet<QString> selected = m_model.selectedPaths();
     if (selected.isEmpty()) {
         if (!m_selectedSizeText.isEmpty()) {
@@ -1476,22 +1583,28 @@ void FileManagerService::updateSelectionSize()
         m_selectedSizeText = pending;
         emit statusChanged();
     }
-    // Directory sizes need recursion; compute off the UI thread.
-    m_pool.start(new SizeRunnable([this, id, paths]() {
-        qint64 bytes = 0;
-        for (const QString &p : paths)
-            bytes += selectionPathSize(p);
+    // Directory sizes are scanned on a dedicated bounded/cancellable pool so
+    // they can never starve directory enumeration.
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_sizeCancel = cancel;
+    m_sizePool.start(new SizeRunnable([this, id, paths, cancel]() {
+        const BoundedSize result = boundedPathsSize(paths, cancel, 500, 30000);
         QMetaObject::invokeMethod(
-            this, [this, id, bytes]() { applySelectionSize(id, bytes); },
+            this,
+            [this, id, bytes = result.bytes, truncated = result.truncated]() {
+                applySelectionSize(id, bytes, truncated);
+            },
             Qt::QueuedConnection);
     }));
 }
 
-void FileManagerService::applySelectionSize(int requestId, qint64 bytes)
+void FileManagerService::applySelectionSize(int requestId, qint64 bytes, bool truncated)
 {
     if (requestId != m_sizeRequestId.load())
         return;
-    const QString text = FileListModel::formatSize(bytes);
+    QString text = FileListModel::formatSize(bytes);
+    if (truncated)
+        text += QLatin1Char('+');
     if (m_selectedSizeText != text) {
         m_selectedSizeText = text;
         emit statusChanged();
@@ -1544,6 +1657,14 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
         m_countVisit = !isRecyclePath(target) && !isShellPath(target);
         ++m_totalSizeRequestId;
         m_totalSizeText.clear();
+        if (m_totalSizeCancel)
+            m_totalSizeCancel->store(true);
+        m_totalSizeCancel.reset();
+        if (m_sizeCancel)
+            m_sizeCancel->store(true);
+        m_sizeCancel.reset();
+        ++m_thumbGeneration;
+        m_queuedVideoThumbs.clear();
         emit pathChanged();
     } else {
         m_countVisit = false;
@@ -1683,31 +1804,65 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     if (revealRow >= 0)
         emit revealRequested(revealRow);
 
-    // §23.5 status-bar directory size: files are summed inline, folders
-    // recursively on the worker pool (same logic as selection size).
+    // §23.5 status-bar directory size: files are summed inline, folders on
+    // a bounded/cancellable pool; drive roots use disk usage (instant) so
+    // opening C:\ never kicks off a whole-disk recursive scan.
     const int totalId = ++m_totalSizeRequestId;
     m_totalSizeText.clear();
-    QVector<QPair<QString, qint64>> sizeInputs;
-    sizeInputs.reserve(m_model.entries().size());
-    for (const FileEntry &e : m_model.entries()) {
-        if (e.isDir)
-            sizeInputs.append({e.path, -1});
-        else
-            sizeInputs.append({QString(), e.size});
-    }
-    m_pool.start(new SizeRunnable([this, totalId, sizeInputs]() {
-        qint64 total = 0;
-        for (const auto &item : sizeInputs) {
-            if (item.second >= 0)
-                total += item.second;
+    if (m_totalSizeCancel)
+        m_totalSizeCancel->store(true);
+    m_totalSizeCancel.reset();
+    if (isDriveRootPath(path)) {
+        QString usage;
+        if (queryDriveUsageText(path, &usage))
+            m_totalSizeText = usage;
+        emit statusChanged();
+    } else {
+        QVector<QPair<QString, qint64>> sizeInputs;
+        sizeInputs.reserve(m_model.entries().size());
+        for (const FileEntry &e : m_model.entries()) {
+            if (e.isDir)
+                sizeInputs.append({e.path, -1});
             else
-                total += selectionPathSize(item.first);
+                sizeInputs.append({QString(), e.size});
         }
-        QMetaObject::invokeMethod(
-            this, [this, totalId, total]() { applyTotalSizeResult(totalId, total); },
-            Qt::QueuedConnection);
-    }));
-    emit statusChanged();
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        m_totalSizeCancel = cancel;
+        m_sizePool.start(new SizeRunnable([this, totalId, sizeInputs, cancel]() {
+            QElapsedTimer timer;
+            timer.start();
+            qint64 total = 0;
+            bool truncated = false;
+            QStringList dirs;
+            for (const auto &item : sizeInputs) {
+                if (cancel->load() || timer.elapsed() > 450) {
+                    truncated = true;
+                    break;
+                }
+                if (item.second >= 0)
+                    total += item.second;
+                else
+                    dirs.append(item.first);
+            }
+            if (!dirs.isEmpty()) {
+                if (!truncated) {
+                    const BoundedSize dirSize = boundedPathsSize(
+                        dirs, cancel, qMax<qint64>(1, 450 - timer.elapsed()), 20000);
+                    total += dirSize.bytes;
+                    truncated = dirSize.truncated;
+                } else {
+                    truncated = true;
+                }
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, totalId, total, truncated]() {
+                    applyTotalSizeResult(totalId, total, truncated);
+                },
+                Qt::QueuedConnection);
+        }));
+        emit statusChanged();
+    }
 }
 
 void FileManagerService::updateWatch(const QString &path)

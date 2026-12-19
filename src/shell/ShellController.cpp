@@ -1,4 +1,3 @@
-#include <UIAutomation.h>
 #include "shell/ShellController.h"
 
 #include "core/AppRegistry.h"
@@ -131,15 +130,6 @@ bool enableShutdownPrivilege()
     return ok;
 }
 
-QString bstrText(BSTR value)
-{
-    if (!value)
-        return {};
-    const QString out = QString::fromWCharArray(value, SysStringLen(value));
-    SysFreeString(value);
-    return out;
-}
-
 // Tender renders its own move/copy/link action pill during an OLE drag, so
 // the native drag cursor must not carry Qt's +/-/link badge. Passing a fully
 // transparent pixmap to QDrag::setDragCursor hides the pointer itself (the
@@ -215,82 +205,6 @@ bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
         return false;
     const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     return (style & WS_POPUP) != 0 || (style & WS_CAPTION) != WS_CAPTION;
-}
-
-bool invokeTrayChevron()
-{
-    const HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
-    if (!tray)
-        return false;
-    IUIAutomation *uia = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&uia))) || !uia)
-        return false;
-
-    IUIAutomationTreeWalker *walker = nullptr;
-    uia->get_ControlViewWalker(&walker);
-    IUIAutomationElement *root = nullptr;
-    bool invoked = false;
-
-    auto tryInvoke = [&invoked](IUIAutomationElement *el) {
-        if (!el || invoked)
-            return;
-        IUIAutomationInvokePattern *invoke = nullptr;
-        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke)))
-            && invoke) {
-            if (SUCCEEDED(invoke->Invoke()))
-                invoked = true;
-            invoke->Release();
-        }
-    };
-
-    if (walker && SUCCEEDED(uia->ElementFromHandle(tray, &root)) && root) {
-        IUIAutomationElement *fallback = nullptr;
-        std::function<void(IUIAutomationElement *, int)> walk =
-            [&](IUIAutomationElement *el, int depth) {
-                if (!el || invoked || depth > 6)
-                    return;
-                BSTR nameRaw = nullptr;
-                el->get_CurrentName(&nameRaw);
-                const QString name = bstrText(nameRaw);
-                BSTR aidRaw = nullptr;
-                el->get_CurrentAutomationId(&aidRaw);
-                const QString aid = bstrText(aidRaw);
-                if (name.contains(QStringLiteral("隐藏"))
-                    || name.contains(QStringLiteral("hidden icon"), Qt::CaseInsensitive)) {
-                    tryInvoke(el);
-                    if (invoked)
-                        return;
-                } else if (aid == QStringLiteral("SystemTrayIcon") && !fallback) {
-                    fallback = el;
-                    fallback->AddRef();
-                }
-                IUIAutomationElement *child = nullptr;
-                if (SUCCEEDED(walker->GetFirstChildElement(el, &child)) && child) {
-                    while (child && !invoked) {
-                        walk(child, depth + 1);
-                        IUIAutomationElement *next = nullptr;
-                        if (SUCCEEDED(walker->GetNextSiblingElement(child, &next))) {
-                            child->Release();
-                            child = next;
-                        } else {
-                            child->Release();
-                            child = nullptr;
-                        }
-                    }
-                }
-            };
-        walk(root, 0);
-        if (!invoked && fallback)
-            tryInvoke(fallback);
-        if (fallback)
-            fallback->Release();
-        root->Release();
-    }
-    if (walker)
-        walker->Release();
-    uia->Release();
-    return invoked;
 }
 
 } // namespace
@@ -736,7 +650,6 @@ void ShellController::initWindows(bool galleryOnly)
     m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
-    m_trayOverflowWindow = findWindow(QStringLiteral("trayOverflowWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
@@ -2990,113 +2903,8 @@ void ShellController::cycleTaskbarWindow(int delta)
 
 void ShellController::toggleTrayOverflow()
 {
-    if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible()) {
-        closeTrayOverflow();
-        return;
-    }
-    if (!m_trayOverflowWindow) {
-        QString err;
-        TrayProbe::toggleNativeOverflow(&err);
-        return;
-    }
-    // M-T2 Route A: read the native overflow items through UIA (the island is
-    // opened briefly, read and closed again), then show Tender's own panel.
-    bool ok = false;
-    QString error;
-    QVariantList items = TrayProbe::collectOverflowItems(&ok, &error);
-    if (!ok || items.isEmpty()) {
-        // Capability failure: never block the tray; open the native island.
-        m_trayOverflowItems.clear();
-        m_trayCapability = QStringLiteral("native-fallback");
-        emit trayOverflowChanged();
-        TrayProbe::toggleNativeOverflow(&error);
-        return;
-    }
-    m_trayOverflowItems = items;
-    refreshTrayCapability(true);
-
-    const QRect g = primaryGeometry();
-    const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 0;
-    const int w = 288;
-    const int rows = qMin(items.size(), 8);
-    const int h = 16 + 30 + rows * 46 + 46;
-    const int x = g.x() + g.width() - w - 16;
-    const int y = g.y() + g.height() - barH - h - 10;
-    m_trayOverflowWindow->setGeometry(x, y, w, h);
-    m_trayOverflowWindow->show();
-    forceForeground(m_trayOverflowWindow);
-}
-
-void ShellController::refreshTrayCapability(bool includeOverflow)
-{
-    Q_UNUSED(includeOverflow);
-    const QVariantList resident = TrayProbe::collectResidentItems();
-    const QString build = FolderAssociation::windowsBuildString();
-    const QString sig = TrayProbe::signature(version(), build, resident);
-    QString cap = TrayProbe::capabilityFor(resident, m_trayOverflowItems);
-    if (cap.isEmpty())
-        cap = TrayProbe::capabilityFor(resident, {});
-    m_trayCapability = cap;
-    if (m_settings) {
-        // Cache keyed by Tender version + Windows build + UIA tree shape; a
-        // mismatch records the new shape and the next chevron click re-probes
-        // by collecting fresh items.
-        if (m_settings->trayCapabilitySignature() != sig)
-            m_settings->setTrayCapabilitySignature(sig);
-        m_settings->setTrayCapability(cap);
-    }
-    emit trayOverflowChanged();
-}
-
-void ShellController::closeTrayOverflow()
-{
-    if (!m_trayOverflowWindow || !m_trayOverflowWindow->isVisible() || m_trayOverflowClosing)
-        return;
-    if (m_settings->reducedMotion()) {
-        m_trayOverflowWindow->hide();
-        return;
-    }
-    m_trayOverflowClosing = true;
-    emit trayOverflowClosingChanged();
-}
-
-void ShellController::finishTrayOverflowClose()
-{
-    if (!m_trayOverflowClosing)
-        return;
-    m_trayOverflowClosing = false;
-    emit trayOverflowClosingChanged();
-    if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible())
-        m_trayOverflowWindow->hide();
-}
-
-void ShellController::activateTrayOverflowItem(const QString &name)
-{
-    closeTrayOverflow();
-    QString error;
-    if (TrayProbe::invokeOverflowItem(name, &error))
-        return;
-    const HWND ov = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
-    if (!(ov && IsWindowVisible(ov)))
-        TrayProbe::toggleNativeOverflow(&error);
-}
-
-void ShellController::contextTrayOverflowItem(const QString &name)
-{
-    closeTrayOverflow();
-    QString error;
-    if (TrayProbe::contextOverflowItem(name, &error))
-        return;
-    // Degraded path: leave/open the native island so its own context menu can
-    // still be used.
-    const HWND ov = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr);
-    if (!(ov && IsWindowVisible(ov)))
-        TrayProbe::toggleNativeOverflow(&error);
-}
-
-void ShellController::openNativeTrayOverflow()
-{
-    closeTrayOverflow();
+    // Native tray overflow (user reverted the self-drawn panel 2026-12-19):
+    // TrayProbe opens/closes the real Windows overflow island via UIA.
     QString error;
     TrayProbe::toggleNativeOverflow(&error);
 }
@@ -3679,7 +3487,6 @@ void ShellController::setTaskbarSuppressed(bool suppressed)
     if (suppressed) {
         closeFlyout();
         hideContextMenu();
-        closeTrayOverflow();
         if (m_taskbarWindow && m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         return;
@@ -3758,9 +3565,6 @@ void ShellController::start(bool enableHookAndTray)
     if (enableHookAndTray) {
         m_hook->install();
         createTray();
-        // M-T3: cache the tray UIA capability (Tender version + Windows build
-        // + resident UIA tree shape). No overflow island is opened here.
-        refreshTrayCapability(false);
     }
     if (m_lock)
         m_lock->start();
@@ -3824,11 +3628,9 @@ LRESULT CALLBACK ShellController::mouseHookProc(int nCode, WPARAM wParam, LPARAM
         const int y = mouse->pt.y;
         const bool flyoutOpen = self->m_flyoutWindow && self->m_flyoutWindow->isVisible();
         const bool menuOpen = self->m_trayMenuWindow && self->m_trayMenuWindow->isVisible();
-        const bool overflowOpen = self->m_trayOverflowWindow
-            && self->m_trayOverflowWindow->isVisible();
         const bool notifyOpen = self->m_notificationCenterWindow
             && self->m_notificationCenterWindow->isVisible();
-        if (flyoutOpen || menuOpen || overflowOpen || notifyOpen) {
+        if (flyoutOpen || menuOpen || notifyOpen) {
             QMetaObject::invokeMethod(
                 self, [self, x, y]() { self->handleGlobalMouseDown(x, y); },
                 Qt::QueuedConnection);
@@ -3843,9 +3645,8 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         return;
     const bool flyoutVisible = m_flyoutWindow && m_flyoutWindow->isVisible();
     const bool menuVisible = m_trayMenuWindow && m_trayMenuWindow->isVisible();
-    const bool overflowVisible = m_trayOverflowWindow && m_trayOverflowWindow->isVisible();
     const bool notifyVisible = m_notificationCenterWindow && m_notificationCenterWindow->isVisible();
-    if (!flyoutVisible && !menuVisible && !overflowVisible && !notifyVisible)
+    if (!flyoutVisible && !menuVisible && !notifyVisible)
         return;
 
     const auto physicalRect = [](QQuickWindow *window) -> QRect {
@@ -3867,8 +3668,6 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         closeFlyout();
     if (menuVisible && !physicalRect(m_trayMenuWindow).contains(pos))
         hideContextMenu();
-    if (overflowVisible && !physicalRect(m_trayOverflowWindow).contains(pos))
-        closeTrayOverflow();
     if (notifyVisible && !physicalRect(m_notificationCenterWindow).contains(pos))
         closeNotificationCenter();
 }
@@ -3904,13 +3703,6 @@ void ShellController::updateLockWindowState()
             closeFlyout();
         if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
             hideContextMenu();
-        if (m_trayOverflowWindow && m_trayOverflowWindow->isVisible()) {
-            m_trayOverflowWindow->hide();
-            if (m_trayOverflowClosing) {
-                m_trayOverflowClosing = false;
-                emit trayOverflowClosingChanged();
-            }
-        }
         if (m_runWindow && m_runWindow->isVisible())
             hideRunWindow(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
@@ -3987,7 +3779,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_trayOverflowWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

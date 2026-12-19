@@ -212,7 +212,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show tray context menu on launch (connectivity|wifi|bluetooth|hotspot|battery|volume|brightness|start)"),
                                    QStringLiteral("kind"));
     QCommandLineOption showTrayOverflowOpt(QStringLiteral("show-tray-overflow"),
-                                           QStringLiteral("Open the tray overflow panel on launch"));
+                                           QStringLiteral("Open the native tray overflow panel on launch"));
     QCommandLineOption trayProbeOpt(QStringLiteral("tray-probe"),
                                     QStringLiteral("Probe tray UIA items (resident + overflow) and write JSON, then exit"),
                                     QStringLiteral("file"));
@@ -856,7 +856,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "TrayOverflowPanel", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");

@@ -11,6 +11,7 @@
 #include <QVariantList>
 
 #include <atomic>
+#include <memory>
 
 class IconStore;
 class Settings;
@@ -99,6 +100,13 @@ public:
     /// kind/sources/destDir/newName/permanent.
     static QVariantList buildUndoPlan(const QVariantMap &entry);
 
+    /// Bounded directory size scan (never blocks navigation; capped by time
+    /// and entry count, reparse points skipped). `truncated` reports a budget
+    /// cut. Drive roots are handled separately via GetDiskFreeSpaceExW.
+    static bool isDriveRootPath(const QString &path);
+    static qint64 boundedDirectorySize(const QString &path, qint64 budgetMs = 450,
+                                       int maxEntries = 20000, bool *truncated = nullptr);
+
     /// "打开方式…" argument quoting + execution with a chosen executable.
     static QString openWithArguments(const QStringList &files);
     bool openWithExecutable(const QString &exePath, const QStringList &files);
@@ -106,7 +114,7 @@ public:
     /// Internal: invoked on the main thread from a worker after a scan.
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
                          const QString &error, const QStringList &selectNames);
-    void applySelectionSize(int requestId, qint64 bytes);
+    void applySelectionSize(int requestId, qint64 bytes, bool truncated = false);
     /// Called by ShellController when a transfer task finishes.
     void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
 
@@ -238,7 +246,7 @@ private:
     void applyVideoThumbnails(QVector<FileEntry> &entries);
     void finishVideoThumbnail(const QString &key, const QImage &image, const QString &path,
                               qint64 modified, qint64 size);
-    void applyTotalSizeResult(int requestId, qint64 bytes);
+    void applyTotalSizeResult(int requestId, qint64 bytes, bool truncated = false);
     void resolveShellMenuContext(const QString &path, bool backdrop, QString *folder,
                                  QStringList *paths) const;
 
@@ -256,7 +264,9 @@ private:
     bool m_loading = false;
     QStringList m_back;
     QStringList m_forward;
-    QThreadPool m_pool;
+    QThreadPool m_pool;       // directory scans only: never starved by size/thumbnails
+    QThreadPool m_sizePool;   // bounded size scans (cancellable)
+    QThreadPool m_thumbPool;  // video thumbnails (cancellable by generation)
     std::atomic<int> m_requestId{0};
     QSet<QString> m_cutPaths;
     int m_lastSelectedRow = -1;
@@ -269,8 +279,11 @@ private:
     bool m_watchEnabled = true;
     std::atomic<int> m_sizeRequestId{0};
     QString m_selectedSizeText;
+    std::shared_ptr<std::atomic<bool>> m_sizeCancel;
     std::atomic<int> m_totalSizeRequestId{0};
     QString m_totalSizeText;
+    std::shared_ptr<std::atomic<bool>> m_totalSizeCancel;
+    std::atomic<int> m_thumbGeneration{0};
     QSet<QString> m_queuedVideoThumbs;
     QSet<QString> m_failedVideoThumbs;
     QVector<QVariantMap> m_undoStack;

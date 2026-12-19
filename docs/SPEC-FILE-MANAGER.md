@@ -642,3 +642,39 @@
 - `--show-tray-overflow`（dist-smoke + scratch config）QML 冒烟：面板截图 288×414（DPR 1.5 → 432×621），7 项首字符 glyph + 名称 + 「更多选项（原生托盘）」，stderr 无 QML 错误/警告。
 - 文件窗口 QML 冒烟（dist-smoke）：截图确认左下「3 项 · 大小 6 B」、右下 `C:\tmp\scratch\tender-r8\smoke-files`；视频目录 `sample.mp4`（154 KB）截图确认卡片显示首帧缩略图且状态栏大小正确；stderr 无 QML 错误/警告。
 - 已部署 `dist\Tender.exe`（SHA256 `8A86E1DCC6E2835F213EEEA3D5738330B87E324C2E09B0364335A0E60AED5228`，与 build 一致；pid 5932，Responding）。
+
+## 26. 2026-12-19 第九轮（卡死修复 + C:/回收站路径与大小 + 托盘恢复原生）
+
+### 26.1 「正在加载…」卡死修复
+
+- 根因（三处叠加）：
+  1. 第八轮把目录总大小与选中项大小的递归扫描 `selectionPathSize` 放进了共享的 `m_pool`（`maxThreadCount=2`，同一池还跑 `FileScanTask`）。进入 `C:\`、Windows、大目录或选中大文件夹时递归扫描长时间占住线程；后续导航的扫描排队 → `loading=true` 一直停在「正在加载…」。
+  2. 视频缩略图完成时 `finishVideoThumbnail` 调用 `refresh()` 整目录重扫；一次目录有几个视频就触发几次重扫 + 每次新总大小任务，进一步灌满池。
+  3. 选中大目录时 `updateSelectionSize` 同样递归无上限。
+- 修复：
+  - 三个独立线程池：`m_pool`（仅目录枚举，2 线程）、`m_sizePool`（大小扫描，1 线程）、`m_thumbPool`（视频首帧，1 线程）→ 大小/缩略图任务永远不能饿死目录加载。
+  - 大小扫描改为迭代有界可取消：`boundedPathsSize(paths, cancel, budgetMs, maxEntries)`（总大小 450ms/20000 项；选中大小 500ms/30000 项；跳过 reparse point；超过预算截断并在数字后加 `+`）；`m_sizeCancel`/`m_totalSizeCancel` 共享取消令牌，换目录/新请求/析构时置真并 `waitForDone` 三池。
+  - 盘符根目录（`C:\`/`C:/`/`C:`，`isDriveRootPath`）不再递归整盘：`GetDiskFreeSpaceExW` 取已用/总量，立即显示 `大小 <已用> / <总量>`。
+  - 视频缩略图：`finishVideoThumbnail` 不再 `refresh()`，改调 `FileListModel::setIconKeyForPath(path, key)` 原地更新该行 `iconKey`（`dataChanged` 只更新该卡片）；`m_thumbGeneration` 换目录时递增并清空 `m_queuedVideoThumbs`，后台任务逐项检查 generation 提前退出。
+  - 新增 API：`FileManagerService::isDriveRootPath`、`boundedDirectorySize`（单测用）、`FileListModel::setIconKeyForPath`。
+
+### 26.2 C: 与回收站的路径、大小显示
+
+- 左下状态栏：`C:\` 显示 `N 项 · 大小 <已用> / <总量>`（如 `51 项 · 大小 369.8 GB / 475.4 GB`）；回收站与普通目录同样显示 `N 项 · 大小 X`（有界扫描）。
+- 右下状态栏：`viewPathText()` 对回收站返回 `shell:RecycleBinFolder`（普通目录仍为原生路径，如 `C:\`）。
+
+### 26.3 托盘恢复原生（用户 2026-12-19 指示「托盘还是恢复原生的吧」）
+
+- 删除自绘托盘溢出面板：`qml/TrayOverflowPanel.qml`（CMake QML_FILES、main `loadFromModule` 同步移除）；`ShellController` 移除 `trayOverflow*` 属性/invokables/信号/窗口指针/点击外部/锁屏/抑制/shutdown 分支与启动能力缓存；`Settings` 移除 `tray.capability` / `tray.capabilitySignature`；删除 ShellController 内已废弃的 `invokeTrayChevron`/`bstrText` 与 `<UIAutomation.h>`。
+- `ShellController::toggleTrayOverflow()` 改为调用 `TrayProbe::toggleNativeOverflow()`：原生溢出岛已可见 → `ShowWindow(SW_HIDE)`；否则用 UIA Invoke 常驻区箭头打开原生 `TopLevelWindowForOverflowXamlIsland`（失败时对已存在的隐藏窗口 `ShowWindow(SW_SHOW)` 兜底）。点击 Tender 任务栏托盘箭头重新弹出 Windows 原生溢出菜单。
+- `TrayProbe` 模块与 CLI（`--tray-probe`、`--tray-action-probe`）保留为只读诊断/探针入口，不再参与托盘界面渲染。
+
+### 26.4 验证（2026-12-19）
+
+- `ctest --preset windows-msvc-release --output-on-failure`：core **74 passed** + tokens 通过（最终代码重新构建后复跑通过；`fileManagerStatusSidebarAndVideo` 增加 `setIconKeyForPath`、`isDriveRootPath`、`boundedDirectorySize` 精确值/截断断言）。
+- 卡死修复真机冒烟（dist-smoke，`TENDER_CONFIG_DIR=scratch`，stderr grep 无 QML 错误/警告）：
+  - `--show-file-window --file-path C:/`：正常加载 51 项，3s 截图显示卡片网格，左下 `51 项 · 大小 369.8 GB / 475.4 GB`，右下 `C:\`，无「正在加载…」。
+  - `--file-path shell:RecycleBinFolder`：正常加载（测试时回收站为空 → 居中「回收站为空」），左下 `0 项 · 大小 0 B`，右下 `shell:RecycleBinFolder`。
+  - 视频目录（`sample.mp4` 154 KB）：3.5s 截图卡片显示首帧缩略图（原地更新路径生效），左下 `1 项 · 大小 154 KB`，右下目录路径。
+- 托盘原生恢复真机：`--show-tray-overflow`（dist-smoke）期间 EnumWindows 轮询到 `TopLevelWindowForOverflowXamlIsland` 可见（t≈3.7s），进程退出后隐藏；`--tray-probe` 仍 `capability=ok`、resident 9、overflow 7（诊断入口未受影响）。
+- 已部署 `dist\Tender.exe`（SHA256 `72A46950C8765B6B8130DAFB14C6500E3677175B3939D76BD58E83B059FA9C4F`，与 build 一致；pid 25728，Responding）。

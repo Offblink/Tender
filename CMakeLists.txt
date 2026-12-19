@@ -97,7 +97,6 @@ set(QML_FILES
     qml/Taskbar.qml
     qml/Flyout.qml
     qml/TrayMenu.qml
-    qml/TrayOverflowPanel.qml
     qml/NotificationToast.qml
     qml/NotificationCenter.qml
     qml/RunWindow.qml

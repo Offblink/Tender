@@ -4643,6 +4643,15 @@ void TestCore::fileManagerStatusSidebarAndVideo()
         QVERIFY(svc.isPathSelected(model->entryAt(rowB)->path));
         svc.clearSelection();
 
+        // Async video thumbnails update the row in place (no directory rescan).
+        const QString modelPathA = model->entryAt(rowA)->path;
+        QSignalSpy dataSpy(model, &QAbstractItemModel::dataChanged);
+        QVERIFY(model->setIconKeyForPath(modelPathA, QStringLiteral("vthumb:testkey")));
+        QCOMPARE(model->index(rowA, 0).data(FileListModel::IconKeyRole).toString(),
+                 QStringLiteral("vthumb:testkey"));
+        QVERIFY(!dataSpy.isEmpty());
+        QVERIFY(!model->setIconKeyForPath(QStringLiteral("C:\\no\\such\\file"), QStringLiteral("k")));
+
         // §23.5 sidebar: removeFrequent drops only that entry from the config.
         QTemporaryDir freqDir;
         QVERIFY(freqDir.isValid());
@@ -4684,6 +4693,38 @@ void TestCore::fileManagerStatusSidebarAndVideo()
     }
     const QImage pngThumb = FileManagerService::shellThumbnail(pngPath, 64);
     QVERIFY(!pngThumb.isNull());
+
+    // Bounded size scan: exact on a small tree, truncated when the entry
+    // budget is hit, and drive roots never recurse the whole disk.
+    QVERIFY(FileManagerService::isDriveRootPath(QStringLiteral("C:\\")));
+    QVERIFY(FileManagerService::isDriveRootPath(QStringLiteral("C:/")));
+    QVERIFY(FileManagerService::isDriveRootPath(QStringLiteral("d:")));
+    QVERIFY(!FileManagerService::isDriveRootPath(QStringLiteral("C:\\Windows")));
+    QVERIFY(!FileManagerService::isDriveRootPath(dirPath));
+    QTemporaryDir sizeDir;
+    QVERIFY(sizeDir.isValid());
+    QVERIFY(QDir(sizeDir.path()).mkdir(QStringLiteral("sub")));
+    {
+        QFile f1(QDir(sizeDir.path()).filePath(QStringLiteral("x.bin")));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.write(QByteArray(100, 'x'));
+    }
+    {
+        QFile f2(QDir(sizeDir.path()).filePath(QStringLiteral("sub/y.bin")));
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.write(QByteArray(23, 'y'));
+    }
+    bool sizeTruncated = true;
+    const qint64 exactSize = FileManagerService::boundedDirectorySize(
+        FileManagerService::normalizeInputPath(sizeDir.path()), 5000, 1000, &sizeTruncated);
+    QCOMPARE(exactSize, qint64(123));
+    QVERIFY(!sizeTruncated);
+    sizeTruncated = false;
+    QVERIFY(FileManagerService::boundedDirectorySize(
+                FileManagerService::normalizeInputPath(sizeDir.path()), 5000, 1,
+                &sizeTruncated)
+            <= 123);
+    QVERIFY(sizeTruncated);
     if (SUCCEEDED(comHr))
         CoUninitialize();
     qunsetenv("TENDER_CONFIG_DIR");

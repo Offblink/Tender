@@ -160,6 +160,24 @@ void FileListModel::clear()
         emit selectionChanged();
 }
 
+bool FileListModel::setIconKeyForPath(const QString &path, const QString &key)
+{
+    if (path.isEmpty() || key.isEmpty())
+        return false;
+    for (int r = 0; r < m_entries.size(); ++r) {
+        FileEntry &e = m_entries[r];
+        if (e.path.compare(path, Qt::CaseInsensitive) != 0)
+            continue;
+        if (e.iconKey == key)
+            return true;
+        e.iconKey = key;
+        const QModelIndex idx = createIndex(r, 0);
+        emit dataChanged(idx, idx, {IconKeyRole});
+        return true;
+    }
+    return false;
+}
+
 bool FileListModel::isSelected(int row) const
 {
     const FileEntry *e = entryAt(row);

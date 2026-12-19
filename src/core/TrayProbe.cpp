@@ -682,27 +682,30 @@ bool toggleNativeOverflow(QString *error)
     ComScope com;
     if (error)
         error->clear();
-    IUIAutomation *uia = createUia();
-    if (!uia) {
-        if (error)
-            *error = QStringLiteral("uia unavailable");
-        return false;
-    }
-    if (overflowVisible()) {
-        bool alreadyOpen = true;
-        Q_UNUSED(alreadyOpen);
-        hideOverflowIsland(uia, true);
-        uia->Release();
+    const HWND existing = overflowWindow();
+    if (existing && IsWindowVisible(existing)) {
+        ShowWindow(existing, SW_HIDE);
         return true;
     }
-    bool alreadyOpen = false;
-    const bool opened = openOverflowIsland(uia, &alreadyOpen);
-    if (!opened) {
-        if (error)
-            *error = QStringLiteral("cannot open native overflow");
+    IUIAutomation *uia = createUia();
+    bool opened = false;
+    if (uia) {
+        bool alreadyOpen = false;
+        opened = openOverflowIsland(uia, &alreadyOpen);
+        uia->Release();
     }
-    uia->Release();
-    return opened;
+    if (opened)
+        return true;
+    // UIA unavailable/failed: if a hidden island window already exists, show it.
+    const HWND ov = overflowWindow();
+    if (ov) {
+        ShowWindow(ov, SW_SHOW);
+        return true;
+    }
+    if (error)
+        *error = uia ? QStringLiteral("cannot open native overflow")
+                     : QStringLiteral("uia unavailable");
+    return false;
 }
 
 bool probeToFile(const QString &file, const QString &tenderVersion)
