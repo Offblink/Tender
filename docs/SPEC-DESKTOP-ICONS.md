@@ -201,6 +201,8 @@ CLI（对齐现有风格）：
 
 ### 11.4 拖动：Alt=排序 / 默认=移入；动效对齐启动页应用卡片
 
+> **补充（2026-12-19 第十三轮 §13.5 / SPEC-FILE-MANAGER §32.8）**：**Alt+拖动=排序保持不变**（不冲突，不改 Shift）；新增「修饰键按按下时机分流」：**先 Ctrl+拖动=涂抹多选；拖动开始后再按 Ctrl=复制；拖动开始后再按 Alt=创建快捷方式**。详见 §13.5 / §32.8.1。
+
 **修饰键分流（`DesktopLayer.qml` + `DesktopIconCard.qml`）**
 - 位移越过 5px 阈值瞬间读取 `event.modifiers & Qt.AltModifier` 并锁存本次拖动模式，途中不切换。
 - **Alt + 拖动 = 网格重排**（保留 §4.2 的槽位/让位/写盘逻辑）：空槽只动自身、占用槽链式让位、松手 `commitLayout` 写 `desktop-icons.json`；`autoArrange=true` 时禁用重排。
@@ -330,3 +332,124 @@ CLI（对齐现有风格）：
 **已确认**：`Win+数字` 方案 A（仅桌面激活拦截）；无「＋ 新建空白页」按钮（跨页拖动自动建页、空页自动删）；**瞬态圆点胶囊**（§12.3：翻页交互时出现、1.5s 自动淡出、可点击跳页、非常驻；**去掉底部居中 hover 热区唤起**，避免与任务栏冲突）；`Win+滚轮` 仅桌面激活/露出区域；关闭开关保留 page 数据 + 单页展开；新文件当前页优先；跨页拖边缘 dwell 600ms；当前页记忆；多选 Alt 重排允许推开/交换；首页向左跨页拖动自动 prepend 新页（既有页索引 +1、currentPage +1）；目录大小截断显示「≥ xx（部分）」、驱动器根沿用现有「已用/总量」；**桌面移除回收站图标（旧配置/旧 json 也不显示），改为拖动时底部居中滑出的垃圾桶区域（Android launcher 风格，拖入松手直接移入回收站、无确认框，含外部 OLE 拖入）**；空页（含原第 0 页）无文件/目录自动删除，全空保留 1 页。
 
 **待确认**：无（第十二轮规格全部定稿，可进入开发）。
+
+## 13. 2026-12-19 第十三轮用户反馈（桌面图标层；仅记录，未改代码/未构建/未部署；待实现）
+
+> 对应 `docs/SPEC-FILE-MANAGER.md` §32（文件窗口 / 跨系统项在那里有完整描述；此处写桌面层专属细节与验收）。
+> 来源：用户 2026-12-19 实测反馈 + 截图（`153012` md 文件与文件夹快捷方式、`152622` 浮层过长、`135146` 重命名不居中、`145427` 打开位置未定位、`095558` 拖出浮层）。
+> **本轮只更新 spec 与 handoff**；代码实现留待用户点名。
+
+### 13.1 桌面层 z-order 不变量（P0，最高优先级）
+
+- 用户原话：「桌面图标层，现在我点击他会短暂位于顶层——这是无论何时都不可容忍的！事实上，桌面图标层什么时候都是严格位于壁纸之上，紧贴壁纸层，并在所有窗口之下的一层」。
+- 现状/根因线索：`DesktopShellHost::reapplyLayer`（`src/core/DesktopShellHost.cpp:182`）只做 owner=Progman + `SetWindowPos(HWND_BOTTOM)`，由 1s `guardTimer` 复位（`guardTick`）；但点击桌面层会让该 Qt Window 被激活/抬升，系统/Qt 把它暂时提到 z-order 顶层，直到下一次 guard tick（最长 ~1s），用户可见短暂置顶。`DesktopLayer.qml` 的 `forceActiveFocus()`、`onActiveChanged`、菜单/重命名/拖动等都可能触发激活。
+- 硬不变量（任何时刻，不得有 1 帧例外）：
+  - 桌面图标层**紧贴壁纸层之上**（紧邻 Progman/隐藏 DefView/静态壁纸与 Dyn 的 `TenderWallpaperHost` 之上），并**严格位于所有普通窗口之下**（Tender 自己的 PageWindow/StartScreen/FileWindow/Taskbar/Flyout/菜单/通知与其他进程窗口皆在其上）。
+  - 点击桌面图标、双击、框选、右键菜单、重命名、拖动、键盘快捷键、焦点切换、显示/隐藏、explorer 重启、Win+D、DPI 变化、Dyn 启停，均不得让桌面层短暂/持续位于任何普通窗口之上。
+- 实现方向（选稳妥组合并实测）：
+  1. 阻止激活抬升：`WS_EX_NOACTIVATE` / `WM_MOUSEACTIVATE → MA_NOACTIVATE`（或 `WM_ACTIVATE` 处理），同时保证点击桌面后 F2/Delete/Ctrl+A/方向键仍能到达桌面层（必要时用受控的键盘焦点/全局钩子路由，而不是靠抢 z-order）；
+  2. 即时压回：在层 HWND 原生事件（`WM_WINDOWPOSCHANGING/WM_WINDOWPOSCHANGED/WM_ACTIVATE/WM_NCACTIVATE`）或 Qt `activeChanged` 中**同步** `SetWindowPos(hwnd, HWND_BOTTOM, ..., SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)`，不依赖 1s guard；配合 `SetWinEventHook`（前景/对象重排）即时校正；guard 可保留但仅兜底；
+  3. 相对壁纸的紧贴关系：按当前 z 链把层放在壁纸 host 之后、所有普通窗口之前；Dyn 启停/壁纸切换/DefView 隐藏恢复时重算；
+  4. 菜单/重命名/拖动等任何 QML/C++ 路径不得调用 `show()/raise()/requestActivate()` 把层带到顶层；菜单必须留在层内或遵守相同 z 约束。
+- 验收：写原生探针采样 z 链（`GetWindow(GW_HWNDNEXT/HWNDPREV)`/`EnumWindows`，≤16ms 或 `SetWinEventHook`）在有普通窗口遮挡桌面时执行点击/双击/右键菜单/拖动/重命名/快捷键，确认 0 帧在上层且紧贴壁纸；快捷键仍有效；Dyn 仍位于层下方；explorer 重启/Win+D 后保持。
+
+### 13.2 桌面文件图标：显示「打开它的应用」高清图标（md 截图）
+
+- 用户原话：「一个md文件，应该用打开他的应用显示」。截图 `屏幕截图 2026-12-19 153012.png`：`To-Do List.md` 是通用纸页 `FileGlyph`。
+- 现状：`DesktopIconService::iconKeyForItem()` 只处理 `.lnk/.exe/.url` 与图片/视频；普通文件一律回退 `FileGlyph`。
+- 规格：
+  - 非目录桌面项图标规则：
+    - `.exe/.lnk/.url`：per-file Shell 图标 `fic:<md5(lower(path))>`（保持）。
+    - 图片/视频：缩略图 `dthumb:` 优先；失败回退关联应用/类型图标（`fext:`）；再无则 `FileGlyph`。
+    - 其余普通文件（md/txt/pdf/zip/doc/…）：关联应用/类型图标 `fext:<hex(ext)>`（与文件窗口「打开它的应用」同源同 key，高清，见 §13.6）；无关联图标回退 `FileGlyph`。
+    - 文件夹/驱动器：仍 `FileGlyph`（文件夹快捷方式 `.lnk` 属 `.lnk` 用真实 Shell 图标）。
+  - 异步回填仍走 `iconKeys` map + `iconsChanged`，不重建 Repeater；`--desktop-probe` 的 `items[].iconKey` 输出 `fext:` key。
+- 验收：桌面 `To-Do List.md` 显示其编辑应用图标；txt/pdf/zip 同理；与文件窗口一致；图标清晰（§13.6）。
+
+### 13.3 文件夹快捷方式宿主改为 Tender 文件窗口
+
+- 用户原话：「另一个文件夹快捷方式，宿主是原生资源管理器，但是我期望改成我们的资源管理器」。截图 `屏幕截图 2026-12-19 153012.png`：`屏幕截图` 文件夹快捷方式。
+- 现状：`DesktopIconService::activate()` 对所有非目录直接 `ShellExecuteExW`；`.lnk` 被系统解析后由原生 explorer 打开目标文件夹。文件窗口 `FileManagerService::openItem()` 同类问题。
+- 规格：
+  - 激活 `.lnk` 前 `winutil::resolveShortcutTarget(path)`：目标存在且是目录 → 桌面层 `emit openFolderRequested(target)`（Tender 文件窗口打开）；文件窗口内双击 → `navigate(target)`；不得唤起原生 Explorer。目标为文件/exe 时保持现有 ShellExecute/应用打开（管理员规则不变）；目标不存在则现有错误/回落。
+  - 图标仍为真实 Shell 快捷方式图标（文件夹+箭头）。
+  - 「打开文件所在的位置」对文件夹快捷方式：打开父目录并选中目标目录（§32.6），与普通激活（进入目录）区分。
+- 验收：桌面双击 `屏幕截图` → Tender 文件窗口进入目标目录；不出现 explorer.exe 窗口；exe 快捷方式正常启动；文件窗口内同样生效。
+
+### 13.4 悬停浮层宽度自适应
+
+- 用户原话：「这个那么长你做给谁看？宽度要自适应好吧」。截图 `屏幕截图 2026-12-19 152622.png`：`QQ` / `1 KB` 浮层固定 280 宽，大片空白。
+- 现状：`qml/DesktopLayer.qml` `hoverTip.width: 280` 写死。
+- 规格：宽度随内容自适应（`max(title 宽度, size 宽度) + 左右内边距`，clamp 到 min≈96–120 / max≈300–320）；短名紧凑；长名在 max 宽处换行；大小行不换行；避免 QML 绑定循环；位置偏移/贴边翻转/300ms 延迟/目录计算中与 `≥ xx（部分）` 不变。
+- 验收：QQ 浮层贴内容宽；长文件名在 max 宽换行并完整显示；贴边翻转正常；无 QML 警告。
+
+### 13.5 修饰键分时语义 + 排序模式（Alt 保持）：任意位置 + 网格吸附
+
+- 用户原话（修正前一轮 Alt→Shift）：
+  - 「不对！先ctrl+拖放是涂抹多选（桌面层你没做），先拖放+ctrl是复制（桌面层你也没做）」
+  - 「先alt+拖放是排序其实不冲突（所以不用改了），而先拖放+alt是创建快捷方式（桌面层你也没做）请补上」
+  - 原需求：「桌面图标层，无论何种模式现在都不支持任意位置+网格吸附，请你在排序模式完善」。
+- **裁决**：**Alt+拖动=排序保持不变**（不改 Shift；修改 `§11.4` 原 Alt 描述恢复有效）；区分「先按修饰键」与「拖动开始后再按修饰键」；桌面层需补齐：**Ctrl 先按+拖=涂抹多选**、**拖动后再按 Ctrl=复制**、**拖动后再按 Alt=创建快捷方式**（完整矩阵与验收见 SPEC-FILE-MANAGER §32.8.1）。
+- 桌面层手势矩阵：
+  - **先 Ctrl + 按下拖动** = 涂抹多选（smudge，对齐 `FileWindow.qml:809-900`）：沿路径/扫过图标涂抹选/擦除，锚点已选则反向擦除，未选则添加；实时 `Desktop.setSelectedPaths`；**不启动文件拖动/排序/复制**；桌面空白框选：普通拖=框选清空、Shift+拖=追加框选、Ctrl+拖=涂抹（不再用 Ctrl 追加框选）。
+  - **先 Alt + 按下拖动** = 排序/网格重排（Alt 在阈值处锁存；`autoArrange=true` 禁用；不显示垃圾桶）。
+  - **无修饰键拖动** = 文件移动（落文件夹=move、垃圾桶=回收站、出窗=原生 QDrag、落空白=无操作）。
+  - **拖动开始后再按 Ctrl** = 复制（copy）：实时提示「复制 / 复制到 X」；落文件夹 `dropPaths(..., "copy")`；落空白桌面=复制到桌面目录；垃圾桶仍回收站；出窗外部 `CopyAction`。
+  - **拖动开始后再按 Alt** = 创建快捷方式（link）：实时提示「创建快捷方式 / 在 X 创建快捷方式」；落文件夹/空白桌面在目标目录生成 `.lnk`（重名避让），源保留；垃圾桶仍回收站；出窗外部 `LinkAction`。
+  - 拖动开始后只改**动作**（move/copy/link），不改**模式**（smudge/reorder/files）；同时 Ctrl+Alt 未定义（默认 Ctrl 优先，与文件窗口 `dragActionModifier()` 对齐）；动作需兼容鼠标不动时的按键变化（`event.modifiers` + GetAsyncKeyState/短定时器轮询）。
+  - 实现需扩展 `DesktopIconService::dropPaths` 支持 `"link"`（共享 `createShellShortcut`，参考 `FileManagerService.cpp:185-223`/`:2033`）与 `ShellController::startDesktopFileDrag` 的动作参数。
+- **Alt 排序模式：任意位置 + 网格吸附**：
+  - **任意位置**：可拖到网格任意空格（任意列 `0..cols-1`、任意行 `row>=0`），允许留空/不连续、不强制紧凑；多选块整体平移任意 delta、保持相对槽位；`autoArrange=true` 仍禁用自由重排；边界夹紧（列越界夹到 0..cols-1，行 >=0，且限制在可见桌面/工作区内）。
+  - **网格吸附**：拖动过程中源卡/多选块磁吸到最近网格槽（按卡片中心/指针最近槽位），显示吸附预览/目标槽指示；松手落最终吸附槽并写 `desktop-icons.json`（翻页后含 page）；不是只提交后才跳槽。保留 180ms OutBack 1.04 让位、无 settle 收尾、先 commitLayout 后清状态、`dragOrigins` 防抖。
+  - **占用/让位**：落空槽 → 吸附到该槽并允许旧槽留空；落占用槽 → 保持单卡链式让位 / 多选块推开交换（多余沿方向推进，无合法则停最后合法偏移）；空槽语义保持。
+  - 关闭自动排列后保留用户散落布局并在重启恢复；右键「自动排列图标」可一键紧凑。
+  - 默认文件拖动模式仍 1:1 跟手、不吸附、不重排。
+- 验收：
+  - Ctrl 先按住拖过多个图标 → 涂抹选中/擦除，无文件操作/排序；Alt 先按住拖→排序；默认拖→文件移动。
+  - 拖起后再按 Ctrl 落文件夹/空白 → 复制且提示复制；拖起后再按 Alt 落文件夹/空白 → 生成 `.lnk` 快捷方式且提示创建快捷方式；鼠标不动按/松 Ctrl/Alt 提示即时更新。
+  - Alt 拖单个图标到远距离空槽（如第 5 列第 3 行）→ 拖动中吸附可见、松手写盘、重启保持；占用槽让位/交换正确；多选块任意 delta；autoArrange 禁用。
+  - 单测/JS 断言补 Alt 锁存、Ctrl 涂抹、拖后动作切换与吸附槽计算。
+
+### 13.6 高清图标源替换（桌面 + 全系统）
+
+- 用户原话：「我看现在的图标好糊啊，你有无别的办法得到清晰的？有的话，也将本系统其他涉及图标的地方替换源」。
+- 根因（已定位）：
+  - `FileManagerService::shellFileTypeIcon`（`src/core/FileManagerService.cpp:710`）用 `SHGFI_LARGEICON`=32px 后放大到 96（桌面 48 逻辑@1.5=72、文件窗口 52 逻辑）；`Win32Util::exeIcon`（`src/core/Win32Util.cpp:112`）同样 32px；`AppRegistry::shellIconForItem`（`src/core/AppRegistry.cpp:28`）用 `IShellItemImageFactory` 但传 `size=32`（`AppRegistry.cpp:234`）。
+  - 缩略图：`shellThumbnail(path, 96)`（文件窗口视频/桌面图片视频）、`FileCard.sourceSize 104`、`DesktopIconCard.sourceSize 96` 未按 DPR 取图；`QImageReader` 图片兜底也只按 96。
+  - 缓存 key：`fic:`/`fext:`/`dthumb:`/`vthumb:`/AppRegistry `i#`、`fp%1` 等等；换高清源需升级 key 版本避免旧低清图命中。
+- 规格：
+  - 统一高清取图 helper（建议 `Win32Util`/共享文件图标模块）：
+    - 文件/类型图标：`IShellItemImageFactory::GetImage(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)` 请求 256×256（或按 DPR ≥128/192）；类型图标用 `SHGetFileInfoW(SHGFI_SYSICONINDEX|SHGFI_USEFILEATTRIBUTES)` + `SHGetImageList(SHIL_JUMBO/256)`（fallback SHIL_EXTRALARGE 48；再不行 32 但**禁止把 32 放大当高清**，只允许向下 Smooth 缩放）。
+    - 缩略图：Shell 请求 256；`QImageReader` 按 DPR 缩放（≥96*ceil(DPR) 或 256）；`IconStore` 存高清原图；QML `Image.sourceSize` 按 `Screen.devicePixelRatio * 逻辑尺寸`（或 256）请求，避免放大。
+    - 全系统替换范围：`FileManagerService::shellFileTypeIcon`/`shellThumbnail`（文件窗口、文件选择器、桌面层）；`Win32Util::exeIcon`（pinned/start/taskbar path 应用）；`AppRegistry::shellIconForItem`（应用列表/启动屏，32→256）；`ShellController::pinnedAppInfo` 的 `fp%1` 缓存；所有 `IconStore` 缓存 key 版本升级；`FileCard`/`DesktopIconCard`/`FilePicker`/StartScreen/Taskbar 等 `sourceSize` 核查。自绘矢量 `FileGlyph`/`TenderGlyph` 不在此列。
+    - 异步/线程池复用现有 icon worker，缓存命中；记录 256px 取图后的内存/耗时。
+  - `--desktop-probe` iconKey 反映新版本前缀。
+- 验收：150% DPI 截图裁切：桌面/文件窗口/启动屏/任务栏图标清晰无 32→96 模糊；缩略图清晰；同文件在桌面与文件窗口图标一致；无 QML 警告。
+
+### 13.7 桌面图标层快捷键对齐资源管理器（补齐缺失）
+
+- 用户原话：「桌面图标层你连快捷键都没做？大姐啊，资源管理器有什么，桌面上能借鉴则借鉴好吧？」
+  要求：以 Tender 文件窗口（资源管理器）快捷键为基准，桌面层能借鉴的全部补齐并保持行为一致；资源管理器专属（Ctrl+W/Ctrl+L/Alt+Left/Right/Up/Backspace）桌面不绑定。完整表格、实现要点与验收见 **SPEC-FILE-MANAGER §32.12**。
+- 桌面层现状（`DesktopLayer.qml::handleKey`）：已有 Esc、F2（单选）、Delete / Shift+Delete、Return/Enter、Ctrl+A、Ctrl+Shift+C、F5、方向键、慢双击重命名、框选。
+- **缺失需补**：
+  - `Ctrl+C` 复制选中到系统剪贴板（共享 `FileManagerService::writeClipboardPaths`，桌卡片/文件窗口互相粘贴）；
+  - `Ctrl+X` 剪切（写 cut 剪贴板 + 桌面卡片 cut 淡显，重复按取消，与 `FileManagerService::cutSelection` 一致）；
+  - `Ctrl+V` 粘贴到桌面目录或选中的单个目录（readClipboardPaths + transfer copy/move，跨窗口双向粘贴）；
+  - `Ctrl+Shift+N` 新建目录并自动进入内联重命名（复用 pendingNewFolder；菜单标签已写快捷键但 `handleKey` 未实现）；
+  - `Ctrl+Shift+Return` 单选 exe/lnk 管理员身份运行一次（`DesktopIconService::runAsAdminOnce`）；
+  - `Ctrl+Z` 撤销最近桌面文件操作（接入撤销栈/共享 `FileManagerService::buildUndoPlan`，`ShellController::undoActionRequested` 可复用；无历史无效）；
+  - 统一 `shortcutsBlocked` 守卫（菜单/确认框/重命名/框选/涂抹/拖动中不触发；`Ctrl+Shift+C` 优先于 `Ctrl+C`；Esc 顺序对齐 `FileWindow.qml:2290`）；
+  - 与 §13.1 z-order 不变量共存：点击桌面后快捷键有效但桌面层不得因此抬升到所有窗口之上。
+- 验收：桌面 Ctrl+C → 文件窗口 Ctrl+V / 文件窗口 Ctrl+C → 桌面 Ctrl+V 副本正确；Ctrl+X 粘贴移动且 cut 态可见；Ctrl+Shift+N 新建并重命名；Ctrl+Z 撤销回收站删除/重命名/粘贴移动；Ctrl+Shift+Return 单选 exe/lnk 生效；菜单/重命名/拖动期间快捷键不误触；z-order 不回归。
+
+### 13.8 桌面层相关其他项（引用 SPEC-FILE-MANAGER §32）
+
+- 文件窗口（资源管理器）悬停未生效：见 §32.1。
+- 文件窗口重命名不居中：见 §32.5。
+- 打开文件所在位置需滚动条+选中定位（文件/目录）：见 §32.6。
+- 拖放互通（桌面→资源管理器、资源管理器→桌面/外部、外部→桌面/资源管理器；出窗浮层消失）：见 §32.7。
+
+### 13.9 验收与实现顺序（桌面）
+
+1. §13.1 z-order 不变量（P0）→ 2. §32.1/§32.5/§13.4 小改 → 3. §13.2/§13.3/§13.6 图标与快捷方式 → 4. §32.6 定位滚动 → 5. §32.7 拖放互通 → 6. §13.5/§32.8 桌面修饰键分时语义（Ctrl 先=涂抹、Alt 先=排序、拖后 Ctrl=复制、拖后 Alt=快捷方式）+ Alt 排序任意位置+网格吸附 → 7. §13.7/§32.12 桌面快捷键对齐资源管理器。
+- 实现后按硬规矩构建 + ctest + 部署 dist；测试不得改动真实桌面文件（用 scratch 副本/临时目录；模拟拖放不落盘或用副本）。

@@ -835,6 +835,8 @@
 
 ### 31.8 桌面图标拖动改造（Alt=排序；默认=移入；动效对齐启动页）
 
+> **补充（2026-12-19 第十三轮 §32.8 / SPEC-DESKTOP-ICONS §13.5）**：**Alt+拖动=排序保持不变**（不冲突，不改 Shift）；新增「修饰键按按下时机分流」：**先 Ctrl+拖动=涂抹多选；拖动开始后再按 Ctrl=复制；拖动开始后再按 Alt=创建快捷方式**。详见 §32.8。
+
 详见 `docs/SPEC-DESKTOP-ICONS.md` §11.4。要点：
 
 - **Alt 修饰键分流**（`qml/DesktopLayer.qml` / `DesktopIconCard.qml`）：
@@ -880,4 +882,240 @@
 ### 31.10 桌面翻页（实验性，扩展设计）
 
 桌面多页的完整设计（数据模型 v2、连续翻页动效、边界翻页按钮、Win+数字/Win+PgUp/PgDn/Win+滚轮、跨页拖动、与多选/外部拖放的交互、风险与待确认）见 `docs/SPEC-DESKTOP-ICONS.md` §12。桌面布局写盘需同时支持 `page` 字段（§31.8 的 `commitLayout` 兼容）。
+
+## 32. 2026-12-19 第十三轮用户反馈（仅记录，未改代码/未构建/未部署；待实现）
+
+> 来源：用户 2026-12-19 15:30 前后实测反馈 + 5 张截图（`屏幕截图 2026-12-19 153012.png` 等）。
+> 本轮**只记录进 spec 与 handoff**；不写代码、不构建、不部署。按此清单实现后再按硬规矩自动部署。
+> 桌面专属细节（图标源、浮层宽度、排序模式网格吸附、桌面层 z-order）同步见 `docs/SPEC-DESKTOP-ICONS.md` §13。
+
+### 32.1 资源管理器（文件窗口）悬停仍未生效（Bug）
+
+- 用户原话：「你没做资源管理器的悬停啊」。
+- 现状/证据：第十二轮已把 `qml/components/FileCard.qml` 的 hover 改为 accent 12% 填充 + 1px accent 50% 描边（`hover.hovered`），但真机上文件窗口卡片悬停仍无可见反馈。
+- 根因待查（高嫌疑）：`qml/FileWindow.qml` 的 `gridHost` 内有一个全区域 `MouseArea id: gridRightClick z: 5 anchors.fill: parent hoverEnabled: true` 叠在 `GridView`（delegate 默认 z=0）之上，可能截获/阻断 `FileCard` 内 `HoverHandler` 的 hover 流或让 `hovered` 始终为 false；也可能是文件窗口里 `HoverHandler` 的 hover 事件链与 z 顺序问题。实现时先复现 + 实测 `FileCard.hovered` 是否变化再改，不要只改颜色。
+- 规格：
+  - 文件窗口（文件与目录卡片）真实鼠标悬停必须可见：填充 `Expressive.withAlpha(App.accentColor, 0.12)` + 1px `withAlpha(accent, 0.50)` 描边；选中仍 22%+2px accent；过渡 `motionExpressiveFastEffects`（reducedMotion 1ms）。
+  - 不得被 `gridRightClick` 的 MouseArea 吞掉 hover：可把右键/空白框选 MouseArea 放到卡片之下（或关掉它的 hoverEnabled / 用不遮挡 HoverHandler 的方案）；左键拖选、Ctrl 涂抹、右键菜单、卡片点击/拖动/慢双击重命名保持现有行为。
+  - 桌面层 hover 同样复测（第十二轮桌面 HoverHandler + 浮层）。
+- 验收：真鼠标移到文件窗口文件卡片、文件夹卡片上 → 出现 accent 12% 填充 + 1px 50% 描边，移出消失，无闪烁；右键菜单与框选仍正常。
+
+### 32.2 桌面普通文件图标应显示「打开它的应用」图标（`To-Do List.md` 截图）
+
+- 用户原话：「一个md文件，应该用打开他的应用显示」。截图 `屏幕截图 2026-12-19 153012.png`：`To-Do List.md` 目前显示通用纸质 `FileGlyph`。
+- 现状：`DesktopIconService::iconKeyForItem()` 仅对 `.lnk/.exe/.url`（`fic:`）与图片/视频（`dthumb:`）给 key；其它扩展名返回空 → 回退 `FileGlyph`。
+- 规格：
+  - 与 `FileManagerService::applyShellFileIcons` 的「打开它的应用」规则对齐，桌面非目录图标：
+    - `.exe/.lnk/.url`：per-file Shell 图标 `fic:<md5(lower(path))>`（已有）。
+    - 图片/视频：缩略图 `dthumb:...` 优先；缩略图失败时回退「关联应用/类型图标」（`fext:`），再回退 `FileGlyph`。
+    - 其余普通文件（md/txt/pdf/zip/doc/…）：按扩展名取关联应用图标 `fext:<hex(ext)>`（`shellFileTypeIcon(path, ext, true)` / 高清新源，见 §32.9）；与文件窗口共享同一 `IconStore` 缓存 key；无图标时回退 `FileGlyph`。
+    - 文件夹/驱动器/回收站：保持 `FileGlyph`。
+  - `--desktop-probe` 的 `items[].iconKey` 同步输出对应 `fext:` key。
+- 验收：桌面 `To-Do List.md` 显示其打开应用（如编辑器）图标；`.txt/.pdf/.zip` 等同理；`--desktop-probe` 可见 `fext:` key；文件窗口与桌面图标一致。
+
+### 32.3 文件夹快捷方式（`.lnk` 宿主=原生 Explorer）应按 Tender 资源管理器打开
+
+- 用户原话：「另一个文件夹快捷方式，宿主是原生资源管理器，但是我期望改成我们的资源管理器」。截图 `屏幕截图 2026-12-19 153012.png`：`屏幕截图` 文件夹快捷方式双击后由 Windows Explorer 打开。
+- 现状：`DesktopIconService::activate()`（`src/core/DesktopIconService.cpp:1074`）对非目录一律 `ShellExecuteExW(lpVerb=open, lpFile=lnk)` → Windows 解析 `.lnk` 后交给原生 explorer；`FileManagerService::openItem()` 同样直接 `ShellExecuteExW`。
+- 规格：
+  - 激活 `.lnk` 前用 `winutil::resolveShortcutTarget(path)` 解析目标：
+    - 目标为目录（`GetFileAttributesW` 含 `FILE_ATTRIBUTE_DIRECTORY`）→ 走 Tender 文件窗口：桌面层 `emit openFolderRequested(target)`；文件窗口内 `navigate(target)`/打开目录；不得调 `ShellExecute` 唤起原生 Explorer。
+    - 目标为文件/exe/脚本等 → 保持现有 ShellExecute / 应用打开行为（含管理员运行规则）。
+    - 目标不存在/解析失败 → 按现有错误提示/回落原行为，不崩溃。
+  - `.url`/本地 shell 文件夹快捷方式若解析为本机目录同样按目录处理；`.lnk` 自身图标仍保持真实 Shell 文件夹快捷方式图标（§11.2 / §32.9）。
+  - 文件窗口内双击文件夹 `.lnk` 与桌面层保持一致；「打开文件所在的位置」仍按 §32.6 定位目标（目录则定位到父目录并选中该目录）。
+- 验收：双击桌面 `屏幕截图` 文件夹快捷方式 → Tender 文件窗口打开目标目录，不弹原生资源管理器；.exe 快捷方式仍正常启动应用；文件窗口内双击目录快捷方式同样进 Tender。
+
+### 32.4 悬停浮层宽度自适应（QQ 截图 918×200 过长）
+
+- 用户原话：「这个那么长你做给谁看？宽度要自适应好吧」。截图 `屏幕截图 2026-12-19 152622.png`：`QQ` / `1 KB` 浮层固定 280 逻辑宽，右侧大片空白。
+- 现状：`qml/DesktopLayer.qml` `hoverTip.width: 280` 写死。
+- 规格：
+  - 宽度按内容自适应：`width = clamp(max(titleText 宽度, sizeText 宽度) + 左右内边距, minW, maxW)`；建议 minW≈96–120，maxW≈300–320；短内容（QQ / 1 KB）浮层紧凑，长文件名在 maxW 处换行（`Text.Wrap`），大小行不换行/可省略。用 `TextMetrics` 或预计算宽度避免 QML 绑定循环；高度仍由 Column implicitHeight 决定。
+  - 跟随鼠标偏移 +16/+20、贴边翻转/夹紧、300ms 延迟、目录「计算中… / ≥ xx（部分）」逻辑不变。
+  - 桌面与任何使用该浮层的场景一致；无 QML 警告。
+- 验收：`QQ` 文件浮层宽度贴近内容（无右侧空白）；长文件名在 maxW 处换行；贴右/下边缘翻转仍正常。
+
+### 32.5 文件窗口重命名文字不居中（截图 216×226）
+
+- 用户原话：「资源管理器的重命名文字不居中」。截图 `屏幕截图 2026-12-19 135146.png`：新建文件夹重命名框内文字左对齐（选中高亮靠左）。
+- 现状：`qml/FileWindow.qml:1836` `renameInput`（`TextInput`）只设了 `verticalAlignment: TextInput.AlignVCenter`，缺 `horizontalAlignment: TextInput.AlignHCenter`；桌面卡片 `DesktopIconCard.qml` 的重命名输入已居中。
+- 规格：文件窗口内联重命名输入框 `horizontalAlignment: TextInput.AlignHCenter`（与桌面一致），文字与选区高亮水平垂直居中；保留左右边距与超长文本可滚动；`F2` / 慢双击 / 新建文件夹自动进入重命名三种入口一致。
+- 验收：文件窗口 F2/新建文件夹重命名时文字居中（截图对比桌面卡片行为一致）。
+
+### 32.6 「打开文件所在的位置」应使用滚动条 + 选择定位文件/目录
+
+- 用户原话：「打开文件所在位置后，应该使用滚动条+选择定位文件/目录」。截图 `屏幕截图 2026-12-19 145427.png`：Tender 文件窗口停在 `...\JetBrains\IntelliJ IDEA 2026.1\bin`，列表有 25 项但无选中高亮、无定位滚动。
+- 现状/根因线索：
+  - `ShellController::openFileWindow(const QString &path, const QString &select)`（`src/shell/ShellController.cpp:1761`）里 `Q_UNUSED(select)` —— `select` 参数根本没实现；`DesktopIconService::revealRequested` 连接只传 path，`openFileWindow(path)`；对文件路径靠 `FileManagerService::navigate` 转父目录 + select fileName 间接选中。
+  - `FileManagerService::loadDirectory` 在更新模型后同步 `emit revealRequested(revealRow)`；`FileWindow.qml:2222` `onRevealRequested` 里 `if (row >= 0 && row < grid.count)` 可能因 GridView 尚未更新 count 而丢弃定位；且只设 `grid.currentIndex` + `positionViewAtIndex`，未确保 `File.selectRow/selected` 选中高亮可见、滚动条跟随。
+  - 桌面 `openLocation` 对目录目标直接 `openFolderRequested(target)` 打开目标目录，而不是打开其父目录并选中该目录（用户要求文件/目录都支持定位选择）。
+- 规格：
+  - `openFileWindow(path, select)` 实现 `select`：`path` 为文件 → 导航父目录并选中文件名；`path` 为目录且 `select` 非空 → 导航该目录并选中 `select`；`path` 为目录且无 select → 正常打开目录。
+  - 所有「打开文件所在的位置 / reveal」入口统一走「父目录（或目标目录）+ 选中目标 + 定位滚动」：
+    - 桌面菜单（exe/lnk/普通文件；文件夹快捷方式目标为目录时定位父目录并选中目录本身，区别于普通激活进入目录）；
+    - 文件窗口右键 `openLocation`（exe/lnk 解析目标后定位；目标可为文件或目录）；
+    - 其他触发 `revealRequested` 的地方。
+  - 选中生效：模型 `selectedPaths` 包含目标；卡片显示选中态（22%+2px accent）；状态栏选中信息更新。
+  - 定位滚动：`GridView` 等列表 count 就绪后再定位（例如 QML 保存 `pendingRevealRow`，在 `countChanged`/`Qt.callLater` 时执行 `positionViewAtIndex(row, PositionAtCenter 或 EnsureVisible)`），确保目标行滚入可视区、右侧滚动条滚动到对应位置；目标不在当前视图或排序变化也能定位；不存在时安全无操作。
+  - `ShellController` 桌面 `revealRequested` 连接改为传父目录 + 文件名（或重载 reveal 信号带 select），不要只传目标路径让 navigate 猜。
+- 验收：桌面右键 IntelliJ IDEA 快捷方式「打开文件所在的位置」→ 文件窗口打开 `...\IntelliJ IDEA 2026.1\bin`，滚动到并高亮选中对应 exe（或目标文件）；多页/长列表（25+ 项）可见滚动条滚动且选中高亮；目录目标同理。
+
+### 32.7 拖放互通：桌面 ↔ 资源管理器 ↔ 外部（窗口内浮层不出窗）
+
+- 用户原话：「资源管理器不响应现在的桌面图标拖入，脱出也只限于资源管理器内显示浮层（移动、复制那个），出了资源管理器就啥都没了」。截图 `屏幕截图 2026-12-19 095558.png`：文件窗口内「→ 移动」动作浮层。
+- 现状/根因线索：
+  - **桌面 → 文件窗口**：桌面层是 `DesktopLayer` 全屏 `Window`；默认文件拖动是 QML `MouseArea` 内部拖（`dragMode==="files"`），只在指针移出桌面层窗口边界（`gx<0 || ... || gx>win.width`，全屏很难触发）时才 `App.startDesktopFileDrag(paths)` 启动原生 `QDrag`/CF_HDROP。指针移到 Tender 文件窗口（在桌面层之上）时仍未出桌面层边界 → 不会启动原生 OLE 拖放，文件窗口的 `DropArea`（文件夹卡片、面包屑、快速访问、当前目录背景）收不到 drop。
+  - **文件窗口 → 外部**：`FileWindow` 的 `FileCard` 拖动触发 `App.startFileDrag`（原生 `QDrag`）但同时 `ShellController::startFileDragFrom` 用 1×1 透明 pixmap + 自定义指针，且「→ 移动/复制」`dragOverlay` 只是 `FileWindow` 内部的 QML 元素（`dragOverlay z: 3000`）；指针离开文件窗口后窗口内浮层不可见 → 出窗无任何动效/提示；同时需要排查出窗后原生 `QDrag` 投放到桌面层 `DropArea`/外部应用为何无效果（DesktopLayer 底部/外部 DropArea 是否作为 OLE drop target 生效、`DropArea.acceptProposedAction` / 文件 URL 解析 / 源窗口遮挡）。
+  - 外部资源管理器 → 桌面/文件窗口：也需保持/补齐 DropArea（桌面文件夹、空白=移到桌面、底部垃圾桶=回收站；文件窗口文件夹卡片/面包屑/当前目录/快速访问）。
+- 规格：
+  - **桌面 → 资源管理器**：默认文件拖动期间实时判断指针下的窗口（`WindowFromPoint` / `App.fileWindowContainsPoint`）或指针离开桌面图标可交互层：一旦位于 Tender 文件窗口或其它外部窗口，立即结束 QML 跟随并启动原生 `App.startDesktopFileDrag(paths)`（CF_HDROP），把拖放交给系统 OLE；桌面卡片后续不拦截。文件窗口的 DropArea 必须接受该拖放（含多选整批，Ctrl=copy，默认 move，文件夹卡片/背景/面包屑/快速访问）；目标高亮 + 文本提示；drop 走现有 `File.dropPaths`。
+  - **资源管理器 → 桌面/外部**：文件窗口拖拽出窗后：
+    - 拖放必须可投放到桌面层：文件夹卡片/底部垃圾桶/空白桌面（按既有 `Desktop.dropPaths` 语义：空白桌面=移到桌面目录；垃圾桶=回收站；文件夹=移到/复制进入）；
+    - 可投放到外部应用/Explorer（标准 CF_HDROP；不要用 1×1 透明 pixmap 把系统拖放反馈全抹掉，或保留自定义指针同时在出窗时提供始终可见的拖放指示——如独立的置顶跟随小窗/光标提示，禁止只在文件窗口内部可见）；
+    - 拖出窗口时源窗口的 `dragOverlay` 不得留在窗口内错误位置；拖放结束/取消/Esc 清理浮层与状态；
+    - 出窗时若指针在桌面图标之上的底部垃圾桶/文件夹，应显示对应高亮/提示（可由桌面层 DropArea 接管）。
+  - **外部 → 桌面/资源管理器**：Explorer/文件窗口拖入桌面层文件夹/垃圾桶/空白与拖入文件窗口 DropArea 均可用（含 `drop.urls` 解析、`proposedAction` copy/move/link 映射、复制/移动语义正确）。
+  - 测试约束：不得移动/删除真实桌面文件；验证用临时目录/临时桌面配置文件或只验证 hover 高亮不落盘，必要时用 scratch 中的副本。
+- 验收矩阵：
+  1. 桌面拖 1 个/多个图标到 Tender 文件窗口文件夹卡片/目录背景 → 文件实际移入（Ctrl 复制），原桌面图标消失/保留按 move/copy。
+  2. 文件窗口拖文件到桌面空白处 → 文件出现在桌面（移到桌面目录）；拖到桌面文件夹图标 → 移入该文件夹；拖到底部垃圾桶 → 进回收站；拖到外部 Explorer/应用 → 成功放入且出窗有可见拖放反馈。
+  3. 外部 Explorer 拖文件到桌面文件夹/垃圾桶/空白、拖到文件窗口文件夹/当前目录 → 正确 copy/move。
+
+### 32.8 桌面图层修饰键分时语义 + 排序模式（Alt 保持；任意位置 + 网格吸附）
+
+- 用户原话（2026-12-19 追加修订，覆盖前一轮误改的 Alt→Shift）：
+  - 「不对！先ctrl+拖放是涂抹多选（桌面层你没做），先拖放+ctrl是复制（桌面层你也没做）」
+  - 「先alt+拖放是排序其实不冲突（所以不用改了），而先拖放+alt是创建快捷方式（桌面层你也没做）请补上」
+- **结论**：排序仍为 **Alt+拖动**（不改 Shift，`§31.8`/`§11.4` 原 Alt 描述恢复有效）；关键不是"哪个修饰键"，而是**修饰键按下时机**（按下前 vs 拖动开始后）。桌面层目前只做了 Alt-先按=排序与文件拖动，以下四种桌面层交互需补齐：先 Ctrl+拖动=涂抹多选、先 Alt+拖动=排序（已有，继续完善任意位置+吸附）、拖动开始后 Ctrl=复制、拖动开始后 Alt=创建快捷方式。
+
+#### 32.8.1 修饰键分时语义（桌面层，先按 vs 拖动开始后）
+
+| 操作顺序 | 手势 | 桌面层语义 | 说明 / 实现要点 |
+|---|---|---|---|
+| **先按 Ctrl 再拖** | 鼠标按下时/越过 5px 阈值前已按住 Ctrl | **涂抹多选（smudge selection）** | 与文件窗口 `FileWindow.qml:809-900` 的 Ctrl+拖动涂抹语义一致（Feel shelf）：按住 Ctrl 在图标/背景上拖动，沿路径/扫过的图标涂抹选择；锚点项已选中时反向擦除、未选中时添加；实时 `Desktop.setSelectedPaths`。**不启动文件拖动、不排序、不复制**；结束后不触发慢双击/单击改名。桌面现有空白框选：普通拖=框选（清空）、Shift+拖=追加框选（与文件窗口一致）；Ctrl+拖=涂抹，不再用 Ctrl 当追加框选。 |
+| **先按 Alt 再拖** | 鼠标按下时/阈值前已按住 Alt | **排序/网格重排** | 保持第十二轮 Alt 排序（`computePreview` / `computeBlockPreview`），并加上 §32.8.2 任意位置+吸附；`autoArrange=true` 时禁用重排；不显示垃圾桶。 |
+| 无修饰键拖动 | 默认 | **文件移动** | 移动无需快捷键；落文件夹=移到该目录（`move`）；落底部垃圾桶=回收站；拖出=原生 QDrag；落空白=无操作（见 §32.7）。 |
+| **先拖放，再按 Ctrl** | 越过阈值进入文件拖动后（或松手瞬间）按 Ctrl | **复制（copy）** | 拖动模式保持 `files`（不回排序/不改涂抹）；动作实时切换为 copy：目标文件夹高亮/提示显示「复制 / 复制到 X」；落文件夹 `dropPaths(paths, folder, "copy")`；落空白桌面按 copy 复制到桌面目录（`dropPaths(paths, "", "copy")`；默认 move 落空白仍无操作）；落垃圾桶仍回收站（忽略 Ctrl）；拖出到外部时为原生 QDrag 提议 `CopyAction`（`startDesktopFileDrag` 需支持动作参数或按当前按键状态）。 |
+| **先拖放，再按 Alt** | 越过阈值进入文件拖动后（或松手瞬间）按 Alt | **创建快捷方式（link / .lnk）** | 动作实时切换为 link：提示/指示符显示「创建快捷方式 / 在 X 创建快捷方式」；落文件夹→在目标目录为每个源创建 `.lnk` 快捷方式（指向源；重名用 `FileTransferService::duplicateName` 避让）；落空白桌面→在桌面目录创建快捷方式；落垃圾桶仍回收站（忽略 Alt，或按用户确认语义：回收站始终移入回收站）；拖出外部提议 `LinkAction`；不移动/删除源。 |
+
+- **同时按住 Ctrl+Alt / 按下顺序边界**：未单独定义；建议按下前同时 Ctrl+Alt 时 Ctrl（涂抹）优先，拖动开始后同时 Ctrl+Alt 时 Ctrl（复制）优先（或与文件窗口 `dragActionModifier()` 口径统一，实现时在 spec 注明并自测）。修饰键在越过 5px 阈值时锁存**模式**（smudge/reorder/files），拖动开始后只允许改变**动作**（move/copy/link），不允许中途切模式。
+- **动作实时检测**：桌面层拖动中不能只依赖松手 `event.modifiers`；需在每次 `cardMoved` 读取 `event.modifiers`，并兼容「鼠标不动、只按/松 Ctrl 或 Alt」的情况（可复用 / 对齐 `ShellController::dragActionModifier()` 的 `GetAsyncKeyState` 轮询，或拖动期间短定时器/按键事件更新），使提示与目标高亮即时切换（与文件窗口 `dragOverlay` 行为一致）。
+- **C++ 落地**：
+  - `DesktopIconService::dropPaths(paths, targetPath, action)` 增加 `"link"` 分支：将 `FileManagerService.cpp:185-223` 匿名命名空间的 `createShellShortcut` 提取为共享 helper（例如 `FileTransferService::createShellShortcut` 或 `Win32Util`），在目标目录为每个源创建 `.lnk`（重复名避让）；`action` 现支持 `move`/`copy`/`link`（回收站目标仍 delete）。
+  - `ShellController::startDesktopFileDrag(paths)` 增加可选 action/当前修饰键参数（或 QDrag 内根据 Ctrl/Alt 选择 `Qt::LinkAction`/`Qt::CopyAction` + `drag.exec` 允许集合），出窗外部拖放同样支持复制/快捷方式；拖放完成刷新桌面。
+  - 桌面层文件拖动 dropPaths 处理与文件窗口共享（文件窗口已实现 `dropPaths` link/copy/move 与 `dragActionModifier`，行为对齐）。
+- 验收：
+  - Ctrl 先按住拖过 3 个图标 → 3 个被涂抹选中（再次拖过已选项则擦除），无文件移动/复制、无排序；鼠标松开选中保留。
+  - Alt 先按住拖动 → 排序/重排（见 §32.8.2）；不创建快捷方式。
+  - 拖起图标后再按 Ctrl 拖到文件夹松手 → 目标文件夹得到副本、源保留；提示/高亮显示复制；拖到空白桌面松手=复制到桌面。
+  - 拖起图标后再按 Alt 拖到文件夹/空白桌面松手 → 目标处生成 `.lnk` 快捷方式（指向源），源保留；提示显示创建快捷方式；外部拖出按 LinkAction。
+  - 拖动中按/松 Ctrl/Alt（鼠标不移动）提示即时切换；松开修饰键恢复移动；Alt 先按与拖动后按互不串模式。
+
+#### 32.8.2 排序模式（Alt）任意位置 + 网格吸附（原 §32.8 内容，Alt 不变）
+
+- 用户原话：「桌面图标层，无论何种模式现在都不支持任意位置+网格吸附，请你在排序模式完善」。
+- 现状：Alt 排序模式已有 `computePreview`（单卡链式让位）与 `computeBlockPreview`（多选块），拖卡跟指针 1:1（`baseSlot*cell + dragDx/dragDy`）无吸附动画/无吸附指示；目标槽用指针中心 `floor((cx-pad)/cell)` 计算，存在空槽/任意行列放置能力但未按"任意位置 + 网格吸附"做完整交互（且受 `cols`/夹紧、让位语义影响）。
+- 规格（在 **Alt** 排序模式完善；默认文件拖动模式仍是文件操作，不改变；`event.modifiers & Qt.AltModifier` 在越过阈值瞬间锁存，途中不切换）：
+  - **任意位置**：图标可拖到桌面网格任意空格（任意列 `0..cols-1`、任意行 `row>=0`，允许留空/不连续，不强制紧凑排列；`autoArrange=true` 时仍禁用自由重排）。跨行跨列、跳格、多选块任意 delta 均支持；页边界不越界（`col` 夹紧 0..cols-1、`row>=0`，并限制在可见桌面/工作区内避免拖出可视区；若未来翻页按每页约束）。
+  - **网格吸附**：拖动过程中源卡/多选块按最近槽位（或磁吸阈值）吸附到目标网格槽，显示吸附预览/目标槽高亮（磁吸落点以卡片中心/指针最近槽中心计算，松手落最终吸附槽），不要只存在于松手后的 commit；松手写盘 `desktop-icons.json` 对应 `(col,row)`（翻页后含 page）。保留 180ms OutBack 1.04 让位动效、无 settle 收尾、先 commitLayout 后清状态。
+  - **占用/让位**：落空槽 → 图标吸附到该槽并允许旧槽留空；落占用槽 → 保留现有同页让位/交换逻辑（单卡链式/多选块区分，多选允许推开/交换、超出容量停最后合法偏移）；空槽语义与 `autoArrange` 行为保持。
+  - 右键「自动排列图标」仍可一键紧凑；关闭自动排列后保留用户散落布局并在重启后恢复。
+  - `DesktopLayer.qml` 需清理「拖卡始终 1:1 不吸附」的旧行为（默认文件拖动保持 1:1 跟手、不吸附；仅 Alt 排序吸附）。
+- 验收：Alt 拖 1 个图标到任意空格（含第 5 列第 3 行等远距离空槽）→ 拖动中吸附指示可见、松手写盘该槽，重启保持；拖到占用槽让位/交换正确；框选多选块拖到任意 delta 保持相对槽位；autoArrange=true 禁止重排；默认拖动仍为文件移动（无需修饰键）；Alt+拖动=排序；拖动后再按 Alt=快捷方式（§32.8.1）不混淆。
+
+### 32.9 高清图标源替换（桌面 + 全系统图标）
+
+- 用户原话：「我看现在的图标好糊啊，你有无别的办法得到清晰的？有的话，也将本系统其他涉及图标的地方替换源」。
+- 根因（已定位）：
+  - `FileManagerService::shellFileTypeIcon`（`src/core/FileManagerService.cpp:710`）使用 `SHGFI_ICON | SHGFI_LARGEICON`（32×32）后放大到 96（`imageFromHIcon`），桌面 `DesktopIconCard` 48 逻辑（DPR 1.5 需 72+ 物理）/文件窗口 52 逻辑都被 32px 放大 → 糊。
+  - `Win32Util::exeIcon`（`src/core/Win32Util.cpp:112`）同样 `SHGFI_LARGEICON` 32px（用于 pinned/start/taskbar 路径应用等）。
+  - `AppRegistry::shellIconForItem`（`src/core/AppRegistry.cpp:28`）虽用 `IShellItemImageFactory` 但传 `size=32`（`AppRegistry.cpp:234`）。
+  - 缩略图：`FileManagerService::shellThumbnail(path, 96)` / `applyVideoThumbnails` 96、桌面 `shellThumbnail(path, 96)`；QML `FileCard` `sourceSize: 104`、`DesktopIconCard` `sourceSize: 96`，未按 DPR 取图 → 高 DPI 糊。
+  - 相关调用点/缓存 key：`IconStore`（`src/core/IconProvider.cpp`）内存缓存 key `fic:` / `fext:` / `dthumb:` / `vthumb:` / AppRegistry `i1...`、`fp%1` 等；旧低清图会按旧 key 复用，换源需同步升级 key 版本/清理缓存。
+- 规格：
+  - 统一高清取图 helper（建议放 `Win32Util`/`FileIconTheme` 共享）：
+    - 文件/类型图标：优先 `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)` 请求 256×256（或 192/128 按 DPI），支持 `SHIL_JUMBO`（256）作为 Shell 图标列表 fallback；扩展名无实际文件时用 `SHGetFileInfoW(SHGFI_SYSICONINDEX|SHGFI_USEFILEATTRIBUTES)` + `SHGetImageList(SHIL_JUMBO/SHIL_EXTRALARGE)` 取系统图标列表（256/48）；仅在拿不到大图时才用 32px，但不得把 32 放大冒充高清（QImage 只允许向下缩放，使用 `ScaledSize`/`FastTransformation`? 用 Smooth 下采样）。
+    - `.exe/.lnk/.url` 用 per-file Shell 高清图标；`.md` 等普通文件用关联应用/类型图标高清源（见 §32.2）。
+    - 缩略图：Shell `IShellItemImageFactory` 请求 256（至少 2×逻辑尺寸）；`QImageReader` 图片兜底按 DPR 目标尺寸（96*ceil(DPR) 或 192/256）缩放；`IconStore` 存 256 级图像，QML `Image.sourceSize` 按 `Screen.devicePixelRatio * 逻辑尺寸` 请求（如 48×1.5=72/96×DPR 或直接 256 让 provider 下采样）；避免放大。
+    - 缓存 key 版本升级（如 `fic2:`/`fext2:`/`dthumb2:`/`vthumb2:`/AppRegistry icon key 版本）确保旧糊图不复用；IconStore/各调用点一致。
+  - 全系统替换范围（逐项审计并换源）：
+    - 文件窗口 `FileCard`（应用图标 `iconKey`、自定义 .ico/缩略图 `iconFile`）、文件选择器 `FilePickerService`/`FilePickerWindow`（复用 `applyShellFileIcons`）；
+    - 桌面图标层 `DesktopIconService`（`fic:`/`fext:`/`dthumb:`）；
+    - 应用列表/启动屏/任务栏固定应用：`AppRegistry`（`shellIconForItem` 32→256）、`Win32Util::exeIcon`（pinned/start/taskbar path apps）、`ShellController::pinnedAppInfo` 的 `fp%1` 缓存与 32px `exeIcon`；
+    - 其它 `IconStore`/`sourceSize` 硬编码（104/96/32/48 等）逐处核查；不涉及自绘矢量图标（FileGlyph/TenderGlyph）。
+  - 性能：256px 取图放异步线程（复用现有 icon worker pool），缓存命中避免重复；内存与加载耗时在验收中记录。
+- 验收：150% DPI 下桌面/文件窗口/启动屏/任务栏图标明显锐利（截图裁切对比无 32→96 模糊）；缩略图清晰；`--desktop-probe` iconKey 显示新版本前缀；文件窗口与桌面同文件图标一致；无 QML 警告；缓存版本升级后旧 key 不再命中。
+
+### 32.10 桌面图标层 z-order 不变量（P0：严格壁纸之上、所有窗口之下，永不在顶层）
+
+- 用户原话：「桌面图标层，现在我点击他会短暂位于顶层——这是无论何时都不可容忍的！事实上，桌面图标层什么时候都是严格位于壁纸之上，紧贴壁纸层，并在所有窗口之下的一层」。
+- 现状/根因线索：
+  - `DesktopShellHost::reapplyLayer`（`src/core/DesktopShellHost.cpp:182`）设 `owner=Progman` + `HWND_BOTTOM`（`SetWindowPos`），并靠 1s `m_guardTimer`（`guardTick`）复位；但点击桌面层会激活该 Qt `Window`，激活/前景切换会让窗口暂时被系统或 Qt 提到 z-order 上层，直到下一次 guard（最长 ~1s）才被压回，期间可见闪到顶层。
+  - `DesktopLayer.qml` 中 `Window.active`、`rootItem.forceActiveFocus()`、菜单/拖动/重命名等都可能导致激活；`enableDesktopLayer` 里 `show()` + `activate()` 也要满足不变量。
+- 规格（硬不变量，任何时刻成立）：
+  - 桌面图标层始终**严格位于壁纸层之上**（壁纸层：静态桌面/Progman/DefView 隐藏层及 Dyn `TenderWallpaperHost`，紧贴壁纸层）且**严格位于所有普通窗口之下**（包括 Tender 自己的 PageWindow/StartScreen/FileWindow/Taskbar/Flyout/菜单/通知与其它进程窗口）；禁止任何瞬时置顶（点击、双击、框选、右键菜单、重命名、拖动、键盘快捷键、切换焦点、显示/隐藏窗口、DWM/explorer 重启、Win+D、DPI/分辨率变化）。
+  - 技术方向（实现时选稳妥组合并验证）：
+    1. 消除激活引起的抬升：给桌面层 HWND 设 `WS_EX_NOACTIVATE`（或拦截 `WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE` / `WM_ACTIVATE` 立即处理），并保留点击后键盘快捷键可用（需验证焦点/输入；必要时在 mousePress 时用受控方式获取键盘焦点而不改变 z-order，或把桌面快捷键通过全局钩子路由）；
+    2. 即时压回：在桌面层 HWND 的原生事件里（`WM_WINDOWPOSCHANGING`/`WM_WINDOWPOSCHANGED`/`WM_ACTIVATE`/`WM_NCACTIVATE`）或 `QQuickWindow::activeChanged` 信号中同步 `SetWindowPos(hwnd, HWND_BOTTOM, ..., SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)`，不要等 1s `guardTick`；若 Windows 不允许某事件里改 z，则用 `SetWinEventHook`（EVENT_SYSTEM_FOREGROUND / EVENT_OBJECT_REORDER 等）即时纠正 + 缩短/增强 guard；
+    3. 保证相对壁纸的紧贴：按当前 z 链把层插在壁纸 host（`TenderWallpaperHost`/隐藏 DefView/Progman）之后、所有普通窗口之前，而不是笼统 `HWND_BOTTOM` 后仍被激活窗抬升；Dyn 开启/关闭、壁纸切换、DefView 隐藏/恢复时重新计算；
+    4. 任何 UI 操作（菜单/重命名/拖动）不得调用 `show()`/`raise()`/`requestActivate()` 把层置顶；如菜单由独立 `Popup`/窗口渲染，也必须遵守同一 z 顺序或保持在层窗口内（不置顶）。
+  - 验收工具：写探针（native `EnumWindows`/`GetWindow` z 链采样 + `SetWinEventHook`/定时 ≤16ms 采样），在有普通窗口覆盖桌面区域时，对桌面层执行点击图标/双击/右键菜单/拖动/重命名/键盘快捷键，全程验证：`DesktopLayer` 始终在普通窗口之下且紧贴壁纸层之上，0 帧在上层；键盘快捷键仍有效；Dyn 壁纸仍显示在层下方；重启 explorer/Win+D 后不变量保持。
+- 备注：此条优先级最高（P0），修复前不再以「点击桌面图标」作为通过标准。
+
+### 32.11 本轮实现顺序与默认口径
+
+建议顺序：1) §32.10 z-order 不变量（P0）；2) §32.1 文件窗口 hover + §32.5 重命名居中 + §32.4 浮层自适应（小改）；3) §32.2/§32.3 图标关联与文件夹快捷方式 host + §32.9 高清图标全系统；4) §32.6 打开位置定位滚动；5) §32.7 双向拖放互通；6) §32.8 修饰键分时语义 + 排序模式任意位置+网格吸附；7) §32.12 桌面快捷键对齐。
+默认口径：未特别说明处沿用既有行为与用户已确认规格；本轮所有改动完成后按硬规矩构建 + ctest + 部署 dist，并补手测/探针记录。
+
+### 32.12 桌面图标层快捷键对齐资源管理器（桌面层缺失补齐）
+
+- 用户原话：「桌面图标层你连快捷键都没做？大姐啊，资源管理器有什么，桌面上能借鉴则借鉴好吧？」
+  含义：以 Tender 文件窗口（用户称资源管理器）的快捷键为基准，桌面层能用的全部补齐并保持行为一致；不能照搬的（地址栏/前进后退/关闭窗口）在 spec 注明不适用。
+- 现状（已核对代码）：
+  - `DesktopLayer.qml::handleKey` 现有：Esc（关菜单/取消框选/取消拖动/取消重命名/清选）、F2（仅单选）、Delete / Shift+Delete（调 `requestDelete`，确认行为沿用设置）、Return/Enter（`openSelected` 打开全部选中）、Ctrl+A（`Desktop.selectAll`）、Ctrl+Shift+C（`Desktop.copyPath("")` 复制首个选中项路径）、F5（`Desktop.refresh`）、方向键 `moveSelection`（在已有图标中按几何方向跳选）。
+  - 已有：慢双击名称重命名（`handleNameClick` + 1500ms/双击间隔）、框选、Ctrl+拖涂抹（§32.8 待补）、F2 重命名（单选）。
+  - **缺失（相对 `FileWindow.qml` 快捷键）：** `Ctrl+C`（`FileWindow.qml:2329` → `File.copySelection`）、`Ctrl+X`（`:2334` → `File.cutSelection`）、`Ctrl+V`（`:2339` → `File.paste`）、`Ctrl+Z`（`:2354` → `File.undoLastAction`）、`Ctrl+Shift+N`（`:2322` → 新建目录并自动进入重命名）、`Ctrl+Shift+Return`（`:2317` → 以管理员身份运行一次，仅 exe/lnk）、以及统一的 `shortcutsBlocked` 守卫（菜单/确认框/重命名/框选/拖动中不触发）。
+  - 不适用于桌面层（资源管理器专属）：`Ctrl+W`（关闭文件窗口）、`Ctrl+L`（地址栏编辑）、`Alt+Left/Right/Up` 与 `Backspace`（目录历史/上一级）；桌面无地址栏/历史栈，勿绑定。
+- 规格：桌面层快捷键以 `FileWindow.qml` 为准逐项对齐（行为/修饰键/启用条件一致），并共享剪贴板与撤销通道：
+  | 快捷键 | 桌面层行为（对齐资源管理器） | 实现要点/证据 |
+  |---|---|---|
+  | `Ctrl+C` | 复制选中图标路径到系统剪贴板（`CF_HDROP` + Preferred DropEffect copy），清除已有 cut 态 | 复用 `FileManagerService::writeClipboardPaths(paths, false)`；选中为空则无操作；桌面图标保持选中/可继续粘贴 |
+  | `Ctrl+X` | 剪切选中图标（写剪贴板 cut + 桌面卡片 cut 态：`opacity`/半透明），再次按同一批可取消（与 `FileManagerService::cutSelection` 的切换语义一致） | 桌面卡片支持 `cut` 状态视觉；与文件窗口共享剪贴板，可跨窗口剪切/粘贴 |
+  | `Ctrl+V` | 粘贴剪贴板文件到桌面：若选中项是单个目录则粘贴进该目录，否则粘贴到桌面目录（当前用户桌面）；cut=move、否则 copy；保留重名避让；完成后刷新 | 复用 `FileManagerService::readClipboardPaths` + `FileTransferService`；与文件窗口互相粘贴；空剪贴板/无效源安全无操作；粘贴成功清 cut 态 |
+  | `Ctrl+Shift+N` | 在桌面新建目录并立即进入内联重命名（与菜单「新建目录」同路径） | 复用现有 `DesktopIconService` pendingNewFolder 机制（`invokeContextMenu("newFolder", "")` / 菜单项快捷键标签已有 Ctrl+Shift+N，但 `handleKey` 没实现） |
+  | `Ctrl+Shift+Return` | 对单选 exe/lnk 以管理员身份运行一次（不改持久设置） | 复用 `DesktopIconService::runAsAdminOnce(path)`；非 exe/lnk 或多选/无选不触发；与 `FileWindow.qml:2317` 一致 |
+  | `Ctrl+Z` | 撤销最近一次桌面文件操作（回收站删除还原、重命名、新建目录、粘贴/剪切移动、拖放移动/复制等，按现有撤销栈能力） | 桌面层需接入撤销栈（`DesktopIconService` 增加 `canUndo/undoLastAction` 或共享 `FileManagerService` 撤销栈/`buildUndoPlan`）；`ShellController` 已有 `undoActionRequested` 路径可复用；无历史时无操作；快捷键仅在可撤销时 enabled |
+  | `Ctrl+Shift+C` | 复制选中项路径（已有；保持与资源管理器一致：有选中时复制首项/当前选中路径，空选安全） | `Desktop.copyPath("")` 已实现；确认多选语义与文件窗口一致 |
+  | `F2` | 重命名单选图标（已有；多选时与资源管理器一致不触发或明确仅首项） | 保持 `selectedPaths.length===1`；重命名框居中（§32.5） |
+  | `Delete` / `Shift+Delete` | 移入回收站 / 永久删除（已有；确认遵循设置，`Shift+Delete` 永久+确认） | 已有 `requestDelete(modifiers & Shift)`；确认框打开时其他快捷键禁用 |
+  | `Return/Enter` | 打开选中项（已有；多选逐个打开） | `openSelected`；空选无操作；文件夹快捷方式按 §32.3 进 Tender |
+  | `Ctrl+A` | 全选桌面图标（已有） | `Desktop.selectAll`；重命名/菜单/框选/拖动中阻止 |
+  | `F5` | 刷新桌面（已有） | `Desktop.refresh`；重命名中不触发（避免编辑丢焦点） |
+  | `Esc` | 依次：关菜单 → 取消框选/涂抹 → 取消拖动 → 取消重命名 → 清空选择（已有；补 smudge/marquee 状态） | 与 `FileWindow.qml:2290` 顺序对齐；确认框打开时由 Dialog 处理 |
+  | 方向键/慢双击/F2 | 方向键移动选中（已有，可保留几何最近）；慢双击/F2 重命名（已有） | 与文件窗口行为对齐；方向键在菜单/重命名/拖动时不接管 |
+  | `Ctrl+W`/`Ctrl+L`/`Alt+Left/Right/Up`/`Backspace` | **不适用，不绑定** | 桌面无地址栏/历史/关闭文件窗口 |
+- 统一守卫与焦点：
+  - `shortcutsBlocked = menuOpen || confirmDialog.open || renamePath.length > 0 || marqueePressed || marqueeActive || dragMoved || dragPath.length > 0`；除 Esc/确认框自身交互外，上述快捷键均要求 `!shortcutsBlocked`（与 `FileWindow.qml` 的 `win.shortcutsBlocked` 对齐）。
+  - 桌面层 keyboard focus 需与 §32.10/§13.1 z-order 不变量共存：点击桌面后快捷键生效但桌面层不得因此抬升到其它窗口之上（可能需要无激活焦点/全局路由方案，见 §32.10）。
+  - 快捷键应同时支持 `DesktopLayer.qml` `handleKey` 或 `Shortcut` 任一实现方式，但修饰键冲突要处理：Ctrl+C/X/V/Z/Shift+N/Shift+Return/Shift+C 与 Alt 排序、Ctrl 涂抹不冲突；`Ctrl+Shift+C` 优先于 `Ctrl+C`（handleKey 需先判断带 Shift）。
+  - 右键菜单 `shortcut` 标签同步（新建目录 Ctrl+Shift+N、重命名 F2、复制文件地址 Ctrl+Shift+C 等已有；如补其它带快捷键项同步显示）。
+- 验收（逐项真机/自动化）：
+  - 桌面选中 2 项 Ctrl+C → 在文件窗口 Ctrl+V 得到 2 份副本；文件窗口 Ctrl+C → 桌面 Ctrl+V 到桌面目录出现副本；Ctrl+X 后粘贴为移动且 desktop 卡片出现 cut 淡显/可取消；跨窗口往返内容正确。
+  - 桌面 Ctrl+Shift+N → 桌面出现「新建文件夹」并自动选中进入重命名，回车保存；Esc 取消重命名但目录保留（与文件窗口新建目录行为一致）。
+  - Ctrl+Z：桌面删除到回收站后 Ctrl+Z 还原；重命名后 Ctrl+Z 改回；粘贴/移动后 Ctrl+Z 按现有 undo 语义还原；无历史时快捷键无效。
+  - 单选 exe/lnk 按 Ctrl+Shift+Return 触发一次管理员运行（用测试 exe/探针验证，不实际提权可断言调用路径）；多选/普通文件不触发。
+  - 菜单/重命名/确认框/拖动/涂抹期间按 Ctrl+C/X/V/Z/N/A/F5/F2/Return 均不误触发；Esc 逐层取消；方向键/F2/Delete/Return 原有行为不回归。
+  - 桌面层 z-order 不变量仍满足（快捷键操作不使层置顶）。
+- 实现顺序：并入 §32.11 第 6/7 项之后；完成后再统一 ctest + 冒烟 + 自动部署。
+
+## 33. 2026-12-19 用户追加待办：内嵌终端（ConPTY）与「唤起即置顶」（仅记录，未实现）
+
+> 触发：用户指出 cmd 与资源管理器的 Z 坐标难以管理，问 ConPTY 方案是否可行，可行则收入待办；目标「唤起哪个窗口，哪个窗口就在顶层」（老问题尚未解决）。
+
+- **决策（可行，收入待办，不并入第十三轮）**：
+  1. **内嵌终端 / cmd 呈现 → 走 ConPTY（CreatePseudoConsole）**：伪控制台只给管道，不弹 conhost；Tender 自建 QML 终端视图解析 VT 序列、键盘/粘贴写回伪控制台（Windows Terminal 同路线）。适配 Win10 1809+ / 本机 Win11 26300。需新建终端页面与 PTY 会话管理；属于独立大功能，待排期。
+  2. **「把现有原生窗口搬进自己窗口」（SetParent / DWM 缩略图 / 注入子类化）→ 不采用为产品方案**：conhost/Explorer 有独立输入队列、焦点、DPI、生命周期与 Windows Terminal 委托问题，容易白窗/焦点丢失；只可做探测态。Explorer 窗口（WinUI/XAML shell 宿主）尤其不可靠。
+  3. **「唤起哪个窗口，哪个窗口就在顶层」= 独立窗口激活/前台管理需求，和 ConPTY 解耦**：ConPTY 解决 Tender 内部 cmd（无需外部窗口）；但 Explorer 仍是外部窗口，需要 Tender 在启动/唤起时可靠置前（ShellExecute 返回、AllowSetForegroundWindow、AttachThreadInput/SetForegroundWindow、若最小化先 ShowWindow(SW_RESTORE)、必要时用任务栏/窗口激活路径），并排查 Windows 前台锁导致「唤起窗口不在顶层」的老问题。此条独立列入待办，用户点名后排期。
+- 未改任何代码/未构建/未部署（本轮继续完成第十三轮实现时仅记录）。
 
