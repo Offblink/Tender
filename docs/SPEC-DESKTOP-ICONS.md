@@ -157,3 +157,14 @@ CLI（对齐现有风格）：
 - 层窗口形态：全屏 `Qt.Tool | Frameless` 透明窗口（WS_EX_LAYERED|TOOLWINDOW），owner=Progman + `HWND_BOTTOM`（owned 恒在 owner 之上）；隐藏 `SHELLDLL_DefView`，1s guard 负责 explorer 重启/Win+D 重隐藏与重挂；退出/崩溃启动/`--restore-desktop` 恢复。静态壁纸与 Tender Dyn（WallpaperService）均保留：Dyn host 仍在 Progman 下（DefView 之下）可见，透明层显示在其上。
 - 交互：选中/Ctrl/Shift/框选/方向键/Enter/F2 慢双击/F2/Delete/Shift+Delete/Ctrl+A/Ctrl+Shift+C/F5；拖动重排（空槽只移位、占用槽链式让位、OutBack 1.04 180ms、Esc 取消、写 `desktop-icons.json`、autoArrange 禁用重排）；拖出窗口 → QDrag CF_HDROP；外部文件拖入空白/文件夹/回收站；右键菜单（自绘顶项 + `FileContextMenuClient` 系统菜单异步合并）；`Dialog` 确认（Enter/Esc）。
 - 验证细节见 `docs/SPEC-FILE-MANAGER.md` §29.4（ctest 76 + tokens；scratch 冒烟截图/拖动写盘/右键菜单/框选/DefView 隐藏与 guard/恢复/探针/Dyn 兼容）。未做真实鼠标双击/键盘激活态/跨程序拖放/explorer 重启与 Win+D 的交互外测。
+
+## 10. 第十一轮用户反馈（2026-12-19 晚，仅记录，未开发）
+
+> 代码基线仍 `1085318`，未改源码/未构建/未部署。全部为待开发/待确认项。
+
+1. **悬停信息（桌面层）**：悬停文件图标显示文件**全名**（不截断）与**大小**（桌面没有资源管理器底栏）；目录的大小/项数是否显示待确认。
+2. **桌面快捷方式真实图标**：用户原话「现在桌面的快捷方式怎么还是无图标（宿主图标）？」——当前桌面层按本文 §0 旧规约全部自绘 `FileGlyph`（`.lnk`/`.exe` 只有统一占位 glyph）。需改为：快捷方式/应用显示真实应用图标（与文件窗口一致的关联/目标应用 Shell 图标），文件夹/回收站/驱动器/普通文件保留 `FileGlyph`；范围（是否含图片/视频缩略图）待确认。**本项推翻 §0「桌面层全部图标由 Tender 自绘 FileGlyph，禁止 Shell/Win 图标」的硬规则。**
+3. **悬停态改为有色透明**：用户原话「桌面做了悬停，却用的是白色效果」「我想要使用有色透明来表征悬停」——不要 `surfaceContainerHigh` 近白效果，改为 accent 等有色低透明度叠加/描边，与文件窗口（待补悬停）统一；具体 alpha 待确认。
+4. **右键菜单简化（Win11「显示更多选项」）**：顶层只留常用项 + 「显示更多选项」（二级菜单或原生系统菜单）收纳 Shell/第三方/冷门项；与文件窗口共用同一套收敛规则。
+5. **图片/文件右键菜单的 dyn 入口（§27.1 更正）**：用户原话「我什么时候说开始右键菜单了？我说图片文件右键菜单」。即 dyn 选项属于**图片文件右键菜单**（文件窗口 + 桌面图标层上的图片文件），不是任务栏开始按钮右键菜单；第十轮在 `TrayMenu` start 菜单里加的「动态壁纸」为误加项，待移除/确认。菜单文案、触发条件（图片扩展名？）与点击行为（跳 `DynSettingsPage` 或直接设为壁纸）待确认。
+6. **文件窗口悬停缺失**：用户指出资源管理器文件/目录卡片没有悬停反馈（见 `docs/SPEC-FILE-MANAGER.md` §30）。
