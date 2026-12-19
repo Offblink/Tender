@@ -17,6 +17,8 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/DesktopIconService.h"
+#include "core/DesktopShellHost.h"
 #include "core/TrayProbe.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
@@ -401,6 +403,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                 if (ok && !undoOrigin && m_file)
                     m_file->recordUndoFromTask(kind, sources, destDir, newName, permanent,
                                                producedNames, producedPaths);
+                if (m_desktop)
+                    m_desktop->onTaskCompleted(kind, sources, destDir, newName, ok, producedPaths);
             });
     connect(m_file, &FileManagerService::pickerRequested, this,
             [this](const QString &mode, const QString &filter, const QString &startDir,
@@ -414,6 +418,72 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_lock, &LockService::pickerRequested, this, forwardPicker);
     connect(m_unlock, &UnlockService::pickerRequested, this, forwardPicker);
     connect(m_wallpaper, &WallpaperService::pickerRequested, this, forwardPicker);
+
+    // Desktop icon layer (D1–D4).
+    m_desktopHost = new DesktopShellHost(this);
+    m_desktop = new DesktopIconService(m_settings, this);
+    connect(m_desktop, &DesktopIconService::openFolderRequested, this,
+            [this](const QString &path) { openFileWindow(path); });
+    connect(m_desktop, &DesktopIconService::revealRequested, this,
+            [this](const QString &path) { openFileWindow(path); });
+    connect(m_desktop, &DesktopIconService::unlockRequested, this,
+            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
+    connect(m_desktop, &DesktopIconService::pinRequested, this,
+            [this](const QString &path, const QString &where) {
+                if (where == QStringLiteral("quick")) {
+                    if (m_file)
+                        m_file->toggleQuickAccessPin(path);
+                    return;
+                }
+                toggleFilePathPinned(path, where);
+            });
+    connect(m_desktop, &DesktopIconService::lockAppRequested, this,
+            [this](const QString &path) {
+                if (!m_registry || path.isEmpty())
+                    return;
+                const QString appId = m_registry->appIdForPath(path);
+                if (!appId.isEmpty())
+                    lockApp(appId);
+            });
+    connect(m_desktop, &DesktopIconService::pickerRequested, this,
+            [this](const QString &mode, const QString &filter, const QString &startDir,
+                   const QString &requester, const QString &context) {
+                openPickerInternal(mode, filter, startDir, requester, context);
+            });
+    connect(m_desktop, &DesktopIconService::transferRequested, this,
+            [this](const QString &kind, const QStringList &sources, const QString &destDir,
+                   bool permanent) {
+                if (m_transfer)
+                    m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent, {},
+                                                       false);
+            });
+    connect(m_desktop, &DesktopIconService::renameRequested, this,
+            [this](const QString &path, const QString &newName) {
+                if (m_transfer)
+                    m_transfer->enqueueRename(path, newName);
+            });
+    connect(m_desktop, &DesktopIconService::newFolderRequested, this,
+            [this](const QString &dir) {
+                if (m_transfer)
+                    m_transfer->enqueueNewFolder(dir, QString());
+            });
+    connect(m_desktop, &DesktopIconService::hideLayerRequested, this,
+            [this]() { setDesktopIconsEnabled(false); });
+    connect(m_settings, &Settings::desktopIconsEnabledChanged, this,
+            &ShellController::desktopIconsChanged);
+    connect(m_settings, &Settings::desktopIconsAutoArrangeChanged, this,
+            &ShellController::desktopIconsChanged);
+    connect(m_settings, &Settings::desktopIconsShowRecycleBinChanged, this,
+            &ShellController::desktopIconsChanged);
+    connect(m_settings, &Settings::desktopIconsStatusChanged, this,
+            &ShellController::desktopIconsChanged);
+    if (QScreen *screen = QGuiApplication::primaryScreen()) {
+        connect(screen, &QScreen::geometryChanged, this, [this]() { applyDesktopLayerGeometry(); });
+        connect(screen, &QScreen::availableGeometryChanged, this, [this]() {
+            if (m_desktop)
+                m_desktop->relayout();
+        });
+    }
 
     connect(m_registry, &AppRegistry::appsChanged, this, &ShellController::appsChanged);
     connect(m_registry, &AppRegistry::appsChanged, this, [this]() {
@@ -666,6 +736,7 @@ void ShellController::initWindows(bool galleryOnly)
     }
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
+    m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
     if (m_transferWindow) {
         connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
             if (!m_transferWindow || !m_transferWindow->isVisible())
@@ -1344,6 +1415,128 @@ QString ShellController::assocStatus() const
     return m_settings ? m_settings->assocStatus() : QStringLiteral("disabled");
 }
 
+bool ShellController::desktopIconsEnabled() const
+{
+    return m_settings && m_settings->desktopIconsEnabled();
+}
+
+bool ShellController::desktopIconsAutoArrange() const
+{
+    return m_settings && m_settings->desktopIconsAutoArrange();
+}
+
+bool ShellController::desktopIconsShowRecycleBin() const
+{
+    return m_settings && m_settings->desktopIconsShowRecycleBin();
+}
+
+QString ShellController::desktopIconsStatus() const
+{
+    return m_settings ? m_settings->desktopIconsStatus() : QStringLiteral("disabled");
+}
+
+bool ShellController::desktopLayerActive() const
+{
+    return m_desktopHost && m_desktopHost->active();
+}
+
+void ShellController::setDesktopIconsEnabled(bool enabled)
+{
+    if (!enabled) {
+        disableDesktopLayer(true);
+        return;
+    }
+    if (m_settings && m_settings->desktopIconsEnabled() && m_desktopHost && m_desktopHost->active())
+        return;
+    if (enableDesktopLayer(true) && m_settings)
+        m_settings->setDesktopIconsEnabled(true);
+    emit desktopIconsChanged();
+}
+
+void ShellController::setDesktopIconsAutoArrange(bool value)
+{
+    if (m_settings)
+        m_settings->setDesktopIconsAutoArrange(value);
+    emit desktopIconsChanged();
+}
+
+void ShellController::setDesktopIconsShowRecycleBin(bool value)
+{
+    if (m_settings)
+        m_settings->setDesktopIconsShowRecycleBin(value);
+    emit desktopIconsChanged();
+}
+
+void ShellController::restoreNativeDesktop()
+{
+    disableDesktopLayer(true);
+}
+
+void ShellController::showDesktopForCli()
+{
+    enableDesktopLayer(false);
+}
+
+bool ShellController::enableDesktopLayer(bool persistSetting)
+{
+    if (!m_desktopWindow || !m_desktop || !m_desktopHost)
+        return false;
+    if (m_desktopHost->active())
+        return true;
+    const HWND prevFg = GetForegroundWindow();
+    m_desktopWindow->setGeometry(primaryGeometry());
+    if (!m_desktopWindow->isVisible())
+        m_desktopWindow->show();
+    m_desktopHost->setLayerWindow(m_desktopWindow);
+    QString err;
+    const bool ok = m_desktopHost->activate(&err);
+    if (!ok) {
+        if (m_desktopWindow->isVisible())
+            m_desktopWindow->hide();
+        DesktopShellHost::restoreDefView();
+        if (persistSetting && m_settings)
+            m_settings->setDesktopIconsEnabled(false);
+        if (m_settings)
+            m_settings->setDesktopIconsStatus(QStringLiteral("unsupported"));
+        emit desktopIconsChanged();
+        return false;
+    }
+    m_desktop->start();
+    if (prevFg && IsWindow(prevFg) && GetForegroundWindow() != prevFg) {
+        if (winutil::isWindowOurs(prevFg))
+            SetForegroundWindow(prevFg);
+        else
+            WindowTracker::activateWindow(prevFg);
+    }
+    if (m_settings)
+        m_settings->setDesktopIconsStatus(QStringLiteral("ok"));
+    emit desktopIconsChanged();
+    return true;
+}
+
+void ShellController::disableDesktopLayer(bool persistSetting)
+{
+    if (m_desktopHost)
+        m_desktopHost->deactivate();
+    if (m_desktop)
+        m_desktop->stop();
+    if (m_desktopWindow && m_desktopWindow->isVisible())
+        m_desktopWindow->hide();
+    if (persistSetting && m_settings) {
+        m_settings->setDesktopIconsEnabled(false);
+        m_settings->setDesktopIconsStatus(QStringLiteral("disabled"));
+    }
+    emit desktopIconsChanged();
+}
+
+void ShellController::applyDesktopLayerGeometry()
+{
+    if (m_desktopWindow && m_desktopHost && m_desktopHost->active()) {
+        m_desktopWindow->setGeometry(primaryGeometry());
+        m_desktopHost->reapplyLayer();
+    }
+}
+
 void ShellController::setFolderHandlerEnabled(bool enabled)
 {
     if (!m_settings || !m_folderAssoc)
@@ -1680,7 +1873,17 @@ QString ShellController::dragActionModifier() const
 
 void ShellController::startFileDrag(const QStringList &paths)
 {
-    if (paths.isEmpty() || !m_fileWindow)
+    startFileDragFrom(m_fileWindow, paths);
+}
+
+void ShellController::startDesktopFileDrag(const QStringList &paths)
+{
+    startFileDragFrom(m_desktopWindow, paths);
+}
+
+void ShellController::startFileDragFrom(QObject *source, const QStringList &paths)
+{
+    if (paths.isEmpty() || !source)
         return;
     QList<QUrl> urls;
     urls.reserve(paths.size());
@@ -1697,7 +1900,7 @@ void ShellController::startFileDrag(const QStringList &paths)
     // slot in QWindowsDrag::createCursors without painting a drag image.
     auto *mime = new QMimeData;
     mime->setUrls(urls);
-    QDrag drag(m_fileWindow);
+    QDrag drag(source);
     drag.setMimeData(mime);
     QPixmap blank(1, 1);
     blank.fill(Qt::transparent);
@@ -3578,6 +3781,17 @@ void ShellController::start(bool enableHookAndTray)
         m_wallpaper->startFromSettings();
     if (m_usage)
         m_usage->start();
+    if (m_desktop && m_desktopHost && m_settings) {
+        if (m_settings->desktopIconsEnabled() && !m_noDesktopLayer) {
+            enableDesktopLayer(true);
+        } else {
+            // Crash recovery: never leave the native desktop icon layer hidden.
+            if (DesktopShellHost::isDefViewHidden())
+                DesktopShellHost::restoreDefView();
+            if (!m_settings->desktopIconsEnabled())
+                m_settings->setDesktopIconsStatus(QStringLiteral("disabled"));
+        }
+    }
     if (!m_noFolderRedirect && m_settings) {
         const QString build = FolderAssociation::windowsBuildString();
         if (m_settings->folderHandler()) {
@@ -3758,6 +3972,12 @@ void ShellController::shutdown()
         m_lock->stop();
     if (m_wallpaper)
         m_wallpaper->shutdown();
+    if (m_desktopHost)
+        m_desktopHost->deactivate();
+    if (m_desktop)
+        m_desktop->stop();
+    if (m_desktopWindow && m_desktopWindow->isVisible())
+        m_desktopWindow->hide();
     if (m_taskManager)
         m_taskManager->setActive(false);
     if (m_notifyWindow && m_notifyWindow->isVisible())
@@ -3779,7 +3999,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

@@ -44,6 +44,10 @@ set(APP_SOURCES
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
     src/core/FileShellWatcher.cpp
+    src/core/DesktopShellHost.h
+    src/core/DesktopShellHost.cpp
+    src/core/DesktopIconService.h
+    src/core/DesktopIconService.cpp
     src/core/TrayProbe.h
     src/core/TrayProbe.cpp
     src/core/NotificationService.h
@@ -102,6 +106,7 @@ set(QML_FILES
     qml/RunWindow.qml
     qml/UnlockWindow.qml
     qml/FileWindow.qml
+    qml/DesktopLayer.qml
     qml/FilePickerWindow.qml
     qml/TransferWindow.qml
     qml/PageWindow.qml
@@ -124,6 +129,7 @@ set(QML_FILES
     qml/components/FileBreadcrumb.qml
     qml/components/FileGlyph.qml
     qml/components/FileCard.qml
+    qml/components/DesktopIconCard.qml
     qml/components/FileMenu.qml
     qml/components/FileSubMenu.qml
     qml/components/TransferConflictDialog.qml
@@ -191,6 +197,8 @@ if(BUILD_TESTING)
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
+        src/core/DesktopShellHost.h src/core/DesktopShellHost.cpp
+        src/core/DesktopIconService.h src/core/DesktopIconService.cpp
         src/core/TrayProbe.h src/core/TrayProbe.cpp
         src/core/WindowFilter.h src/core/WindowFilter.cpp
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp

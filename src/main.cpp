@@ -1,5 +1,7 @@
 #include "core/AppRegistry.h"
 #include "core/ContextMenuHost.h"
+#include "core/DesktopIconService.h"
+#include "core/DesktopShellHost.h"
 #include "core/EverythingSearch.h"
 #include "core/FileContextMenuClient.h"
 #include "core/FileManagerService.h"
@@ -81,6 +83,15 @@ int main(int argc, char **argv)
 
     QCommandLineOption restoreOpt(QStringLiteral("restore-taskbar"),
                                   QStringLiteral("Restore the Windows taskbar and exit"));
+    QCommandLineOption restoreDesktopOpt(QStringLiteral("restore-desktop"),
+                                         QStringLiteral("Restore the native Windows desktop icons and exit"));
+    QCommandLineOption desktopProbeOpt(QStringLiteral("desktop-probe"),
+                                       QStringLiteral("Write desktop icon layer state JSON to a file and exit"),
+                                       QStringLiteral("file"));
+    QCommandLineOption showDesktopOpt(QStringLiteral("show-desktop"),
+                                      QStringLiteral("Show the Tender desktop icon layer on launch (scratch verification)"));
+    QCommandLineOption noDesktopLayerOpt(QStringLiteral("no-desktop-layer"),
+                                         QStringLiteral("Do not take over the desktop icon layer this run"));
     QCommandLineOption restoreNotifyOpt(QStringLiteral("restore-notifications"),
                                         QStringLiteral("Restore native Windows notification banners and exit"));
     QCommandLineOption notifyProbeOpt(QStringLiteral("notification-probe"),
@@ -272,7 +283,8 @@ int main(int argc, char **argv)
                                      QStringLiteral("Wait milliseconds before stopping --dyn-apply"),
                                      QStringLiteral("ms"));
 
-    parser.addOptions({restoreOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
+    parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
+                       noDesktopLayerOpt, restoreNotifyOpt, notifyProbeOpt, showNotificationOpt,
                        showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        taskProbeOpt, taskEndOpt,
@@ -299,6 +311,14 @@ int main(int argc, char **argv)
         NativeTaskbar::restore();
         return 0;
     }
+
+    if (parser.isSet(restoreDesktopOpt)) {
+        DesktopShellHost::restoreDefView();
+        return 0;
+    }
+
+    if (parser.isSet(desktopProbeOpt))
+        return DesktopIconService::probeToFile(parser.value(desktopProbeOpt)) ? 0 : 1;
 
     if (parser.isSet(restoreNotifyOpt)) {
         Settings settings;
@@ -841,6 +861,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("File"), controller.fileManagerService());
     engine.rootContext()->setContextProperty(QStringLiteral("Picker"), controller.filePickerService());
     engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), controller.transferService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Desktop"), controller.desktopIconService());
 
     if (!parser.isSet(noHookOpt))
         hook.install();
@@ -856,7 +877,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -865,6 +886,7 @@ int main(int argc, char **argv)
         controller.initWindows(false);
         controller.setNoFolderRedirect(parser.isSet(noFolderRedirectOpt)
                                        || parser.isSet(redirectProbeOpt));
+        controller.setNoDesktopLayer(parser.isSet(noDesktopLayerOpt));
 
         QObject::connect(&server, &QLocalServer::newConnection, &controller, [&server, &controller]() {
             while (QLocalSocket *sock = server.nextPendingConnection()) {
@@ -917,6 +939,8 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(showTrayOverflowOpt))
             controller.toggleTrayOverflow();
+        if (parser.isSet(showDesktopOpt))
+            controller.showDesktopForCli();
         if (parser.isSet(showNotificationOpt))
             controller.showTestNotification();
         if (parser.isSet(showNotificationCenterOpt))

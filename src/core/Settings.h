@@ -98,6 +98,14 @@ public:
     void setFileManagerAdminRun(const QStringList &paths);
     QStringList fileManagerOpenWithHistory() const;
     void setFileManagerOpenWithHistory(const QStringList &paths);
+    bool desktopIconsEnabled() const;
+    void setDesktopIconsEnabled(bool value);
+    bool desktopIconsAutoArrange() const;
+    void setDesktopIconsAutoArrange(bool value);
+    bool desktopIconsShowRecycleBin() const;
+    void setDesktopIconsShowRecycleBin(bool value);
+    QString desktopIconsStatus() const;
+    void setDesktopIconsStatus(const QString &status);
     bool mediaKeysEnabled() const;
     void setMediaKeysEnabled(bool value);
 
@@ -190,6 +198,10 @@ signals:
     void redirectWindowsChanged();
     void selfHealChanged();
     void assocStatusChanged();
+    void desktopIconsEnabledChanged();
+    void desktopIconsAutoArrangeChanged();
+    void desktopIconsShowRecycleBinChanged();
+    void desktopIconsStatusChanged();
 
 private:
     void writeAutostartRegistry(bool enabled);

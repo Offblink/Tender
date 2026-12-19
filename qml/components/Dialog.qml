@@ -14,6 +14,26 @@ Item {
 
     visible: open
     z: 1000
+    focus: open
+
+    Keys.onPressed: (event) => {
+        if (!root.open)
+            return
+        if (event.key === Qt.Key_Escape && root.hasCancel) {
+            root.open = false
+            root.cancelled()
+            event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.open = false
+            root.accepted()
+            event.accepted = true
+        }
+    }
+
+    onOpenChanged: {
+        if (open)
+            forceActiveFocus()
+    }
 
     function show(t, m, acceptLabel, cancelLabel) {
         title = t
@@ -23,6 +43,7 @@ Item {
         if (cancelLabel !== undefined)
             cancelText = cancelLabel
         open = true
+        forceActiveFocus()
     }
 
     function close() {

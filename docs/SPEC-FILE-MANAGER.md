@@ -705,3 +705,38 @@
   - 备注（待核实现场/构建）：当前源码 `qml/FileWindow.qml` 的 `statusRight` 已绑定 `File.viewPathText`（返回当前视图目录 `m_path` / 回收站 `shell:RecycleBinFolder`），旧绑定 `File.selectedFullName` 已在 `a0386f6` 移除；仍需按用户现场复核（是否旧实例/旧构建，或特定选择/导航路径下 `viewPathText` 不对）。
 
 > 以上为用户本轮「请同步文档」的原文同步，仅写入 SPEC/Handoff，未改源码、未构建、未部署。
+
+## 29. 2026-12-19 第十轮（§27.1 dyn 入口 + §28 修复 + D1–D4 桌面图标层）
+
+> 用户本轮额外指示：任务管理器括号文案不改（§28 文案项取消）；删除确认弹窗补 Esc/Enter；桌面层要保留已设置的壁纸；托盘弹出卡顿按 inspect 任务处理（结论见 Handoff，不改代码）。
+
+### 29.1 §27.1 右键菜单 dyn 入口
+
+- `qml/TrayMenu.qml`：`buildItems("start")` 增加「动态壁纸」项；`run()` 处理 `action === "dyn"` → `App.openPage("dyn")`（跳转 `DynSettingsPage`）。ShellController 高度按 start 两项 `16 + 2*44` 计算（原本已按 2 项）。
+- 应用托盘右键原生 QMenu 未改（落点按 §27.1 优先任务栏开始右键菜单）。
+
+### 29.2 §28 待修 Bug 1 · Ctrl+Z 撤销回收站匹配 + 错误红字瞬时
+
+- `FileManagerService::undoLastAction()`（delete 分支）：回收站项 `System.Recycle.DeletedFrom` 是原目录 → 新增 `byFull`（`originalPath + "\" + e.name`，小写）优先匹配，其次 `byOriginal`，再 `byName`；`byName` 始终填充。
+- `FileManagerService::setError()`：新增 4s 单次 `m_errorTimer`，任何非空错误 4s 后自动清空（`loadDirectory` 仍立即清空）；红字不再常驻。
+- `qml/components/Dialog.qml`：删除确认等所有确认框补快捷键 Esc（取消，仅 `hasCancel`）/ Enter（确认）；`focus: open` + `Keys.onPressed`，`onOpenChanged`/`show()` 取焦点。
+
+### 29.3 §28 待修 Bug 2 · 右下角路径
+
+- 复核：`qml/FileWindow.qml` 的 `statusRight` 自 `a0386f6` 起已绑定 `File.viewPathText`（当前视图目录）；新增测试在选中文件时断言 `viewPathText` 仍为目录路径（含选中/取消选中后），源码无需改动。
+
+### 29.4 D1–D4 桌面图标层（`docs/SPEC-DESKTOP-ICONS.md`）
+
+- 新增 `src/core/DesktopShellHost.{h,cpp}`：`findDefView()`（Progman 子窗口优先，回退 WorkerW/Progman/顶层）；`hideDefView/restoreDefView/isDefViewHidden/probeJson`；`activate()` 隐藏 DefView；`setLayerWindow()` 将层窗口 `GWLP_HWNDPARENT` 设为 Progman 并 `HWND_BOTTOM`（owned 窗口恒在 owner 之上 → 恰在壁纸之上、所有普通窗口之下）；1s guard：DefView 被重新显示（explorer 重启/Win+D）即重隐藏，层窗口失拥/最小化/不贴底即重挂重显。`--restore-desktop` 无条件恢复并退出；启动时未启用且发现 DefView 隐藏（上次崩溃）先恢复。
+- 新增 `src/core/DesktopIconService.{h,cpp}`：枚举用户桌面 + 公共桌面（`FOLDERID_Desktop`/`FOLDERID_PublicDesktop`，复用 `FileManagerService::scanDirectoryEntries` 跳过隐藏/系统项；公共为底、用户同名覆盖）；「回收站」特殊项（可隐藏）；图标全走 `FileIconTheme` → `FileGlyph`（`recycle`/`folder`/`exe`/`lnk`/文档类，零 Shell 图标）；`desktop-icons.json`（`Settings::configDir()`；`{version, grid:{cols,cellW:96,cellH:108,padding:24}, items:{path:{col,row}}, hidden:[]}`）；`computeLayout`：保留合法已存槽位（重复/越界忽略），新项按序填首个空槽，`autoArrange=true` 紧密行优先；`commitLayout` 写盘 + `layoutChanged`（不重建 delegate）；`QFileSystemWatcher` 监听桌面（150ms 防抖，重命名时 `setWatching(false)` 暂停）；`contextMenuItems`/`invokeContextMenu`（与文件管理器对齐：打开/打开方式…/重命名/保持管理员方式运行/置顶到启动页/固定到任务栏/设置应用锁/打开文件所在的位置/固定到快速访问/复制文件地址/Unlock 子菜单/在资源管理器中显示；回收站 打开/清空回收站…；背景 新建目录/自动排列/隐藏回收站/刷新/隐藏桌面图标（恢复 Windows 桌面）/显示设置/桌面背景/在资源管理器中打开桌面文件夹）+ `FileContextMenuClient` 异步系统菜单合并（过滤重复的固定到快速访问）；选择（单选/Ctrl/Shift 区间/全选/清空/框选）；`requestRename`（.lnk 自动补扩展名；`UnlockService::validateName`）；`deleteSelection`（走 FileTransferService）；`dropPaths`（空白=桌面目录移动/复制、文件夹图标=移入、回收站=删除、过滤自身/子孙/同目录）；`activate`（文件夹→FileWindow；回收站→FileWindow 回收站；文件→ShellExecuteExW）；`onTaskCompleted` 改名迁移位置键；`probeToFile` 只读探针（不写 json）。
+- 新增 `qml/DesktopLayer.qml` + `qml/components/DesktopIconCard.qml`：全屏 `Qt.Tool | Frameless` 透明窗口（`objectName desktopLayer`；实测 exstyle `0x80080` = LAYERED|TOOLWINDOW、owner=Progman、全屏），96×108 槽、48px `FileGlyph`、两行名称、选中/悬停/拖动描边；位置来自 `Desktop.positions`（坐标变更不重建 delegate）；D2 拖动：5px 阈值、源卡 1.04 抬升 z=20 跟手、让位 180ms `OutBack 1.04`、空槽只移位不挤动、占用槽按行优先链式让位、松手 `commitLayout` 并 `settlePath` 回弹；拖出窗口边界 → `App.startDesktopFileDrag(paths)`（QDrag CF_HDROP，供 Explorer/其它程序）；`autoArrange` 下禁用重排；D3：框选（空白拖矩形，Ctrl 增量）、慢双击名称（`doubleClickInterval`~1500ms）/F2/菜单重命名内联输入（预选主文件名；lnk 用显示名、普通文件用含扩展名文件名；Enter/失焦提交、Esc 取消）、Esc 取消拖动/菜单/框选/选择、方向键按网格移动、Enter 打开、Delete/Shift+Delete、Ctrl+A、Ctrl+Shift+C、F5；右键菜单 `FileMenu` + 系统菜单异步合并；DropArea 空白/文件夹卡/回收站；`Dialog` 删除/永久删除/移入回收站确认（Esc/Enter）。
+- Settings：`desktopIcons.enabled`（默认 false）、`desktopIcons.autoArrange`（false）、`desktopIcons.showRecycleBin`（true）、`desktopIcons.status`（disabled/ok/unsupported）；设置页新增「桌面图标」区：接管开关、自动排列、状态行、「恢复为 Windows 桌面」+ 二次确认。
+- ShellController：`setDesktopIconsEnabled/AutoArrange/ShowRecycleBin`、`restoreNativeDesktop`、`startDesktopFileDrag`、`showDesktopForCli`；启动按设置启用（找不到 DefView/隐藏失败 → 设置关闭 + status=unsupported + 保留原生）；shutdown 恢复 DefView/停 watcher/隐藏层；`QScreen::geometryChanged/availableGeometryChanged` 重设窗口几何/重排网格；CLI `--no-desktop-layer`、`--show-desktop`、`--desktop-probe`、`--restore-desktop`。
+- **壁纸兼容**：不触碰 WallpaperService/系统壁纸。桌面层为逐像素透明分层窗口（grabWindow PNG 背景 alpha=0），隐藏 DefView 后静态壁纸像素不变；Dyn 激活（scratch 复制真实配置 `dyn.active=true`）时 `TenderWallpaperHost` 仍为 Progman 子窗口（DefView 之下、WorkerW 之上）可见，透明桌面层在其上方，图标显示正常。
+- 验证（2026-12-19 第十轮）：
+  - `ctest --preset windows-msvc-release --output-on-failure`：core 76 passed + tokens（新增 `fileManagerUndoRecycleDelete`、`desktopIconLayoutAndPersistence`；`fileManagerStatusSidebarAndVideo` 追加选中文件时 `viewPathText` 仍为目录、错误 4s 自动清空断言）。
+  - `--desktop-probe`（scratch）：defView `{found:true,parentClass:Progman,visible:true}`、24 项（回收站+23）、15 列；`desktopIcons.autoArrange=true`+`showRecycleBin=false` → 23 项紧密行优先；探针不写 json。
+  - QML 冒烟（scratch，`--show-desktop`，stderr 无 QML 错误/警告）：`--grab-window desktopLayer` 截图 24 个自绘图标；拖动 Big3-A-Review 到空槽 (4,2) 仅自身移动并写盘；拖 Code 到占用槽 (0,0) → Code(0,0)、回收站(2,0) 链式让位；右键回收站/Code 文件夹菜单正常（后者合并系统菜单项）；右键空白背景菜单正常；框选拖拽矩形与命中高亮正常。
+  - 运行期 Win32：DefView 隐藏、层窗口 owner=Progman、全屏 2240×1400；外部 `ShowWindow(DefView, SW_SHOW)` 后 guard 206ms 内重新隐藏；退出恢复 DefView 可见；`--restore-desktop` 对隐藏 DefView 生效。
+  - 未做真机交互（不抢用户桌面焦点）：键盘快捷键（需窗口激活）、真实鼠标双击启动/慢双击重命名、拖出到 Explorer/拖入文件、新建目录自动重命名、explorer 重启/Win+D/DPI 变化（guard 与信号路径已接；DefView 重隐藏路径已实测）。
+- 托盘弹出卡顿（inspect，仅分析未改）：实测单击 Tender 任务栏托盘箭头时 UI 线程同步阻塞约 250–330ms（UIA 建对象 + 遍历 Shell_TrayWnd + Invoke + 30ms 轮询 + 140ms settle）；关闭路径用裸 `ShowWindow(SW_HIDE)` 与打开路径（UIA chevron Invoke）不对称，会与 explorer 的 flyout 状态失步，也导致快速连点/排队点击时出现「先弹未完成又弹/收起」。建议（下轮）：把 toggle 放工作线程/异步、加 in-flight 去重、去掉 toggle 里的 140ms settle、关闭也走 chevron Invoke（保留 ShowWindow 兜底）、缓存 chevron UIA 元素或矩形。

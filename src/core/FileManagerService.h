@@ -261,6 +261,7 @@ private:
     QVariantList m_sidebar;
     QString m_path;
     QString m_error;
+    QTimer *m_errorTimer = nullptr;
     bool m_loading = false;
     QStringList m_back;
     QStringList m_forward;

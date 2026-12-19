@@ -1,0 +1,240 @@
+import QtQuick
+import Tender
+
+// Desktop icon card (96x108 slot): 48px self-drawn FileGlyph, two-line name,
+// hover/selected/drag states matching the Start screen cards.
+Item {
+    id: root
+    property string name: ""
+    property string path: ""
+    property string fileName: ""
+    property string iconKind: "file"
+    property bool selected: false
+    property bool isDir: false
+    property bool isRecycle: false
+    property bool renaming: false
+    property bool dragging: false
+    property bool dragActive: false
+    property bool dropHighlight: false
+    property bool dragged: false
+    property string initialEditText: ""
+    property string editText: ""
+    property bool hovered: hover.hovered
+
+    signal clicked(bool ctrl, bool shift, bool onName)
+    signal doubleClicked(bool ctrl, bool shift)
+    signal rightClicked(real gx, real gy)
+    signal nameClicked(bool ctrl, bool shift)
+    signal pressedAt(real gx, real gy, int modifiers)
+    signal movedTo(real gx, real gy, int modifiers)
+    signal releasedAt()
+    signal renameCommitted(string text)
+    signal renameCancelled()
+    signal droppedPaths(var paths, string action)
+
+    width: 96
+    height: 108
+    scale: dragging ? 1.04 : (mouse.pressed ? 0.95 : (hovered ? 1.02 : 1.0))
+    z: dragging ? 20 : 0
+
+    HoverHandler {
+        id: hover
+    }
+
+    Behavior on scale {
+        enabled: !App.reducedMotion
+        NumberAnimation {
+            duration: dragging ? 160 : 180
+            easing.type: Easing.OutBack
+            easing.overshoot: dragging ? 1.04 : 1.0
+        }
+    }
+
+    onRenamingChanged: {
+        if (renaming) {
+            var init = root.isLnk ? root.name
+                                  : (root.fileName.length > 0 ? root.fileName : root.name)
+            editText = init
+            renameInput.forceActiveFocus()
+            var len = baseNameLength(init)
+            Qt.callLater(function() {
+                if (root.renaming)
+                    renameInput.select(0, len)
+            })
+        } else {
+            renameInput.focus = false
+        }
+    }
+
+    function baseNameLength(full) {
+        if (root.isDir)
+            return full.length
+        var lower = full.toLowerCase()
+        if (lower.endsWith(".lnk"))
+            return Math.max(0, full.length - 4)
+        var dot = full.lastIndexOf(".")
+        return dot > 0 ? dot : full.length
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        radius: Expressive.shapeLgInc
+        color: root.selected
+            ? Expressive.withAlpha(App.accentColor, 0.22)
+            : ((root.hovered || root.dropHighlight || root.dragging)
+                ? Expressive.surfaceContainerHigh : "transparent")
+        border.width: root.selected ? 2 : ((root.hovered || root.dropHighlight) ? 1 : 0)
+        border.color: root.selected
+            ? App.accentColor
+            : (root.dropHighlight ? App.accentColor : Expressive.withAlpha(Expressive.outlineVariant, 0.8))
+
+        Behavior on color {
+            ColorAnimation {
+                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+            }
+        }
+
+        FileGlyph {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 16
+            width: 48
+            height: 48
+            kind: root.iconKind
+        }
+
+        Text {
+            id: nameText
+            visible: !root.renaming
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 4
+            anchors.rightMargin: 4
+            anchors.top: parent.top
+            anchors.topMargin: 68
+            height: 34
+            text: root.name
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignTop
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Expressive.content
+            font.family: Expressive.fontFamily
+            font.pixelSize: 12
+            font.weight: 500
+            lineHeight: 1.1
+        }
+
+        Rectangle {
+            visible: root.renaming
+            x: 4
+            y: 68
+            width: root.width - 8
+            height: 34
+            radius: 8
+            color: Expressive.surfaceContainerHighest
+            border.width: 1.5
+            border.color: App.accentColor
+
+            TextInput {
+                id: renameInput
+                anchors.fill: parent
+                anchors.margins: 3
+                horizontalAlignment: TextInput.AlignHCenter
+                verticalAlignment: TextInput.AlignVCenter
+                color: Expressive.content
+                selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                selectedTextColor: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 12
+                clip: true
+                selectByMouse: true
+                text: root.editText
+                onTextEdited: root.editText = text
+                onAccepted: root.renameCommitted(root.editText)
+                Keys.onEscapePressed: root.renameCancelled()
+                onActiveFocusChanged: {
+                    if (!activeFocus && root.renaming)
+                        root.renameCommitted(root.editText)
+                }
+            }
+        }
+    }
+
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        enabled: !root.renaming
+
+        onPressed: (event) => {
+            root.dragged = false
+            var g = mapToItem(null, event.x, event.y)
+            root.pressGx = g.x
+            root.pressGy = g.y
+            if (event.button === Qt.RightButton) {
+                root.rightClicked(g.x, g.y)
+                return
+            }
+            root.pressedAt(g.x, g.y, event.modifiers)
+        }
+        onPositionChanged: (event) => {
+            if (!pressed)
+                return
+            var g = mapToItem(null, event.x, event.y)
+            if (!root.dragged && (Math.abs(g.x - root.pressGx) > 5 || Math.abs(g.y - root.pressGy) > 5))
+                root.dragged = true
+            root.movedTo(g.x, g.y, event.modifiers)
+        }
+        onReleased: {
+            root.releasedAt()
+        }
+        onClicked: (event) => {
+            if (event.button === Qt.RightButton)
+                return
+            if (root.dragged) {
+                root.dragged = false
+                return
+            }
+            var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+            var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+            var p = nameText.mapFromItem(mouse, event.x, event.y)
+            var onName = p.x >= 0 && p.y >= 0 && p.x <= nameText.width && p.y <= nameText.height
+            root.clicked(ctrl, shift, onName)
+            if (onName)
+                root.nameClicked(ctrl, shift)
+        }
+        onDoubleClicked: (event) => {
+            if (event.button === Qt.LeftButton)
+                root.doubleClicked((event.modifiers & Qt.ControlModifier) !== 0,
+                                   (event.modifiers & Qt.ShiftModifier) !== 0)
+        }
+    }
+
+    property real pressGx: 0
+    property real pressGy: 0
+
+    DropArea {
+        anchors.fill: parent
+        enabled: root.isDir
+        onEntered: (drag) => { root.dropHighlight = true }
+        onExited: { root.dropHighlight = false }
+        onDropped: (drop) => {
+            root.dropHighlight = false
+            var paths = []
+            if (drop.hasUrls) {
+                for (var i = 0; i < drop.urls.length; ++i) {
+                    var p = Desktop.localPathFromUrl(String(drop.urls[i]))
+                    if (p.length > 0 && paths.indexOf(p) < 0)
+                        paths.push(p)
+                }
+            }
+            if (paths.length === 0)
+                return
+            var action = drop.proposedAction === Qt.CopyAction ? "copy" : "move"
+            drop.acceptProposedAction()
+            root.droppedPaths(paths, action)
+        }
+    }
+}

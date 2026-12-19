@@ -551,6 +551,11 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
     m_sizePool.setMaxThreadCount(1);
     m_thumbPool.setMaxThreadCount(1);
 
+    m_errorTimer = new QTimer(this);
+    m_errorTimer->setSingleShot(true);
+    m_errorTimer->setInterval(4000);
+    connect(m_errorTimer, &QTimer::timeout, this, [this]() { setError(QString()); });
+
     m_contextMenu = new FileContextMenuClient(this);
     connect(m_contextMenu, &FileContextMenuClient::finished, this, [this]() {
         QTimer::singleShot(80, this, [this]() { refresh(); });
@@ -1613,6 +1618,12 @@ void FileManagerService::applySelectionSize(int requestId, qint64 bytes, bool tr
 
 void FileManagerService::setError(const QString &error)
 {
+    if (m_errorTimer) {
+        if (error.isEmpty())
+            m_errorTimer->stop();
+        else
+            m_errorTimer->start();
+    }
     if (m_error == error)
         return;
     m_error = error;
@@ -2916,19 +2927,31 @@ bool FileManagerService::undoLastAction()
         recycleItems = scanDirectoryEntries(QStringLiteral("shell:RecycleBinFolder"), true,
                                             &scanError);
         QHash<QString, QStringList> byOriginal;
+        QHash<QString, QStringList> byFull;
         QHash<QString, QStringList> byName;
         for (const FileEntry &e : recycleItems) {
+            byName[e.name.toLower()].append(e.path);
             if (!e.originalPath.isEmpty()) {
-                byOriginal[normalizeInputPath(e.originalPath).toLower()].append(e.path);
-            } else {
-                byName[e.name.toLower()].append(e.path);
+                QString orig = normalizeInputPath(e.originalPath).toLower();
+                if (!orig.isEmpty()) {
+                    byOriginal[orig].append(e.path);
+                    // System.Recycle.DeletedFrom reports the original directory
+                    // (not the full item path); combine it with the item name.
+                    QString combined = orig;
+                    while (combined.endsWith(QLatin1Char('\\')))
+                        combined.chop(1);
+                    combined += QLatin1Char('\\') + e.name.toLower();
+                    byFull[combined].append(e.path);
+                }
             }
         }
         QSet<QString> used;
         QStringList recyclePaths;
         for (const QString &src : sources) {
             const QString key = normalizeInputPath(src).toLower();
-            QStringList candidates = byOriginal.value(key);
+            QStringList candidates = byFull.value(key);
+            if (candidates.isEmpty())
+                candidates = byOriginal.value(key);
             if (candidates.isEmpty())
                 candidates = byName.value(QFileInfo(src).fileName().toLower());
             for (const QString &candidate : candidates) {

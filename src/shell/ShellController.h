@@ -44,6 +44,8 @@ class FilePickerService;
 class FileTransferService;
 class FolderAssociation;
 class FileShellWatcher;
+class DesktopIconService;
+class DesktopShellHost;
 class IconStore;
 
 class ShellController : public QObject
@@ -131,6 +133,11 @@ class ShellController : public QObject
     Q_PROPERTY(bool redirectWindowsEnabled READ redirectWindowsEnabled NOTIFY assocChanged)
     Q_PROPERTY(bool selfHealEnabled READ selfHealEnabled NOTIFY assocChanged)
     Q_PROPERTY(QString assocStatus READ assocStatus NOTIFY assocChanged)
+    Q_PROPERTY(bool desktopIconsEnabled READ desktopIconsEnabled NOTIFY desktopIconsChanged)
+    Q_PROPERTY(bool desktopIconsAutoArrange READ desktopIconsAutoArrange NOTIFY desktopIconsChanged)
+    Q_PROPERTY(bool desktopIconsShowRecycleBin READ desktopIconsShowRecycleBin NOTIFY desktopIconsChanged)
+    Q_PROPERTY(QString desktopIconsStatus READ desktopIconsStatus NOTIFY desktopIconsChanged)
+    Q_PROPERTY(bool desktopLayerActive READ desktopLayerActive NOTIFY desktopIconsChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -146,6 +153,19 @@ public:
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
     FileManagerService *fileManagerService() const { return m_file; }
+    DesktopIconService *desktopIconService() const { return m_desktop; }
+    bool desktopIconsEnabled() const;
+    bool desktopIconsAutoArrange() const;
+    bool desktopIconsShowRecycleBin() const;
+    QString desktopIconsStatus() const;
+    bool desktopLayerActive() const;
+    Q_INVOKABLE void setDesktopIconsEnabled(bool enabled);
+    Q_INVOKABLE void setDesktopIconsAutoArrange(bool value);
+    Q_INVOKABLE void setDesktopIconsShowRecycleBin(bool value);
+    Q_INVOKABLE void restoreNativeDesktop();
+    Q_INVOKABLE void startDesktopFileDrag(const QStringList &paths);
+    void setNoDesktopLayer(bool disabled) { m_noDesktopLayer = disabled; }
+    void showDesktopForCli();
     FilePickerService *filePickerService() const { return m_picker; }
     FileTransferService *transferService() const { return m_transfer; }
     Q_INVOKABLE void openPicker(const QString &mode, const QString &filter = QString(),
@@ -418,6 +438,7 @@ signals:
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
     void assocChanged();
+    void desktopIconsChanged();
     void pickerResult(const QString &requester, bool accepted, const QString &path);
 
 private slots:
@@ -484,6 +505,8 @@ private:
     FileManagerService *m_file = nullptr;
     FilePickerService *m_picker = nullptr;
     FileTransferService *m_transfer = nullptr;
+    DesktopIconService *m_desktop = nullptr;
+    DesktopShellHost *m_desktopHost = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
     QTimer m_assocTimer;
@@ -510,6 +533,7 @@ private:
     QQuickWindow *m_fileWindow = nullptr;
     QQuickWindow *m_pickerWindow = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
+    QQuickWindow *m_desktopWindow = nullptr;
     QString m_pickerRequester;
     QString m_pickerContext;
     bool m_runHiding = false;
@@ -543,6 +567,11 @@ private:
     bool m_pageBackPending = false;
     bool m_pageBackShowStart = false;
     void beginPageExit(bool showStartAfter);
+    bool enableDesktopLayer(bool persistSetting);
+    void disableDesktopLayer(bool persistSetting);
+    void applyDesktopLayerGeometry();
+    void startFileDragFrom(QObject *source, const QStringList &paths);
+    bool m_noDesktopLayer = false;
     QString m_switcherMode;
     QString m_flyoutPage;
     QString m_trayMenuKind;

@@ -514,6 +514,73 @@ Rectangle {
             Item { width: 1; height: 12 }
 
             Text {
+                text: "桌面图标"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "接管桌面图标（Tender 桌面图标层）"
+                checked: App.desktopIconsEnabled
+                onToggled: (c) => App.setDesktopIconsEnabled(c)
+            }
+
+            ToggleRow {
+                label: "自动排列图标"
+                checked: App.desktopIconsAutoArrange
+                onToggled: (c) => App.setDesktopIconsAutoArrange(c)
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 60
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.right: parent.right
+                    anchors.rightMargin: 176
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "桌面图标状态：" + (App.desktopIconsStatus === "ok" ? "正在接管"
+                        : App.desktopIconsStatus === "unsupported" ? "当前系统不支持（已保留原生桌面）"
+                        : App.desktopIconsStatus === "fallback" ? "已回落"
+                        : "未启用")
+                    elide: Text.ElideRight
+                    color: App.desktopIconsStatus === "unsupported" ? Expressive.error : Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+
+                Button {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: App.desktopIconsEnabled
+                    text: "恢复为 Windows 桌面"
+                    buttonRole: 2
+                    onClicked: desktopConfirmDialog.show("恢复 Windows 桌面",
+                        "将停止 Tender 桌面图标层并恢复 Windows 原生桌面图标。", "恢复", "取消")
+                }
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "桌面图标由 Tender 自绘（FileGlyph），拖动重排、框选、重命名、右键菜单与文件拖放均可用；退出 Tender 或用 --restore-desktop 会恢复原生桌面。不改 HKLM、不需要管理员、不注入任何进程。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
                 text: "扩展工具"
                 color: Expressive.contentLight
                 font.family: Expressive.fontFamily
@@ -829,5 +896,11 @@ Rectangle {
         id: confirmDialog
         anchors.fill: parent
         onAccepted: App.setTaskbarMode("metro")
+    }
+
+    Dialog {
+        id: desktopConfirmDialog
+        anchors.fill: parent
+        onAccepted: App.restoreNativeDesktop()
     }
 }

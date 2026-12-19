@@ -486,6 +486,63 @@ void Settings::setFileManagerOpenWithHistory(const QStringList &paths)
     m_settings.sync();
 }
 
+bool Settings::desktopIconsEnabled() const
+{
+    return m_settings.value(QStringLiteral("desktopIcons.enabled"), false).toBool();
+}
+
+void Settings::setDesktopIconsEnabled(bool value)
+{
+    if (desktopIconsEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("desktopIcons.enabled"), value);
+    m_settings.sync();
+    emit desktopIconsEnabledChanged();
+}
+
+bool Settings::desktopIconsAutoArrange() const
+{
+    return m_settings.value(QStringLiteral("desktopIcons.autoArrange"), false).toBool();
+}
+
+void Settings::setDesktopIconsAutoArrange(bool value)
+{
+    if (desktopIconsAutoArrange() == value)
+        return;
+    m_settings.setValue(QStringLiteral("desktopIcons.autoArrange"), value);
+    m_settings.sync();
+    emit desktopIconsAutoArrangeChanged();
+}
+
+bool Settings::desktopIconsShowRecycleBin() const
+{
+    return m_settings.value(QStringLiteral("desktopIcons.showRecycleBin"), true).toBool();
+}
+
+void Settings::setDesktopIconsShowRecycleBin(bool value)
+{
+    if (desktopIconsShowRecycleBin() == value)
+        return;
+    m_settings.setValue(QStringLiteral("desktopIcons.showRecycleBin"), value);
+    m_settings.sync();
+    emit desktopIconsShowRecycleBinChanged();
+}
+
+QString Settings::desktopIconsStatus() const
+{
+    return m_settings.value(QStringLiteral("desktopIcons.status"),
+                            QStringLiteral("disabled")).toString();
+}
+
+void Settings::setDesktopIconsStatus(const QString &status)
+{
+    if (desktopIconsStatus() == status)
+        return;
+    m_settings.setValue(QStringLiteral("desktopIcons.status"), status);
+    m_settings.sync();
+    emit desktopIconsStatusChanged();
+}
+
 bool Settings::folderHandler() const
 {
     return m_settings.value(QStringLiteral("fileManager.folderHandler"), false).toBool();

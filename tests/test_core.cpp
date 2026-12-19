@@ -12,6 +12,8 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/DesktopIconService.h"
+#include "core/DesktopShellHost.h"
 #include "core/IconProvider.h"
 #include "core/RunMatcher.h"
 #include "core/SearchService.h"
@@ -179,7 +181,9 @@ private slots:
     void fileContextMenuDuplicateFilter();
     void fileManagerStatusSidebarAndVideo();
     void fileManagerUndoStackAndPlan();
+    void fileManagerUndoRecycleDelete();
     void fileTransferUndoCompletion();
+    void desktopIconLayoutAndPersistence();
     void trayProbeHelpers();
     void weatherCityMapping();
     void weatherWlocProtocol();
@@ -4637,11 +4641,19 @@ void TestCore::fileManagerStatusSidebarAndVideo()
         svc.selectRow(rowA, false, false);
         svc.selectRow(rowB, true, false);
         QCOMPARE(svc.selectedCount(), 2);
+        // Bottom-right path stays the view directory even with a file selected.
+        QCOMPARE(svc.viewPathText(), QDir::toNativeSeparators(dirPath));
         svc.deselectRow(rowA);
         QCOMPARE(svc.selectedCount(), 1);
+        QCOMPARE(svc.viewPathText(), QDir::toNativeSeparators(dirPath));
         QVERIFY(!svc.isPathSelected(model->entryAt(rowA)->path));
         QVERIFY(svc.isPathSelected(model->entryAt(rowB)->path));
         svc.clearSelection();
+
+        // Operation errors are transient: they clear automatically.
+        QVERIFY(!svc.navigate(QDir::toNativeSeparators(QDir(dirPath).filePath(QStringLiteral("missing-dir")))));
+        QVERIFY(!svc.error().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(svc.error().isEmpty(), 6000);
 
         // Async video thumbnails update the row in place (no directory rescan).
         const QString modelPathA = model->entryAt(rowA)->path;
@@ -4862,6 +4874,137 @@ void TestCore::fileTransferUndoCompletion()
     }
     QVERIFY(QFileInfo::exists(filePath));
     QVERIFY(!QFileInfo::exists(bPath));
+}
+
+void TestCore::fileManagerUndoRecycleDelete()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    QDir d(dataDir.path());
+    const QString name = QStringLiteral("tender-undo-rb-%1.txt").arg(QCoreApplication::applicationPid());
+    const QString orig = QDir::toNativeSeparators(d.filePath(name));
+    QVERIFY(writeTestFile(orig, "undo-rb"));
+    QVERIFY(sendToRecycleBin(orig));
+    QVERIFY(!QFileInfo::exists(orig));
+    const QString rpath = findRecyclePathByName(name);
+    QVERIFY(!rpath.isEmpty());
+
+    {
+        Settings settings;
+        FileManagerService svc(nullptr, &settings);
+        QSignalSpy spy(&svc, &FileManagerService::undoActionRequested);
+        svc.recordUndoFromTask(QStringLiteral("delete"), {orig}, QString(), QString(), false,
+                               {name}, {});
+        QVERIFY(svc.undoLastAction());
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("restore"));
+        QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{rpath});
+
+        // Restore copy via the transfer queue so the recycle bin is left clean.
+        FileTransferService transfer;
+        QSignalSpy finished(&transfer, &FileTransferService::taskFinished);
+        transfer.enqueueRestore({rpath});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 8000);
+        QVERIFY(QFileInfo::exists(orig));
+        QFile::remove(orig);
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+}
+
+void TestCore::desktopIconLayoutAndPersistence()
+{
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    // Settings defaults.
+    {
+        Settings s;
+        QVERIFY(!s.desktopIconsEnabled());
+        QVERIFY(!s.desktopIconsAutoArrange());
+        QVERIFY(s.desktopIconsShowRecycleBin());
+        QCOMPARE(s.desktopIconsStatus(), QStringLiteral("disabled"));
+        s.setDesktopIconsShowRecycleBin(false);
+        QVERIFY(!s.desktopIconsShowRecycleBin());
+        s.setDesktopIconsStatus(QStringLiteral("ok"));
+        QCOMPARE(s.desktopIconsStatus(), QStringLiteral("ok"));
+    }
+
+    // Column math.
+    QCOMPARE(DesktopIconService::computeColumns(1493), 15);
+    QCOMPARE(DesktopIconService::computeColumns(100), 1);
+
+    // autoArrange compacts row-major.
+    const QStringList keys = {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"),
+                              QStringLiteral("D"), QStringLiteral("E")};
+    const QVariantList compact = DesktopIconService::computeLayout(keys, {}, 3, true);
+    QCOMPARE(compact.size(), 5);
+    auto posOf = [&](const QVariantList &layout, const QString &key) {
+        for (const QVariant &v : layout) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("path")).toString() == key)
+                return QPoint(m.value(QStringLiteral("col")).toInt(),
+                              m.value(QStringLiteral("row")).toInt());
+        }
+        return QPoint(-1, -1);
+    };
+    QCOMPARE(posOf(compact, QStringLiteral("A")), QPoint(0, 0));
+    QCOMPARE(posOf(compact, QStringLiteral("C")), QPoint(2, 0));
+    QCOMPARE(posOf(compact, QStringLiteral("D")), QPoint(0, 1));
+    QCOMPARE(posOf(compact, QStringLiteral("E")), QPoint(1, 1));
+
+    // Saved positions are preserved; new items fill the first free slots.
+    QVariantMap saved;
+    saved.insert(QStringLiteral("a"), QVariantList{2, 1});
+    saved.insert(QStringLiteral("b"), QVariantList{0, 0});
+    saved.insert(QStringLiteral("x"), QVariantList{9, 9}); // out of range -> ignored
+    const QVariantList laid = DesktopIconService::computeLayout(
+        {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"), QStringLiteral("D")},
+        saved, 3, false);
+    QCOMPARE(posOf(laid, QStringLiteral("A")), QPoint(2, 1));
+    QCOMPARE(posOf(laid, QStringLiteral("B")), QPoint(0, 0));
+    QCOMPARE(posOf(laid, QStringLiteral("C")), QPoint(1, 0));
+    QCOMPARE(posOf(laid, QStringLiteral("D")), QPoint(2, 0));
+
+    // Duplicate saved slot: the later key gets the next free slot.
+    QVariantMap dup;
+    dup.insert(QStringLiteral("a"), QVariantList{1, 0});
+    dup.insert(QStringLiteral("b"), QVariantList{1, 0});
+    const QVariantList dupLayout = DesktopIconService::computeLayout(
+        {QStringLiteral("A"), QStringLiteral("B")}, dup, 3, false);
+    QCOMPARE(posOf(dupLayout, QStringLiteral("A")), QPoint(1, 0));
+    QCOMPARE(posOf(dupLayout, QStringLiteral("B")), QPoint(0, 0));
+
+    // JSON persistence round-trip.
+    const QString file = QDir(configDir.path()).filePath(QStringLiteral("desktop-icons.json"));
+    QVariantMap positions;
+    positions.insert(QStringLiteral("C:\\Users\\Test\\Desktop\\a.txt"), QVariantList{3, 2});
+    positions.insert(QStringLiteral("shell:RecycleBinFolder"), QVariantList{0, 0});
+    QVERIFY(DesktopIconService::savePositions(file, positions, 7));
+    const QVariantMap loaded = DesktopIconService::loadPositions(file);
+    QCOMPARE(loaded.value(QStringLiteral("c:\\users\\test\\desktop\\a.txt")).toList(),
+             QVariantList({3, 2}));
+    QCOMPARE(loaded.value(QStringLiteral("shell:recyclebinfolder")).toList(),
+             QVariantList({0, 0}));
+    QFile f(file);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 1);
+    QCOMPARE(root.value(QStringLiteral("grid")).toObject().value(QStringLiteral("cols")).toInt(), 7);
+
+    // DesktopShellHost probe shape (DefView present in an interactive session).
+    const QJsonObject probe = DesktopShellHost::probeJson();
+    QVERIFY(probe.contains(QStringLiteral("found")));
+    QVERIFY(probe.contains(QStringLiteral("hidden")));
+
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 void TestCore::trayProbeHelpers()

@@ -150,3 +150,10 @@ CLI（对齐现有风格）：
 - 双击启动、慢双击单击图标→停顿→单击底部名称重命名、F2、右键菜单（含常驻 Unlock、管理员运行、置顶/固定）、框选、拖入拖出（移动/复制/回收站）全部实测通过。
 - Win+D/显示桌面、explorer 重启、锁屏、DPI 变化、功能更新场景验收通过；零注入、零 HKLM、零管理员、零系统文件改动。
 - `ctest` 全绿；README/本 spec 同步。
+
+## 9. 实现记录（2026-12-19 第十轮，D1–D4 已落地）
+
+- 落盘：`src/core/DesktopShellHost.{h,cpp}`、`src/core/DesktopIconService.{h,cpp}`、`qml/DesktopLayer.qml`、`qml/components/DesktopIconCard.qml`；Settings `desktopIcons.*`；ShellController 接线与 CLI `--show-desktop` / `--desktop-probe` / `--no-desktop-layer` / `--restore-desktop`；设置页「桌面图标」区。
+- 层窗口形态：全屏 `Qt.Tool | Frameless` 透明窗口（WS_EX_LAYERED|TOOLWINDOW），owner=Progman + `HWND_BOTTOM`（owned 恒在 owner 之上）；隐藏 `SHELLDLL_DefView`，1s guard 负责 explorer 重启/Win+D 重隐藏与重挂；退出/崩溃启动/`--restore-desktop` 恢复。静态壁纸与 Tender Dyn（WallpaperService）均保留：Dyn host 仍在 Progman 下（DefView 之下）可见，透明层显示在其上。
+- 交互：选中/Ctrl/Shift/框选/方向键/Enter/F2 慢双击/F2/Delete/Shift+Delete/Ctrl+A/Ctrl+Shift+C/F5；拖动重排（空槽只移位、占用槽链式让位、OutBack 1.04 180ms、Esc 取消、写 `desktop-icons.json`、autoArrange 禁用重排）；拖出窗口 → QDrag CF_HDROP；外部文件拖入空白/文件夹/回收站；右键菜单（自绘顶项 + `FileContextMenuClient` 系统菜单异步合并）；`Dialog` 确认（Enter/Esc）。
+- 验证细节见 `docs/SPEC-FILE-MANAGER.md` §29.4（ctest 76 + tokens；scratch 冒烟截图/拖动写盘/右键菜单/框选/DefView 隐藏与 guard/恢复/探针/Dyn 兼容）。未做真实鼠标双击/键盘激活态/跨程序拖放/explorer 重启与 Win+D 的交互外测。
