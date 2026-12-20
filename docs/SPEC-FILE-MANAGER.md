@@ -1853,3 +1853,13 @@
 - **实现**：`FileTransferService::isRecycleItemPath` 提为公开静态；`DesktopIconService::dropPaths` 检测回收站来源后改发 `restore`（带目标目录 `dest`），由 restore 任务先 shell undelete 还原原位置/原名、再在目标目录不同时移动过去，因此文件与目录都保留原名称；`FileManagerService::dropPaths` 对任意当前视图收到回收站来源同样走 restore 分支。
 - **验证**：扩展 `tests/test_core.cpp::recycleBinRestorePermanentDeleteAndDrop`（真实回收站文件 + 目录）：`DesktopIconService` 拖出到桌面目录发出 `restore`；恢复后目标目录出现原名称文件、原名称目录及子文件；`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - 涉及文件：`src/core/FileTransferService.{h,cpp}`、`src/core/DesktopIconService.cpp`、`src/core/FileManagerService.cpp`、`tests/test_core.cpp`。
+
+## 55. 2026-12-20 第三十五轮：回收站视图允许拖回（解除「禁用」）
+
+- **用户反馈**：「那为啥我不能移回回收站，显示禁用」。
+- **根因**：`qml/FileWindow.qml` 在回收站视图（`recycleView`）下把所有 DropArea 都关掉了：空白区 `enabled: !win.recycleView`、侧栏回收站行被 `!sr.current` 排除、面包屑 `dropEnabled: !win.recycleView`；同时 `FileManagerService::dropPaths` 在 `recycleView()` 分支遇到 `targetIsRecycle` 直接 `return`，所以即使放宽 QML 也不会发出删除。结果窗口停在回收站视图时，从桌面/别处拖文件回来光标显示禁用（划斜线）。
+- **实现**：
+  - `FileManagerService::dropPaths`：`targetIsRecycle` 先于 `recycleView()/recycleSources` 处理——非回收站来源发 `delete`（`permanent=false`）；回收站来源拖回回收站为 no-op；回收站项拖到普通文件夹仍走 `restore`。
+  - `FileWindow.qml`：回收站视图空白 DropArea 恢复启用（`acceptDrop(drop, File.path, win.recycleView)` → `dropPaths(..., "shell:RecycleBinFolder", "move")`）；`SideRow` 增加 `recycleRow` 使当前回收站行也接受拖放；面包屑 `dropEnabled: true` 并对回收站目标放行；拖入回收站目标统一显示 `App.updateExternalDragHint("", "delete")`（「移入回收站」）。
+- **验证**：`recycleBinRestorePermanentDeleteAndDrop` 增加断言：回收站视图内 `dropPaths({普通文件}, "shell:RecycleBinFolder", "move")` 发 `delete`（非永久），`dropPaths({回收站项}, "shell:RecycleBinFolder", "move")` 不产生信号；`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；scratch `--show-file-window --file-path shell:RecycleBinFolder` 截图与日志无 QML 告警。
+- 涉及文件：`src/core/FileManagerService.cpp`、`qml/FileWindow.qml`、`tests/test_core.cpp`。
