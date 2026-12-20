@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 project(Tender VERSION 0.2.0 LANGUAGES CXX)
+enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -171,7 +172,9 @@ set(QML_FILES
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_executable(Tender WIN32 src/main.cpp)
+qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc)
+set_source_files_properties(assets/tender.rc PROPERTIES
+    COMPILE_FLAGS "/I \"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
 set_target_properties(Tender PROPERTIES OUTPUT_NAME "Tender")
 target_include_directories(Tender PRIVATE src)
 

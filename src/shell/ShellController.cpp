@@ -241,6 +241,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     , m_hook(hook)
     , m_icons(icons)
 {
+    applyTenderWindowIcons();
     connect(m_settings, &Settings::accentChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::hotkeyExplorerChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::themeModeChanged, this, [this]() {
@@ -869,6 +870,7 @@ void ShellController::enableNativeSnapStyles(QQuickWindow *win)
 
 void ShellController::initWindows(bool galleryOnly)
 {
+    applyTenderWindowIcons();
     if (!m_nativeFilter && QCoreApplication::instance()) {
         m_nativeFilter = new TenderNativeEventFilter(this);
         QCoreApplication::instance()->installNativeEventFilter(m_nativeFilter);
@@ -3000,6 +3002,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
     // if the window is realized while the QML Window.color binding is still
     // the default white, DWM keeps an opaque square background and the white
     // corner shows outside the rounded QML surface.
+    win->setIcon(makeTenderWindowIcon());
     win->setColor(QColor(0, 0, 0, 0));
     win->show();
     const HWND hwnd = reinterpret_cast<HWND>(win->winId());
@@ -4372,6 +4375,7 @@ void ShellController::onSettingsChanged()
 {
     emit settingsChanged();
     updateTrayIcon();
+    applyTenderWindowIcons();
 }
 
 // ---------------- Switcher ----------------
@@ -5908,6 +5912,50 @@ QIcon ShellController::makeTrayIcon() const
     p.drawRect(QRect(18, 18, 8, 8));
     p.end();
     return QIcon(pm);
+}
+
+QIcon ShellController::makeTenderWindowIcon() const
+{
+    // Native window icon matching FileGlyph "tender": accent rounded square
+    // with the surface-coloured T mark. Used by Windows Alt+Tab, Task View,
+    // native taskbar and Snap Assist surfaces (WM_SETICON / class icon).
+    const QColor accent(accentColor());
+    const QColor onAccent(onAccentColor());
+    QIcon icon;
+    const int sizes[] = {16, 20, 24, 32, 40, 48, 64, 128, 256};
+    for (int size : sizes) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        const qreal s = size;
+        p.setBrush(accent);
+        p.drawRoundedRect(QRectF(2.8 / 24.0 * s, 2.8 / 24.0 * s,
+                                18.4 / 24.0 * s, 18.4 / 24.0 * s),
+                          6.0 / 24.0 * s, 6.0 / 24.0 * s);
+        p.setBrush(onAccent);
+        p.drawRoundedRect(QRectF(7.4 / 24.0 * s, 7.6 / 24.0 * s,
+                                9.2 / 24.0 * s, 2.4 / 24.0 * s),
+                          1.2 / 24.0 * s, 1.2 / 24.0 * s);
+        p.drawRoundedRect(QRectF(10.8 / 24.0 * s, 7.6 / 24.0 * s,
+                                2.4 / 24.0 * s, 8.8 / 24.0 * s),
+                          1.2 / 24.0 * s, 1.2 / 24.0 * s);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+void ShellController::applyTenderWindowIcons()
+{
+    const QIcon icon = makeTenderWindowIcon();
+    QGuiApplication::setWindowIcon(icon);
+    const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
+    for (QWindow *window : windows) {
+        if (window)
+            window->setIcon(icon);
+    }
 }
 
 void ShellController::updateTrayIcon()
