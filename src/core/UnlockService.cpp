@@ -61,6 +61,7 @@ struct Holder
     QString source;
     QString heldPath;
     bool critical = false;
+    bool self = false;
 };
 
 struct ScanResult
@@ -481,7 +482,8 @@ void scanRestartManager(const QList<ScanTarget> &targets, QList<Holder> *out, QS
             holder.sessionId = sessionIdFor(pid);
         holder.restartable = infos[i].bRestartable != FALSE;
         holder.source = QStringLiteral("restart-manager");
-        holder.critical = isCriticalProcess(pid, holder.name);
+        holder.self = pid == int(GetCurrentProcessId());
+        holder.critical = holder.self || isCriticalProcess(pid, holder.name);
         out->append(holder);
     }
     RmEndSession(session);
@@ -815,7 +817,8 @@ void scanWorkingDirectories(const QList<ScanTarget> &targets, QList<Holder> *out
                 holder.sessionId = sessionIdFor(holder.pid);
                 holder.source = QStringLiteral("working-directory");
                 holder.heldPath = cwd;
-                holder.critical = pid == self || isCriticalProcess(holder.pid, holder.name);
+                holder.self = pid == self;
+                holder.critical = holder.self || isCriticalProcess(holder.pid, holder.name);
                 out->append(holder);
                 break;
             }
@@ -879,7 +882,8 @@ ScanResult scanTargets(const QList<ScanTarget> &targets, int timeoutMs)
         }
         if (h.sessionId == 0)
             h.sessionId = sessionIdFor(h.pid);
-        h.critical = isCriticalProcess(h.pid, h.name);
+        h.self = h.pid == int(GetCurrentProcessId());
+        h.critical = h.self || isCriticalProcess(h.pid, h.name);
     }
     std::sort(result.holders.begin(), result.holders.end(), [](const Holder &a, const Holder &b) {
         if (a.sessionId != b.sessionId)
@@ -1544,6 +1548,7 @@ QVariantMap UnlockService::scanSync(const QString &path, int timeoutMs)
         m.insert(QStringLiteral("source"), h.source);
         m.insert(QStringLiteral("heldPath"), h.heldPath);
         m.insert(QStringLiteral("critical"), h.critical);
+        m.insert(QStringLiteral("self"), h.self);
         holders.append(m);
     }
     out.insert(QStringLiteral("ok"), true);

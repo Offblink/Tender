@@ -17,6 +17,7 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/ShellChangeWatcher.h"
 #include "core/FileDialogWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
@@ -351,6 +352,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         openFileWindow(path);
         return true;
     });
+    m_shellChange = new ShellChangeWatcher(this);
+    connect(m_shellChange, &ShellChangeWatcher::pathRenamed, this,
+            [this](const QString &oldPath, const QString &newPath) {
+                handlePathsMoved(oldPath, newPath);
+            });
+    connect(m_shellChange, &ShellChangeWatcher::pathRemoved, this,
+            [this](const QString &path) { handlePathsRemoved(path); });
     m_assocTimer.setInterval(10 * 60 * 1000);
     connect(&m_assocTimer, &QTimer::timeout, this, [this]() { reconcileFolderAssociation(); });
 
@@ -417,6 +425,18 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                    bool undoOrigin) {
                 FileManagerService *origin = m_taskFileOrigin.take(taskId).data();
                 m_lastCompletedFileService = origin;
+                if (ok && !undoOrigin) {
+                    if (kind == QStringLiteral("rename") && !sources.isEmpty()
+                        && !producedPaths.isEmpty()) {
+                        handlePathsMoved(sources.first(), producedPaths.first());
+                    } else if (kind == QStringLiteral("move")) {
+                        for (int i = 0; i < sources.size() && i < producedPaths.size(); ++i)
+                            handlePathsMoved(sources.at(i), producedPaths.at(i));
+                    } else if (kind == QStringLiteral("delete")) {
+                        for (const QString &source : sources)
+                            handlePathsRemoved(source);
+                    }
+                }
                 if (ok && !undoOrigin && origin)
                     origin->recordUndoFromTask(kind, sources, destDir, newName, permanent,
                                                producedNames, producedPaths);
@@ -543,8 +563,25 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         }
         if (!target && m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
             target = m_pickerWindow;
-        if (target)
+        if (!target)
+            return;
+        if (fileServiceForWindow(target)) {
+            QVariant changedResult;
+            const bool called = QMetaObject::invokeMethod(
+                target, "snapWindow", Q_RETURN_ARG(QVariant, changedResult),
+                Q_ARG(QVariant, direction));
+            if (called && changedResult.toBool() && (direction == QStringLiteral("left")
+                                                     || direction == QStringLiteral("right"))) {
+                QPointer<QQuickWindow> source = target;
+                const QString dir = direction;
+                QTimer::singleShot(150, this, [this, source, dir]() {
+                    if (source && source->isVisible())
+                        showSnapAssist(source, dir);
+                });
+            }
+        } else {
             QMetaObject::invokeMethod(target, "snapWindow", Q_ARG(QVariant, direction));
+        }
     });
     connect(m_hook, &HotkeyHook::taskMgrTapped, this, [this]() {
         if (m_runWindow && m_runWindow->isVisible())
@@ -807,6 +844,30 @@ void ShellController::initWindows(bool galleryOnly)
     }
     m_charmsWindow = findWindow(QStringLiteral("charmsWindow"));
     m_switcherWindow = findWindow(QStringLiteral("switcherWindow"));
+    m_snapAssistWindow = findWindow(QStringLiteral("snapAssistWindow"));
+    m_snapAssistTimer.setSingleShot(true);
+    m_snapAssistTimer.setInterval(4000);
+    connect(&m_snapAssistTimer, &QTimer::timeout, this, [this]() {
+        if (m_snapAssistWindow && m_snapAssistWindow->isVisible())
+            hideSnapAssist(true);
+    });
+    m_snapAssistFocusTimer.setSingleShot(true);
+    m_snapAssistFocusTimer.setInterval(120);
+    connect(&m_snapAssistFocusTimer, &QTimer::timeout, this, [this]() {
+        if (m_snapAssistWindow && m_snapAssistWindow->isVisible()
+            && !m_snapAssistWindow->isActive())
+            hideSnapAssist(true);
+    });
+    if (m_snapAssistWindow) {
+        connect(m_snapAssistWindow, &QQuickWindow::activeChanged, this, [this]() {
+            if (!m_snapAssistWindow || !m_snapAssistWindow->isVisible())
+                return;
+            if (m_snapAssistWindow->isActive())
+                m_snapAssistFocusTimer.stop();
+            else
+                m_snapAssistFocusTimer.start();
+        });
+    }
     m_pageWindow = findWindow(QStringLiteral("pageWindow"));
     m_taskbarWindow = findWindow(QStringLiteral("taskbarWindow"));
     m_galleryWindow = findWindow(QStringLiteral("galleryWindow"));
@@ -2122,6 +2183,10 @@ void ShellController::wireFileService(FileManagerService *svc)
     connect(svc, &FileManagerService::locationsChanged, this, [this, svc]() {
         reloadOtherFileLocations(svc);
     });
+    connect(svc, &FileManagerService::directoryMoved, this,
+            [this](const QString &oldPrefix, const QString &newPrefix) {
+                handlePathsMoved(oldPrefix, newPrefix);
+            });
     connect(svc, &FileManagerService::pinRequested, this,
             [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
     connect(svc, &FileManagerService::lockAppRequested, this, [this](const QString &path) {
@@ -2184,6 +2249,85 @@ void ShellController::wireFileService(FileManagerService *svc)
                 m_pickerFileOrigin = svc;
                 openPickerInternal(mode, filter, startDir, requester, context);
             });
+}
+
+void ShellController::rewriteStoredPaths(const QString &oldPrefix, const QString &newPrefix)
+{
+    if (!m_settings || oldPrefix.isEmpty() || newPrefix.isEmpty()
+        || oldPrefix.compare(newPrefix, Qt::CaseInsensitive) == 0)
+        return;
+    const QString last = m_settings->fileManagerLastPath();
+    if (FileManagerService::pathIsUnder(last, oldPrefix))
+        m_settings->setFileManagerLastPath(
+            FileManagerService::rewritePathPrefix(last, oldPrefix, newPrefix));
+    QStringList quick = m_settings->fileManagerQuickAccess();
+    bool quickChanged = false;
+    for (QString &p : quick) {
+        if (FileManagerService::pathIsUnder(p, oldPrefix)) {
+            p = FileManagerService::rewritePathPrefix(p, oldPrefix, newPrefix);
+            quickChanged = true;
+        }
+    }
+    if (quickChanged)
+        m_settings->setFileManagerQuickAccess(quick);
+    QStringList frequent = m_settings->fileManagerFrequent();
+    bool frequentChanged = false;
+    for (QString &entry : frequent) {
+        const int tab = entry.indexOf(QLatin1Char('\t'));
+        if (tab <= 0)
+            continue;
+        const QString path = entry.mid(tab + 1);
+        if (!FileManagerService::pathIsUnder(path, oldPrefix))
+            continue;
+        entry = entry.left(tab + 1)
+            + FileManagerService::rewritePathPrefix(path, oldPrefix, newPrefix);
+        frequentChanged = true;
+    }
+    if (frequentChanged)
+        m_settings->setFileManagerFrequent(frequent);
+}
+
+void ShellController::handlePathsMoved(const QString &oldPrefix, const QString &newPrefix)
+{
+    if (oldPrefix.isEmpty() || newPrefix.isEmpty()
+        || oldPrefix.compare(newPrefix, Qt::CaseInsensitive) == 0)
+        return;
+    rewriteStoredPaths(oldPrefix, newPrefix);
+    bool any = false;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service && e.service->applyMovedPath(oldPrefix, newPrefix))
+            any = true;
+    }
+    if (m_file && !m_file->path().isEmpty() && m_file->applyMovedPath(oldPrefix, newPrefix))
+        any = true;
+    if (!any)
+        return;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service)
+            e.service->reloadLocations();
+    }
+    emit fileWindowTitleChanged();
+}
+
+void ShellController::handlePathsRemoved(const QString &removedPrefix)
+{
+    if (removedPrefix.isEmpty())
+        return;
+    bool any = false;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (!e.service)
+            continue;
+        if (e.service->applyRemovedPath(removedPrefix,
+                                        e.service->defaultFallbackPath(removedPrefix)))
+            any = true;
+    }
+    if (!any)
+        return;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service)
+            e.service->reloadLocations();
+    }
+    emit fileWindowTitleChanged();
 }
 
 QString ShellController::initialFileWindowPath() const
@@ -3257,6 +3401,20 @@ void ShellController::finishCloseFileWindow(QObject *windowObj)
     if (w->property("snapped").toBool())
         w->setProperty("snapped", false);
     const HWND hwnd = reinterpret_cast<HWND>(w->winId());
+    if (m_snapAssistWindow && m_snapAssistWindow->isVisible()) {
+        bool involved = m_snapAssistSourceHwnd == reinterpret_cast<quintptr>(hwnd);
+        if (!involved) {
+            for (const QVariant &v : m_snapAssistItems) {
+                if (winutil::stringToHwnd(
+                        v.toMap().value(QStringLiteral("hwnd")).toString()) == hwnd) {
+                    involved = true;
+                    break;
+                }
+            }
+        }
+        if (involved)
+            hideSnapAssist(false);
+    }
     m_fileWindowHwnds.remove(reinterpret_cast<quintptr>(hwnd));
     if (m_tracker)
         m_tracker->unregisterOwnWindow(hwnd);
@@ -4324,6 +4482,264 @@ void ShellController::updateThumbnails()
     }
 }
 
+// ---------------- Snap Assist (Tender-owned candidate panel) ----------------
+
+QQuickWindow *ShellController::fileWindowForHwnd(quintptr hwnd) const
+{
+    if (!hwnd)
+        return nullptr;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->isVisible()
+            && static_cast<quintptr>(e.window->winId()) == hwnd)
+            return e.window;
+    }
+    return nullptr;
+}
+
+void ShellController::showSnapAssist(QObject *sourceObject, const QString &direction)
+{
+    if (!m_snapAssistWindow || lockActive())
+        return;
+    auto *source = qobject_cast<QQuickWindow *>(sourceObject);
+    if (!source || !source->isVisible())
+        return;
+    if (direction != QStringLiteral("left") && direction != QStringLiteral("right"))
+        return;
+    if (!fileServiceForWindow(source))
+        return;
+    if (source->windowState() & Qt::WindowMinimized)
+        return;
+
+    if (m_snapAssistWindow->isVisible())
+        hideSnapAssist(false);
+
+    const HWND sourceHwnd = reinterpret_cast<HWND>(source->winId());
+    if (!sourceHwnd)
+        return;
+
+    const QRect avail = screenAvailableGeometry(source->x() + source->width() / 2,
+                                                source->y() + source->height() / 2);
+    const int halfW = qMax(760, avail.width() / 2);
+    const int oppositeX = direction == QStringLiteral("left") ? avail.x() + halfW : avail.x();
+    const int oppositeW = qMax(1, avail.width() - halfW);
+    const QRect opposite(oppositeX, avail.y(), oppositeW, avail.height());
+
+    QVariantList items;
+    QSet<quintptr> fileHwnds;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (items.size() >= 8)
+            break;
+        if (!e.window || !e.window->isVisible())
+            continue;
+        if (e.window->windowState() & Qt::WindowMinimized)
+            continue;
+        const HWND h = reinterpret_cast<HWND>(e.window->winId());
+        if (!h || h == sourceHwnd)
+            continue;
+        const quintptr key = reinterpret_cast<quintptr>(h);
+        if (fileHwnds.contains(key))
+            continue;
+        fileHwnds.insert(key);
+        QVariantMap item;
+        item.insert(QStringLiteral("hwnd"), winutil::hwndToString(h));
+        item.insert(QStringLiteral("title"),
+                    e.service ? e.service->windowTitle() : e.window->title());
+        item.insert(QStringLiteral("iconKey"), QStringLiteral("glyph:tender"));
+        item.insert(QStringLiteral("fileWindow"), true);
+        items.append(item);
+    }
+    if (m_tracker) {
+        for (const QVariant &v : m_tracker->snapshotForSwitcher()) {
+            if (items.size() >= 8)
+                break;
+            const QVariantMap entry = v.toMap();
+            const QString hwndText = entry.value(QStringLiteral("hwnd")).toString();
+            const HWND h = winutil::stringToHwnd(hwndText);
+            if (!h || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h) || h == sourceHwnd)
+                continue;
+            const quintptr key = reinterpret_cast<quintptr>(h);
+            if (fileHwnds.contains(key))
+                continue;
+            DWORD ownerPid = 0;
+            GetWindowThreadProcessId(h, &ownerPid);
+            if (ownerPid == GetCurrentProcessId())
+                continue;
+            DWORD cloaked = 0;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+            if (cloaked)
+                continue;
+            QVariantMap item = entry;
+            item.insert(QStringLiteral("fileWindow"), false);
+            items.append(item);
+        }
+    }
+    if (items.isEmpty())
+        return;
+
+    const int panelW = qMin(384, qMax(300, opposite.width() - 48));
+    int panelH = 52 + items.size() * 114 + 12;
+    panelH = qMin(panelH, qMax(160, opposite.height() - 48));
+    const int panelX = opposite.x() + (opposite.width() - panelW) / 2;
+    const int panelY = opposite.y() + (opposite.height() - panelH) / 2;
+
+    m_snapAssistSourceHwnd = reinterpret_cast<quintptr>(sourceHwnd);
+    m_snapAssistOppositeRect = opposite;
+    m_snapAssistItems = items;
+    m_snapAssistIndex = 0;
+    emit snapAssistChanged();
+
+    m_snapAssistWindow->setGeometry(panelX, panelY, panelW, panelH);
+    m_snapAssistWindow->show();
+    forceForeground(m_snapAssistWindow);
+    updateSnapAssistThumbnails();
+    m_snapAssistFocusTimer.stop();
+    m_snapAssistTimer.start();
+}
+
+void ShellController::snapAssistMove(int delta)
+{
+    const int n = m_snapAssistItems.size();
+    if (n <= 0)
+        return;
+    m_snapAssistIndex = ((m_snapAssistIndex + delta) % n + n) % n;
+    emit snapAssistChanged();
+}
+
+void ShellController::snapAssistSelect(int index)
+{
+    if (index < 0 || index >= m_snapAssistItems.size())
+        return;
+    if (index == m_snapAssistIndex)
+        return;
+    m_snapAssistIndex = index;
+    emit snapAssistChanged();
+}
+
+void ShellController::snapAssistCommit()
+{
+    const int n = m_snapAssistItems.size();
+    if (n <= 0 || m_snapAssistIndex < 0 || m_snapAssistIndex >= n) {
+        hideSnapAssist(true);
+        return;
+    }
+    const QVariantMap item = m_snapAssistItems.at(m_snapAssistIndex).toMap();
+    const HWND target = winutil::stringToHwnd(item.value(QStringLiteral("hwnd")).toString());
+    const bool isFile = item.value(QStringLiteral("fileWindow")).toBool();
+    const QRect targetRect = m_snapAssistOppositeRect;
+    hideSnapAssist(false);
+    if (!target || !IsWindow(target))
+        return;
+    if (isFile) {
+        QQuickWindow *fileWin = fileWindowForHwnd(reinterpret_cast<quintptr>(target));
+        if (!fileWin)
+            return;
+        if (fileWin->windowState() & Qt::WindowMinimized)
+            fileWin->showNormal();
+        QVariantMap rect;
+        rect.insert(QStringLiteral("x"), targetRect.x());
+        rect.insert(QStringLiteral("y"), targetRect.y());
+        rect.insert(QStringLiteral("width"), targetRect.width());
+        rect.insert(QStringLiteral("height"), targetRect.height());
+        QMetaObject::invokeMethod(fileWin, "applySnapGeometry", Q_ARG(QVariant, rect));
+        if (FileManagerService *svc = fileServiceForWindow(fileWin))
+            setActiveFileService(svc);
+        forceForeground(fileWin);
+        return;
+    }
+    // Phase 2 (best effort): snap an external window into the opposite half.
+    if (IsIconic(target))
+        ShowWindow(target, SW_RESTORE);
+    QScreen *screen = QGuiApplication::screenAt(targetRect.center());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const qreal dpr = screen ? screen->devicePixelRatio() : 1.0;
+    const QRect pxRect(qRound(targetRect.x() * dpr), qRound(targetRect.y() * dpr),
+                       qRound(targetRect.width() * dpr), qRound(targetRect.height() * dpr));
+    SetWindowPos(target, nullptr, pxRect.x(), pxRect.y(), pxRect.width(), pxRect.height(),
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    WindowTracker::activateWindow(target);
+}
+
+void ShellController::snapAssistCancel()
+{
+    hideSnapAssist(true);
+}
+
+void ShellController::hideSnapAssist(bool restoreSource)
+{
+    m_snapAssistTimer.stop();
+    m_snapAssistFocusTimer.stop();
+    unregisterSnapAssistThumbnails();
+    if (m_snapAssistWindow && m_snapAssistWindow->isVisible())
+        m_snapAssistWindow->hide();
+    const quintptr sourceKey = m_snapAssistSourceHwnd;
+    const bool hadItems = !m_snapAssistItems.isEmpty();
+    m_snapAssistItems.clear();
+    m_snapAssistIndex = 0;
+    m_snapAssistSourceHwnd = 0;
+    m_snapAssistOppositeRect = QRect();
+    emit snapAssistChanged();
+    if (restoreSource && sourceKey && hadItems) {
+        if (QQuickWindow *fw = fileWindowForHwnd(sourceKey))
+            forceForeground(fw);
+        else if (HWND source = reinterpret_cast<HWND>(sourceKey))
+            if (IsWindow(source))
+                WindowTracker::activateWindow(source);
+    }
+}
+
+void ShellController::unregisterSnapAssistThumbnails()
+{
+    for (HTHUMBNAIL thumb : m_snapAssistThumbnails) {
+        if (thumb)
+            DwmUnregisterThumbnail(thumb);
+    }
+    m_snapAssistThumbnails.clear();
+}
+
+void ShellController::updateSnapAssistThumbnails()
+{
+    unregisterSnapAssistThumbnails();
+    if (!m_snapAssistWindow || !m_snapAssistWindow->isVisible())
+        return;
+    if (m_settings && !m_settings->switcherThumbnails())
+        return;
+    const int n = m_snapAssistItems.size();
+    if (n <= 0)
+        return;
+    const HWND dest = reinterpret_cast<HWND>(m_snapAssistWindow->winId());
+    if (!dest)
+        return;
+    const qreal dpr = m_snapAssistWindow->screen()
+        ? m_snapAssistWindow->screen()->devicePixelRatio()
+        : 1.0;
+    for (int i = 0; i < n && i < 8; ++i) {
+        const HWND source = winutil::stringToHwnd(
+            m_snapAssistItems.at(i).toMap().value(QStringLiteral("hwnd")).toString());
+        if (!source || !IsWindow(source))
+            continue;
+        HTHUMBNAIL thumb = nullptr;
+        if (SUCCEEDED(DwmRegisterThumbnail(dest, source, &thumb)) && thumb) {
+            DWM_THUMBNAIL_PROPERTIES props{};
+            props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY
+                | DWM_TNP_SOURCECLIENTAREAONLY;
+            // Card i sits at (12, 52 + i*114); its thumbnail placeholder is
+            // card-local (12, 6) size 172x96 — keep in sync with SnapAssistWindow.qml.
+            const int xLogical = 24;
+            const int yLogical = 52 + i * 114 + 6;
+            props.rcDestination.left = qRound(xLogical * dpr);
+            props.rcDestination.top = qRound(yLogical * dpr);
+            props.rcDestination.right = props.rcDestination.left + qRound(172 * dpr);
+            props.rcDestination.bottom = props.rcDestination.top + qRound(96 * dpr);
+            props.fVisible = TRUE;
+            props.opacity = 255;
+            props.fSourceClientAreaOnly = TRUE;
+            DwmUpdateThumbnailProperties(thumb, &props);
+            m_snapAssistThumbnails.append(thumb);
+        }
+    }
+}
+
 // ---------------- Hotkey handlers ----------------
 
 void ShellController::onHotkeyStart()
@@ -5327,6 +5743,8 @@ void ShellController::createTray()
 void ShellController::start(bool enableHookAndTray)
 {
     m_tracker->startWatching();
+    if (m_shellChange)
+        m_shellChange->start();
     applyTaskbarMode();
     installClickAwayHook();
     if (enableHookAndTray) {
@@ -5530,6 +5948,8 @@ void ShellController::shutdown()
     m_assocTimer.stop();
     if (m_shellWatcher)
         m_shellWatcher->stop();
+    if (m_shellChange)
+        m_shellChange->stop();
     m_externalFocusTimer.stop();
     m_externalCloseTimer.stop();
     m_externalDialogHwnd = 0;
@@ -5562,6 +5982,11 @@ void ShellController::shutdown()
         m_notifyWindow->hide();
     if (m_runWindow && m_runWindow->isVisible())
         m_runWindow->hide();
+    if (m_snapAssistWindow && m_snapAssistWindow->isVisible())
+        hideSnapAssist(false);
+    m_snapAssistTimer.stop();
+    m_snapAssistFocusTimer.stop();
+    unregisterSnapAssistThumbnails();
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
     while (!m_fileWindows.isEmpty()) {

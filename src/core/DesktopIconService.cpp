@@ -28,7 +28,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QJsonArray>
@@ -126,17 +125,35 @@ DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QOb
         });
     }
 
-    m_watcher = new QFileSystemWatcher(this);
+    // Poll short-lived directory metadata instead of QFileSystemWatcher:
+    // ReadDirectoryChangesW keeps a handle open on the Desktop folder, which
+    // blocks ancestor renames/moves (Windows subtree handle semantics).
     m_watchTimer = new QTimer(this);
     m_watchTimer->setSingleShot(true);
     m_watchTimer->setInterval(150);
-    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &) {
-        if (m_active && m_watchEnabled)
-            m_watchTimer->start();
-    });
     connect(m_watchTimer, &QTimer::timeout, this, [this]() {
         if (m_active && m_watchEnabled)
             refresh();
+    });
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(700);
+    connect(m_pollTimer, &QTimer::timeout, this, [this]() {
+        if (!m_active || !m_watchEnabled)
+            return;
+        bool changed = false;
+        for (auto it = m_watchKeys.begin(); it != m_watchKeys.end(); ++it) {
+            quint64 creation = 0;
+            qint64 lastWrite = 0;
+            QPair<quint64, qint64> now{0, 0};
+            if (FileManagerService::directoryStamp(it.key(), &creation, &lastWrite))
+                now = qMakePair(creation, lastWrite);
+            if (now != it.value()) {
+                it.value() = now;
+                changed = true;
+            }
+        }
+        if (changed && m_watchTimer)
+            m_watchTimer->start();
     });
 
     m_errorTimer = new QTimer(this);
@@ -217,6 +234,8 @@ DesktopIconService::~DesktopIconService()
 {
     if (m_watchTimer)
         m_watchTimer->stop();
+    if (m_pollTimer)
+        m_pollTimer->stop();
     if (m_dirSizeCancel)
         m_dirSizeCancel->store(true);
     m_iconPool.clear();
@@ -832,18 +851,24 @@ void DesktopIconService::stop()
     m_active = false;
     if (m_watchTimer)
         m_watchTimer->stop();
-    if (m_watcher && !m_watchedDirs.isEmpty()) {
-        m_watcher->removePaths(m_watchedDirs);
-        m_watchedDirs.clear();
-    }
+    if (m_pollTimer)
+        m_pollTimer->stop();
+    m_watchedDirs.clear();
+    m_watchKeys.clear();
     m_watchEnabled = true;
 }
 
 void DesktopIconService::setWatching(bool enabled)
 {
     m_watchEnabled = enabled;
-    if (!enabled && m_watchTimer)
-        m_watchTimer->stop();
+    if (!enabled) {
+        if (m_watchTimer)
+            m_watchTimer->stop();
+        if (m_pollTimer)
+            m_pollTimer->stop();
+    } else {
+        updateWatch();
+    }
 }
 
 void DesktopIconService::updateWatch()
@@ -852,17 +877,27 @@ void DesktopIconService::updateWatch()
                                                              : m_desktopDirsOverride;
     QStringList want;
     for (const QString &d : dirs) {
-        if (!d.isEmpty() && QDir(d).exists())
+        if (!d.isEmpty() && FileManagerService::directoryStamp(d, nullptr, nullptr))
             want.append(d);
     }
-    if (want == m_watchedDirs)
-        return;
-    if (m_watcher && !m_watchedDirs.isEmpty())
-        m_watcher->removePaths(m_watchedDirs);
-    m_watchedDirs.clear();
-    for (const QString &d : want) {
-        if (m_watcher && m_watcher->addPath(d))
-            m_watchedDirs.append(d);
+    const bool same = want == m_watchedDirs && m_watchKeys.size() == want.size();
+    if (!same) {
+        m_watchedDirs = want;
+        m_watchKeys.clear();
+        for (const QString &d : m_watchedDirs) {
+            quint64 creation = 0;
+            qint64 lastWrite = 0;
+            if (FileManagerService::directoryStamp(d, &creation, &lastWrite))
+                m_watchKeys.insert(d, qMakePair(creation, lastWrite));
+        }
+    }
+    if (m_pollTimer) {
+        if (m_active && m_watchEnabled && !m_watchedDirs.isEmpty()) {
+            if (!m_pollTimer->isActive())
+                m_pollTimer->start();
+        } else {
+            m_pollTimer->stop();
+        }
     }
 }
 
@@ -2199,6 +2234,27 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
     if (appLike)
         add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
+    {
+        const QStringList selected = selectedPaths();
+        const QStringList targets = (isSelected(path) && selected.size() > 1)
+            ? selected
+            : QStringList{path};
+        if (!FileManagerService::winRarExecutable().isEmpty() && !targets.isEmpty()) {
+            QVariantList winrarSub;
+            const QString rarName = QFileInfo(
+                FileManagerService::defaultArchiveName(targets, QStringLiteral("rar"))).fileName();
+            const QString zipName = QFileInfo(
+                FileManagerService::defaultArchiveName(targets, QStringLiteral("zip"))).fileName();
+            winrarSub.append(makeItem(QStringLiteral("winrarRar"),
+                                      QStringLiteral("添加到 \"%1\"").arg(rarName),
+                                      QString(), true, QVariantList(), false));
+            winrarSub.append(makeItem(QStringLiteral("winrarZip"),
+                                      QStringLiteral("添加到 \"%1\"").arg(zipName),
+                                      QString(), true, QVariantList(), false));
+            add(QStringLiteral("winrarCompress"), QStringLiteral("WinRAR 压缩"), QString(), true,
+                winrarSub);
+        }
+    }
     if (appLike) {
         addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
                 QVariantList(), isAdminRun(it->key));
@@ -2296,6 +2352,25 @@ void DesktopIconService::invokeContextMenu(const QString &action, const QString 
             return;
         }
         emit revealRequested(parent, name);
+    } else if (action == QStringLiteral("winrarRar") || action == QStringLiteral("winrarZip")) {
+        QStringList targets;
+        const QStringList selected = selectedPaths();
+        if (isSelected(path) && selected.size() > 1) {
+            for (const QString &p : selected) {
+                const Item *i = findItem(p);
+                if (i && !i->isRecycle)
+                    targets.append(i->key);
+            }
+        } else if (const Item *i = findItem(path); i && !i->isRecycle) {
+            targets.append(i->key);
+        }
+        if (!targets.isEmpty()) {
+            QString err;
+            const QString ext = action == QStringLiteral("winrarZip")
+                ? QStringLiteral("zip") : QStringLiteral("rar");
+            if (!FileManagerService::winRarCompress(targets, ext, &err))
+                setError(err.isEmpty() ? QStringLiteral("无法运行 WinRAR") : err);
+        }
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
     } else if (action == QStringLiteral("newFolder")) {

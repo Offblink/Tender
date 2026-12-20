@@ -228,6 +228,7 @@ Window {
     // double-click, drag release) goes through this one entry. State
     // (maximized/snapped/normalGeometry) is decided by the caller first; the
     // C++ animator interpolates the top-level rect and supports interruption.
+    // Returns true when the requested target actually changes the geometry.
     function animateGeometryTo(target, settleKind) {
         win.maxAnimating = true
         App.animateWindowGeometry(win, target.x, target.y, target.width, target.height,
@@ -271,7 +272,10 @@ Window {
             const h = Math.max(win.minimumHeight, avail.height)
             const target = Qt.rect(direction === "left" ? avail.x : avail.x + avail.width - w,
                                    avail.y, w, h)
+            const sameGeom = !win.maximized && win.x === target.x && win.y === target.y
+                && win.width === target.width && win.height === target.height
             win.applySnapGeometry(target)
+            return !sameGeom
         } else if (direction === "up") {
             if (!win.maximized)
                 win.toggleMaximize()
@@ -285,6 +289,7 @@ Window {
                 win.playMinimize()
             }
         }
+        return false
     }
 
     function toggleMaximize() {
@@ -1110,7 +1115,7 @@ Window {
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: win.maximized ? 0 : Expressive.shapeXl
+        radius: (win.maximized || win.snapped) ? 0 : Expressive.shapeXl
         color: Expressive.surface
         clip: true
         opacity: 0
@@ -2229,6 +2234,23 @@ Window {
             height: 8
             edges: Qt.RightEdge | Qt.BottomEdge
             resizeCursor: Qt.SizeFDiagCursor
+        }
+
+        // Visible window edge: one plain 1px boundary line so overlapping
+        // white windows stay distinguishable. Drawn inside the window rect
+        // (never eats snap/maximize geometry).
+        Rectangle {
+            id: windowEdge
+            anchors.fill: parent
+            z: 860
+            enabled: false
+            visible: !win.maximized
+            radius: surface.radius
+            color: "transparent"
+            border.width: 1
+            border.color: win.active
+                ? Expressive.withAlpha(Expressive.content, 0.38)
+                : Expressive.withAlpha(Expressive.content, 0.22)
         }
     }
 

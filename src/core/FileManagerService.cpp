@@ -26,7 +26,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QTimer>
 #include <QUrl>
@@ -37,6 +36,7 @@
 #include <QMetaType>
 #include <QProcess>
 #include <QRunnable>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
 #include <QThreadPool>
@@ -626,18 +626,15 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
     });
     connect(&m_model, &FileListModel::countChanged, this, &FileManagerService::statusChanged);
 
-    // Auto-refresh: QFileSystemWatcher uses ReadDirectoryChangesW on Windows;
-    // debounce bursts (copy/delete create several events) before rescanning.
-    m_watcher = new QFileSystemWatcher(this);
+    // Auto-refresh without holding a directory handle. Windows blocks
+    // renaming/deleting any ancestor while a handle to the subtree is open
+    // (even with FILE_SHARE_DELETE), so no QFileSystemWatcher/ReadDirectoryChangesW:
+    // poll short-lived metadata (GetFileAttributesExW keeps no handle), debounce
+    // bursts, and detect folder rename/delete by directory identity (creation
+    // time) plus the ancestor identity chain.
     m_watchTimer = new QTimer(this);
     m_watchTimer->setSingleShot(true);
     m_watchTimer->setInterval(120);
-    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this,
-            [this](const QString &watched) {
-                if (m_watchEnabled && !m_watchedDir.isEmpty()
-                    && watched.compare(m_watchedDir, Qt::CaseInsensitive) == 0)
-                    m_watchTimer->start();
-            });
     connect(m_watchTimer, &QTimer::timeout, this, [this]() {
         if (!m_watchEnabled)
             return;
@@ -647,6 +644,9 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
         }
         refresh();
     });
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(450);
+    connect(m_pollTimer, &QTimer::timeout, this, &FileManagerService::pollWatch);
 
     // Seed the default quick-access folders once (Windows Quick Access defaults).
     if (m_settings && !m_settings->hasFileManagerQuickAccess()) {
@@ -672,6 +672,10 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
 
 FileManagerService::~FileManagerService()
 {
+    if (m_pollTimer)
+        m_pollTimer->stop();
+    if (m_watchTimer)
+        m_watchTimer->stop();
     m_requestId.fetch_add(1);
     if (m_sizeCancel)
         m_sizeCancel->store(true);
@@ -1861,7 +1865,13 @@ void FileManagerService::up()
     const QString normalized = normalizeInputPath(parent);
     if (normalized.isEmpty() || normalized == m_path)
         return;
-    loadDirectory(normalized, HistoryMode::NewEntry);
+    // Reveal the folder we just left in the parent (select + scroll to it),
+    // like "open file location" — the parent remembers where the child lives.
+    const QFileInfo currentInfo(m_path);
+    const QString childName = currentInfo.fileName();
+    const QStringList reveal = childName.isEmpty() ? QStringList()
+                                                   : QStringList{childName};
+    loadDirectory(normalized, HistoryMode::NewEntry, reveal);
 }
 
 void FileManagerService::refresh()
@@ -1973,27 +1983,402 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     }
 }
 
-void FileManagerService::updateWatch(const QString &path)
+namespace {
+
+std::wstring extendedWinPath(const QString &path)
 {
-    if (!m_watcher)
-        return;
-    const bool canWatch = m_watchEnabled && !path.isEmpty() && !isRecyclePath(path)
-        && !isShellPath(path) && QDir(path).exists();
-    if (!canWatch) {
-        if (!m_watchedDir.isEmpty()) {
-            m_watcher->removePath(m_watchedDir);
-            m_watchedDir.clear();
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.startsWith(QStringLiteral("\\\\?\\")))
+        return native.toStdWString();
+    if (native.startsWith(QStringLiteral("\\\\")))
+        return (QStringLiteral("\\\\?\\UNC\\") + native.mid(2)).toStdWString();
+    if (native.size() >= 240 && native.size() >= 2 && native.at(1) == QLatin1Char(':'))
+        return (QStringLiteral("\\\\?\\") + native).toStdWString();
+    return native.toStdWString();
+}
+
+} // namespace
+
+bool FileManagerService::directoryStamp(const QString &path, quint64 *creation,
+                                        qint64 *lastWrite)
+{
+    if (path.isEmpty() || isRecyclePath(path) || isShellPath(path))
+        return false;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(extendedWinPath(path).c_str(), GetFileExInfoStandard, &fad))
+        return false;
+    if (!(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return false;
+    if (creation) {
+        *creation = (quint64(fad.ftCreationTime.dwHighDateTime) << 32)
+            | quint64(fad.ftCreationTime.dwLowDateTime);
+    }
+    if (lastWrite) {
+        *lastWrite = qint64((quint64(fad.ftLastWriteTime.dwHighDateTime) << 32)
+                            | quint64(fad.ftLastWriteTime.dwLowDateTime));
+    }
+    return true;
+}
+
+bool FileManagerService::pathIsUnder(const QString &path, const QString &prefix)
+{
+    if (path.isEmpty() || prefix.isEmpty())
+        return false;
+    const QString a = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    QString b = QDir::cleanPath(QDir::fromNativeSeparators(prefix));
+    while (b.size() > 3 && b.endsWith(QLatin1Char('/')))
+        b.chop(1);
+    if (a.compare(b, Qt::CaseInsensitive) == 0)
+        return true;
+    if (!b.endsWith(QLatin1Char('/')))
+        b.append(QLatin1Char('/'));
+    return a.size() > b.size() && a.startsWith(b, Qt::CaseInsensitive);
+}
+
+QString FileManagerService::rewritePathPrefix(const QString &path, const QString &oldPrefix,
+                                              const QString &newPrefix)
+{
+    if (!pathIsUnder(path, oldPrefix))
+        return path;
+    const QString a = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    QString oldB = QDir::cleanPath(QDir::fromNativeSeparators(oldPrefix));
+    QString newB = QDir::cleanPath(QDir::fromNativeSeparators(newPrefix));
+    while (oldB.size() > 3 && oldB.endsWith(QLatin1Char('/')))
+        oldB.chop(1);
+    while (newB.size() > 3 && newB.endsWith(QLatin1Char('/')))
+        newB.chop(1);
+    const QString rest = a.mid(oldB.size());
+    QString out = newB;
+    if (!rest.isEmpty()) {
+        if (!rest.startsWith(QLatin1Char('/')))
+            out.append(QLatin1Char('/'));
+        out.append(rest);
+    }
+    return QDir::toNativeSeparators(QDir::cleanPath(out));
+}
+
+QString FileManagerService::winRarExecutable()
+{
+    QSettings reg(QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\WinRAR"),
+                  QSettings::NativeFormat);
+    QString exe = reg.value(QStringLiteral("exe64")).toString();
+    if (exe.isEmpty())
+        exe = reg.value(QStringLiteral("exe32")).toString();
+    if (!exe.isEmpty() && QFileInfo::exists(exe))
+        return QDir::toNativeSeparators(exe);
+    const QStringList candidates = {
+        QStringLiteral("C:/Program Files/WinRAR/WinRAR.exe"),
+        QStringLiteral("C:/Program Files (x86)/WinRAR/WinRAR.exe"),
+    };
+    for (const QString &candidate : candidates) {
+        if (QFileInfo::exists(candidate))
+            return QDir::toNativeSeparators(candidate);
+    }
+    return {};
+}
+
+QString FileManagerService::defaultArchiveName(const QStringList &sources,
+                                               const QString &extension)
+{
+    if (sources.isEmpty())
+        return {};
+    QString ext = extension.trimmed().toLower();
+    if (ext == QStringLiteral(".zip"))
+        ext = QStringLiteral("zip");
+    else if (ext == QStringLiteral(".rar"))
+        ext = QStringLiteral("rar");
+    else if (ext.isEmpty())
+        ext = QStringLiteral("rar");
+
+    const QFileInfo first(sources.first());
+    QString dir = first.absolutePath();
+    QString base;
+    if (sources.size() == 1) {
+        const DWORD attrs = pathAttributes(sources.first());
+        const bool isDir = attributeIsDir(attrs);
+        base = isDir ? first.fileName() : first.completeBaseName();
+        if (base.isEmpty())
+            base = first.fileName();
+    } else {
+        base = QFileInfo(dir).fileName();
+        if (base.isEmpty())
+            base = QStringLiteral("压缩文件");
+    }
+    if (base.isEmpty())
+        base = QStringLiteral("压缩文件");
+
+    QString candidate = QDir(dir).filePath(base + QLatin1Char('.') + ext);
+    int n = 2;
+    while (QFileInfo::exists(candidate)) {
+        candidate = QDir(dir).filePath(QStringLiteral("%1 (%2).%3").arg(base).arg(n).arg(ext));
+        ++n;
+    }
+    return QDir::toNativeSeparators(candidate);
+}
+
+bool FileManagerService::winRarCompress(const QStringList &sources, const QString &extension,
+                                        QString *error)
+{
+    const QString exe = winRarExecutable();
+    if (exe.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("未找到 WinRAR");
+        return false;
+    }
+    QStringList valid;
+    for (const QString &raw : sources) {
+        if (raw.isEmpty() || isShellPath(raw) || isRecyclePath(raw))
+            continue;
+        const QString normalized = normalizeInputPath(raw);
+        if (normalized.isEmpty() || pathAttributes(normalized) == INVALID_FILE_ATTRIBUTES)
+            continue;
+        valid.append(QDir::toNativeSeparators(normalized));
+    }
+    if (valid.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("没有可压缩的项目");
+        return false;
+    }
+    const QString ext = extension.compare(QStringLiteral("zip"), Qt::CaseInsensitive) == 0
+        ? QStringLiteral("zip")
+        : QStringLiteral("rar");
+    const QString archive = defaultArchiveName(valid, ext);
+    const QString workDir = QFileInfo(valid.first()).absolutePath();
+    QStringList args;
+    args << QStringLiteral("a") << QStringLiteral("-r") << QStringLiteral("-y")
+         << QStringLiteral("-ibck");
+    if (ext == QStringLiteral("zip"))
+        args << QStringLiteral("-afzip");
+    args << archive;
+    for (const QString &source : valid) {
+        const QString abs = QDir::toNativeSeparators(QFileInfo(source).absoluteFilePath());
+        const QString rel = QDir::toNativeSeparators(QDir(workDir).relativeFilePath(abs));
+        if (!rel.isEmpty() && !rel.startsWith(QStringLiteral(".."))
+            && !rel.contains(QLatin1Char(':')))
+            args << rel;
+        else
+            args << abs;
+    }
+    const bool ok = QProcess::startDetached(exe, args, workDir);
+    if (!ok && error)
+        *error = QStringLiteral("无法启动 WinRAR");
+    return ok;
+}
+
+QString FileManagerService::defaultFallbackPath(const QString &avoidPrefix) const
+{
+    auto acceptable = [&avoidPrefix](const QString &path) {
+        if (path.isEmpty() || isShellPath(path) || isRecyclePath(path))
+            return false;
+        if (!avoidPrefix.isEmpty() && pathIsUnder(path, avoidPrefix))
+            return false;
+        const DWORD attrs = pathAttributes(path);
+        return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    if (m_settings) {
+        for (const QString &raw : m_settings->fileManagerFrequent()) {
+            const int tab = raw.indexOf(QLatin1Char('\t'));
+            if (tab <= 0)
+                continue;
+            const QString path = normalizeInputPath(raw.mid(tab + 1));
+            if (acceptable(path))
+                return path;
         }
+        const QString last = normalizeInputPath(m_settings->fileManagerLastPath());
+        if (acceptable(last))
+            return last;
+    }
+    const QString home = normalizeInputPath(QDir::homePath());
+    if (acceptable(home))
+        return home;
+    return home.isEmpty() ? QDir::homePath() : home;
+}
+
+bool FileManagerService::applyMovedPath(const QString &oldPrefix, const QString &newPrefix,
+                                        bool emitSignal)
+{
+    const QString oldP = oldPrefix;
+    const QString newP = newPrefix;
+    if (oldP.isEmpty() || newP.isEmpty()
+        || oldP.compare(newP, Qt::CaseInsensitive) == 0)
+        return false;
+    bool changed = false;
+    for (QString &p : m_back) {
+        if (pathIsUnder(p, oldP)) {
+            p = rewritePathPrefix(p, oldP, newP);
+            changed = true;
+        }
+    }
+    for (QString &p : m_forward) {
+        if (pathIsUnder(p, oldP)) {
+            p = rewritePathPrefix(p, oldP, newP);
+            changed = true;
+        }
+    }
+    const bool currentAffected = !m_path.isEmpty() && pathIsUnder(m_path, oldP);
+    if (currentAffected) {
+        const QString newPath = rewritePathPrefix(m_path, oldP, newP);
+        loadDirectory(newPath, HistoryMode::Refresh);
+        changed = true;
+    }
+    if (changed)
+        emit historyChanged();
+    if (emitSignal)
+        emit directoryMoved(oldP, newP);
+    return changed;
+}
+
+bool FileManagerService::applyRemovedPath(const QString &removedPrefix, const QString &fallback)
+{
+    if (removedPrefix.isEmpty())
+        return false;
+    auto underRemoved = [&removedPrefix](const QString &p) {
+        return pathIsUnder(p, removedPrefix);
+    };
+    const int backBefore = m_back.size();
+    const int forwardBefore = m_forward.size();
+    m_back.erase(std::remove_if(m_back.begin(), m_back.end(), underRemoved), m_back.end());
+    m_forward.erase(std::remove_if(m_forward.begin(), m_forward.end(), underRemoved),
+                    m_forward.end());
+    bool changed = backBefore != m_back.size() || forwardBefore != m_forward.size();
+    if (!m_path.isEmpty() && pathIsUnder(m_path, removedPrefix)) {
+        QString target = fallback;
+        if (target.isEmpty() || pathIsUnder(target, removedPrefix)
+            || !directoryStamp(target, nullptr, nullptr))
+            target = defaultFallbackPath(removedPrefix);
+        if (target.isEmpty() || pathIsUnder(target, removedPrefix))
+            target = QDir::homePath();
+        loadDirectory(target, HistoryMode::Refresh);
+        changed = true;
+    }
+    if (changed)
+        emit historyChanged();
+    return changed;
+}
+
+void FileManagerService::buildWatchIdentity(const QString &path)
+{
+    m_ancestorIdentity.clear();
+    QString current = normalizeInputPath(path);
+    while (!current.isEmpty()) {
+        quint64 creation = 0;
+        if (!directoryStamp(current, &creation, nullptr))
+            break;
+        m_ancestorIdentity.prepend(qMakePair(current, creation));
+        QFileInfo info(current);
+        const QString parent = normalizeInputPath(info.absolutePath());
+        if (parent.isEmpty() || parent.compare(current, Qt::CaseInsensitive) == 0)
+            break;
+        current = parent;
+    }
+}
+
+bool FileManagerService::tryResolveMovedPath(QString *newPath) const
+{
+    if (m_ancestorIdentity.isEmpty())
+        return false;
+    QString resolved;
+    for (int i = 0; i < m_ancestorIdentity.size(); ++i) {
+        const QString &oldPath = m_ancestorIdentity.at(i).first;
+        const quint64 creation = m_ancestorIdentity.at(i).second;
+        if (i == 0) {
+            quint64 c = 0;
+            if (!directoryStamp(oldPath, &c, nullptr) || c != creation)
+                return false;
+            resolved = oldPath;
+            continue;
+        }
+        const QString name = QFileInfo(oldPath).fileName();
+        const QString direct = QDir(resolved).filePath(name);
+        quint64 c = 0;
+        if (directoryStamp(direct, &c, nullptr) && c == creation) {
+            resolved = direct;
+            continue;
+        }
+        // Component renamed in place: sibling directory with the same
+        // creation time (same FileId; no persistent handle needed).
+        bool found = false;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW(extendedWinPath(QDir(resolved).filePath(QStringLiteral("*"))).c_str(),
+                                  &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                    continue;
+                const QString childName = QString::fromWCharArray(fd.cFileName);
+                if (childName == QStringLiteral(".") || childName == QStringLiteral(".."))
+                    continue;
+                const quint64 childCreation = (quint64(fd.ftCreationTime.dwHighDateTime) << 32)
+                    | quint64(fd.ftCreationTime.dwLowDateTime);
+                if (childCreation != creation)
+                    continue;
+                const QString childPath = QDir(resolved).filePath(childName);
+                quint64 cc = 0;
+                if (!directoryStamp(childPath, &cc, nullptr) || cc != creation)
+                    continue;
+                resolved = childPath;
+                found = true;
+                break;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        if (!found)
+            return false;
+    }
+    if (resolved.isEmpty() || resolved.compare(m_path, Qt::CaseInsensitive) == 0)
+        return false;
+    if (newPath)
+        *newPath = resolved;
+    return true;
+}
+
+void FileManagerService::pollWatch()
+{
+    if (!m_watchEnabled || m_loading || m_path.isEmpty() || !m_watchValid)
+        return;
+    if (isRecyclePath(m_path) || isShellPath(m_path))
+        return;
+    quint64 creation = 0;
+    qint64 lastWrite = 0;
+    const bool exists = directoryStamp(m_path, &creation, &lastWrite);
+    if (!exists || creation != m_watchCreation) {
+        QString moved;
+        if (!exists && tryResolveMovedPath(&moved) && !moved.isEmpty()) {
+            const QString oldPath = m_path;
+            applyMovedPath(oldPath, moved, true);
+            return;
+        }
+        const QString oldPath = m_path;
+        applyRemovedPath(oldPath, defaultFallbackPath(oldPath));
         return;
     }
-    if (m_watchedDir.compare(path, Qt::CaseInsensitive) == 0
-        && m_watcher->directories().contains(path))
+    if (lastWrite != m_watchLastWrite) {
+        m_watchLastWrite = lastWrite;
+        if (m_watchTimer && !m_watchTimer->isActive())
+            m_watchTimer->start();
+    }
+}
+
+void FileManagerService::updateWatch(const QString &path)
+{
+    if (!m_pollTimer)
         return;
-    if (!m_watchedDir.isEmpty())
-        m_watcher->removePath(m_watchedDir);
-    m_watchedDir = path;
-    if (!m_watcher->directories().contains(path))
-        m_watcher->addPath(path);
+    m_pollTimer->stop();
+    if (m_watchTimer)
+        m_watchTimer->stop();
+    m_watchValid = false;
+    m_ancestorIdentity.clear();
+    if (!m_watchEnabled || path.isEmpty() || isRecyclePath(path) || isShellPath(path))
+        return;
+    quint64 creation = 0;
+    qint64 lastWrite = 0;
+    if (!directoryStamp(path, &creation, &lastWrite))
+        return;
+    m_watchCreation = creation;
+    m_watchLastWrite = lastWrite;
+    m_watchValid = true;
+    buildWatchIdentity(path);
+    m_pollTimer->start();
 }
 
 void FileManagerService::setWatching(bool enabled)
@@ -2004,10 +2389,9 @@ void FileManagerService::setWatching(bool enabled)
     if (!enabled) {
         if (m_watchTimer)
             m_watchTimer->stop();
-        if (m_watcher && !m_watchedDir.isEmpty()) {
-            m_watcher->removePath(m_watchedDir);
-            m_watchedDir.clear();
-        }
+        if (m_pollTimer)
+            m_pollTimer->stop();
+        m_watchValid = false;
     } else {
         updateWatch(m_path);
         if (!m_loading && !m_path.isEmpty())
@@ -2444,6 +2828,25 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
     if (isExe || isLnk)
         add(QStringLiteral("openLocation"), QStringLiteral("打开文件所在的位置"));
     add(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"), QStringLiteral("Ctrl+Shift+C"));
+    {
+        const QStringList selected = selectedPaths();
+        const QStringList targets = (!path.isEmpty() && selected.contains(path) && selected.size() > 1)
+            ? selected
+            : QStringList{path};
+        if (!winRarExecutable().isEmpty() && !targets.isEmpty()) {
+            QVariantList winrarSub;
+            const QString rarName = QFileInfo(defaultArchiveName(targets, QStringLiteral("rar"))).fileName();
+            const QString zipName = QFileInfo(defaultArchiveName(targets, QStringLiteral("zip"))).fileName();
+            winrarSub.append(makeItem(QStringLiteral("winrarRar"),
+                                      QStringLiteral("添加到 \"%1\"").arg(rarName),
+                                      QString(), true, QVariantList(), false));
+            winrarSub.append(makeItem(QStringLiteral("winrarZip"),
+                                      QStringLiteral("添加到 \"%1\"").arg(zipName),
+                                      QString(), true, QVariantList(), false));
+            add(QStringLiteral("winrarCompress"), QStringLiteral("WinRAR 压缩"), QString(), true,
+                winrarSub);
+        }
+    }
 
     if (isExe || isLnk) {
         addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
@@ -2797,6 +3200,20 @@ void FileManagerService::invokeContextMenu(const QString &action, const QString 
             loadDirectory(parent, HistoryMode::Refresh, {name});
         else
             loadDirectory(parent, HistoryMode::NewEntry, {name});
+    } else if (action == QStringLiteral("winrarRar") || action == QStringLiteral("winrarZip")) {
+        QStringList targets;
+        const QStringList selected = selectedPaths();
+        if (!path.isEmpty() && selected.contains(path) && selected.size() > 1)
+            targets = selected;
+        else if (!path.isEmpty())
+            targets.append(path);
+        if (targets.isEmpty())
+            return;
+        QString err;
+        const QString ext = action == QStringLiteral("winrarZip") ? QStringLiteral("zip")
+                                                                  : QStringLiteral("rar");
+        if (!winRarCompress(targets, ext, &err))
+            setError(err.isEmpty() ? QStringLiteral("无法运行 WinRAR") : err);
     } else if (action == QStringLiteral("copyPath")) {
         copyPath(path);
     } else if (action == QStringLiteral("newFolder")) {

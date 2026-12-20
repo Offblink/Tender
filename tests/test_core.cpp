@@ -12,6 +12,7 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/ShellChangeWatcher.h"
 #include "core/FileDialogWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
@@ -42,6 +43,7 @@
 #include <QProcess>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <cstring>
 #include <QTemporaryDir>
@@ -219,6 +221,10 @@ private slots:
     void transferServiceQueueConflictAndUnlock();
     void fileManagerF5Actions();
     void fileManagerAutoRefresh();
+    void fileManagerPathPrefixHelpers();
+    void fileManagerPathFollowingAndNoHandleLock();
+    void fileManagerUpRevealsChildAndWinRarNaming();
+    void shellChangeWatcherNotificationParsing();
     void fileContextMenuClientParsingAndFallback();
     void folderAssociationApplyReconcileRestore();
     void fileShellWatcherHelpersAndSuppression();
@@ -3151,8 +3157,11 @@ void TestCore::unlockScanFindsChildHandleHolder()
     bool foundSelf = false;
     for (const QVariant &v : scan.value(QStringLiteral("holders")).toList()) {
         const QVariantMap m = v.toMap();
-        if (m.value(QStringLiteral("pid")).toInt() == int(QCoreApplication::applicationPid()))
+        if (m.value(QStringLiteral("pid")).toInt() == int(QCoreApplication::applicationPid())) {
             foundSelf = true;
+            QVERIFY(m.value(QStringLiteral("critical")).toBool());
+            QVERIFY(m.value(QStringLiteral("self")).toBool());
+        }
     }
     const QVariantList holders = scan.value(QStringLiteral("holders")).toList();
     QVERIFY2(foundSelf, qPrintable(QStringLiteral("holders=%1 timedOut=%2 note=%3")
@@ -4732,6 +4741,236 @@ void TestCore::fileManagerAutoRefresh()
     QCOMPARE(model->count(), 1);
     svc.setWatching(true);
     QTRY_VERIFY_WITH_TIMEOUT(model->count() == 2, 5000);
+}
+
+void TestCore::fileManagerPathPrefixHelpers()
+{
+    using FMS = FileManagerService;
+    QVERIFY(FMS::pathIsUnder(QStringLiteral("C:\\A\\B"), QStringLiteral("C:\\A")));
+    QVERIFY(FMS::pathIsUnder(QStringLiteral("c:\\a\\b"), QStringLiteral("C:\\A\\")));
+    QVERIFY(FMS::pathIsUnder(QStringLiteral("C:\\A"), QStringLiteral("C:\\A")));
+    QVERIFY(!FMS::pathIsUnder(QStringLiteral("C:\\AB"), QStringLiteral("C:\\A")));
+    QVERIFY(!FMS::pathIsUnder(QStringLiteral("D:\\A"), QStringLiteral("C:\\A")));
+    QCOMPARE(FMS::rewritePathPrefix(QStringLiteral("C:\\A\\B\\c.txt"),
+                                    QStringLiteral("C:\\A"), QStringLiteral("D:\\X")),
+             QStringLiteral("D:\\X\\B\\c.txt"));
+    QCOMPARE(FMS::rewritePathPrefix(QStringLiteral("C:\\A"), QStringLiteral("C:\\A"),
+                                    QStringLiteral("C:\\A2")),
+             QStringLiteral("C:\\A2"));
+    QCOMPARE(FMS::rewritePathPrefix(QStringLiteral("C:\\AB\\x"), QStringLiteral("C:\\A"),
+                                    QStringLiteral("D:\\X")),
+             QStringLiteral("C:\\AB\\x"));
+    QCOMPARE(FMS::rewritePathPrefix(QStringLiteral("C:\\Win\\x"), QStringLiteral("C:\\"),
+                                    QStringLiteral("D:\\")),
+             QStringLiteral("D:\\Win\\x"));
+}
+
+void TestCore::fileManagerPathFollowingAndNoHandleLock()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir rootDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(rootDir.isValid());
+    const QByteArray prevConfig = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    auto norm = [](const QString &p) {
+        return QDir::toNativeSeparators(QDir::cleanPath(QDir::fromNativeSeparators(p)));
+    };
+    const QString root = FileManagerService::normalizeInputPath(rootDir.path());
+    const QString parent = QDir(root).filePath(QStringLiteral("parent"));
+    const QString child = QDir(parent).filePath(QStringLiteral("child"));
+    QVERIFY(QDir().mkpath(child));
+    {
+        QFile f(QDir(child).filePath(QStringLiteral("x.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+
+    Settings settings;
+    FileManagerService svc(nullptr, &settings);
+    QVERIFY(svc.navigate(child));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(child), 5000);
+
+    // No persistent directory handle: the ancestor scan must not list our pid.
+    const QVariantMap scan = UnlockService::scanSync(parent, 6000);
+    QVERIFY(scan.value(QStringLiteral("ok")).toBool());
+    for (const QVariant &v : scan.value(QStringLiteral("holders")).toList()) {
+        const QVariantMap m = v.toMap();
+        QVERIFY2(m.value(QStringLiteral("pid")).toInt() != int(QCoreApplication::applicationPid()),
+                 qPrintable(QStringLiteral("self holder on %1")
+                                .arg(m.value(QStringLiteral("heldPath")).toString())));
+    }
+
+    // External rename of an ancestor: follow it in place.
+    QSignalSpy movedSpy(&svc, &FileManagerService::directoryMoved);
+    QVERIFY(QDir(root).rename(QStringLiteral("parent"), QStringLiteral("parent2")));
+    const QString parent2 = QDir(root).filePath(QStringLiteral("parent2"));
+    const QString child2 = QDir(parent2).filePath(QStringLiteral("child"));
+    QTRY_VERIFY_WITH_TIMEOUT(norm(svc.path()) == norm(child2), 6000);
+    QTRY_VERIFY_WITH_TIMEOUT(movedSpy.count() >= 1, 2000);
+    QVERIFY(svc.windowTitle().contains(QStringLiteral("child")));
+
+    // Tender-internal move/rename (taskCompleted path): prefix rewrite of path + history.
+    const QString a = QDir(root).filePath(QStringLiteral("a"));
+    const QString b = QDir(a).filePath(QStringLiteral("b"));
+    QVERIFY(QDir().mkpath(b));
+    QVERIFY(svc.navigate(a));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(a), 5000);
+    QVERIFY(svc.navigate(b));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(b), 5000);
+    const QString a2 = QDir(root).filePath(QStringLiteral("a2"));
+    QVERIFY(svc.applyMovedPath(a, a2));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(QDir(a2).filePath("b")), 5000);
+    svc.back();
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(a2), 5000);
+
+    // Deleting the open folder relocates to a valid fallback.
+    QVERIFY(QDir(b).removeRecursively());
+    QVERIFY(QDir(a2).removeRecursively());
+    QTRY_VERIFY_WITH_TIMEOUT(norm(svc.path()) != norm(a2), 6000);
+    QVERIFY(QFileInfo(svc.path()).isDir());
+
+    // Same-name delete + recreate is a different directory (creation time), not a rename.
+    const QString same = QDir(root).filePath(QStringLiteral("same"));
+    QVERIFY(QDir().mkpath(same));
+    QVERIFY(svc.navigate(same));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(same), 5000);
+    QVERIFY(QDir(same).removeRecursively());
+    QTest::qWait(60);
+    QVERIFY(QDir().mkpath(same));
+    QTRY_VERIFY_WITH_TIMEOUT(norm(svc.path()) != norm(same), 6000);
+    QVERIFY(QFileInfo(svc.path()).isDir());
+
+    svc.setWatching(false);
+    if (prevConfig.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfig);
+}
+
+void TestCore::fileManagerUpRevealsChildAndWinRarNaming()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir rootDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(rootDir.isValid());
+    const QByteArray prevConfig = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    auto norm = [](const QString &p) {
+        return QDir::toNativeSeparators(QDir::cleanPath(QDir::fromNativeSeparators(p)));
+    };
+    const QString root = FileManagerService::normalizeInputPath(rootDir.path());
+    const QString parent = QDir(root).filePath(QStringLiteral("parentDir"));
+    const QString child = QDir(parent).filePath(QStringLiteral("childDir"));
+    QVERIFY(QDir().mkpath(child));
+    for (int i = 0; i < 8; ++i) {
+        QFile f(QDir(parent).filePath(QStringLiteral("file%1.txt").arg(i)));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+
+    Settings settings;
+    FileManagerService svc(nullptr, &settings);
+    QVERIFY(svc.navigate(child));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(child), 5000);
+    QSignalSpy revealSpy(&svc, &FileManagerService::revealRequested);
+    svc.up();
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(parent), 5000);
+    QCOMPARE(svc.selectedCount(), 1);
+    QCOMPARE(norm(svc.firstSelectedPath()), norm(child));
+    QTRY_VERIFY_WITH_TIMEOUT(revealSpy.count() >= 1, 1000);
+    QVERIFY(revealSpy.last().at(0).toInt() >= 0);
+    svc.setWatching(false);
+
+    // WinRAR archive naming: single folder/file + unique suffix on collision.
+    const QString rar = FileManagerService::defaultArchiveName({norm(child)}, QStringLiteral("rar"));
+    QCOMPARE(QFileInfo(rar).fileName(), QStringLiteral("childDir.rar"));
+    QFile existing(rar);
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    existing.write("x");
+    existing.close();
+    const QString rar2 = FileManagerService::defaultArchiveName({norm(child)}, QStringLiteral("rar"));
+    QCOMPARE(QFileInfo(rar2).fileName(), QStringLiteral("childDir (2).rar"));
+    const QString zip = FileManagerService::defaultArchiveName({norm(child)}, QStringLiteral("zip"));
+    QCOMPARE(QFileInfo(zip).fileName(), QStringLiteral("childDir.zip"));
+    QVERIFY(!FileManagerService::winRarExecutable().isEmpty());
+    bool hasWinRarMenu = false;
+    for (const QVariant &v : svc.contextMenuItems(norm(child), false)) {
+        const QVariantMap item = v.toMap();
+        if (item.value(QStringLiteral("id")).toString() == QStringLiteral("winrarCompress")
+            && item.value(QStringLiteral("submenu")).toList().size() == 2) {
+            hasWinRarMenu = true;
+        }
+    }
+    QVERIFY(hasWinRarMenu);
+
+    if (prevConfig.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfig);
+}
+
+void TestCore::shellChangeWatcherNotificationParsing()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString oldDir = QDir::toNativeSeparators(QDir(dir.path()).filePath(QStringLiteral("old")));
+    const QString newDir = QDir::toNativeSeparators(QDir(dir.path()).filePath(QStringLiteral("new")));
+    QVERIFY(QDir().mkpath(oldDir));
+    QVERIFY(QDir().mkpath(newDir));
+    PIDLIST_ABSOLUTE p1 = ILCreateFromPathW(oldDir.toStdWString().c_str());
+    PIDLIST_ABSOLUTE p2 = ILCreateFromPathW(newDir.toStdWString().c_str());
+    QVERIFY(p1);
+    QVERIFY(p2);
+    const void *pairs[2] = {p1, p2};
+    QString oldPath;
+    QString newPath;
+    bool removed = false;
+    ShellChangeWatcher::parseNotification(SHCNE_RENAMEFOLDER, pairs,
+                                          &oldPath, &newPath, &removed);
+    QCOMPARE(QDir::cleanPath(oldPath).toLower(), QDir::cleanPath(oldDir).toLower());
+    QCOMPARE(QDir::cleanPath(newPath).toLower(), QDir::cleanPath(newDir).toLower());
+    QVERIFY(!removed);
+    oldPath.clear();
+    newPath.clear();
+    const void *single[2] = {p2, nullptr};
+    ShellChangeWatcher::parseNotification(SHCNE_RMDIR, single, &oldPath, &newPath, &removed);
+    QVERIFY(removed);
+    QCOMPARE(QDir::cleanPath(oldPath).toLower(), QDir::cleanPath(newDir).toLower());
+    CoTaskMemFree(p1);
+    CoTaskMemFree(p2);
+
+    // Runtime registration: a shell rename broadcast must reach the watcher.
+    ShellChangeWatcher watcher;
+    QSignalSpy renamedSpy(&watcher, &ShellChangeWatcher::pathRenamed);
+    watcher.start();
+    QVERIFY(watcher.isActive());
+    const QString liveOld = QDir::toNativeSeparators(QDir(dir.path()).filePath(QStringLiteral("live-old")));
+    const QString liveNew = QDir::toNativeSeparators(QDir(dir.path()).filePath(QStringLiteral("live-new")));
+    QVERIFY(QDir().mkpath(liveOld));
+    const std::wstring wOld = liveOld.toStdWString();
+    const std::wstring wNew = liveNew.toStdWString();
+    auto hasMatch = [&renamedSpy, liveOld, liveNew]() {
+        for (const QList<QVariant> &args : renamedSpy) {
+            if (args.size() >= 2
+                && QDir::cleanPath(args.at(0).toString()).compare(QDir::cleanPath(liveOld),
+                                                                 Qt::CaseInsensitive) == 0
+                && QDir::cleanPath(args.at(1).toString()).compare(QDir::cleanPath(liveNew),
+                                                                 Qt::CaseInsensitive) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int attempt = 0; attempt < 25 && !hasMatch(); ++attempt) {
+        SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW | SHCNF_FLUSH, wOld.c_str(), wNew.c_str());
+        QTest::qWait(100);
+    }
+    QVERIFY2(hasMatch(), qPrintable(QStringLiteral("rename notification not received (spy=%1)")
+                                        .arg(renamedSpy.count())));
+    watcher.stop();
 }
 
 void TestCore::transferCopySameDirAndRestoreTask()

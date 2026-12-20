@@ -49,6 +49,7 @@ class FilePickerService;
 class FileTransferService;
 class FolderAssociation;
 class FileShellWatcher;
+class ShellChangeWatcher;
 class FileDialogWatcher;
 class DesktopIconService;
 class DesktopShellHost;
@@ -69,6 +70,8 @@ class ShellController : public QObject
     Q_PROPERTY(QVariantList switcherItems READ switcherItems NOTIFY switcherChanged)
     Q_PROPERTY(int switcherIndex READ switcherIndex NOTIFY switcherChanged)
     Q_PROPERTY(QString switcherMode READ switcherMode NOTIFY switcherChanged)
+    Q_PROPERTY(QVariantList snapAssistItems READ snapAssistItems NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistIndex READ snapAssistIndex NOTIFY snapAssistChanged)
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(int pageDirection READ pageDirection NOTIFY pageChanged)
     Q_PROPERTY(bool flyoutClosing READ flyoutClosing NOTIFY flyoutClosingChanged)
@@ -263,6 +266,8 @@ public:
     QVariantList switcherItems() const { return m_switcherItems; }
     int switcherIndex() const { return m_switcherIndex; }
     QString switcherMode() const { return m_switcherMode; }
+    QVariantList snapAssistItems() const { return m_snapAssistItems; }
+    int snapAssistIndex() const { return m_snapAssistIndex; }
     QString page() const { return m_page; }
     int pageDirection() const { return m_pageDirection; }
     bool flyoutClosing() const { return m_flyoutClosing; }
@@ -398,6 +403,11 @@ public:
     Q_INVOKABLE void switcherSelect(int index);
     Q_INVOKABLE void switcherCommit();
     Q_INVOKABLE void switcherCancel();
+    Q_INVOKABLE void showSnapAssist(QObject *sourceWindow, const QString &direction);
+    Q_INVOKABLE void snapAssistMove(int delta);
+    Q_INVOKABLE void snapAssistSelect(int index);
+    Q_INVOKABLE void snapAssistCommit();
+    Q_INVOKABLE void snapAssistCancel();
     Q_INVOKABLE void taskbarWindowClicked(const QString &hwndStr);
     Q_INVOKABLE void activateTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void cycleTaskbarWindow(int delta);
@@ -478,6 +488,7 @@ signals:
     void flyoutChanged();
     void trayMenuChanged();
     void switcherChanged();
+    void snapAssistChanged();
     void pageChanged();
     void pageCoverChanged();
     void flyoutClosingChanged();
@@ -522,6 +533,10 @@ private:
     void hideSwitcher();
     void updateThumbnails();
     void unregisterThumbnails();
+    void hideSnapAssist(bool restoreSource);
+    void updateSnapAssistThumbnails();
+    void unregisterSnapAssistThumbnails();
+    QQuickWindow *fileWindowForHwnd(quintptr hwnd) const;
     void performShare(HWND target);
     void seedPinnedDefaults();
     QVariantMap pinnedAppInfo(const QString &appId) const;
@@ -559,6 +574,9 @@ private:
     FileManagerService *fileServiceForWindow(QQuickWindow *window) const;
     QString initialFileWindowPath() const;
     void reloadOtherFileLocations(FileManagerService *except);
+    void handlePathsMoved(const QString &oldPrefix, const QString &newPrefix);
+    void handlePathsRemoved(const QString &removedPrefix);
+    void rewriteStoredPaths(const QString &oldPrefix, const QString &newPrefix);
     void enableNativeSnapStyles(QQuickWindow *win);
     QAbstractNativeEventFilter *m_nativeFilter = nullptr;
     QSet<quintptr> m_fileWindowHwnds;
@@ -616,6 +634,7 @@ private:
     DesktopShellHost *m_desktopHost = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
+    ShellChangeWatcher *m_shellChange = nullptr;
     FileDialogWatcher *m_dialogWatcher = nullptr;
     QTimer m_assocTimer;
     bool m_noFolderRedirect = false;
@@ -629,6 +648,14 @@ private:
     QQuickWindow *m_startWindow = nullptr;
     QQuickWindow *m_charmsWindow = nullptr;
     QQuickWindow *m_switcherWindow = nullptr;
+    QQuickWindow *m_snapAssistWindow = nullptr;
+    QVariantList m_snapAssistItems;
+    int m_snapAssistIndex = 0;
+    quintptr m_snapAssistSourceHwnd = 0;
+    QRect m_snapAssistOppositeRect;
+    QTimer m_snapAssistTimer;
+    QTimer m_snapAssistFocusTimer;
+    QList<HTHUMBNAIL> m_snapAssistThumbnails;
     QQuickWindow *m_pageWindow = nullptr;
     QQuickWindow *m_taskbarWindow = nullptr;
     QQuickWindow *m_galleryWindow = nullptr;

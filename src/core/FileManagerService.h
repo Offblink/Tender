@@ -5,10 +5,12 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QPair>
 #include <QSet>
 #include <QStringList>
 #include <QThreadPool>
 #include <QVariantList>
+#include <QVector>
 
 #include <atomic>
 #include <memory>
@@ -16,7 +18,6 @@
 class IconStore;
 class Settings;
 class FileContextMenuClient;
-class QFileSystemWatcher;
 class QTimer;
 
 /// Backend for the Tender file window: navigation, async directory listing,
@@ -119,12 +120,40 @@ public:
     static QString openWithArguments(const QStringList &files);
     bool openWithExecutable(const QString &exePath, const QStringList &files);
 
+    /// Path prefix helpers (case-insensitive, separator-aware).
+    static bool pathIsUnder(const QString &path, const QString &prefix);
+    static QString rewritePathPrefix(const QString &path, const QString &oldPrefix,
+                                     const QString &newPrefix);
+    /// Short-lived directory metadata probe (GetFileAttributesExW: no open
+    /// handle is retained). creationTime is the directory identity used to
+    /// tell a rename apart from a same-name delete+recreate.
+    static bool directoryStamp(const QString &path, quint64 *creation, qint64 *lastWrite);
+
+    /// WinRAR integration shared by FileWindow and Desktop context menus
+    /// (WinRAR 7 packaged shell extension is not visible to classic
+    /// IContextMenu enumeration, so Tender offers its own verbs).
+    static QString winRarExecutable();
+    static QString defaultArchiveName(const QStringList &sources, const QString &extension);
+    static bool winRarCompress(const QStringList &sources, const QString &extension,
+                               QString *error = nullptr);
+
     /// Internal: invoked on the main thread from a worker after a scan.
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
                          const QString &error, const QStringList &selectNames);
     void applySelectionSize(int requestId, qint64 bytes, bool truncated = false);
     /// Called by ShellController when a transfer task finishes.
     void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
+
+    /// Path following: rewrite the current folder (and back/forward history)
+    /// when a folder or ancestor was moved/renamed. Returns true when this
+    /// service was affected. emitSignal=true is used by the self-resolved
+    /// polling path so ShellController can sync stored locations.
+    bool applyMovedPath(const QString &oldPrefix, const QString &newPrefix,
+                        bool emitSignal = false);
+    /// Relocate when the current folder (or an ancestor) was deleted or
+    /// replaced by a different directory identity.
+    bool applyRemovedPath(const QString &removedPrefix, const QString &fallback);
+    QString defaultFallbackPath(const QString &avoidPrefix = QString()) const;
 
     QString path() const { return m_path; }
     QString windowTitle() const;
@@ -234,6 +263,7 @@ signals:
                              const QString &destDir, const QString &newName, bool permanent);
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester, const QString &context);
+    void directoryMoved(const QString &oldPrefix, const QString &newPrefix);
 
 private:
     void loadDirectory(const QString &target, HistoryMode mode,
@@ -248,6 +278,9 @@ private:
     void sortEntries(QVector<FileEntry> &entries) const;
     void createNewFolder();
     void updateWatch(const QString &path);
+    void pollWatch();
+    void buildWatchIdentity(const QString &path);
+    bool tryResolveMovedPath(QString *newPath) const;
     void updateSelectionSize();
     void runAsAdmin(const QString &path);
     void openItem(const QString &path, const QString &name);
@@ -283,10 +316,13 @@ private:
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
     bool m_countVisit = false;
-    QFileSystemWatcher *m_watcher = nullptr;
-    QTimer *m_watchTimer = nullptr;
-    QString m_watchedDir;
+    QTimer *m_watchTimer = nullptr; // debounce auto-refresh
+    QTimer *m_pollTimer = nullptr;  // short-lived metadata polling (no open handle)
     bool m_watchEnabled = true;
+    bool m_watchValid = false;
+    quint64 m_watchCreation = 0;
+    qint64 m_watchLastWrite = 0;
+    QVector<QPair<QString, quint64>> m_ancestorIdentity; // root first: path, creationTime
     std::atomic<int> m_sizeRequestId{0};
     QString m_selectedSizeText;
     std::shared_ptr<std::atomic<bool>> m_sizeCancel;

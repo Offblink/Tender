@@ -354,7 +354,9 @@ Window {
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: (modelData.name || "?") + " (" + modelData.pid + ")"
+                            text: modelData.self
+                                ? "Tender 自身（稍后重试）"
+                                : (modelData.name || "?") + " (" + modelData.pid + ")"
                             color: modelData.critical
                                 ? Expressive.error : Expressive.content
                             font.family: Expressive.fontFamily

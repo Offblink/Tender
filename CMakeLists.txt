@@ -50,6 +50,8 @@ set(APP_SOURCES
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
     src/core/FileShellWatcher.cpp
+    src/core/ShellChangeWatcher.h
+    src/core/ShellChangeWatcher.cpp
     src/core/FileDialogWatcher.h
     src/core/FileDialogWatcher.cpp
     src/core/DesktopShellHost.h
@@ -114,6 +116,7 @@ set(QML_FILES
     qml/StartScreen.qml
     qml/Charms.qml
     qml/Switcher.qml
+    qml/SnapAssistWindow.qml
     qml/Taskbar.qml
     qml/Flyout.qml
     qml/TrayMenu.qml
@@ -228,6 +231,7 @@ if(BUILD_TESTING)
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
+        src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp
         src/core/FileDialogWatcher.h src/core/FileDialogWatcher.cpp
         src/core/DesktopShellHost.h src/core/DesktopShellHost.cpp
         src/core/DesktopIconService.h src/core/DesktopIconService.cpp

@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QPair>
 #include <QPoint>
 #include <QSet>
 #include <QString>
@@ -18,7 +19,6 @@
 class Settings;
 class IconStore;
 class FileContextMenuClient;
-class QFileSystemWatcher;
 class QTimer;
 
 /// Backend for Tender's desktop icon layer (D1–D4): enumerates the user and
@@ -212,8 +212,9 @@ private:
     QStringList m_desktopDirsOverride;
     IconStore *m_icons = nullptr;
     FileContextMenuClient *m_contextMenu = nullptr;
-    QFileSystemWatcher *m_watcher = nullptr;
     QTimer *m_watchTimer = nullptr;
+    QTimer *m_pollTimer = nullptr;
+    QHash<QString, QPair<quint64, qint64>> m_watchKeys;
     QTimer *m_errorTimer = nullptr;
     QVector<Item> m_items;
     QVariantList m_itemsList;
