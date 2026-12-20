@@ -1807,3 +1807,40 @@
 - **Unlock 窗口加重试**：`qml/UnlockWindow.qml` 新增 `retryAction()` 与失败态的「重试」主按钮（`finished && !resultOk && !executing`）；复用已选 move 目标目录 / rename 输入框文本 / delete 动作直接重新 `Unlock.execute()`，成功后仍走 `App.closeUnlockWindow(true)` 自动关闭并触发传输队列重试。三个 hint（强制删除 / 强制移动 / 强制重命名）共用同一窗口与逻辑。
   - 实测（scratch `--unlock-context a.txt --unlock-action-hint rename`）：先改名到已存在的 `b.txt` → 失败显示「重试」；外部删除 `b.txt` 后点击「重试」→ `a.txt` 改名为 `b.txt` 成功、窗口自动关闭。
 - **验证**：`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`desktopPagingNewItemDoesNotStealSlot`、`fileDialogWatcherHelpers`、`settingsDefaultsAndPersistence` 通过。
+
+## 53. 2026-12-20 第三十二轮用户反馈（仅记录，未实现）
+
+> 用户原话分三段：①「能否在第一页和最后一页尝试上/下一页时，不像现在那样无响应，而是翻过一点再弹回来」；②「将所有内容记入 handoff 和 spec，不实现」；③「选择器接管改为默认关闭」；④（截图：`强制删除 — 无标题.md`，占用方 1 个 `MDPad.exe`，底部只有 取消/删除）「你也没重试啊，我就要删除、移动和重命名的窗口重试好吧？」；⑤「另外我注意到现在删除窗口不可移动，我想让删除、移动和重命名的窗口，传输、冲突这些窗口都可以独立移动」。本轮只落文档，不改代码、不构建、不部署。
+
+### 53.1 Unlock 三窗口的「重试」按钮（纠正第 31 轮实现）
+
+- **要求**：删除 / 移动 / 重命名三个 Unlock 窗口都要有「重试」按钮，**不能只在失败态（`finished && !resultOk`）才有**；如用户截图所示，初始显示占用方（`MDPad.exe (7996)`）时底部只有「取消 / 删除」，用户要在这里也能直接点「重试」。
+- **语义**：有时用户自行解除占用（手动关闭/结束占用程序）后需要重试——点击「重试」应重新扫描占用方并重试当前动作：
+  - 当前 hint 为 `delete`：重新 `Unlock.execute("delete", path, ...)`；
+  - `move`：复用已选目标目录 `dest`（未选过则先 `pickFolder()`）；
+  - `rename`：复用输入框中的新名称 `renameField.text.trim()`（空则聚焦输入框）；
+  - 若上一轮已失败（`finished`）则先清除 finished/result/error 状态再执行；成功仍 `App.closeUnlockWindow(true)` 并刷新 File 窗口/触发传输队列重试。
+  - 按钮显示/禁用：非执行中即可用（扫描中可显示「重试/重新扫描」或禁用，按实现定）；执行中不显示重试（主按钮为「停止」）。
+- **现状（第 31 轮）**：`qml/UnlockWindow.qml` 的 `retryAction()` 已存在，但按钮 `visible: win.finished && !win.resultOk && !win.executing` —— 正常/初始/显示占用方状态下看不到「重试」；需要按本节要求改正。
+- 涉及文件：`qml/UnlockWindow.qml`（必要时 `src/core/UnlockService.*` 补扫描联动）；状态：**待实现**。
+
+### 53.2 删除/移动/重命名、传输、冲突窗口独立可移动
+
+- **要求**：删除、移动、重命名（UnlockWindow）、传输窗口（TransferWindow）、冲突/错误对话框（TransferConflictDialog / TransferErrorDialog）都要能独立拖动移动（各自移动、互不影响）。用户特别指出现在「删除窗口不可移动」。
+- **现状（代码查证）**：
+  - `qml/UnlockWindow.qml`：`Window { flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool; width: 520; height: 472 }`，**没有任何拖拽 MouseArea / `startSystemMove()`**；`ShellController::openUnlockForPath()` 居中设置几何 → 固定不可拖动。delete/move/rename 共用此窗口。
+  - `qml/TransferWindow.qml`：titleBar（高 44）已有 `WindowSnapDrag { anchors.fill: parent; targetWindow: win; supportsSnap: false }` → 已有拖动；需与本次统一确认并保证独立移动。
+  - `qml/components/TransferConflictDialog.qml` 与 `TransferErrorDialog.qml`：整卡 MouseArea `onPressed` 调 `win.startSystemMove()` → 已可整卡拖动。
+- **实现方向（待实现）**：
+  - 给 `UnlockWindow.qml` 加标题栏/头部拖动区（如 header 或空白标题区域 `MouseArea` 调 `win.startSystemMove()`，或复用 `WindowSnapDrag` `supportsSnap:false`），按钮/输入框/列表控件优先接收自身点击（避免拖拽吞点击）。
+  - 确认传输窗、冲突/错误窗、Unlock 窗都能独立移动；如需要可记录/恢复各自位置（配置项/临时几何，注意与 `ShellController` 居中逻辑配合：用户拖动过后再 show 不要每次都强制居中重置；`openUnlockForPath` 当前每次设居中几何，需要记住用户位置）。
+  - 涉及文件：`qml/UnlockWindow.qml`、`src/shell/ShellController.cpp`（`openUnlockForPath` 几何/位置记忆）、`qml/TransferWindow.qml`、`qml/components/TransferConflictDialog.qml`、`qml/components/TransferErrorDialog.qml`。
+- 状态：**待实现**。
+
+### 53.3 桌面翻页越界回弹
+
+- 详见 `docs/SPEC-DESKTOP-ICONS.md` §22（首页上一页 / 末页下一页：先向该方向偏移一点再弹回，不静默无响应；仅记录未实现）。
+
+### 53.4 选择器接管默认关闭
+
+- 详见 `docs/SPEC-FILE-DIALOGS.md` §12 末尾注记：用户决定把 `fileManager.takeoverFileDialogs` 默认值改为 `false`（设置页开关保留；当前代码仍为 `true`；仅记录未实现，待后续改默认值 + 同步测试/文档）。

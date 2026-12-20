@@ -548,3 +548,18 @@ CLI（对齐现有风格）：
 - `qml/components/DesktopIconCard.qml`：`isDirShortcut` 属性，`DropArea.enabled: isDir || isDirShortcut`。
 - `qml/DesktopLayer.qml`：`findFolderTarget()` 接受 `isDirShortcut`；delegate 传入 `isDirShortcut`（高亮、拖拽提示、松手落点与真实文件夹一致）。
 - 验证：`--desktop-probe` 实测真实桌面 `屏幕截图.lnk` 输出 `isDirShortcut=true`、`shortcutTargetDir=C:\Users\37549\Pictures\Screenshots`；单测 `desktopDirShortcutDropTarget` 覆盖解析、item 暴露、move/copy/link 目标目录、同目录/子孙守卫、目标消失忽略与刷新降级；`ctest` core 79 passed + tokens 通过。部署 SHA256 `8f84f3f45dadf69d2998f7e50234b318c9df8044fa693cd15eddfc5a30fcff6a`。
+
+## 22. 2026-12-20 待办（仅记录，未实现）：首页/末页翻页越界回弹（橡皮筋）
+
+> 用户原话：「能否在第一页和最后一页尝试上/下一页时，不像现在那样无响应，而是翻过一点再弹回来」。用户明确「将所有内容记入 handoff 和 spec，不实现」。
+
+- **现状（代码查证）**：
+  - `qml/DesktopLayer.qml::flipPage(dir)`：翻页入口统一走这里（边缘按钮 `onClicked`、`Win+滚轮` 的 `win.flipPage(dy < 0 ? 1 : -1)`、圆点/快捷键等），内部 `if (!pagingEnabled || dragMoved || !pageSettled) return`，再调 `Desktop.nextPage()` / `Desktop.prevPage()`；`DesktopIconService::nextPage/prevPage` 在首/末页做 clamp（不改变 `currentPage`），所以当前在首页点上一页 / 末页点下一页完全无视觉反馈。
+  - 页面滑动由 `pageOffset`（实数，整数=静止页）驱动；`previewMap`/位置动画均基于它。边界按钮在首页/末页按 §12 隐藏（或不可用）。
+  - §12 已定义翻页动画 ~380ms Expressive `curveMain`、`reducedMotion` 直跳、翻页中忽略额外触发。
+- **期望行为（待实现）**：
+  - 在首页尝试上一页 / 末页尝试下一页时（`flipPage(-1)` 在 `currentPage <= 0`，`flipPage(+1)` 在 `currentPage >= pageCount - 1`），不静默忽略：让页面整体（卡片层，背景壁纸不动）向该方向临时偏移一小段（例如 `pageOffset` 加一个约 ±0.06–0.10 页宽 / 固定 48–96px 的橡皮筋偏移），随后以短动画弹回整数 `currentPage`（如 ~180–260ms，可用 `curveMain` 或轻量冒泡曲线；`reducedMotion` 直接无动画/1ms）。
+  - 不改变 `currentPage`、不写 `desktop-icons.json`、不创建/删除页、不触发空页清理；回弹中忽略新的翻页触发（或合并），不能与真正翻页动画叠加跳帧。
+  - 适用于用户可见的所有「上一页/下一页」入口：滚轮翻页、快捷键、边缘/圆点入口（边缘按钮本身在边界可能隐藏，但快捷键/滚轮必须触发回弹）；拖动中/菜单/重命名等禁止翻页的状态保持现有规则不触发。
+  - 视觉口径：与 §12.3「页之间连在一起」一致，只移动 `DesktopLayer` 的卡片/图标层，壁纸不动；不要出现空白页或页指示圆点误报新页。
+- 状态：**仅设计记录，未实现、未构建、未部署**。
