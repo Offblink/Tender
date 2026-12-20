@@ -1,6 +1,6 @@
 # Tender
 
-Tender（原 Wag）是 Windows 11 桌面外壳实验：原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。
+Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主题，而是自己长出一整套桌面：开始屏幕、替代任务栏、切换器、文件窗口与桌面图标层、通知接管、Win+R、任务管理器、铜雀应用锁、凤辣子使用时长、动态壁纸与文件解锁都在这一个 exe 里。原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32 + OpenCV**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。
 
 ![开始屏幕](docs/shots/start.png)
 
