@@ -203,6 +203,9 @@ private slots:
     void unlockScanFindsWorkingDirHolder();
     void transferProgressTotals();
     void transferKeepFinishedRetainsResults();
+    void transferLaneClassificationAndReordering();
+    void transferDualLaneParallelAndOverlap();
+    void transferPromptSerializationAndCancelAll();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
     void usageStoreQueriesAndLegacyImport();
@@ -5807,6 +5810,346 @@ void TestCore::hotkeyWinComboConsumedByWheel()
     state.onKey(HotkeyState::KeyLWin, true, false);
     r = state.onKey(HotkeyState::KeyLWin, false, false);
     QCOMPARE(r.action, QStringLiteral("start"));
+}
+
+void TestCore::transferLaneClassificationAndReordering()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QVERIFY(FileTransferService::isLightKind(QStringLiteral("rename")));
+    QVERIFY(FileTransferService::isLightKind(QStringLiteral("newFolder")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("copy")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("move")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("delete")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("restore")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("emptyRecycle")));
+    QVERIFY(!FileTransferService::isLightKind(QStringLiteral("unknownKind")));
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("src")));
+    QVERIFY(r.mkdir(QStringLiteral("dest")));
+    QVERIFY(r.mkdir(QStringLiteral("light")));
+    QVERIFY(r.mkdir(QStringLiteral("lightDest")));
+    auto p = [&](const QString &rel) { return QDir::toNativeSeparators(r.filePath(rel)); };
+    const QString blocker = p(QStringLiteral("src/block.txt"));
+    const QString f1 = p(QStringLiteral("src/f1.txt"));
+    const QString f2 = p(QStringLiteral("src/f2.txt"));
+    const QString f3 = p(QStringLiteral("src/f3.txt"));
+    const QString lightLocked = p(QStringLiteral("light/l.txt"));
+    QVERIFY(writeTestFile(blocker, "block"));
+    QVERIFY(writeTestFile(f1, "1"));
+    QVERIFY(writeTestFile(f2, "2"));
+    QVERIFY(writeTestFile(f3, "3"));
+    QVERIFY(writeTestFile(lightLocked, "light-lock"));
+    const QString destDir = p(QStringLiteral("dest"));
+    const QString lightDest = p(QStringLiteral("lightDest"));
+    HANDLE hb = CreateFileW(blocker.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hb != INVALID_HANDLE_VALUE);
+    HANDLE hl = CreateFileW(lightLocked.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hl != INVALID_HANDLE_VALUE);
+
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+        auto taskById = [&](int id) {
+            for (const QVariant &v : svc.tasks()) {
+                if (v.toMap().value(QStringLiteral("id")).toInt() == id)
+                    return v.toMap();
+            }
+            return QVariantMap();
+        };
+        auto heavyQueuedIds = [&]() {
+            QList<int> ids;
+            for (const QVariant &v : svc.tasks()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("state")).toString() == QStringLiteral("queued")
+                    && !FileTransferService::isLightKind(
+                        m.value(QStringLiteral("kind")).toString()))
+                    ids.append(m.value(QStringLiteral("id")).toInt());
+            }
+            return ids;
+        };
+
+        const int h0 = svc.enqueueMove({blocker}, destDir);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
+        const int h1 = svc.enqueueCopy({f1}, destDir);
+        const int h2 = svc.enqueueCopy({f2}, destDir);
+        const int h3 = svc.enqueueCopy({f3}, destDir);
+        QCOMPARE(heavyQueuedIds(), (QList<int>{h1, h2, h3}));
+        QCOMPARE(taskById(h1).value(QStringLiteral("light")).toBool(), false);
+        QCOMPARE(taskById(h1).value(QStringLiteral("canPin")).toBool(), false);
+        QCOMPARE(taskById(h1).value(QStringLiteral("canMoveUp")).toBool(), false);
+        QCOMPARE(taskById(h1).value(QStringLiteral("canMoveDown")).toBool(), true);
+        QCOMPARE(taskById(h2).value(QStringLiteral("canPin")).toBool(), true);
+        QCOMPARE(taskById(h3).value(QStringLiteral("canMoveDown")).toBool(), false);
+
+        QSignalSpy changed(&svc, &FileTransferService::tasksChanged);
+        QVERIFY(svc.pinTransferTask(h3));
+        QVERIFY(changed.count() > 0);
+        QCOMPARE(heavyQueuedIds(), (QList<int>{h3, h1, h2}));
+        QVERIFY(!svc.pinTransferTask(h3));
+        QVERIFY(svc.moveTransferTask(h3, 1));
+        QCOMPARE(heavyQueuedIds(), (QList<int>{h1, h3, h2}));
+        QVERIFY(svc.moveTransferTask(h3, -1));
+        QCOMPARE(heavyQueuedIds(), (QList<int>{h3, h1, h2}));
+        QVERIFY(!svc.moveTransferTask(h3, -1));
+        QVERIFY(!svc.moveTransferTask(h2, 1));
+        QVERIFY(!svc.moveTransferTask(h2, 2));
+        QVERIFY(!svc.moveTransferTask(h0, -1));
+        QVERIFY(!svc.moveTransferTask(9999, 1));
+
+        // Light lane: the locked rename stays active (its Unlock prompt is
+        // deferred behind h0's single prompt), so the newFolder behind it is queued.
+        const int lr = svc.enqueueRename(lightLocked, QStringLiteral("l2.txt"));
+        QTest::qWait(900);
+        QCOMPARE(unlockSpy.count(), 1); // single prompt instance: h0 still owns it
+        QCOMPARE(taskById(lr).value(QStringLiteral("state")).toString(),
+                 QStringLiteral("running"));
+        const int lf = svc.enqueueNewFolder(lightDest, QStringLiteral("sub"));
+        QCOMPARE(taskById(lf).value(QStringLiteral("state")).toString(),
+                 QStringLiteral("queued"));
+        QCOMPARE(taskById(lf).value(QStringLiteral("light")).toBool(), true);
+        QVERIFY(!svc.moveTransferTask(lf, -1));
+        QVERIFY(!svc.pinTransferTask(lf));
+        QVERIFY(!svc.moveTransferTask(lr, 1));
+        QCOMPARE(heavyQueuedIds(), (QList<int>{h3, h1, h2}));
+
+        svc.cancelAll();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 5000);
+    }
+    CloseHandle(hb);
+    CloseHandle(hl);
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+}
+
+void TestCore::transferDualLaneParallelAndOverlap()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("d1")));
+    QVERIFY(r.mkdir(QStringLiteral("d2")));
+    QVERIFY(r.mkdir(QStringLiteral("d3")));
+    QVERIFY(r.mkdir(QStringLiteral("d4")));
+    auto p = [&](const QString &rel) { return QDir::toNativeSeparators(r.filePath(rel)); };
+    const QString d1 = p(QStringLiteral("d1"));
+    const QString d2 = p(QStringLiteral("d2"));
+    const QString d3 = p(QStringLiteral("d3"));
+    const QString d4 = p(QStringLiteral("d4"));
+    const QString lockedA = p(QStringLiteral("d1/lockedA.txt"));
+    const QString lockedB = p(QStringLiteral("d1/lockedB.txt"));
+    const QString other = p(QStringLiteral("d3/other.txt"));
+    QVERIFY(writeTestFile(lockedA, "a"));
+    QVERIFY(writeTestFile(lockedB, "b"));
+    QVERIFY(writeTestFile(other, "other"));
+    HANDLE hA = CreateFileW(lockedA.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hA != INVALID_HANDLE_VALUE);
+    HANDLE hB = CreateFileW(lockedB.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hB != INVALID_HANDLE_VALUE);
+
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+        auto taskState = [&](int id) {
+            for (const QVariant &v : svc.tasks()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("id")).toInt() == id)
+                    return m.value(QStringLiteral("state")).toString();
+            }
+            return QString();
+        };
+
+        const int heavyMove = svc.enqueueMove({lockedA}, d2);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
+        QCOMPARE(taskState(heavyMove), QStringLiteral("waitingUnlock"));
+
+        // Non-overlapping light task finishes while heavy is still waiting.
+        const int ren = svc.enqueueRename(other, QStringLiteral("renamed.txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 5000);
+        QCOMPARE(finished.at(0).at(0).toInt(), ren);
+        QVERIFY(finished.at(0).at(1).toBool());
+        QVERIFY(QFileInfo::exists(p(QStringLiteral("d3/renamed.txt"))));
+        QCOMPARE(taskState(heavyMove), QStringLiteral("waitingUnlock"));
+
+        // Overlapping light task is deferred behind the active heavy task.
+        const int blockedFolder = svc.enqueueNewFolder(d2, QStringLiteral("blockedSub"));
+        QTest::qWait(300);
+        QCOMPARE(taskState(blockedFolder), QStringLiteral("queued"));
+        QVERIFY(!QFileInfo::exists(p(QStringLiteral("d2/blockedSub"))));
+        QCOMPARE(finished.count(), 1);
+
+        svc.handleUnlockResult(lockedA, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 8000);
+        bool sawHeavy = false;
+        bool sawFolder = false;
+        for (int i = 1; i < finished.count(); ++i) {
+            const int id = finished.at(i).at(0).toInt();
+            const bool ok = finished.at(i).at(1).toBool();
+            if (id == heavyMove) {
+                sawHeavy = true;
+                QVERIFY(!ok);
+            } else if (id == blockedFolder) {
+                sawFolder = true;
+                QVERIFY(ok);
+            }
+        }
+        QVERIFY(sawHeavy);
+        QVERIFY(sawFolder);
+        QVERIFY(QFileInfo::exists(p(QStringLiteral("d2/blockedSub"))));
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
+
+        // Reverse direction: active light waits on Unlock; overlapping heavy defers.
+        const int lr = svc.enqueueRename(lockedB, QStringLiteral("lockedB2.txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 2, 8000);
+        QCOMPARE(unlockSpy.at(1).at(0).toString(), lockedB);
+        const int heavyCopy = svc.enqueueCopy({d1}, d4);
+        QTest::qWait(300);
+        QCOMPARE(taskState(heavyCopy), QStringLiteral("queued"));
+        QVERIFY(!QFileInfo::exists(p(QStringLiteral("d4/d1/lockedA.txt"))));
+        const int before = finished.count();
+        svc.handleUnlockResult(lockedB, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= before + 2, 8000);
+        bool sawLight = false;
+        bool sawCopy = false;
+        for (int i = before; i < finished.count(); ++i) {
+            const int id = finished.at(i).at(0).toInt();
+            const bool ok = finished.at(i).at(1).toBool();
+            if (id == lr) {
+                sawLight = true;
+                QVERIFY(!ok);
+            } else if (id == heavyCopy) {
+                sawCopy = true;
+                QVERIFY(ok);
+            }
+        }
+        QVERIFY(sawLight);
+        QVERIFY(sawCopy);
+        QVERIFY(QFileInfo::exists(p(QStringLiteral("d4/d1/lockedA.txt"))));
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
+    }
+    CloseHandle(hA);
+    CloseHandle(hB);
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+}
+
+void TestCore::transferPromptSerializationAndCancelAll()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    for (const char *d : {"dA", "dB", "dC", "dD", "destA"})
+        QVERIFY(r.mkdir(QString::fromLatin1(d)));
+    auto p = [&](const QString &rel) { return QDir::toNativeSeparators(r.filePath(rel)); };
+    const QString dA = p(QStringLiteral("dA"));
+    const QString dB = p(QStringLiteral("dB"));
+    const QString dC = p(QStringLiteral("dC"));
+    const QString dD = p(QStringLiteral("dD"));
+    const QString destA = p(QStringLiteral("destA"));
+    const QString lockedA = QDir::toNativeSeparators(QDir(dA).filePath(QStringLiteral("a.txt")));
+    const QString lockedB = p(QStringLiteral("dB/b.txt"));
+    const QString lockedC = p(QStringLiteral("dC/c.txt"));
+    const QString lockedD = p(QStringLiteral("dD/d.txt"));
+    QVERIFY(writeTestFile(lockedA, "a"));
+    QVERIFY(writeTestFile(lockedB, "b"));
+    QVERIFY(writeTestFile(lockedC, "c"));
+    QVERIFY(writeTestFile(lockedD, "d"));
+    HANDLE hA = CreateFileW(lockedA.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hA != INVALID_HANDLE_VALUE);
+    HANDLE hB = CreateFileW(lockedB.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hB != INVALID_HANDLE_VALUE);
+    HANDLE hC = CreateFileW(lockedC.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hC != INVALID_HANDLE_VALUE);
+    HANDLE hD = CreateFileW(lockedD.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(hD != INVALID_HANDLE_VALUE);
+
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+        auto taskState = [&](int id) {
+            for (const QVariant &v : svc.tasks()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("id")).toInt() == id)
+                    return m.value(QStringLiteral("state")).toString();
+            }
+            return QString();
+        };
+
+        // Heavy prompt owns the single Unlock window; light prompt waits.
+        const int heavyA = svc.enqueueMove({lockedA}, destA);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
+        QCOMPARE(unlockSpy.at(0).at(0).toString(), lockedA);
+        const int lightB = svc.enqueueRename(lockedB, QStringLiteral("b2.txt"));
+        QTest::qWait(800);
+        QCOMPARE(unlockSpy.count(), 1);
+        QCOMPARE(taskState(lightB), QStringLiteral("running"));
+        QCOMPARE(taskState(heavyA), QStringLiteral("waitingUnlock"));
+
+        svc.handleUnlockResult(lockedA, false);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 2, 5000);
+        QCOMPARE(unlockSpy.at(1).at(0).toString(), lockedB);
+        QTRY_COMPARE_WITH_TIMEOUT(taskState(lightB), QStringLiteral("waitingUnlock"), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(taskState(heavyA).isEmpty(), 3000);
+        svc.handleUnlockResult(lockedB, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 5000);
+        for (int i = 0; i < finished.count(); ++i)
+            QVERIFY(!finished.at(i).at(1).toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
+
+        // cancelAll cancels both active lanes and never surfaces the queued prompt.
+        const int heavyC = svc.enqueueDelete({lockedC}, false);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 3, 5000);
+        QCOMPARE(unlockSpy.at(2).at(0).toString(), lockedC);
+        const int lightD = svc.enqueueRename(lockedD, QStringLiteral("d2.txt"));
+        QTest::qWait(800);
+        QCOMPARE(unlockSpy.count(), 3);
+        QCOMPARE(taskState(lightD), QStringLiteral("running"));
+        const int beforeCancel = finished.count();
+        svc.cancelAll();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= beforeCancel + 2, 8000);
+        QCOMPARE(unlockSpy.count(), 3);
+        QVERIFY(!QFileInfo::exists(p(QStringLiteral("dD/d2.txt"))));
+        QVERIFY(QFileInfo::exists(lockedC));
+        QVERIFY(QFileInfo::exists(lockedD));
+        bool sawC = false;
+        bool sawD = false;
+        for (int i = beforeCancel; i < finished.count(); ++i) {
+            const int id = finished.at(i).at(0).toInt();
+            const bool ok = finished.at(i).at(1).toBool();
+            if (id == heavyC) {
+                sawC = true;
+                QVERIFY(!ok);
+            } else if (id == lightD) {
+                sawD = true;
+                QVERIFY(!ok);
+            }
+        }
+        QVERIFY(sawC);
+        QVERIFY(sawD);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
+    }
+    CloseHandle(hA);
+    CloseHandle(hB);
+    CloseHandle(hC);
+    CloseHandle(hD);
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
 }
 
 QTEST_MAIN(TestCore)

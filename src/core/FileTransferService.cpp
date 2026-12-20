@@ -622,18 +622,23 @@ FileTransferService::FileTransferService(Settings *settings, QObject *parent)
     : QObject(parent)
     , m_settings(settings)
 {
-    m_pool.setMaxThreadCount(1);
+    m_lightPool.setMaxThreadCount(1);
+    m_heavyPool.setMaxThreadCount(1);
 }
 
 FileTransferService::~FileTransferService()
 {
     m_destroying.store(true);
-    if (m_exec) {
-        QMutexLocker locker(&m_exec->mutex);
-        m_exec->cancel.store(true);
-        m_exec->cond.wakeAll();
+    for (const auto &exec : m_active) {
+        if (!exec)
+            continue;
+        QMutexLocker locker(&exec->mutex);
+        exec->cancel.store(true);
+        exec->cond.wakeAll();
     }
-    m_pool.waitForDone();
+    m_active.clear();
+    m_lightPool.waitForDone();
+    m_heavyPool.waitForDone();
 }
 
 bool FileTransferService::isBusyError(int code)
@@ -1009,10 +1014,43 @@ int FileTransferService::indexOfTask(int id) const
     return -1;
 }
 
+bool FileTransferService::isLightKind(const QString &kind)
+{
+    return kind == QStringLiteral("rename") || kind == QStringLiteral("newFolder");
+}
+
 void FileTransferService::decorateTask(QVariantMap &task) const
 {
     const QString kind = task.value(QStringLiteral("kind")).toString();
     const QString state = task.value(QStringLiteral("state")).toString();
+    const bool light = isLightKind(kind);
+    task.insert(QStringLiteral("light"), light);
+    bool canPin = false;
+    bool canMoveUp = false;
+    bool canMoveDown = false;
+    if (!light && state == QStringLiteral("queued")) {
+        int pos = -1;
+        int count = 0;
+        const int id = task.value(QStringLiteral("id")).toInt();
+        for (const QVariant &v : m_tasks) {
+            const QVariantMap tm = v.toMap();
+            if (tm.value(QStringLiteral("state")).toString() != QStringLiteral("queued"))
+                continue;
+            if (isLightKind(tm.value(QStringLiteral("kind")).toString()))
+                continue;
+            if (tm.value(QStringLiteral("id")).toInt() == id)
+                pos = count;
+            ++count;
+        }
+        if (pos >= 0) {
+            canPin = pos > 0;
+            canMoveUp = pos > 0;
+            canMoveDown = pos < count - 1;
+        }
+    }
+    task.insert(QStringLiteral("canPin"), canPin);
+    task.insert(QStringLiteral("canMoveUp"), canMoveUp);
+    task.insert(QStringLiteral("canMoveDown"), canMoveDown);
     const qint64 done = task.value(QStringLiteral("bytesDone")).toLongLong();
     const qint64 total = task.value(QStringLiteral("bytesTotal")).toLongLong();
     double percent = total > 0 ? double(done) / double(total) : -1.0;
@@ -1121,7 +1159,7 @@ QString FileTransferService::batchResultSummary(const QVariantList &tasks)
 // closed with running work), results are retained for the completion notice.
 void FileTransferService::maybeCloseWhenIdle()
 {
-    if (m_runningTaskId != 0 || busy())
+    if (!m_active.isEmpty() || busy())
         return;
     if (m_keepFinished)
         return;
@@ -1134,7 +1172,7 @@ void FileTransferService::maybeCloseWhenIdle()
     }
     const int gen = ++m_completionGeneration;
     QTimer::singleShot(500, this, [this, gen]() {
-        if (gen != m_completionGeneration || m_runningTaskId != 0 || busy())
+        if (gen != m_completionGeneration || !m_active.isEmpty() || busy())
             return;
         for (const QVariant &v : m_tasks) {
             if (v.toMap().value(QStringLiteral("state")).toString()
@@ -1367,26 +1405,26 @@ void FileTransferService::cancelTask(int id)
     if (state == QStringLiteral("done") || state == QStringLiteral("failed")
         || state == QStringLiteral("cancelled") || state == QStringLiteral("skipped"))
         return;
-    if (id == m_runningTaskId && m_exec) {
+    const auto activeIt = m_active.constFind(id);
+    if (activeIt != m_active.constEnd()) {
+        const auto exec = activeIt.value();
         {
-            QMutexLocker locker(&m_exec->mutex);
-            m_exec->cancel.store(true);
-            m_exec->cond.wakeAll();
+            QMutexLocker locker(&exec->mutex);
+            exec->cancel.store(true);
+            exec->cond.wakeAll();
         }
         QVariantMap pending = t;
         pending.insert(QStringLiteral("cancelRequested"), true);
         pending.insert(QStringLiteral("message"), QStringLiteral("正在取消…"));
         m_tasks[idx] = pending;
-        if (m_promptType == QStringLiteral("conflict")) {
-            m_conflictInfo.clear();
-            m_promptType.clear();
-            emit promptChanged();
-        } else if (m_promptType == QStringLiteral("error")) {
-            m_errorInfo.clear();
-            m_promptType.clear();
+        const bool ownedPrompt = m_promptTaskId == id;
+        if (ownedPrompt) {
+            clearPromptUi();
             emit promptChanged();
         }
         notifyTasksChanged();
+        if (ownedPrompt && !m_suppressPromptNext)
+            promptNextPending();
         return;
     }
     if (probeMode) {
@@ -1407,7 +1445,9 @@ void FileTransferService::cancelTask(int id)
 
 void FileTransferService::cancelAll()
 {
-    const int running = m_runningTaskId;
+    QList<int> activeIds;
+    for (auto it = m_active.constBegin(); it != m_active.constEnd(); ++it)
+        activeIds.append(it.key());
     for (int i = m_tasks.size() - 1; i >= 0; --i) {
         const QVariantMap t = m_tasks.at(i).toMap();
         const int id = t.value(QStringLiteral("id")).toInt();
@@ -1415,7 +1455,7 @@ void FileTransferService::cancelAll()
         if (s == QStringLiteral("done") || s == QStringLiteral("failed")
             || s == QStringLiteral("cancelled") || s == QStringLiteral("skipped"))
             continue;
-        if (id == running && running != 0)
+        if (activeIds.contains(id))
             continue; // handled below
         if (t.value(QStringLiteral("probeMode")).toBool()) {
             QVariantMap m = t;
@@ -1426,12 +1466,86 @@ void FileTransferService::cancelAll()
             m_tasks.removeAt(i);
         }
     }
-    if (running != 0)
-        cancelTask(running);
-    else {
+    if (!activeIds.isEmpty()) {
+        bool hadPrompt = false;
+        m_suppressPromptNext = true;
+        for (int id : activeIds) {
+            if (m_promptTaskId == id)
+                hadPrompt = true;
+            cancelTask(id);
+        }
+        m_suppressPromptNext = false;
+        if (hadPrompt)
+            promptNextPending();
+    } else {
         notifyTasksChanged();
         maybeCloseWhenIdle();
     }
+}
+
+bool FileTransferService::moveTransferTask(int id, int delta)
+{
+    if (delta != -1 && delta != 1)
+        return false;
+    QList<int> heavyRows;
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        const QVariantMap t = m_tasks.at(i).toMap();
+        if (t.value(QStringLiteral("state")).toString() != QStringLiteral("queued"))
+            continue;
+        if (isLightKind(t.value(QStringLiteral("kind")).toString()))
+            continue;
+        heavyRows.append(i);
+    }
+    int pos = -1;
+    for (int p = 0; p < heavyRows.size(); ++p) {
+        if (m_tasks.at(heavyRows.at(p)).toMap().value(QStringLiteral("id")).toInt() == id) {
+            pos = p;
+            break;
+        }
+    }
+    if (pos < 0)
+        return false;
+    const int target = pos + delta;
+    if (target < 0 || target >= heavyRows.size())
+        return false;
+    const int a = heavyRows.at(pos);
+    const int b = heavyRows.at(target);
+    QVariant va = m_tasks.at(a);
+    QVariant vb = m_tasks.at(b);
+    m_tasks[a] = vb;
+    m_tasks[b] = va;
+    notifyTasksChanged();
+    pumpQueue();
+    return true;
+}
+
+bool FileTransferService::pinTransferTask(int id)
+{
+    QList<int> heavyRows;
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        const QVariantMap t = m_tasks.at(i).toMap();
+        if (t.value(QStringLiteral("state")).toString() != QStringLiteral("queued"))
+            continue;
+        if (isLightKind(t.value(QStringLiteral("kind")).toString()))
+            continue;
+        heavyRows.append(i);
+    }
+    int pos = -1;
+    for (int p = 0; p < heavyRows.size(); ++p) {
+        if (m_tasks.at(heavyRows.at(p)).toMap().value(QStringLiteral("id")).toInt() == id) {
+            pos = p;
+            break;
+        }
+    }
+    if (pos <= 0)
+        return false;
+    const int from = heavyRows.at(pos);
+    const int to = heavyRows.at(0);
+    const QVariant moved = m_tasks.takeAt(from);
+    m_tasks.insert(to, moved);
+    notifyTasksChanged();
+    pumpQueue();
+    return true;
 }
 
 void FileTransferService::retryTask(int id)
@@ -1494,10 +1608,23 @@ void FileTransferService::clearFinished()
     notifyTasksChanged();
 }
 
+void FileTransferService::clearPromptUi()
+{
+    m_promptTaskId = 0;
+    m_promptType.clear();
+    m_conflictInfo.clear();
+    m_errorInfo.clear();
+}
+
 void FileTransferService::resolveConflict(const QString &policy)
 {
-    if (!m_exec || m_promptType != QStringLiteral("conflict"))
+    if (m_promptType != QStringLiteral("conflict"))
         return;
+    const int taskId = m_promptTaskId;
+    const auto it = m_active.constFind(taskId);
+    if (it == m_active.constEnd() || !it.value())
+        return;
+    const auto exec = it.value();
     QString answer = policy;
     QString applyPolicy;
     if (policy == QStringLiteral("allKeepBoth") || policy == QStringLiteral("applyAll")) {
@@ -1511,16 +1638,15 @@ void FileTransferService::resolveConflict(const QString &policy)
         applyPolicy = QStringLiteral("skip");
     }
     {
-        QMutexLocker locker(&m_exec->mutex);
+        QMutexLocker locker(&exec->mutex);
         if (!applyPolicy.isEmpty())
-            m_exec->applyAllConflictPolicy = applyPolicy;
-        m_exec->answer = answer;
-        m_exec->answered = true;
-        m_exec->cond.wakeAll();
+            exec->applyAllConflictPolicy = applyPolicy;
+        exec->answer = answer;
+        exec->answered = true;
+        exec->cond.wakeAll();
     }
-    m_promptType.clear();
-    m_conflictInfo.clear();
-    const int idx = indexOfTask(m_runningTaskId);
+    clearPromptUi();
+    const int idx = indexOfTask(taskId);
     if (idx >= 0) {
         QVariantMap t = m_tasks.at(idx).toMap();
         t.insert(QStringLiteral("state"), QStringLiteral("running"));
@@ -1529,12 +1655,18 @@ void FileTransferService::resolveConflict(const QString &policy)
     }
     emit promptChanged();
     notifyTasksChanged();
+    promptNextPending();
 }
 
 void FileTransferService::resolveError(const QString &choice)
 {
-    if (!m_exec || m_promptType != QStringLiteral("error"))
+    if (m_promptType != QStringLiteral("error"))
         return;
+    const int taskId = m_promptTaskId;
+    const auto it = m_active.constFind(taskId);
+    if (it == m_active.constEnd() || !it.value())
+        return;
+    const auto exec = it.value();
     QString answer = choice;
     bool skipAll = false;
     bool cancelTask = false;
@@ -1550,18 +1682,17 @@ void FileTransferService::resolveError(const QString &choice)
         cancelTask = true;
     }
     {
-        QMutexLocker locker(&m_exec->mutex);
+        QMutexLocker locker(&exec->mutex);
         if (skipAll)
-            m_exec->skipAllErrors = true;
+            exec->skipAllErrors = true;
         if (cancelTask)
-            m_exec->cancel.store(true);
-        m_exec->answer = answer;
-        m_exec->answered = true;
-        m_exec->cond.wakeAll();
+            exec->cancel.store(true);
+        exec->answer = answer;
+        exec->answered = true;
+        exec->cond.wakeAll();
     }
-    m_promptType.clear();
-    m_errorInfo.clear();
-    const int idx = indexOfTask(m_runningTaskId);
+    clearPromptUi();
+    const int idx = indexOfTask(taskId);
     if (idx >= 0) {
         QVariantMap t = m_tasks.at(idx).toMap();
         t.insert(QStringLiteral("state"), QStringLiteral("running"));
@@ -1570,23 +1701,29 @@ void FileTransferService::resolveError(const QString &choice)
     }
     emit promptChanged();
     notifyTasksChanged();
+    promptNextPending();
 }
 
 void FileTransferService::handleUnlockResult(const QString &path, bool ok)
 {
     Q_UNUSED(path);
-    if (!m_exec || m_promptType != QStringLiteral("unlock"))
+    if (m_promptType != QStringLiteral("unlock"))
         return;
+    const int taskId = m_promptTaskId;
+    const auto it = m_active.constFind(taskId);
+    if (it == m_active.constEnd() || !it.value())
+        return;
+    const auto exec = it.value();
     {
-        QMutexLocker locker(&m_exec->mutex);
-        if (m_exec->promptType != QStringLiteral("unlock"))
+        QMutexLocker locker(&exec->mutex);
+        if (exec->promptType != QStringLiteral("unlock"))
             return;
-        m_exec->answer = ok ? QStringLiteral("retry") : QStringLiteral("cancel");
-        m_exec->answered = true;
-        m_exec->cond.wakeAll();
+        exec->answer = ok ? QStringLiteral("retry") : QStringLiteral("cancel");
+        exec->answered = true;
+        exec->cond.wakeAll();
     }
-    m_promptType.clear();
-    const int idx = indexOfTask(m_runningTaskId);
+    clearPromptUi();
+    const int idx = indexOfTask(taskId);
     if (idx >= 0) {
         QVariantMap t = m_tasks.at(idx).toMap();
         t.insert(QStringLiteral("state"), QStringLiteral("running"));
@@ -1596,6 +1733,9 @@ void FileTransferService::handleUnlockResult(const QString &path, bool ok)
     }
     emit promptChanged();
     notifyTasksChanged();
+    // ShellController::closeUnlockWindow calls this while the unlock window is
+    // still tearing down; defer the next prompt so it cannot reopen reentrantly.
+    QTimer::singleShot(0, this, [this]() { promptNextPending(); });
 }
 
 void FileTransferService::seedDemo()
@@ -1636,20 +1776,90 @@ void FileTransferService::seedDemo()
     notifyTasksChanged();
 }
 
-void FileTransferService::pumpQueue()
+namespace {
+
+QStringList transferTaskPaths(const QVariantMap &task)
 {
-    if (m_destroying.load() || m_runningTaskId != 0)
-        return;
-    int idx = -1;
-    for (int i = 0; i < m_tasks.size(); ++i) {
-        if (m_tasks.at(i).toMap().value(QStringLiteral("state")).toString()
-            == QStringLiteral("queued")) {
-            idx = i;
-            break;
+    QStringList paths = task.value(QStringLiteral("sources")).toStringList();
+    const QString kind = task.value(QStringLiteral("kind")).toString();
+    const QString newName = task.value(QStringLiteral("newName")).toString();
+    const QString destDir = task.value(QStringLiteral("destDir")).toString();
+    if (kind == QStringLiteral("rename") && !paths.isEmpty() && !newName.trimmed().isEmpty()) {
+        paths.append(QDir(QFileInfo(paths.first()).absolutePath()).filePath(newName));
+    } else if (kind == QStringLiteral("newFolder") && !paths.isEmpty()
+               && !newName.trimmed().isEmpty()) {
+        paths.append(QDir(paths.first()).filePath(newName));
+    } else if (!destDir.isEmpty()) {
+        paths.append(destDir);
+    }
+    paths.removeAll(QString());
+    return paths;
+}
+
+bool transferTasksOverlap(const QVariantMap &a, const QVariantMap &b)
+{
+    const QStringList pa = transferTaskPaths(a);
+    const QStringList pb = transferTaskPaths(b);
+    for (const QString &x : pa) {
+        for (const QString &y : pb) {
+            if (FileTransferService::isDescendantOrSelf(x, y)
+                || FileTransferService::isDescendantOrSelf(y, x))
+                return true;
         }
     }
-    if (idx < 0)
+    return false;
+}
+
+} // namespace
+
+int FileTransferService::laneTaskId(Lane lane) const
+{
+    return lane == LightLane ? m_lightTaskId : m_heavyTaskId;
+}
+
+void FileTransferService::setLaneTaskId(Lane lane, int id)
+{
+    if (lane == LightLane)
+        m_lightTaskId = id;
+    else
+        m_heavyTaskId = id;
+}
+
+void FileTransferService::pumpQueue()
+{
+    if (m_destroying.load())
         return;
+    pumpLane(LightLane);
+    pumpLane(HeavyLane);
+}
+
+void FileTransferService::pumpLane(Lane lane)
+{
+    if (m_destroying.load() || laneTaskId(lane) != 0)
+        return;
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        const QVariantMap t = m_tasks.at(i).toMap();
+        if (t.value(QStringLiteral("state")).toString() != QStringLiteral("queued"))
+            continue;
+        const QString kind = t.value(QStringLiteral("kind")).toString();
+        const Lane taskLane = isLightKind(kind) ? LightLane : HeavyLane;
+        if (taskLane != lane)
+            continue;
+        // Path overlap protection against the other lane's active task:
+        // defer this lane's queue head (FIFO) until the other task finishes.
+        const int otherId = laneTaskId(lane == LightLane ? HeavyLane : LightLane);
+        if (otherId != 0) {
+            const int otherIdx = indexOfTask(otherId);
+            if (otherIdx >= 0 && transferTasksOverlap(t, m_tasks.at(otherIdx).toMap()))
+                return;
+        }
+        startLaneTask(i, lane);
+        return;
+    }
+}
+
+void FileTransferService::startLaneTask(int idx, Lane lane)
+{
     QVariantMap task = m_tasks.at(idx).toMap();
     const int id = task.value(QStringLiteral("id")).toInt();
     auto exec = std::make_shared<ExecutionState>();
@@ -1658,12 +1868,9 @@ void FileTransferService::pumpQueue()
     exec->probeConflict = task.value(QStringLiteral("probeConflict")).toString();
     exec->probeError = task.value(QStringLiteral("probeError")).toString();
     exec->probeUnlock = task.value(QStringLiteral("probeUnlock")).toString();
-    m_runningTaskId = id;
+    m_active.insert(id, exec);
+    setLaneTaskId(lane, id);
     ++m_completionGeneration;
-    m_promptType.clear();
-    m_conflictInfo.clear();
-    m_errorInfo.clear();
-    m_exec = exec;
     task.insert(QStringLiteral("state"), QStringLiteral("running"));
     task.insert(QStringLiteral("cancelRequested"), false);
     task.insert(QStringLiteral("message"), QStringLiteral("正在处理…"));
@@ -1674,14 +1881,15 @@ void FileTransferService::pumpQueue()
     m_tasks[idx] = task;
     notifyTasksChanged();
 
-    m_pool.start(new FunctionRunnable([this, id, task, exec]() { runTaskWorker(id, task, exec); }));
+    QThreadPool &pool = lane == LightLane ? m_lightPool : m_heavyPool;
+    pool.start(new FunctionRunnable([this, id, task, exec]() { runTaskWorker(id, task, exec); }));
 
-    if (!exec->probeMode) {
-        // 传输窗口仅在操作耗时较长（>1.2s）时出现，避免小文件操作闪窗。
+    if (!exec->probeMode && lane == HeavyLane) {
+        // 传输窗口仅在重通道操作耗时较长（>1.2s）时出现，避免小文件操作闪窗。
         // 等待 Unlock / 等待冲突 / 等待错误处理的项由对应窗口接管，不弹传输窗；
-        // 重命名只可能因占用走 Unlock，也永远不弹传输窗。
+        // 轻通道（rename/newFolder）永远不弹传输窗。
         QTimer::singleShot(1200, this, [this, id]() {
-            if (m_runningTaskId != id)
+            if (m_destroying.load() || m_heavyTaskId != id || !m_active.contains(id))
                 return;
             const int taskIndex = indexOfTask(id);
             if (taskIndex < 0)
@@ -1692,7 +1900,7 @@ void FileTransferService::pumpQueue()
                 || state == QStringLiteral("waitingConflict")
                 || state == QStringLiteral("waitingError"))
                 return;
-            if (t.value(QStringLiteral("kind")).toString() == QStringLiteral("rename"))
+            if (isLightKind(t.value(QStringLiteral("kind")).toString()))
                 return;
             emit windowRequested();
         });
@@ -1715,7 +1923,7 @@ void FileTransferService::postProgressFromWorker(int taskId, qint64 bytesDone, i
 void FileTransferService::onWorkerProgress(int taskId, qint64 bytesDone, int itemsDone,
                                            qint64 bytesTotal, const QString &message)
 {
-    if (taskId != m_runningTaskId)
+    if (!m_active.contains(taskId))
         return;
     const int idx = indexOfTask(taskId);
     if (idx < 0)
@@ -1782,10 +1990,15 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
                                            const QStringList &producedPaths,
                                            const QStringList &failed)
 {
-    if (taskId != m_runningTaskId)
+    if (!m_active.contains(taskId))
         return;
     const int idx = indexOfTask(taskId);
     QVariantMap t = idx >= 0 ? m_tasks.at(idx).toMap() : QVariantMap();
+    const QString finishedKind = t.value(QStringLiteral("kind")).toString();
+    const Lane finishedLane = isLightKind(finishedKind) ? LightLane : HeavyLane;
+    m_active.remove(taskId);
+    if (laneTaskId(finishedLane) == taskId)
+        setLaneTaskId(finishedLane, 0);
     const bool probeMode = t.value(QStringLiteral("probeMode")).toBool();
     const bool discard = idx >= 0 && !probeMode && !m_keepFinished
         && (state == QStringLiteral("failed") || state == QStringLiteral("cancelled"));
@@ -1825,13 +2038,15 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
         && produced.size() == t.value(QStringLiteral("sources")).toList().size();
     const bool clearCut = t.value(QStringLiteral("clearClipboardAfter")).toBool() && allSucceeded;
     const bool existed = idx >= 0;
-    m_runningTaskId = 0;
-    m_exec.reset();
-    m_promptType.clear();
-    if (m_conflictInfo.value(QStringLiteral("taskId")).toInt() == taskId)
-        m_conflictInfo.clear();
-    if (m_errorInfo.value(QStringLiteral("taskId")).toInt() == taskId)
-        m_errorInfo.clear();
+    const bool hadPrompt = m_promptTaskId == taskId;
+    if (hadPrompt) {
+        clearPromptUi();
+    } else {
+        if (m_conflictInfo.value(QStringLiteral("taskId")).toInt() == taskId)
+            m_conflictInfo.clear();
+        if (m_errorInfo.value(QStringLiteral("taskId")).toInt() == taskId)
+            m_errorInfo.clear();
+    }
     emit promptChanged();
     notifyTasksChanged();
     emit taskFinished(taskId, state == QStringLiteral("done"), produced);
@@ -1857,6 +2072,8 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
         emit transferFinished(selectNames, clearCut, wasDelete);
     pumpQueue();
     maybeCloseWhenIdle();
+    if (hadPrompt)
+        promptNextPending();
 }
 
 void FileTransferService::appendDecision(int taskId, const QString &type, const QString &path,
@@ -1880,14 +2097,36 @@ void FileTransferService::appendDecision(int taskId, const QString &type, const 
     m_tasks[idx] = t;
 }
 
-void FileTransferService::onWorkerPrompt()
+void FileTransferService::promptNextPending()
 {
-    if (!m_exec)
+    if (m_promptTaskId != 0 || m_destroying.load())
         return;
-    ExecutionState *exec = m_exec.get();
-    const int taskId = exec->taskId.load();
-    if (taskId != m_runningTaskId)
+    for (const QVariant &v : m_tasks) {
+        const int id = v.toMap().value(QStringLiteral("id")).toInt();
+        const auto it = m_active.constFind(id);
+        if (it == m_active.constEnd() || !it.value())
+            continue;
+        const auto exec = it.value();
+        bool pending = false;
+        {
+            QMutexLocker locker(&exec->mutex);
+            pending = exec->promptActive && !exec->answered && !exec->cancel.load();
+        }
+        if (!pending)
+            continue;
+        onWorkerPrompt(id);
+        if (m_promptTaskId != 0)
+            return;
+    }
+}
+
+void FileTransferService::onWorkerPrompt(int taskId)
+{
+    const auto it = m_active.constFind(taskId);
+    if (it == m_active.constEnd() || !it.value())
         return;
+    const auto execHolder = it.value();
+    ExecutionState *exec = execHolder.get();
     QString type;
     QString path;
     QString target;
@@ -1896,6 +2135,8 @@ void FileTransferService::onWorkerPrompt()
     int code = 0;
     {
         QMutexLocker locker(&exec->mutex);
+        if (exec->cancel.load() || !exec->promptActive)
+            return;
         type = exec->promptType;
         path = exec->promptPath;
         target = exec->promptTarget;
@@ -1931,7 +2172,17 @@ void FileTransferService::onWorkerPrompt()
         }
         return;
     }
+    // Prompt dialogs and the Unlock window are single instances: only one
+    // task may own the prompt at a time. Other waiting tasks keep waiting in
+    // their worker until the current prompt resolves and promptNextPending()
+    // picks them up.
+    if (m_promptTaskId != 0 && m_promptTaskId != taskId)
+        return;
     const int idx = indexOfTask(taskId);
+    const QString taskKind = idx >= 0
+        ? m_tasks.at(idx).toMap().value(QStringLiteral("kind")).toString()
+        : QString();
+    const bool lightTask = isLightKind(taskKind);
     if (type == QStringLiteral("conflict")) {
         m_promptTaskId = taskId;
         m_promptType = QStringLiteral("conflict");
@@ -1941,9 +2192,7 @@ void FileTransferService::onWorkerPrompt()
                     renameConflict ? QStringLiteral("renameConflict")
                                    : QStringLiteral("nameConflict"));
         info.insert(QStringLiteral("taskId"), taskId);
-        info.insert(QStringLiteral("kind"),
-                    idx >= 0 ? m_tasks.at(idx).toMap().value(QStringLiteral("kind")).toString()
-                             : QString());
+        info.insert(QStringLiteral("kind"), taskKind);
         info.insert(QStringLiteral("path"), path);
         info.insert(QStringLiteral("targetPath"), target);
         info.insert(QStringLiteral("sourceName"), QFileInfo(path).fileName());
@@ -1963,16 +2212,15 @@ void FileTransferService::onWorkerPrompt()
         }
         emit promptChanged();
         notifyTasksChanged();
-        emit windowRequested();
+        if (!lightTask)
+            emit windowRequested();
     } else if (type == QStringLiteral("error")) {
         m_promptTaskId = taskId;
         m_promptType = QStringLiteral("error");
         QVariantMap info;
         info.insert(QStringLiteral("type"), QStringLiteral("error"));
         info.insert(QStringLiteral("taskId"), taskId);
-        info.insert(QStringLiteral("kind"),
-                    idx >= 0 ? m_tasks.at(idx).toMap().value(QStringLiteral("kind")).toString()
-                             : QString());
+        info.insert(QStringLiteral("kind"), taskKind);
         info.insert(QStringLiteral("path"), path);
         info.insert(QStringLiteral("targetPath"), target);
         info.insert(QStringLiteral("errorCode"), code);
@@ -1989,7 +2237,8 @@ void FileTransferService::onWorkerPrompt()
         }
         emit promptChanged();
         notifyTasksChanged();
-        emit windowRequested();
+        if (!lightTask)
+            emit windowRequested();
     } else if (type == QStringLiteral("unlock")) {
         m_promptTaskId = taskId;
         m_promptType = QStringLiteral("unlock");
@@ -2099,12 +2348,16 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         }
         if (m_destroying.load())
             return QStringLiteral("cancel");
-        QMetaObject::invokeMethod(this, [this]() { onWorkerPrompt(); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            this, [this, taskId]() { onWorkerPrompt(taskId); }, Qt::QueuedConnection);
         QMutexLocker locker(&exec->mutex);
         while (!exec->answered && !exec->cancel.load() && !m_destroying.load())
             exec->cond.wait(&exec->mutex, 100);
-        if (m_destroying.load() || exec->cancel.load())
+        if (m_destroying.load() || exec->cancel.load()) {
+            exec->answered = false;
+            exec->promptActive = false;
             return QStringLiteral("cancel");
+        }
         exec->answered = false;
         exec->promptActive = false;
         return exec->answer;
