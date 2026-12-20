@@ -1624,3 +1624,61 @@
 - `ctest --preset windows-msvc-release`：core **84 passed, 1 failed**（仍为既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - 真机探针（scratch dist-smoke）：`--unlock-scan` 目录目标命中子文件句柄持有者 powershell 与 CWD 持有者 ping；15k 文件目录 rename `--transfer-probe` 旧 build 6.53s → 新 build 0.27s；`--show-transfer` QML 冒烟无告警。
 - 部署 `dist\Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `4ba8b14ba042c8f38e76f922c20f2df5433b986dfe829a2f148b361ab10123ff`；新实例 pid `10104` Responding，桌面层/taskbar 正常。
+
+## 49. 2026-12-20 第二十八轮（传输窗口最小化 + 关闭通知；已实现并部署）
+
+> 用户最终口径（已确认，可直接据此实现）：传输窗口加最小化按钮；最小化与关闭语义分离。**最小化**→留存在 Tender 任务栏，全部完成后窗口自动消失、任务栏按钮撤掉（消失即完成提示）。**关闭**→不进任务栏（clean）；若仍有进行中任务，在通知中心挂一条「传输中」通知：**不在屏幕上常驻**（Toast 走普通短暂显示），**在通知中心里不允许清除**，**点击可重新弹出传输窗口**；完成后再弹「完成通知」。其他细节见 §49.3 的已接受项。
+
+### 49.1 最小化（—）
+
+- `qml/TransferWindow.qml` 标题栏 ✕ 左侧加「—」按钮 → `App.minimizeTransferWindow()` → `QQuickWindow::showMinimized()`（可选复用 FileWindow 的 120ms 缩放淡出）；保留现有 `onClosing` 拦截。
+- 传输窗在「可见/最小化」期间注册进 `WindowTracker`：`registerOwnWindow(hwnd, "传输 — Tender", "glyph:tender")` → Tender 任务栏出现「传输」按钮；点击规则同普通窗口：可见+前台→最小化，最小化→恢复置前，可见+后台→置前（`taskbarWindowClicked` 可加传输窗 `playMinimize` 特判，可选）。
+- 标题可随 `tasksChanged` 更新（如「传输 · 进行中 1」），便于最小化时从任务栏看到状态。
+- 全部任务结束（`FileTransferService::maybeCloseWhenIdle` 500ms 清空任务 + `closeWindowRequested`）：若窗口处于最小化 → 清空任务、隐藏窗口、`unregisterOwnWindow` 注销任务栏按钮。**任务栏按钮消失即完成提示，不发通知。**
+- 最小化期间来新任务（`windowRequested`）：**保持最小化**，不自动恢复/置前，只更新标题（用户确认）。
+- Win+D：`enterShowDesktop/leaveShowDesktop` 的 `m_showDesktopTransferVisible` 只记录「可见且未最小化」的传输窗；最小化状态保持最小化，不误当可见窗口保存/恢复。
+
+### 49.2 关闭（✕ / 底部「关闭」/ Esc）与「传输中」/「完成」通知
+
+- 关闭：`closeTransferWindow()` → `clearFinished()` + 淡出隐藏；**不注册任务栏按钮**（若最小化过需注销）。
+- 仍有进行中/排队任务时：挂一条「传输中」通知并弹出短暂 Toast（普通 5s 自动隐藏，**不常驻屏幕**）。
+- 「传输中」通知在通知中心（Win11 风格自绘 `NotificationCenter`，Tender 任务栏铃铛 / Win+N 打开）里的行为：
+  - **不允许清除**：该行不显示关闭 X；`全部清除`（`clearNotificationHistory`）跳过它；`dismissNotificationHistory(key)` 对运行中项忽略；`dismissNotification/hideNotification` 只影响 Toast 显隐，不删除中心里的运行中项。
+  - **点击可重新弹出**：点击 Toast 卡片或通知中心该行 → `showTransferWindow()` 重新打开传输窗口；运行中常驻项随窗口打开自动撤掉（状态交回窗口）；若再次关闭且任务仍在跑则重新挂上。
+  - 通知列表条目用 `ShellController` 虚拟项（`kind:"transfer"`, `transferState:"running"`，固定 key 如 `transfer:active`，同 `kind:"routine"` 先例，不进 `NotificationService` 持久化 JSON）。
+- 任务全部完成/失败/取消（`closeWindowRequested` / busy→idle）：撤掉「传输中」项，替换为**完成通知**（`kind:"transfer"`, `transferState:"done"`）：Toast 弹出 + 进通知列表（可 X / 可全部清除，普通通知）；正文给出结果摘要（如「完成 N · 失败 M · 已取消 K」/ `summaryText`）；调用 `MessageBeep(MB_ICONASTERISK)` 提示音；点击打开传输窗口。
+- **保留结果**（用户确认）：关闭隐藏期间完成时保留这批已完成/失败任务结果，直到：从完成通知打开窗口、清除完成通知、或发起新任务；避免点通知打开空列表。
+- 新增「传输中」/「完成」通知的图标用 Tender glyph（或空 iconKey 走 Tender 图标），来源名「传输」，时间 `HH:mm`。
+
+### 49.3 已接受细节（用户确认）与实现落点
+
+- 已接受：① 传输中通知不常驻屏幕（Toast 普通短暂显示）；② 关闭状态下完成通知点击后保留本批任务结果供查看；③ 最小化期间新任务保持最小化只更新标题。
+- 代码落点：
+  - `qml/TransferWindow.qml`：标题栏「—」按钮 + 调用 `App.minimizeTransferWindow()`。
+  - `src/shell/ShellController.{h,cpp}`：
+    - 新增状态：最小化/关闭态、`m_transferNoticeState`（none/running/done）、本批结果摘要、Toast 是否仍活跃（`notifications()` 含 running 项，5s 后由 `hideNotification` 仅撤 Toast；`notificationHistory()` 在隐藏+运行中始终含 running 项）。
+    - 新 `Q_INVOKABLE`：`minimizeTransferWindow()`、`openTransferFromNotification()`（或复用 `showTransferWindow()` 并消费通知）；`showTransferWindow()` 需处理最小化恢复（`showNormal` + 注册任务栏）、`closeTransferWindow()` 负责隐藏+注销任务栏+按 `busy()` 挂通知；`closeWindowRequested` 处理完成/替换通知/注销。
+    - 连接 `m_transfer->tasksChanged`/`taskCompleted` 更新任务栏标题与结果摘要；`WindowTracker::registerOwnWindow/unregisterOwnWindow` 生命周期。
+    - `notifications()` / `notificationHistory()` 返回 transfer 虚拟项；`activateNotification` / `activateNotificationHistory` / `dismissNotification` / `dismissNotificationHistory` / `hideNotification` / `clearNotificationHistory` 全部加 transfer 分支（运行中不可清除、点击打开窗口）。
+  - `FileTransferService`：为「关闭隐藏期间保留结果」加开关（建议 `setKeepFinished(bool)` 或等价机制，由 ShellController 控制）：hold 时 `maybeCloseWhenIdle` 不清空已完成任务、不发隐藏关闭（或发空闲事件由 ShellController 决策）；失败/取消任务当前在 `onWorkerFinished` 直接丢弃，hold 模式需保留供结果列表展示与摘要统计；打开窗口/清完成通知/新任务时释放并恢复原清空逻辑。
+  - `qml/NotificationToast.qml`：`keyOf()` 支持 `transfer:*`；`kind==="transfer"` 卡片来源图标/名称、运行中无 Get It/无关闭动作、5s 自动隐藏（`App.hideNotification` 只撤 Toast）；点击卡片打开传输窗。`qml/NotificationCenter.qml`：行渲染 `kind==="transfer"`，运行中隐藏 X，点击行打开传输窗；`全部清除` 不清运行中项。
+- 验收（实现时）：QML 冒烟 `--show-transfer` 截图确认「—」；scratch 下最小化 `IsIconic(hwnd)`、任务栏按钮出现/完成消失；关闭→Toast 5s 消失但通知中心保留→X/全部清除无效→点击重开传输窗；完成→完成通知+提示音+通知中心可清除→点击打开能看到结果；最小化期间新任务保持最小化；ctest 基线 84 passed + 1 既有日期用例失败（tokens 通过）。
+
+### 49.4 实现记录（2026-12-20）
+
+- **FileTransferService**：新增 `setKeepFinished(bool)`（`keepFinished()` 只读）与静态 `batchResultSummary(tasks)`（「完成 N · 失败 M · 已取消 K」，`skipped` 计入已取消）。`keepFinished` 开启时：`maybeCloseWhenIdle` 不清任务也不发 `closeWindowRequested`；`onWorkerFinished` 不丢弃 failed/cancelled 任务（保留供结果列表与摘要）。空闲且存在已完成/失败/取消任务时入队新任务会先释放旧批次（清掉终态任务并关闭 hold），使完成摘要只覆盖新批次。
+- **ShellController**：
+  - 新 `Q_INVOKABLE`：`minimizeTransferWindow()`、`openTransferFromNotification()`、`hideTransferToast()`。
+  - 状态：`m_transferNoticeState`（"" / "running" / "done"）、`m_transferSummary`、`m_transferNoticeTimestamp`、`m_transferToastVisible`、`m_transferOwnRegistered`、`m_transferOwnTitle`。
+  - 最小化：`showMinimized()` 前 `registerOwnWindow(hwnd, transferOwnWindowTitle(), "glyph:tender")`；标题随 `tasksChanged` 更新为「传输 · 进行中 N」/「传输 — Tender」（仅在变化时重注册）；`windowRequested` 在最小化时不恢复/不置前；`closeWindowRequested` 先注销任务栏按钮再隐藏（最小化态直接 hide）；`showTransferWindow()` 遇最小化 `showNormal()` 恢复并重新注册置前。
+  - 关闭：`closeTransferWindow()` 先 `clearFinished()`、注销任务栏按钮、隐藏/淡出；若 `busy()` 则 `setKeepFinished(true)` 并挂 running 通知（Toast 可见、5s 自动 `hideTransferToast()` 仅撤 Toast）。`tasksChanged` 在 closed+running 且队列转空闲时生成 done 通知（`batchResultSummary`、Toast 重新弹出、`MessageBeep(MB_ICONASTERISK)`）；`consumeTransferNotification()` 在打开传输窗时撤通知并 `setKeepFinished(false)`（保留已显示任务，不自动清理）；`discardTransferResults()` 在清除完成通知/全部清除时清结果。
+  - 通知列表：`notifications()`（Toast）含 transfer 项仅当 `m_transferToastVisible`；`notificationHistory()`（通知中心）在 `m_transferNoticeState` 非空时始终含 transfer 项（key `transfer:running` / `transfer:done`，`kind:"transfer"`，`transferState`，`appName:"传输"`，iconKey 空由 QML 画 Tender glyph）。`activateNotificationHistory` 遇 `transfer:*` 打开传输窗；`dismissNotificationHistory` 仅允许清除 done（running 忽略）；`clearNotificationHistory` 跳过 running、清除 done 并释放保留结果。
+  - Win+D：`enterShowDesktop` 只保存「可见且未最小化」的传输窗；`onHotkeyShowDesktop` 的重开检测忽略最小化传输窗；`leaveShowDesktop` 恢复后重新注册任务栏项。
+  - 通知对话框类 API 保留原签名；QML 对 transfer 项走专用 `hideTransferToast()` / `openTransferFromNotification()`，避免与 test 通知 `id=0` 冲突。
+- **QML**：`TransferWindow.qml` 标题栏 ✕ 左侧加「—」按钮（`App.minimizeTransferWindow()`），标题 Row 右锚改为 `minimizeButton.left`，底部提示改为「完成后自动关闭 · 最小化到任务栏 · 关闭后任务继续在后台执行」。`NotificationToast.qml`/`NotificationCenter.qml`：增加 `transferState` role；`kind==="transfer"` 用 `FileGlyph kind:"tender"`、来源名 accent 色；Toast 运行中无 Get It、5s 自动隐藏走 `hideTransferToast()`；点击卡片/行 → `openTransferFromNotification()`；中心运行中行不显示 X，done 行可 X/全部清除。
+- **测试**：新增 `transferKeepFinishedRetainsResults`（hold 时成功结果保留不自动关闭；入队新任务释放旧结果并恢复自动清理；hold 时取消任务保留且摘要为「完成 0 · 失败 0 · 已取消 1」；`batchResultSummary` 计数含 skipped）。`ctest --preset windows-msvc-release`：core **85 passed, 1 failed**（唯一失败为既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- **验证（scratch dist-smoke，`TENDER_CONFIG_DIR` 隔离，`taskbar.mode=metro` 时验证任务栏）**：
+  - `--show-transfer` 截图确认「—」按钮与底部提示；任务栏出现「传输 · 进行中 2」按钮；点击「—」后 `IsIconic(hwnd)=true` 且任务栏按钮保留；点击任务栏该按钮恢复可见。
+  - 点击 ✕：窗口隐藏，右下角「传输中 / 进行中 1 · 等待 1」Toast 出现（无 Get It）；点击 Toast 重新打开传输窗；再次关闭后 Toast 5s 自动消失、窗口保持隐藏。
+  - `--show-transfer --show-notification-center` + `WM_CLOSE`：通知中心保留「传输中」行（无 X）；点击「全部清除」后该行仍在；点击该行重新打开传输窗并关闭通知中心。
+  - 构建/部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `6ded8077d81733cd0453ebdff84feb31d660cd6cb9b29868c18ab2ef0bcf0d04`；新实例 pid `19036` Responding=True。
