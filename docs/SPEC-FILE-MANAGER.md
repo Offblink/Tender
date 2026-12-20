@@ -1953,3 +1953,20 @@
   - 验证 scratch：Win+Right 贴右半屏→对面左侧出现面板（DWM 缩略图正常）→ Down/Up/Enter 将另一 FileWindow 贴左半屏并激活；左贴后 Win+Right→面板在左、Esc 收面板且窗口保持贴靠、来源恢复前台；重复同向 Win+Right 不弹；Win+Left→面板超时 4s 自动隐藏且窗口保持贴靠。
 - **上移父目录定位（用户追加）**：`FileManagerService::up()` 传当前目录名给 `loadDirectory(parent, NewEntry, {childName})`，父目录加载后选中刚离开的子目录并通过既有 `revealRequested → applyRevealRow`（`positionViewAtIndex(PositionAtCenter)`）滚到该行，高亮标出；与「打开文件所在位置」一致。单测 `fileManagerUpRevealsChildAndWinRarNaming` + scratch Alt+Up 截图验证。
 - **WinRAR 压缩（用户追加）**：WinRAR 7.01 的 shell 扩展是打包 COM（`WinRAR.ShellExtension` / PackagedCom），不在经典 `HKCR\*\shellex\ContextMenuHandlers`，`IContextMenu` 枚举看不到。新增 `FileManagerService::winRarExecutable()`（`HKLM\SOFTWARE\WinRAR\exe64/exe32` 或 Program Files 路径）、`defaultArchiveName()`（单项目=目录/文件基名，多选=父目录名；同名自动 ` (2)`）、`winRarCompress()`（`WinRAR.exe a -r -y -ibck [-afzip] <archive> <relative sources...>`，工作目录=源父目录，`QProcess::startDetached`）；`FileManagerService::contextMenuItems` 与 `DesktopIconService::contextMenuItems` 在「复制文件地址」后加入顶层子菜单「WinRAR 压缩」→「添加到 "<name>.rar" / "<name>.zip"」，`invokeContextMenu` 支持 `winrarRar`/`winrarZip`（多选时压缩全部选中项）。实测临时目录生成 rar/zip 成功（`-afzip` 为 PK 头）。
+
+## 59. 2026-12-20 用户新增待办（仅记录，未实现）
+
+### 59.1 桌面文件拖入任务栏 = 固定到任务栏
+
+- **用户要求**：桌面图标（文件/快捷方式等）可直接拖到任务栏上，松开即视为「固定到任务栏」（与右键菜单的固定动作等价）。
+- **现状（代码核对）**：`qml/Taskbar.qml` 现有 DropArea 只在「任务栏窗口按钮」上（拖入文件经过窗口按钮 → 激活该窗口；drop 时 `accept(Qt.IgnoreAction)` 交给窗口），固定应用区/任务栏空白没有接收文件的落点；`DesktopLayer.qml` 的拖动走内部拖拽/`App.startDesktopFileDrag`（OLE CF_HDROP），没有针对任务栏的 drop 语义；`ShellController::toggleFilePathPinned(path, "taskbar")` 是右键固定入口。
+- **实现方向（待排期）**：
+  - `Taskbar.qml` 给固定应用区/任务栏背景加 DropArea（窗口按钮的 DropArea 保留优先：拖到窗口按钮仍激活窗口；拖到空固定区/任务栏空白显示高亮与「固定到任务栏」提示），drop 读取本地路径（内部拖动 dragPaths / OLE urls），逐项固定到 taskbar（不 toggle 取消：已固定则保持/去重），完成后刷新置顶列表与提示；escape/拖出不落。
+  - 需兼容 Tender 内部桌面/文件窗口拖拽与外部 OLE 拖拽（CF_HDROP）；多文件 drop 逐项固定；拖到任务栏固定区的反馈与现有 accent hover 一致。
+  - 待确认：文件夹是否允许固定；普通文件固定后在任务栏的点击行为（ShellExecute 打开）、图标（shell 文件图标/缩略图）、与运行窗口按钮的区分/去重。
+
+### 59.2 为什么当前只允许固定 exe / lnk（用户提问，代码事实）
+
+- **UI 层**：`FileManagerService::contextMenuItems` 只在 `if (isExe || isLnk)` 分支添加 `pinStart/pinTaskbar/lockApp`；`DesktopIconService::contextMenuItems` 同样 `appLike = it->isLnk || extension == "exe"` 才加「固定到任务栏/置顶到启动页/设置应用锁」。普通文件和文件夹右键菜单没有「固定到任务栏」项。
+- **解析/数据层**：`AppRegistry::appIdForPath` 只对已扫描的 `.lnk` 条目（路径或 exeTarget 匹配）返回真实 appId，其余合成 `path:<绝对路径>`；`ShellController::pinnedAppInfo` 对 `path:` 条目只能用 `winutil::exeIcon(path, 256)` 取图标（非 exe/文档/文件夹通常无有效图标），显示名取 `completeBaseName`；`AppRegistry::launch` 对 `path:` 用 `ShellExecuteW("open")`；`AppRegistry::lockTarget` 对 `path:` 只接受 `.exe`（或 `.lnk` 解析到 exe），应用锁也复用 `appLike` 分支。
+- **结论**：限制不是存储层硬限制——`toggleFilePathPinned` 实际接受任意存在路径并写入 `taskbar.pinned`（`path:<abs>`），`pinnedAppInfo`/`launch` 也有 `path:` 分支；限制来自任务栏固定项被建模为「应用启动器」（appId/图标/启动/锁目标都按应用设计），普通文件的图标、点击打开与固定态语义未补全，所以菜单只在 exe/lnk 暴露。59.1 落地时需一并决定并补全普通文件/文件夹的固定后图标（shell 文件图标/缩略图）、点击启动（ShellExecute open）、固定态与去重。
