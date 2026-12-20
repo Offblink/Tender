@@ -202,6 +202,11 @@ Window {
         dragHintEndTimer.restart()
     }
 
+    function dragHintRecycle() {
+        App.updateExternalDragHint("", "delete")
+        dragHintEndTimer.restart()
+    }
+
     function dragHintExited() {
         dragHintEndTimer.restart()
     }
@@ -1006,6 +1011,8 @@ Window {
         property var rowData: ({})
         property bool current: false
         property bool highlighted: false
+        readonly property bool recycleRow: !!(rowData && rowData.path
+            && String(rowData.path).toLowerCase() === "shell:recyclebinfolder")
         signal activated()
         signal rightClicked(real x, real y)
         height: 38
@@ -1072,16 +1079,21 @@ Window {
         DropArea {
             id: srDrop
             anchors.fill: parent
-            enabled: !!(sr.rowData && sr.rowData.path) && !sr.current
-                && !(win.recycleView
-                    && String(sr.rowData.path).toLowerCase() === "shell:recyclebinfolder")
+            enabled: !!(sr.rowData && sr.rowData.path) && (!sr.current || sr.recycleRow)
             onEntered: (drag) => {
                 if (sr.rowData)
                     win.dragTargetLabel = sr.rowData.name
-                win.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
+                if (sr.recycleRow)
+                    win.dragHintRecycle()
+                else
+                    win.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
             }
-            onPositionChanged: (drag) => win.dragHintTarget(
-                sr.rowData ? sr.rowData.name : "", drag.proposedAction)
+            onPositionChanged: (drag) => {
+                if (sr.recycleRow)
+                    win.dragHintRecycle()
+                else
+                    win.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
+            }
             onExited: {
                 if (sr.rowData && win.dragTargetLabel === sr.rowData.name)
                     win.dragTargetLabel = ""
@@ -1089,8 +1101,7 @@ Window {
             }
             onDropped: (drop) => {
                 if (sr.rowData && sr.rowData.path)
-                    win.acceptDrop(drop, sr.rowData.path,
-                        String(sr.rowData.path).toLowerCase() === "shell:recyclebinfolder")
+                    win.acceptDrop(drop, sr.rowData.path, sr.recycleRow)
             }
         }
     }
@@ -1340,14 +1351,20 @@ Window {
                 height: 38
                 segments: File.breadcrumb
                 path: File.recycleView ? "shell:RecycleBinFolder" : File.path
-                dropEnabled: !win.recycleView
+                dropEnabled: true
                 onNavigateRequested: (target) => File.navigate(target)
                 onPathsDropped: (paths, target, action) => {
-                    if (!win.recycleView)
-                        win.handleDroppedPaths(paths, target, false, action)
+                    var isRecycle = String(target).toLowerCase() === "shell:recyclebinfolder"
+                    if (!win.recycleView || isRecycle)
+                        win.handleDroppedPaths(paths, target, isRecycle, action)
                 }
                 onDragTargetEntered: (name) => { win.dragTargetLabel = name }
-                onDragTargetMoved: (name, proposed) => win.dragHintTarget(name, proposed)
+                onDragTargetMoved: (name, proposed) => {
+                    if (win.recycleView && name === "回收站")
+                        win.dragHintRecycle()
+                    else
+                        win.dragHintTarget(name, proposed)
+                }
                 onDragTargetExited: (name) => {
                     if (win.dragTargetLabel === name)
                         win.dragTargetLabel = ""
@@ -1689,19 +1706,25 @@ Window {
                     // GridView so folder-card drop areas take priority.
                     DropArea {
                         anchors.fill: parent
-                        enabled: !win.recycleView
                         onEntered: (drag) => {
                             win.dragTargetLabel = win.currentFolderLabel()
-                            win.dragHintTarget(win.dragTargetLabel, drag.proposedAction)
+                            if (win.recycleView)
+                                win.dragHintRecycle()
+                            else
+                                win.dragHintTarget(win.dragTargetLabel, drag.proposedAction)
                         }
-                        onPositionChanged: (drag) => win.dragHintTarget(
-                            win.currentFolderLabel(), drag.proposedAction)
+                        onPositionChanged: (drag) => {
+                            if (win.recycleView)
+                                win.dragHintRecycle()
+                            else
+                                win.dragHintTarget(win.currentFolderLabel(), drag.proposedAction)
+                        }
                         onExited: {
                             if (win.dragTargetLabel === win.currentFolderLabel())
                                 win.dragTargetLabel = ""
                             win.dragHintExited()
                         }
-                        onDropped: (drop) => win.acceptDrop(drop, File.path, false)
+                        onDropped: (drop) => win.acceptDrop(drop, File.path, win.recycleView)
                     }
 
                     GridView {

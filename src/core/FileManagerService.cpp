@@ -2048,11 +2048,26 @@ void FileManagerService::dropPaths(const QVariantList &paths, const QString &tar
             return FileTransferService::isRecycleItemPath(src);
         });
 
+    if (targetIsRecycle) {
+        // Moving files back into the recycle bin while viewing it (or from
+        // anywhere else) is a normal recycle delete; dropping recycle-bin
+        // items onto the recycle bin itself is a no-op.
+        QStringList toDelete;
+        for (const QString &src : sources) {
+            if (!FileTransferService::isRecycleItemPath(src))
+                toDelete.append(src);
+        }
+        if (!toDelete.isEmpty())
+            emit transferRequested(QStringLiteral("delete"), toDelete, QString(), false,
+                                   QStringList(), false);
+        return;
+    }
+
     if (recycleView() || recycleSources) {
         // Dragging a recycle-bin item onto a folder restores it to that folder
         // (when it differs from the original location the worker moves it
         // after the shell restore).
-        if (targetIsRecycle || isShellPath(targetPath))
+        if (isShellPath(targetPath))
             return;
         QString dest = normalizeInputPath(targetPath);
         if (dest.isEmpty())
@@ -2065,12 +2080,6 @@ void FileManagerService::dropPaths(const QVariantList &paths, const QString &tar
         if (dest.isEmpty())
             return;
         emit transferRequested(QStringLiteral("restore"), sources, dest, false,
-                               QStringList(), false);
-        return;
-    }
-
-    if (targetIsRecycle) {
-        emit transferRequested(QStringLiteral("delete"), sources, QString(), false,
                                QStringList(), false);
         return;
     }

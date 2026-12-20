@@ -4837,6 +4837,21 @@ void TestCore::recycleBinRestorePermanentDeleteAndDrop()
         QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("restore"));
         QCOMPARE(spy.at(0).at(1).toStringList(), QStringList{rpath1});
         QCOMPARE(spy.at(0).at(2).toString(), targetDir);
+
+        // Dropping a normal file back into the recycle-bin view still recycles
+        // it; dropping a recycle item onto the recycle bin is a no-op.
+        const QString backFile =
+            QDir::toNativeSeparators(d.filePath(QStringLiteral("back-to-recycle.txt")));
+        QVERIFY(writeTestFile(backFile, QByteArrayLiteral("back")));
+        mgr.dropPaths({backFile}, QStringLiteral("shell:RecycleBinFolder"),
+                      QStringLiteral("move"));
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(spy.at(1).at(0).toString(), QStringLiteral("delete"));
+        QCOMPARE(spy.at(1).at(1).toStringList(), QStringList{backFile});
+        QCOMPARE(spy.at(1).at(3).toBool(), false);
+        mgr.dropPaths({rpath1}, QStringLiteral("shell:RecycleBinFolder"),
+                      QStringLiteral("move"));
+        QCOMPARE(spy.count(), 2);
     }
 
     FileTransferService svc;
