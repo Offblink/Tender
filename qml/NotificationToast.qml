@@ -437,9 +437,12 @@ Window {
                     }
                 }
 
+                // System, finished-transfer and running-transfer cards all show
+                // Get It. For transfers Get It only hides this Toast; the pinned
+                // "transfer:running"/"transfer:done" row stays in Win+N history.
                 Rectangle {
                     id: getItButton
-                    visible: !card.isRoutine && !card.transferRunning
+                    visible: !card.isRoutine
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.bottom: parent.bottom

@@ -76,6 +76,46 @@ bool writeTestFile(const QString &path, const QByteArray &data)
     return f.write(data) == data.size();
 }
 
+std::wstring testLongWinPath(const QString &path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.startsWith(QStringLiteral("\\\\?\\")))
+        return native.toStdWString();
+    if (native.startsWith(QStringLiteral("\\\\")))
+        return (QStringLiteral("\\\\?\\UNC\\") + native.mid(2)).toStdWString();
+    if (native.size() >= 2 && native.at(0).isLetter() && native.at(1) == QLatin1Char(':'))
+        return (QStringLiteral("\\\\?\\") + native).toStdWString();
+    return native.toStdWString();
+}
+
+void removeTestLongTree(const QString &path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    const std::wstring w = testLongWinPath(path);
+    if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &fad))
+        return;
+    if (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        WIN32_FIND_DATAW fd{};
+        std::wstring pattern = w;
+        if (!pattern.empty() && pattern.back() != L'\\')
+            pattern.push_back(L'\\');
+        pattern.push_back(L'*');
+        HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                const QString name = QString::fromWCharArray(fd.cFileName);
+                if (name == QStringLiteral(".") || name == QStringLiteral(".."))
+                    continue;
+                removeTestLongTree(QDir::toNativeSeparators(path) + QLatin1Char('\\') + name);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        RemoveDirectoryW(w.c_str());
+    } else {
+        DeleteFileW(w.c_str());
+    }
+}
+
 bool sendToRecycleBin(const QString &path)
 {
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -205,6 +245,7 @@ private slots:
     void transferKeepFinishedRetainsResults();
     void transferLaneClassificationAndReordering();
     void transferDualLaneParallelAndOverlap();
+    void transferLongPathCopy();
     void transferPromptSerializationAndCancelAll();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
@@ -5981,18 +6022,29 @@ void TestCore::transferDualLaneParallelAndOverlap()
         QVERIFY(QFileInfo::exists(p(QStringLiteral("d3/renamed.txt"))));
         QCOMPARE(taskState(heavyMove), QStringLiteral("waitingUnlock"));
 
-        // Overlapping light task is deferred behind the active heavy task.
-        const int blockedFolder = svc.enqueueNewFolder(d2, QStringLiteral("blockedSub"));
+        // Sibling work in the same destDir is NOT overlapping: heavyMove only
+        // writes d2\lockedA.txt, so creating d2\siblingSub must run immediately
+        // (regression: destDir itself was previously treated as affected, which
+        // deferred a Desktop rename behind a copy into Desktop\Vibe Coding).
+        const int siblingFolder = svc.enqueueNewFolder(d2, QStringLiteral("siblingSub"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 2, 5000);
+        QCOMPARE(finished.at(1).at(0).toInt(), siblingFolder);
+        QVERIFY(finished.at(1).at(1).toBool());
+        QVERIFY(QFileInfo::exists(p(QStringLiteral("d2/siblingSub"))));
+        QCOMPARE(taskState(heavyMove), QStringLiteral("waitingUnlock"));
+
+        // Same target path as the active heavy task is deferred.
+        const int blockedFolder = svc.enqueueNewFolder(d2, QStringLiteral("lockedA.txt"));
         QTest::qWait(300);
         QCOMPARE(taskState(blockedFolder), QStringLiteral("queued"));
-        QVERIFY(!QFileInfo::exists(p(QStringLiteral("d2/blockedSub"))));
-        QCOMPARE(finished.count(), 1);
+        QVERIFY(!QFileInfo::exists(p(QStringLiteral("d2/lockedA.txt"))));
+        QCOMPARE(finished.count(), 2);
 
         svc.handleUnlockResult(lockedA, false);
-        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 3, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 4, 8000);
         bool sawHeavy = false;
         bool sawFolder = false;
-        for (int i = 1; i < finished.count(); ++i) {
+        for (int i = 2; i < finished.count(); ++i) {
             const int id = finished.at(i).at(0).toInt();
             const bool ok = finished.at(i).at(1).toBool();
             if (id == heavyMove) {
@@ -6005,7 +6057,7 @@ void TestCore::transferDualLaneParallelAndOverlap()
         }
         QVERIFY(sawHeavy);
         QVERIFY(sawFolder);
-        QVERIFY(QFileInfo::exists(p(QStringLiteral("d2/blockedSub"))));
+        QVERIFY(QFileInfo::exists(p(QStringLiteral("d2/lockedA.txt"))));
         QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
 
         // Reverse direction: active light waits on Unlock; overlapping heavy defers.
@@ -6041,6 +6093,59 @@ void TestCore::transferDualLaneParallelAndOverlap()
     CloseHandle(hB);
     if (SUCCEEDED(comHr))
         CoUninitialize();
+}
+
+void TestCore::transferLongPathCopy()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("src")));
+    QVERIFY(r.mkdir(QStringLiteral("dst")));
+    const QString src = QDir::toNativeSeparators(r.filePath(QStringLiteral("src")));
+    const QString dst = QDir::toNativeSeparators(r.filePath(QStringLiteral("dst")));
+    QString deep = src;
+    while (deep.size() < 280) {
+        deep += QStringLiteral("\\segment0123456789abcdefghij");
+        const std::wstring w = testLongWinPath(deep);
+        if (!CreateDirectoryW(w.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+            QFAIL("cannot create long path fixture");
+    }
+    const QString deepFile = deep + QStringLiteral("\\payload.txt");
+    QVERIFY(deepFile.size() > 260);
+    HANDLE h = CreateFileW(testLongWinPath(deepFile).c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(h != INVALID_HANDLE_VALUE);
+    const char payload[] = "long-path-ok";
+    DWORD written = 0;
+    QVERIFY(WriteFile(h, payload, sizeof(payload) - 1, &written, nullptr));
+    QCOMPARE(written, DWORD(sizeof(payload) - 1));
+    CloseHandle(h);
+
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        const int id = svc.enqueueCopy({src}, dst);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == 1, 20000);
+        QCOMPARE(finished.at(0).at(0).toInt(), id);
+        const QString message =
+            svc.tasks().isEmpty() ? QString() : svc.tasks().first().toMap().value(QStringLiteral("message")).toString();
+        QVERIFY2(finished.at(0).at(1).toBool(), qPrintable(message));
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 4000);
+    }
+
+    const QString copied =
+        dst + QStringLiteral("\\src") + deep.mid(src.size()) + QStringLiteral("\\payload.txt");
+    HANDLE rh = CreateFileW(testLongWinPath(copied).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(rh != INVALID_HANDLE_VALUE);
+    char buf[32]{};
+    DWORD got = 0;
+    QVERIFY(ReadFile(rh, buf, sizeof(buf) - 1, &got, nullptr));
+    CloseHandle(rh);
+    QCOMPARE(QByteArray(buf, int(got)), QByteArray(payload, sizeof(payload) - 1));
+    removeTestLongTree(dst + QStringLiteral("\\src"));
+    removeTestLongTree(src);
 }
 
 void TestCore::transferPromptSerializationAndCancelAll()

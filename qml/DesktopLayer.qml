@@ -791,13 +791,17 @@ Window {
         }
     }
 
+    function restoreDragPage() {
+        if (!pagingEnabled)
+            return
+        if (Desktop.isTempPage())
+            Desktop.cancelTemporaryPage(true)
+        else if (currentPage !== dragStartPage)
+            Desktop.setCurrentPage(dragStartPage)
+    }
+
     function cancelDrag() {
-        if (pagingEnabled) {
-            if (Desktop.isTempPage())
-                Desktop.cancelTemporaryPage(true)
-            else if (currentPage !== dragStartPage)
-                Desktop.setCurrentPage(dragStartPage)
-        }
+        restoreDragPage()
         endDrag()
     }
 
@@ -956,6 +960,8 @@ Window {
             var outMode = dragMode
             var outAction = outMode === "reorder" ? "move" : App.desktopDragActionModifier()
             endDrag()
+            if (outMode !== "reorder")
+                restoreDragPage()
             if (outPaths.length > 0 && outMode !== "reorder") {
                 draggingExternal = true
                 App.startDesktopFileDrag(outPaths, outAction)
@@ -969,6 +975,7 @@ Window {
                 nativePaths = [path]
             var nativeAction = App.desktopDragActionModifier()
             endDrag()
+            restoreDragPage()
             if (nativePaths.length > 0) {
                 draggingExternal = true
                 App.startDesktopFileDrag(nativePaths, nativeAction)
@@ -1023,6 +1030,7 @@ Window {
         }
         if (draggingExternal) {
             endDrag()
+            restoreDragPage()
             return
         }
         var mode = dragMode
@@ -1096,6 +1104,8 @@ Window {
         endDrag()
         if (wasTemp && Desktop.isTempPage())
             Desktop.cancelTemporaryPage(true)
+        else if (pagingEnabled && currentPage !== dragStartPage)
+            Desktop.setCurrentPage(dragStartPage)
         if (trash) {
             Desktop.dropPaths(paths, "shell:RecycleBinFolder", "move")
         } else if (folder.length > 0) {

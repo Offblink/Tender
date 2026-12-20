@@ -39,11 +39,61 @@
 
 namespace {
 
+// Win32 FS APIs are MAX_PATH-limited unless the exe manifest opts into
+// longPathAware (Tender's does not) or the path carries the \\?\ prefix.
+// Always hand native APIs the extended-length form so copying/deleting deep
+// node_modules trees cannot fail with ERROR_PATH_NOT_FOUND at ~260 chars.
+std::wstring extendedWinPath(const QString &path)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    if (native.startsWith(QStringLiteral("\\\\?\\")))
+        return native.toStdWString();
+    if (native.startsWith(QStringLiteral("\\\\")))
+        return (QStringLiteral("\\\\?\\UNC\\") + native.mid(2)).toStdWString();
+    if (native.size() >= 2 && native.at(0).isLetter() && native.at(1) == QLatin1Char(':'))
+        return (QStringLiteral("\\\\?\\") + native).toStdWString();
+    return native.toStdWString();
+}
+
+QString nativeJoinPath(const QString &dir, const QString &name)
+{
+    QString base = QDir::toNativeSeparators(dir);
+    if (!base.endsWith(QLatin1Char('\\')))
+        base += QLatin1Char('\\');
+    return base + name;
+}
+
+QStringList listDirectoryChildren(const QString &dir)
+{
+    QStringList out;
+    if (dir.isEmpty())
+        return out;
+    QString base = QDir::toNativeSeparators(dir);
+    while (base.size() > 3 && base.endsWith(QLatin1Char('\\')))
+        base.chop(1);
+    std::wstring pattern = extendedWinPath(base);
+    if (!pattern.empty() && pattern.back() != L'\\')
+        pattern.push_back(L'\\');
+    pattern.push_back(L'*');
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return out;
+    do {
+        const QString name = QString::fromWCharArray(fd.cFileName);
+        if (name == QStringLiteral(".") || name == QStringLiteral(".."))
+            continue;
+        out.append(nativeJoinPath(base, name));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return out;
+}
+
 DWORD attrsOf(const QString &path)
 {
     if (path.isEmpty())
         return INVALID_FILE_ATTRIBUTES;
-    const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+    const std::wstring w = extendedWinPath(path);
     return GetFileAttributesW(w.c_str());
 }
 
@@ -55,7 +105,7 @@ bool isDirAttrs(DWORD attrs)
 qint64 fileSizeOf(const QString &path)
 {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
-    const std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+    const std::wstring w = extendedWinPath(path);
     if (!GetFileAttributesExW(w.c_str(), GetFileExInfoStandard, &fad))
         return 0;
     if (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -78,10 +128,9 @@ qint64 computePathSize(const QString &path, const std::function<void(qint64, int
             // Never follow junctions/symlinks: size totals would loop forever.
             if (a & FILE_ATTRIBUTE_REPARSE_POINT)
                 continue;
-            const QFileInfoList entries = QDir(cur).entryInfoList(
-                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-            for (const QFileInfo &fi : entries)
-                stack.append(QDir::toNativeSeparators(fi.absoluteFilePath()));
+            const QStringList children = listDirectoryChildren(cur);
+            for (const QString &child : children)
+                stack.append(child);
         } else {
             total += fileSizeOf(cur);
             ++items;
@@ -138,8 +187,8 @@ QString win32Message(int code)
 void copyFileMeta(const QString &src, const QString &dst)
 {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
-    const std::wstring ws = QDir::toNativeSeparators(src).toStdWString();
-    const std::wstring wd = QDir::toNativeSeparators(dst).toStdWString();
+    const std::wstring ws = extendedWinPath(src);
+    const std::wstring wd = extendedWinPath(dst);
     if (!GetFileAttributesExW(ws.c_str(), GetFileExInfoStandard, &fad))
         return;
     HANDLE h = CreateFileW(wd.c_str(), FILE_WRITE_ATTRIBUTES,
@@ -161,12 +210,11 @@ bool deleteSimpleRecursive(const QString &path, int *errOut)
     const DWORD a = attrsOf(path);
     if (a == INVALID_FILE_ATTRIBUTES)
         return true; // already gone
-    std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+    std::wstring w = extendedWinPath(path);
     if (isDirAttrs(a)) {
-        const QFileInfoList entries = QDir(path).entryInfoList(
-            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-        for (const QFileInfo &fi : entries) {
-            if (!deleteSimpleRecursive(QDir::toNativeSeparators(fi.absoluteFilePath()), errOut))
+        const QStringList children = listDirectoryChildren(path);
+        for (const QString &child : children) {
+            if (!deleteSimpleRecursive(child, errOut))
                 return false;
         }
         if (RemoveDirectoryW(w.c_str()))
@@ -210,13 +258,11 @@ bool deleteRecursiveProgress(const QString &path, std::atomic<bool> *cancel,
     const DWORD a = attrsOf(path);
     if (a == INVALID_FILE_ATTRIBUTES)
         return true; // already gone (retry after partial delete)
-    std::wstring w = QDir::toNativeSeparators(path).toStdWString();
+    std::wstring w = extendedWinPath(path);
     if (isDirAttrs(a)) {
-        const QFileInfoList entries = QDir(path).entryInfoList(
-            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-        for (const QFileInfo &fi : entries) {
-            if (!deleteRecursiveProgress(QDir::toNativeSeparators(fi.absoluteFilePath()), cancel,
-                                         bytesDone, errOut, tick))
+        const QStringList children = listDirectoryChildren(path);
+        for (const QString &child : children) {
+            if (!deleteRecursiveProgress(child, cancel, bytesDone, errOut, tick))
                 return false;
         }
         if (RemoveDirectoryW(w.c_str()))
@@ -565,8 +611,8 @@ int copyFileStreaming(const QString &src, const QString &dst, CopyProgressCtx *c
     params.dwSize = sizeof(params);
     params.pProgressRoutine = proc;
     params.pvCallbackContext = ctx;
-    const std::wstring s = QDir::toNativeSeparators(src).toStdWString();
-    const std::wstring d = QDir::toNativeSeparators(dst).toStdWString();
+    const std::wstring s = extendedWinPath(src);
+    const std::wstring d = extendedWinPath(dst);
     const HRESULT hr = CopyFile2(s.c_str(), d.c_str(), &params);
     if (SUCCEEDED(hr))
         return 0;
@@ -1780,19 +1826,49 @@ namespace {
 
 QStringList transferTaskPaths(const QVariantMap &task)
 {
-    QStringList paths = task.value(QStringLiteral("sources")).toStringList();
     const QString kind = task.value(QStringLiteral("kind")).toString();
+    const QStringList sources = task.value(QStringLiteral("sources")).toStringList();
     const QString newName = task.value(QStringLiteral("newName")).toString();
     const QString destDir = task.value(QStringLiteral("destDir")).toString();
-    if (kind == QStringLiteral("rename") && !paths.isEmpty() && !newName.trimmed().isEmpty()) {
-        paths.append(QDir(QFileInfo(paths.first()).absolutePath()).filePath(newName));
-    } else if (kind == QStringLiteral("newFolder") && !paths.isEmpty()
-               && !newName.trimmed().isEmpty()) {
-        paths.append(QDir(paths.first()).filePath(newName));
-    } else if (!destDir.isEmpty()) {
-        paths.append(destDir);
+    QStringList paths;
+    auto addPath = [&paths](const QString &path) {
+        if (!path.trimmed().isEmpty())
+            paths.append(QDir::toNativeSeparators(path));
+    };
+    auto cleanPath = [](const QString &path) {
+        return QDir::cleanPath(QDir::fromNativeSeparators(path));
+    };
+
+    if (kind == QStringLiteral("rename")) {
+        for (const QString &src : sources)
+            addPath(src);
+        if (!sources.isEmpty() && !newName.trimmed().isEmpty()) {
+            addPath(QDir(QFileInfo(cleanPath(sources.first())).absolutePath()).filePath(newName));
+        }
+        return paths;
     }
-    paths.removeAll(QString());
+    if (kind == QStringLiteral("newFolder")) {
+        if (!sources.isEmpty()) {
+            const QString base = newName.trimmed().isEmpty() ? QStringLiteral("新建文件夹")
+                                                             : newName.trimmed();
+            addPath(QDir(cleanPath(sources.first())).filePath(base));
+        }
+        return paths;
+    }
+
+    // copy / move / delete / restore / emptyRecycle: sources are affected.
+    for (const QString &src : sources)
+        addPath(src);
+    // copy / move only write destDir/<source basename>, never the whole destDir:
+    // a rename in the destination folder's parent (e.g. Desktop\tender.md while
+    // copying into Desktop\Vibe Coding) must not be deferred behind a long copy.
+    if ((kind == QStringLiteral("copy") || kind == QStringLiteral("move"))
+        && !destDir.isEmpty()) {
+        for (const QString &src : sources) {
+            const QString name = QFileInfo(cleanPath(src)).fileName();
+            addPath(name.isEmpty() ? destDir : QDir(destDir).filePath(name));
+        }
+    }
     return paths;
 }
 
@@ -2405,7 +2481,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             return false;
         }
         if (isDirAttrs(a)) {
-            const std::wstring wd = QDir::toNativeSeparators(dst).toStdWString();
+            const std::wstring wd = extendedWinPath(dst);
             if (!CreateDirectoryW(wd.c_str(), nullptr)) {
                 const int e = int(GetLastError());
                 if (e != ERROR_ALREADY_EXISTS) {
@@ -2413,12 +2489,12 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                     return false;
                 }
             }
-            const QFileInfoList entries = QDir(src).entryInfoList(
-                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-            for (const QFileInfo &fi : entries) {
-                const QString childSrc = QDir::toNativeSeparators(fi.absoluteFilePath());
-                const QString childDst =
-                    QDir::toNativeSeparators(QDir(dst).filePath(fi.fileName()));
+            const QStringList children = listDirectoryChildren(src);
+            for (const QString &childSrc : children) {
+                const int slash = childSrc.lastIndexOf(QLatin1Char('\\'));
+                const QString childName =
+                    slash >= 0 ? childSrc.mid(slash + 1) : childSrc;
+                const QString childDst = nativeJoinPath(dst, childName);
                 if (!self(self, childSrc, childDst, errOut))
                     return false;
             }
@@ -2437,7 +2513,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         lastPostMs = ctx.lastPostMs;
         if (code != 0) {
             if (code != ERROR_REQUEST_ABORTED)
-                DeleteFileW(QDir::toNativeSeparators(dst).toStdWString().c_str());
+                DeleteFileW(extendedWinPath(dst).c_str());
             *errOut = code;
             return false;
         }
@@ -2453,7 +2529,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             return true;
         if (isDirAttrs(a))
             return deleteSimpleRecursive(target, errOut);
-        const std::wstring w = QDir::toNativeSeparators(target).toStdWString();
+        const std::wstring w = extendedWinPath(target);
         if (DeleteFileW(w.c_str()))
             return true;
         int e = int(GetLastError());
@@ -2588,7 +2664,9 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             // move
             if (!copied) {
                 if (sameVolume(src, destDir)) {
-                    if (MoveFileExW(src.toStdWString().c_str(), target.toStdWString().c_str(), 0)) {
+                    const std::wstring wsrc = extendedWinPath(src);
+                    const std::wstring wtarget = extendedWinPath(target);
+                    if (MoveFileExW(wsrc.c_str(), wtarget.c_str(), 0)) {
                         exec->bytesDone.store(bytesBase + srcSize);
                         exec->itemsDone.fetch_add(1);
                         if (producedName)
@@ -2867,7 +2945,9 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             }
             if (exec->cancel.load())
                 return 2;
-            if (MoveFileExW(src.toStdWString().c_str(), target.toStdWString().c_str(), 0)) {
+            const std::wstring wsrc = extendedWinPath(src);
+            const std::wstring wtarget = extendedWinPath(target);
+            if (MoveFileExW(wsrc.c_str(), wtarget.c_str(), 0)) {
                 exec->itemsDone.fetch_add(1);
                 exec->bytesDone.store(exec->bytesTotal.load());
                 produced.append(newName);
@@ -2928,7 +3008,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 ? keepBothName(dir, base)
                 : base;
             const QString target = QDir::toNativeSeparators(QDir(dir).filePath(finalName));
-            if (CreateDirectoryW(target.toStdWString().c_str(), nullptr)) {
+            if (CreateDirectoryW(extendedWinPath(target).c_str(), nullptr)) {
                 exec->itemsDone.fetch_add(1);
                 produced.append(finalName);
                 return 0;
