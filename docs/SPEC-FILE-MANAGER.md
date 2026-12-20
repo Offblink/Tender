@@ -2001,7 +2001,7 @@
 - 右键菜单：`FileManagerService::contextMenuItems` 与 `DesktopIconService::contextMenuItems` 对所有非回收站存在项都加 `pinStart`/`pinTaskbar`（在「显示更多选项」子菜单）；`runAsAdmin`/`openLocation`/`lockApp` 仍仅 exe/lnk。
 - `ShellController::pinnedAppInfo("path:…")`：名称按类型（exe/lnk 去扩展名，其余/目录用 `fileName()`）；图标按类型：目录 `shellFileTypeIcon(path,"",false)`、exe/lnk `exeIcon`、图片/视频先 `shellThumbnail`、其余文件 `shellFileTypeIcon`，缓存键 `fp2_<hash>`，失败回落空 iconKey（任务栏首字）。
 - `setFilePathPinned(path, where, pinOnly)` + `toggleFilePathPinned`：要求路径存在；规范化绝对路径比较；等价判定涵盖 registry appId、`path:<abs>` 与 `path:` 规范化小写路径去重；pin 时仅 lnk/uwp appId 直接存，其余统一存 `path:<abs>`；unpin 删除所有等价项。`Q_INVOKABLE pinDroppedPathsToTaskbar(items)` 对 `file:` URL/本地路径逐项幂等固定（已固定不再取消）。
-- `Taskbar.qml`：`contentViewport` 加 taskbar-wide `DropArea`（`pinDrop`，固定区/空白生效；窗口按钮和窗口自身 DropArea 保留优先），拖动悬停显示 accent 高亮 +「松开以固定到任务栏」pill；drop 取 `drop.source.dragPaths` 或 OLE `drop.urls`，调 `App.pinDroppedPathsToTaskbar(paths)` 并 `drop.accept(Qt.IgnoreAction)`（不移动源文件）；移除固定应用槽位上的「拖入即打开应用」DropArea。
+- `Taskbar.qml`：`contentViewport` 加 taskbar-wide `DropArea`（`pinDrop`，固定区/空白生效；窗口按钮和窗口自身 DropArea 保留优先），拖动悬停仅显示 accent 高亮描边（第四十轮移除「松开以固定到任务栏」文字胶囊）；drop 取 `drop.source.dragPaths` 或 OLE `drop.urls`，调 `App.pinDroppedPathsToTaskbar(paths)` 并 `drop.accept(Qt.IgnoreAction)`（不移动源文件）；移除固定应用槽位上的「拖入即打开应用」DropArea。
 - `TrayMenu.qml` app 菜单：新增 `ShellController::canLockApp(appId)`（`AppRegistry::lockTarget` 非空），仅 exe/lnk 才有「设置应用锁」项。
 - 验证：scratch 拖 FileWindow `a.txt` 卡片到任务栏 → `config.ini` 写入 `taskbar.pinned=path:C:\tmp\...\a.txt`，任务栏显示文本文件关联图标；拖 `child` 目录 → `taskbar.pinned=path:C:\tmp\...\child`，任务栏显示黄色文件夹图标。
 
