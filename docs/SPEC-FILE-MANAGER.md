@@ -1886,3 +1886,33 @@
   - `ctest --preset windows-msvc-release`：core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
   - 部署：pid 29204 Responding，dist 与 build SHA256 `4E10487D8A371362C83111A498240A1E501F78E1FC477CAF111640FA62F12442` 一致。
 - 涉及文件：`src/shell/ShellController.{h,cpp}`、`src/core/FileManagerService.{h,cpp}`、`qml/FileWindow.qml`、`src/main.cpp`、`docs/SPEC-FILE-MANAGER.md`。
+
+
+## 57. 2026-12-20 用户补充待办（仅记录设计，尚未实现）
+
+### 57.1 FileWindow 多实例窗口边界 / 阴影
+
+- **用户要求**：多实例文件窗口后，需要给窗口绘制边界（类似阴影），否则窗口叠在一起区分不开。
+- **现状（代码查证）**：`qml/FileWindow.qml` 根 Window `color: "transparent"`，内部 `id: surface` 为 `Rectangle { anchors.fill: parent; radius: maximized ? 0 : Expressive.shapeXl; color: Expressive.surface; clip: true }`，没有边框/阴影；DWM 侧此前用 `DWMWA_WINDOW_CORNER_PREFERENCE=DONOTROUND` + `DWMWA_BORDER_COLOR=COLOR_NONE` 把原生圆角/边框关掉（避免原生标题栏图标露出）。两个白底窗口落在白底桌面/彼此重叠时边界消失。
+- **实现方向（待排期）**：
+  - 在 `surface` 外层/边缘加可见边界：1px `Expressive.outlineVariant`/半透明描边 + 外圈多层渐淡圆角阴影（或在 `surface` 后加略大一层半透明圆角 Rect/`MultiEffect`）；活动窗口描边/阴影更明显、非活动更弱；最大化/贴靠态（radius 0）阴影/圆角随之收掉，贴边不出现透明缝。
+  - 注意不要破坏现有 `FileWindow` 透明窗口 + 圆角 + 原生贴靠几何：若通过透明外边距做外部阴影，会让原生 Snap Assist 半屏贴靠/最大化露出缝隙或缩小可见区域；优先考虑窗口内部边缘阴影/描边，或同时验证原生贴靠后几何与视觉无缝隙。
+  - 验收：同时打开 2+ 文件窗口互相重叠时，边界/阴影明显可区分；最大化、Win+方向贴靠、原生 Snap Assist 贴靠、最小化/恢复、多 DPI（150%）下不裁边、不出现白边/黑角；QML 日志无告警。
+
+### 57.2 不占用用户目录/文件 + FileWindow 路径自适应（用户授权"自己看着实现"）
+
+- **用户原则**：Tender 不允许占用任何应用/文件（否则会被自己的 Unlock 杀死；此前 dyn 壁纸占壁纸文件、现在 FileWindow 打开目录占用目录都是同类问题）。
+- **实测事实（2026-12-20）**：
+  - FileWindow 打开 `parent\child` 时：`os.rename(parent\child)` OK；`os.rename(parent)` → **WinError 5**；`Tender --unlock-scan <parent>` 报 holder `Tender.exe`，`heldPath = parent\child`（`source=handle-table`）。
+  - 自测目录句柄（`CreateFileW(FILE_LIST_DIRECTORY, share, ..., FILE_FLAG_BACKUP_SEMANTICS)`）：share 含 `DELETE` 时 rename 子目录自身 OK、**rename 祖先目录仍 FAIL 5**；不含 DELETE 时子目录自身也 FAIL 32。
+  - 结论：Windows 目录改名/移动语义 = 被移动目录整棵子树里只要还有任意打开句柄，祖先目录就不能改名/移动/删除；不是补 `FILE_SHARE_DELETE` 能解决的。当前长期句柄来自 `FileManagerService` 的 `QFileSystemWatcher`（`ReadDirectoryChangesW`）。
+- **用户要求行为**：
+  1. 移动目录后 FileWindow 重定位到新位置（路径自适应）；
+  2. 删除后重定位到「经常访问」第一个目录（`fileManager.frequent` 第一条有效目录，回退 `lastPath`/家目录）；
+  3. 重命名后窗口跟着更新目录名（1/3 合并为路径前缀自适应）。
+- **实现方向（待实现）**：
+  - 先去掉在用户目录树中长期持有的句柄：移除 `FileManagerService` 的 `QFileSystemWatcher` 持久句柄；改为可见/激活时短命轮询（`GetFileAttributesExW/FindFirstFile`，读完即关，共享冲突退避重试）+ `SHChangeNotifyRegister`（`SHCNE_RENAMEFOLDER` / `SHCNE_RMDIR` / `SHCNE_UPDATEDIR`，消息窗口，不在目标目录树持句柄）+ Tender 自身 `FileTransferService::taskCompleted`（已有 `kind/sources/destDir/newName/producedPaths`，可覆盖跨卷 move）。
+  - 路径自适应：对所有 FileWindow 的当前 `m_path` 及其祖先做 old→new 前缀重写；同步 `breadcrumb`、back/forward 历史、`quickAccess`/`frequent` 持久列表、`lastPath`、`windowTitle`、`WindowTracker` owned window 标题；同名重建用 FileId 区分（不能当 rename）；删除/外部跨卷移动（表现为删除）重定位到 frequent 第一有效目录；多窗口各自独立更新。
+  - 其他模块同样原则：`WallpaperService`（dyn）、视频首帧/缩略图/图标提取等不要跨交互长期持有用户文件句柄；短命打开后立即关闭。
+  - Unlock 安全网：`UnlockService` 过滤 Tender 自身 PID，或对自身 holder 显示"Tender 自身，稍后重试"，禁止"退出程序"杀死 Tender；目录/文件操作遇 busy 做退避重试。
+  - 验收：FileWindow 打开目录时 `--unlock-scan <父/祖先目录>` holders=[]；Explorer/Tender 移动祖先目录成功不再 WinError 5/32；移动/重命名后窗口路径、标题、面包屑、历史、侧栏配置同步；删除当前目录/被删祖先 → 跳 frequent 第一有效目录；Tender 内部跨卷 move 能跟到新路径；多窗口同时受影响各自正确；ctest + scratch 真机验证。
