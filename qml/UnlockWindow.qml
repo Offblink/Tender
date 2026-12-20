@@ -113,6 +113,39 @@ Window {
         App.closeUnlockWindow(false)
     }
 
+    // Retry after a failed attempt (or after the user resolved the lock by
+    // hand): reuse the already chosen target / new name without asking again.
+    function retryAction() {
+        if (executing || Unlock.busy)
+            return
+        localError = ""
+        finished = false
+        resultText = ""
+        resultOk = false
+        Unlock.clearResult()
+        if (hint === "rename") {
+            var name = renameField.text.trim()
+            if (name.length === 0) {
+                localError = "请输入新名称"
+                Qt.callLater(function() {
+                    if (win.visible)
+                        renameField.forceFocus()
+                })
+                return
+            }
+            dest = name
+        } else if (hint === "move") {
+            if (dest.length === 0) {
+                Unlock.pickFolder()
+                return
+            }
+        } else if (hint !== "delete") {
+            return
+        }
+        executing = true
+        Unlock.execute(hint, path, dest, allowSystem)
+    }
+
     function handleEscape() {
         if (executing || scanning) {
             if (executing)
@@ -413,25 +446,29 @@ Window {
             spacing: 8
 
             Button {
-                visible: !win.finished && !win.executing
-                text: "取消"
+                visible: !win.executing
+                text: win.finished ? "关闭" : "取消"
                 buttonRole: 2
                 onClicked: win.closeWindow()
             }
 
             Button {
-                text: win.finished ? "关闭"
-                    : (win.executing ? "停止" : (win.scanning ? "扫描中…" : win.actionLabel))
+                visible: win.finished && !win.resultOk && !win.executing
+                text: "重试"
                 buttonRole: 1
-                enabled: win.finished || win.executing || !Unlock.busy
+                onClicked: win.retryAction()
+            }
+
+            Button {
+                visible: !win.finished
+                text: win.executing ? "停止" : (win.scanning ? "扫描中…" : win.actionLabel)
+                buttonRole: 1
+                enabled: win.executing || !Unlock.busy
                 onClicked: {
-                    if (win.finished) {
-                        win.closeWindow()
-                    } else if (win.executing) {
+                    if (win.executing)
                         Unlock.cancel()
-                    } else {
+                    else
                         win.confirmAction()
-                    }
                 }
             }
         }

@@ -976,12 +976,16 @@ void DesktopIconService::refresh()
         }
         for (const QString &key : keys) {
             const QString lower = key.toLower();
-            int page = 0;
-            if (savedBase.contains(lower)) {
-                page = remap.value(qMax(0, savedPageMap.value(lower, 0).toInt()), 0);
-                if (m_tempPage && m_tempPrepend)
-                    ++page;
-            }
+            // New items have no saved slot yet: leave them out of savedForLayout
+            // so computeLayout places them in a free slot on the current page.
+            // (Filling in a synthetic {0,0,0} made a new drop steal the
+            // page-0 (0,0) slot from an existing icon and push that icon to
+            // the current page — visually swapping the two icons.)
+            if (!savedBase.contains(lower))
+                continue;
+            int page = remap.value(qMax(0, savedPageMap.value(lower, 0).toInt()), 0);
+            if (m_tempPage && m_tempPrepend)
+                ++page;
             QVariantList triple;
             triple << savedBase.value(lower, QVariantList{0, 0}).toList().value(0, 0).toInt()
                    << savedBase.value(lower, QVariantList{0, 0}).toList().value(1, 0).toInt()

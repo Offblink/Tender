@@ -50,6 +50,8 @@ set(APP_SOURCES
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
     src/core/FileShellWatcher.cpp
+    src/core/FileDialogWatcher.h
+    src/core/FileDialogWatcher.cpp
     src/core/DesktopShellHost.h
     src/core/DesktopShellHost.cpp
     src/core/DesktopIconService.h
@@ -226,6 +228,7 @@ if(BUILD_TESTING)
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
+        src/core/FileDialogWatcher.h src/core/FileDialogWatcher.cpp
         src/core/DesktopShellHost.h src/core/DesktopShellHost.cpp
         src/core/DesktopIconService.h src/core/DesktopIconService.cpp
         src/core/WindowRaise.h src/core/WindowRaise.cpp

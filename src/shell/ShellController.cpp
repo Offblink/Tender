@@ -17,6 +17,7 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/FileDialogWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
 #include "core/WindowRaise.h"
@@ -341,6 +342,26 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(&m_assocTimer, &QTimer::timeout, this, [this]() { reconcileFolderAssociation(); });
 
     m_picker = new FilePickerService(m_settings, this, m_icons);
+    m_dialogWatcher = new FileDialogWatcher(this);
+    connect(m_dialogWatcher, &FileDialogWatcher::dialogDetected, this,
+            [this](quintptr hwnd, quint32 pid, const QString &kind) {
+                beginExternalDialogTakeover(hwnd, pid, kind);
+            });
+    connect(m_dialogWatcher, &FileDialogWatcher::dialogShown, this,
+            [this](quintptr hwnd, const QString &filter) { onExternalDialogShown(hwnd, filter); });
+    connect(m_dialogWatcher, &FileDialogWatcher::dialogGone, this, [this](quintptr hwnd) {
+        if (hwnd && hwnd == m_externalDialogHwnd) {
+            if (m_picker && m_picker->active())
+                m_picker->cancel();
+            completeExternalDialog();
+        }
+    });
+    m_externalFocusTimer.setInterval(30);
+    connect(&m_externalFocusTimer, &QTimer::timeout, this,
+            [this]() { guardExternalDialogFocus(); });
+    m_externalCloseTimer.setInterval(30);
+    connect(&m_externalCloseTimer, &QTimer::timeout, this,
+            [this]() { pollExternalDialogClose(); });
     m_transfer = new FileTransferService(m_settings, this);
     connect(m_picker, &FilePickerService::picked, this,
             [this](const QString &path) { handlePickerResult(true, path); });
@@ -1344,6 +1365,8 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
 {
     if (!m_picker || !m_pickerWindow || lockActive())
         return;
+    if (m_externalDialogHwnd && requester != QStringLiteral("external.dialog"))
+        return;
     if (m_fileWindow && m_fileWindow->isVisible())
         rememberForeground();
     m_pickerRequester = requester;
@@ -1392,6 +1415,10 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
         else
             QMetaObject::invokeMethod(m_pickerWindow, "fadeOutToHide");
     }
+    if (requester == QStringLiteral("external.dialog")) {
+        finishExternalDialog(accepted, path);
+        return;
+    }
     if (accepted && requester == QStringLiteral("file.icon") && !context.isEmpty()) {
         if (m_file) {
             m_file->setCustomIcon(context, QDir::toNativeSeparators(path));
@@ -1412,6 +1439,222 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
         forceForeground(m_unlockWindow);
     else if (m_fileWindow && m_fileWindow->isVisible())
         forceForeground(m_fileWindow);
+}
+
+namespace {
+
+COLORREF g_dialogShieldColor = RGB(0xFE, 0xF7, 0xFF);
+ATOM g_dialogShieldClassAtom = 0;
+
+LRESULT CALLBACK dialogShieldWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_ERASEBKGND || msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = nullptr;
+        if (msg == WM_PAINT) {
+            dc = BeginPaint(hwnd, &ps);
+        } else {
+            dc = reinterpret_cast<HDC>(wp);
+        }
+        if (dc) {
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            HBRUSH brush = CreateSolidBrush(g_dialogShieldColor);
+            if (brush) {
+                FillRect(dc, &rc, brush);
+                DeleteObject(brush);
+            }
+        }
+        if (msg == WM_PAINT)
+            EndPaint(hwnd, &ps);
+        return msg == WM_ERASEBKGND ? 1 : 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+} // namespace
+
+void ShellController::ensureDialogShieldWindow()
+{
+    if (m_dialogShieldHwnd)
+        return;
+    if (!g_dialogShieldClassAtom) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = &dialogShieldWndProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"TenderDialogShield";
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        g_dialogShieldClassAtom = RegisterClassExW(&wc);
+    }
+    if (!g_dialogShieldClassAtom)
+        return;
+    // Created hidden once; shown with SetWindowPos + immediate fill when a
+    // foreign file dialog is about to appear. A QQuickWindow cannot be used
+    // here: its first show pays hundreds of ms of scene-graph/RHI init, and
+    // the native dialog can be visible within ~0.8s of its creation.
+    const HWND hwnd = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TenderDialogShield", L"",
+        WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    m_dialogShieldHwnd = hwnd;
+}
+
+void ShellController::showDialogShield()
+{
+    ensureDialogShieldWindow();
+    const HWND hwnd = reinterpret_cast<HWND>(m_dialogShieldHwnd);
+    if (!hwnd)
+        return;
+    // Matches Expressive.surface (dark #141218 / light #FEF7FF).
+    g_dialogShieldColor = darkTheme() ? RGB(0x14, 0x12, 0x18) : RGB(0xFE, 0xF7, 0xFF);
+    const int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    SetWindowPos(hwnd, HWND_TOPMOST, x, y, qMax(1, w), qMax(1, h),
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    RedrawWindow(hwnd, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+void ShellController::hideDialogShield()
+{
+    const HWND hwnd = reinterpret_cast<HWND>(m_dialogShieldHwnd);
+    if (hwnd)
+        ShowWindow(hwnd, SW_HIDE);
+}
+
+void ShellController::beginExternalDialogTakeover(quintptr hwnd, quint32 pid, const QString &kind)
+{
+    if (!m_dialogWatcher || !m_settings || !m_settings->takeoverFileDialogs() || lockActive()
+        || !m_picker || !m_pickerWindow || m_externalDialogHwnd != 0
+        || m_pickerWindow->isVisible() || m_picker->active()) {
+        if (m_dialogWatcher)
+            m_dialogWatcher->ignore(hwnd);
+        return;
+    }
+    m_externalDialogHwnd = hwnd;
+    m_externalDialogPid = pid;
+    m_externalDialogKind = kind;
+    // Cover the whole virtual desktop BEFORE the native dialog is shown so
+    // it can never paint a frame (the dialog stays alive underneath).
+    showDialogShield();
+    const QString mode = kind == QStringLiteral("pickFolder") ? QStringLiteral("pickFolder")
+                                                              : QStringLiteral("openFile");
+    openPickerInternal(mode, QString(), QString(), QStringLiteral("external.dialog"),
+                       QString::number(static_cast<qulonglong>(hwnd)));
+    if (!m_pickerWindow || !m_pickerWindow->isVisible()) {
+        const quintptr failed = m_externalDialogHwnd;
+        m_externalDialogHwnd = 0;
+        m_externalDialogPid = 0;
+        m_externalDialogKind.clear();
+        hideDialogShield();
+        if (m_dialogWatcher && failed)
+            m_dialogWatcher->ignore(failed);
+        return;
+    }
+    m_externalFocusTimer.start();
+}
+
+void ShellController::onExternalDialogShown(quintptr hwnd, const QString &filter)
+{
+    if (!hwnd || hwnd != m_externalDialogHwnd)
+        return;
+    if (!filter.isEmpty() && m_picker && filter != m_picker->filter())
+        m_picker->setFilter(filter);
+    // The native dialog just became visible and may have taken foreground
+    // (under our topmost shield). Give it back to the picker right away.
+    if (m_pickerWindow && m_pickerWindow->isVisible())
+        forceForeground(m_pickerWindow);
+}
+
+void ShellController::guardExternalDialogFocus()
+{
+    if (!m_externalDialogHwnd || !m_pickerWindow || !m_pickerWindow->isVisible())
+        return;
+    const HWND dlg = reinterpret_cast<HWND>(m_externalDialogHwnd);
+    const HWND fg = GetForegroundWindow();
+    if (!fg)
+        return;
+    const HWND shield = reinterpret_cast<HWND>(m_dialogShieldHwnd);
+    if (fg == dlg || GetAncestor(fg, GA_ROOT) == dlg || (shield && fg == shield))
+        forceForeground(m_pickerWindow);
+}
+
+void ShellController::finishExternalDialog(bool accepted, const QString &path)
+{
+    const quintptr hwnd = m_externalDialogHwnd;
+    m_externalFocusTimer.stop();
+    if (!hwnd) {
+        hideDialogShield();
+        return;
+    }
+    const bool alive = m_dialogWatcher && m_dialogWatcher->isDialogAlive(hwnd);
+    bool drove = false;
+    if (alive) {
+        drove = accepted ? m_dialogWatcher->acceptDialog(hwnd, path)
+                         : m_dialogWatcher->cancelDialog(hwnd);
+    }
+    if (!alive || !drove || !m_dialogWatcher->isDialogAlive(hwnd)) {
+        completeExternalDialog();
+        return;
+    }
+    m_externalDialogDeadline = QDateTime::currentMSecsSinceEpoch() + 1200;
+    m_externalCloseTimer.start();
+}
+
+void ShellController::pollExternalDialogClose()
+{
+    if (!m_externalDialogHwnd) {
+        m_externalCloseTimer.stop();
+        return;
+    }
+    const bool alive = m_dialogWatcher && m_dialogWatcher->isDialogAlive(m_externalDialogHwnd);
+    if (!alive || QDateTime::currentMSecsSinceEpoch() > m_externalDialogDeadline)
+        completeExternalDialog();
+}
+
+void ShellController::completeExternalDialog()
+{
+    m_externalFocusTimer.stop();
+    m_externalCloseTimer.stop();
+    const quintptr hwnd = m_externalDialogHwnd;
+    m_externalDialogHwnd = 0;
+    m_externalDialogPid = 0;
+    m_externalDialogKind.clear();
+    hideDialogShield();
+    if (!hwnd)
+        return;
+    const HWND dlg = reinterpret_cast<HWND>(hwnd);
+    const bool alive = dlg && IsWindow(dlg);
+    if (alive) {
+        // Timed out with the dialog still open (overwrite prompt, validation
+        // box, ...): leave it to the user natively.
+        if (m_dialogWatcher)
+            m_dialogWatcher->ignore(hwnd);
+        WindowTracker::activateWindow(dlg);
+    }
+}
+
+void ShellController::abortExternalDialogTakeover()
+{
+    if (!m_externalDialogHwnd) {
+        hideDialogShield();
+        return;
+    }
+    m_externalFocusTimer.stop();
+    m_externalCloseTimer.stop();
+    const quintptr hwnd = m_externalDialogHwnd;
+    m_externalDialogHwnd = 0;
+    m_externalDialogPid = 0;
+    m_externalDialogKind.clear();
+    hideDialogShield();
+    if (hwnd && m_dialogWatcher)
+        m_dialogWatcher->ignore(hwnd);
+    // The native dialog was never hidden; cancelling the picker must not
+    // send a cancel to it, so requester handling sees hwnd == 0 above.
+    if (m_picker && m_picker->active())
+        m_picker->cancel();
 }
 
 bool ShellController::transferWindowMinimized() const
@@ -1715,6 +1958,11 @@ bool ShellController::redirectWindowsEnabled() const
     return m_settings && m_settings->redirectWindows();
 }
 
+bool ShellController::takeoverFileDialogsEnabled() const
+{
+    return m_settings && m_settings->takeoverFileDialogs();
+}
+
 bool ShellController::selfHealEnabled() const
 {
     return m_settings && m_settings->selfHeal();
@@ -1935,6 +2183,17 @@ void ShellController::setRedirectWindowsEnabled(bool enabled)
     emit assocChanged();
 }
 
+void ShellController::setTakeoverFileDialogsEnabled(bool enabled)
+{
+    if (!m_settings)
+        return;
+    if (!enabled)
+        abortExternalDialogTakeover();
+    m_settings->setTakeoverFileDialogs(enabled);
+    updateDialogWatcher();
+    emit dialogTakeoverChanged();
+}
+
 void ShellController::setSelfHealEnabled(bool enabled)
 {
     if (!m_settings)
@@ -2006,6 +2265,18 @@ void ShellController::updateShellWatcher()
         m_shellWatcher->start();
     else
         m_shellWatcher->stop();
+}
+
+void ShellController::updateDialogWatcher()
+{
+    if (!m_dialogWatcher)
+        return;
+    if (m_settings && m_settings->takeoverFileDialogs()) {
+        m_dialogWatcher->start();
+    } else {
+        abortExternalDialogTakeover();
+        m_dialogWatcher->stop();
+    }
 }
 
 void ShellController::reconcileFolderAssociation()
@@ -3824,8 +4095,14 @@ void ShellController::enterShowDesktop()
         closePage();
     }
     if (m_pickerWindow && m_pickerWindow->isVisible()) {
-        m_showDesktopPickerVisible = true;
-        finishHidePicker();
+        if (m_externalDialogHwnd) {
+            abortExternalDialogTakeover();
+            if (m_pickerWindow->isVisible())
+                finishHidePicker();
+        } else {
+            m_showDesktopPickerVisible = true;
+            finishHidePicker();
+        }
     }
     if (m_transferWindow && m_transferWindow->isVisible() && !transferWindowMinimized()) {
         m_showDesktopTransferVisible = true;
@@ -4686,6 +4963,8 @@ void ShellController::start(bool enableHookAndTray)
         }
         updateShellWatcher();
     }
+    updateDialogWatcher();
+    ensureDialogShieldWindow();
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -4802,6 +5081,7 @@ void ShellController::updateLockWindowState()
             hideRunWindow(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
             m_unlockWindow->hide();
+        abortExternalDialogTakeover();
         if (m_pickerWindow && m_pickerWindow->isVisible()) {
             if (m_picker)
                 m_picker->cancel();
@@ -4843,6 +5123,14 @@ void ShellController::shutdown()
     m_assocTimer.stop();
     if (m_shellWatcher)
         m_shellWatcher->stop();
+    m_externalFocusTimer.stop();
+    m_externalCloseTimer.stop();
+    m_externalDialogHwnd = 0;
+    m_externalDialogPid = 0;
+    if (m_dialogWatcher)
+        m_dialogWatcher->stop();
+    if (m_dialogShieldHwnd)
+        ShowWindow(reinterpret_cast<HWND>(m_dialogShieldHwnd), SW_HIDE);
     restoreFolderAssociationForExit();
     if (m_notifyService)
         m_notifyService->shutdown();

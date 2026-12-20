@@ -44,6 +44,7 @@ class FilePickerService;
 class FileTransferService;
 class FolderAssociation;
 class FileShellWatcher;
+class FileDialogWatcher;
 class DesktopIconService;
 class DesktopShellHost;
 class IconStore;
@@ -131,6 +132,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeyExplorerEnabled READ hotkeyExplorerEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool folderHandlerEnabled READ folderHandlerEnabled NOTIFY assocChanged)
     Q_PROPERTY(bool redirectWindowsEnabled READ redirectWindowsEnabled NOTIFY assocChanged)
+    Q_PROPERTY(bool takeoverFileDialogsEnabled READ takeoverFileDialogsEnabled NOTIFY dialogTakeoverChanged)
     Q_PROPERTY(bool selfHealEnabled READ selfHealEnabled NOTIFY assocChanged)
     Q_PROPERTY(QString assocStatus READ assocStatus NOTIFY assocChanged)
     Q_PROPERTY(bool desktopIconsEnabled READ desktopIconsEnabled NOTIFY desktopIconsChanged)
@@ -226,6 +228,7 @@ public:
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
     Q_INVOKABLE void setFolderHandlerEnabled(bool enabled);
     Q_INVOKABLE void setRedirectWindowsEnabled(bool enabled);
+    Q_INVOKABLE void setTakeoverFileDialogsEnabled(bool enabled);
     Q_INVOKABLE void setSelfHealEnabled(bool enabled);
     Q_INVOKABLE void reapplyFolderAssociation();
     Q_INVOKABLE void restoreFolderAssociation();
@@ -234,6 +237,7 @@ public:
     void restoreFolderAssociationForExit();
     bool folderHandlerEnabled() const;
     bool redirectWindowsEnabled() const;
+    bool takeoverFileDialogsEnabled() const;
     bool selfHealEnabled() const;
     QString assocStatus() const;
     void setNoFolderRedirect(bool disabled) { m_noFolderRedirect = disabled; }
@@ -481,6 +485,7 @@ signals:
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
     void assocChanged();
+    void dialogTakeoverChanged();
     void desktopIconsChanged();
     void dragOverlayChanged();
     void windowGeometryAnimationFinished(QObject *window);
@@ -533,6 +538,17 @@ private:
                             const QString &requester, const QString &context);
     void handlePickerResult(bool accepted, const QString &path);
     void updateShellWatcher();
+    void updateDialogWatcher();
+    void beginExternalDialogTakeover(quintptr hwnd, quint32 pid, const QString &kind);
+    void onExternalDialogShown(quintptr hwnd, const QString &filter);
+    void finishExternalDialog(bool accepted, const QString &path);
+    void completeExternalDialog();
+    void abortExternalDialogTakeover();
+    void ensureDialogShieldWindow();
+    void showDialogShield();
+    void hideDialogShield();
+    void guardExternalDialogFocus();
+    void pollExternalDialogClose();
     void reconcileFolderAssociation();
     bool lockActive() const;
     void applyTheme();
@@ -566,6 +582,7 @@ private:
     DesktopShellHost *m_desktopHost = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
+    FileDialogWatcher *m_dialogWatcher = nullptr;
     QTimer m_assocTimer;
     bool m_noFolderRedirect = false;
     bool m_redirectProbeDone = false;
@@ -589,6 +606,7 @@ private:
     QQuickWindow *m_unlockWindow = nullptr;
     QQuickWindow *m_fileWindow = nullptr;
     QQuickWindow *m_pickerWindow = nullptr;
+    void *m_dialogShieldHwnd = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
     QString m_transferNoticeState; // "" | "running" | "done"
     QString m_transferSummary;
@@ -601,6 +619,12 @@ private:
     QQuickWindow *m_snapPreviewWindow = nullptr;
     QString m_pickerRequester;
     QString m_pickerContext;
+    quintptr m_externalDialogHwnd = 0;
+    quint32 m_externalDialogPid = 0;
+    QString m_externalDialogKind;
+    qint64 m_externalDialogDeadline = 0;
+    QTimer m_externalFocusTimer;
+    QTimer m_externalCloseTimer;
     bool m_runHiding = false;
 
     QSystemTrayIcon *m_tray = nullptr;

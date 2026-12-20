@@ -86,6 +86,8 @@ public:
     void setFolderHandler(bool value);
     bool redirectWindows() const;
     void setRedirectWindows(bool value);
+    bool takeoverFileDialogs() const;
+    void setTakeoverFileDialogs(bool value);
     bool selfHeal() const;
     void setSelfHeal(bool value);
     QString assocStatus() const;
@@ -194,6 +196,7 @@ signals:
     void usageEnabledChanged();
     void folderHandlerChanged();
     void redirectWindowsChanged();
+    void takeoverFileDialogsChanged();
     void selfHealChanged();
     void assocStatusChanged();
     void desktopIconsEnabledChanged();

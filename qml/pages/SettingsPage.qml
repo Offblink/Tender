@@ -444,6 +444,21 @@ Rectangle {
             }
 
             ToggleRow {
+                label: "接管其他应用的文件选择器"
+                checked: App.takeoverFileDialogsEnabled
+                onToggled: (c) => App.setTakeoverFileDialogsEnabled(c)
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "其他应用打开文件或选择文件夹时，用 Tender 选择器覆盖原对话框；关闭后立即恢复系统原生选择器。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            ToggleRow {
                 label: "自动修复入口关联"
                 checked: App.selfHealEnabled
                 onToggled: (c) => App.setSelfHealEnabled(c)

@@ -585,6 +585,20 @@ void Settings::setRedirectWindows(bool value)
     emit redirectWindowsChanged();
 }
 
+bool Settings::takeoverFileDialogs() const
+{
+    return m_settings.value(QStringLiteral("fileManager.takeoverFileDialogs"), true).toBool();
+}
+
+void Settings::setTakeoverFileDialogs(bool value)
+{
+    if (takeoverFileDialogs() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.takeoverFileDialogs"), value);
+    m_settings.sync();
+    emit takeoverFileDialogsChanged();
+}
+
 bool Settings::selfHeal() const
 {
     return m_settings.value(QStringLiteral("fileManager.selfHeal"), true).toBool();

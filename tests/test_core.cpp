@@ -12,6 +12,7 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
+#include "core/FileDialogWatcher.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
 #include "core/IconProvider.h"
@@ -221,6 +222,7 @@ private slots:
     void fileContextMenuClientParsingAndFallback();
     void folderAssociationApplyReconcileRestore();
     void fileShellWatcherHelpersAndSuppression();
+    void fileDialogWatcherHelpers();
     void transferCopySameDirAndRestoreTask();
     void recycleBinRestorePermanentDeleteAndDrop();
     void fileContextMenuDuplicateFilter();
@@ -230,6 +232,7 @@ private slots:
     void fileTransferUndoCompletion();
     void transferCancelFeedbackAndRollback();
     void desktopIconLayoutAndPersistence();
+    void desktopPagingNewItemDoesNotStealSlot();
     void trayProbeHelpers();
     void weatherCityMapping();
     void weatherWlocProtocol();
@@ -483,6 +486,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.fileManagerCustomIcons(), QStringList());
         QCOMPARE(s.fileManagerAdminRun(), QStringList());
         QCOMPARE(s.mediaKeysEnabled(), true);
+        QCOMPARE(s.takeoverFileDialogs(), true);
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.switcherAltTab(), true);
@@ -5109,6 +5113,28 @@ void TestCore::folderAssociationApplyReconcileRestore()
     QVERIFY(!failed.error.isEmpty());
 }
 
+void TestCore::fileDialogWatcherHelpers()
+{
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QStringLiteral("文本文件 (*.txt)")),
+             QStringLiteral("*.txt"));
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QStringLiteral("图片 (*.png;*.jpg)")),
+             QStringLiteral("*.png;*.jpg"));
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QStringLiteral("所有文件 (*.*)")), QString());
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QStringLiteral("All Files (*.*)")), QString());
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QString()), QString());
+    QCOMPARE(FileDialogWatcher::parseFilterSpec(QStringLiteral("无括号")), QString());
+    QCOMPARE(FilePickerService::parseFilter(
+                 FileDialogWatcher::parseFilterSpec(QStringLiteral("文本文件 (*.txt)"))),
+             QStringList{QStringLiteral("txt")});
+
+    FileDialogWatcher watcher;
+    QVERIFY(!watcher.isActive());
+    watcher.start();
+    QVERIFY(watcher.isActive());
+    watcher.stop();
+    QVERIFY(!watcher.isActive());
+}
+
 void TestCore::fileShellWatcherHelpersAndSuppression()
 {
     QVERIFY(FileShellWatcher::isExplorerWindowClass(QStringLiteral("CabinetWClass")));
@@ -5789,6 +5815,83 @@ void TestCore::desktopIconLayoutAndPersistence()
     QVERIFY(probe.contains(QStringLiteral("hidden")));
 
     qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::desktopPagingNewItemDoesNotStealSlot()
+{
+    const QByteArray prevConfigDir = qgetenv("TENDER_CONFIG_DIR");
+    QTemporaryDir configDir;
+    QTemporaryDir deskRoot;
+    QVERIFY(configDir.isValid());
+    QVERIFY(deskRoot.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    const QString deskDir = QDir::toNativeSeparators(deskRoot.path());
+    QDir desk(deskDir);
+    QVERIFY(desk.mkdir(QStringLiteral("Zeta")));
+    QVERIFY(desk.mkdir(QStringLiteral("Beta")));
+    const QString zeta = QDir::toNativeSeparators(desk.filePath(QStringLiteral("Zeta")));
+    const QString beta = QDir::toNativeSeparators(desk.filePath(QStringLiteral("Beta")));
+
+    // Saved layout: Zeta occupies page 0's first slot; Beta occupies page 1's
+    // first slot; the user is currently on page 1 (the second page).
+    {
+        Settings settings;
+        settings.setDesktopIconsPagingEnabled(true);
+        QVariantMap positions;
+        QVariantMap pages;
+        positions.insert(zeta.toLower(), QVariantList{0, 0, 0});
+        positions.insert(beta.toLower(), QVariantList{0, 0, 1});
+        pages.insert(zeta.toLower(), 0);
+        pages.insert(beta.toLower(), 1);
+        const QString file = QDir(configDir.path()).filePath(QStringLiteral("desktop-icons.json"));
+        QVERIFY(DesktopIconService::savePositions(file, positions, 15, 2, 1, pages, true));
+    }
+
+    {
+        Settings settings;
+        DesktopIconService svc(&settings, nullptr, nullptr, QStringList{deskDir});
+        svc.start();
+        // A new directory is dropped onto the desktop while page 1 is showing.
+        QVERIFY(desk.mkdir(QStringLiteral("Alpha")));
+        svc.refresh();
+        auto slotOf = [&](const QString &path, int *col, int *row, int *page) {
+            for (const QVariant &v : svc.items()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("path")).toString().compare(path, Qt::CaseInsensitive) != 0)
+                    continue;
+                *col = m.value(QStringLiteral("col")).toInt();
+                *row = m.value(QStringLiteral("row")).toInt();
+                *page = m.value(QStringLiteral("page")).toInt();
+                return true;
+            }
+            return false;
+        };
+        int zc = -1, zr = -1, zp = -1;
+        int bc = -1, br = -1, bp = -1;
+        int ac = -1, ar = -1, ap = -1;
+        QVERIFY(slotOf(zeta, &zc, &zr, &zp));
+        QVERIFY(slotOf(beta, &bc, &br, &bp));
+        const QString alpha = QDir::toNativeSeparators(desk.filePath(QStringLiteral("Alpha")));
+        QVERIFY(slotOf(alpha, &ac, &ar, &ap));
+        // Existing icons keep their saved slots; the new item takes the first
+        // free slot on the current page instead of hijacking Zeta's page-0 slot.
+        QCOMPARE(zp, 0);
+        QCOMPARE(zc, 0);
+        QCOMPARE(zr, 0);
+        QCOMPARE(bp, 1);
+        QCOMPARE(bc, 0);
+        QCOMPARE(br, 0);
+        QCOMPARE(ap, 1);
+        QCOMPARE(ac, 1);
+        QCOMPARE(ar, 0);
+        svc.stop();
+    }
+
+    if (prevConfigDir.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfigDir);
 }
 
 void TestCore::trayProbeHelpers()
