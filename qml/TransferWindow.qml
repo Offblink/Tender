@@ -28,6 +28,14 @@ Window {
     readonly property bool errorOpen: Transfer.errorInfo
         && Transfer.errorInfo.message !== undefined
     readonly property bool dialogOpen: conflictOpen || errorOpen
+    readonly property bool anyCancelPending: {
+        var list = Transfer.tasks
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].cancelRequested)
+                return true
+        }
+        return false
+    }
 
     onConflictOpenChanged: {
         if (conflictOpen)
@@ -239,7 +247,8 @@ Window {
                 height: 30
                 radius: Expressive.shapeFull
                 visible: Transfer.busy
-                opacity: cancelAllMouse.containsMouse ? 0.9 : 1.0
+                opacity: win.anyCancelPending ? 0.7
+                    : (cancelAllMouse.containsMouse ? 0.9 : 1.0)
                 color: Expressive.withAlpha(Expressive.error, 0.14)
                 Behavior on opacity {
                     NumberAnimation { duration: App.reducedMotion ? 1 : 120 }
@@ -247,7 +256,7 @@ Window {
                 Text {
                     id: cancelAllText
                     anchors.centerIn: parent
-                    text: "全部取消"
+                    text: win.anyCancelPending ? "正在取消…" : "全部取消"
                     color: Expressive.error
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.labelMedium.size
@@ -257,6 +266,7 @@ Window {
                     id: cancelAllMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: !win.anyCancelPending
                     cursorShape: Qt.PointingHandCursor
                     onClicked: Transfer.cancelAll()
                 }
@@ -410,7 +420,8 @@ Window {
                         spacing: 6
 
                         Rectangle {
-                            visible: taskCard.task && (taskCard.task.state === "queued"
+                            visible: taskCard.task && !taskCard.task.cancelRequested
+                                && (taskCard.task.state === "queued"
                                 || taskCard.task.state === "running"
                                 || taskCard.task.state === "waitingUnlock"
                                 || taskCard.task.state === "waitingConflict"

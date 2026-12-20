@@ -230,7 +230,8 @@ Item {
                 selectByMouse: true
                 text: root.editText
                 onTextEdited: root.editText = text
-                onAccepted: root.renameCommitted(root.editText)
+                Keys.onReturnPressed: root.renameCommitted(root.editText)
+                Keys.onEnterPressed: root.renameCommitted(root.editText)
                 Keys.onEscapePressed: root.renameCancelled()
                 onActiveFocusChanged: {
                     if (!activeFocus && root.renaming)

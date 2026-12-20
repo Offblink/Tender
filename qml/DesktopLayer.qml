@@ -46,6 +46,7 @@ Window {
     // interaction state
     property string renamePath: ""
     property string renameInitial: ""
+    property double renameCommitAt: 0
     property string lastClickPath: ""
     property double lastClickAt: 0
 
@@ -893,6 +894,8 @@ Window {
 
     // ---------------- card interactions ----------------
     function cardPressed(path, gx, gy, mods) {
+        if (renamePath.length > 0)
+            commitRename()
         pointerX = gx
         pointerY = gy
         var pos = positions[path] || [0, 0]
@@ -1132,7 +1135,7 @@ Window {
 
     function cardRightClicked(path, gx, gy) {
         if (renamePath.length > 0)
-            return
+            commitRename()
         hideTooltip()
         if (!Desktop.isSelected(path))
             Desktop.selectPath(path, false, false)
@@ -1155,15 +1158,15 @@ Window {
             return
         var path = renamePath
         renamePath = ""
+        renameCommitAt = Date.now()
         Desktop.setWatching(true)
         var name = String(text || "").trim()
-        if (name.length === 0 || name === renameInitial)
-            return
-        if (!Desktop.isValidNewName(name))
-            return
-        Desktop.requestRename(path, name)
-        if (rootItem)
-            rootItem.forceActiveFocus()
+        if (name.length > 0 && name !== renameInitial && Desktop.isValidNewName(name))
+            Desktop.requestRename(path, name)
+        Qt.callLater(function() {
+            if (rootItem && win.active && win.renamePath.length === 0)
+                rootItem.forceActiveFocus()
+        })
     }
 
     function cancelRename() {
@@ -1171,8 +1174,10 @@ Window {
             return
         renamePath = ""
         Desktop.setWatching(true)
-        if (rootItem)
-            rootItem.forceActiveFocus()
+        Qt.callLater(function() {
+            if (rootItem && win.active && win.renamePath.length === 0)
+                rootItem.forceActiveFocus()
+        })
     }
 
     function openSelected() {
@@ -1442,6 +1447,8 @@ Window {
             return true
         }
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (Date.now() - renameCommitAt < 250)
+                return true
             if (ctrl && shift) {
                 var sel = Desktop.selectedPaths
                 if (sel.length === 1)
@@ -1719,12 +1726,12 @@ Window {
 
             onPressed: (mouse) => {
                 var g = mapToItem(null, mouse.x, mouse.y)
+                if (win.renamePath.length > 0)
+                    win.commitRename()
                 if (mouse.button === Qt.RightButton) {
                     win.showContextMenu("", true, g.x, g.y)
                     return
                 }
-                if (win.renamePath.length > 0)
-                    win.cancelRename()
                 if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
                     win.beginBlankSmudge(g.x, g.y)
                     if (rootItem)

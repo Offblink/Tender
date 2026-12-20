@@ -449,6 +449,46 @@ int shellRestoreOne(const QString &path)
     return code;
 }
 
+// Locate the recycle-bin item created for a source path (used to roll back a
+// delete that was cancelled while the shell was still recycling it).
+QString recycleItemForSource(const QString &src)
+{
+    QString scanError;
+    const QVector<FileEntry> entries =
+        FileManagerService::scanDirectoryEntries(QStringLiteral("shell:RecycleBinFolder"), true,
+                                                 &scanError);
+    const QString key =
+        QDir::fromNativeSeparators(FileManagerService::normalizeInputPath(src)).toLower();
+    const QString nameKey = QFileInfo(src).fileName().toLower();
+    QString bestFull;
+    qint64 bestFullTime = -1;
+    QString bestName;
+    qint64 bestNameTime = -1;
+    for (const FileEntry &e : entries) {
+        const qint64 t = e.deletedAt != 0 ? e.deletedAt : e.modified;
+        if (!e.originalPath.isEmpty()) {
+            QString orig =
+                QDir::fromNativeSeparators(FileManagerService::normalizeInputPath(e.originalPath))
+                    .toLower();
+            while (orig.endsWith(QLatin1Char('/')))
+                orig.chop(1);
+            const QString full = orig + QLatin1Char('/') + e.name.toLower();
+            if (full == key) {
+                if (t >= bestFullTime) {
+                    bestFullTime = t;
+                    bestFull = e.path;
+                }
+                continue;
+            }
+        }
+        if (e.name.toLower() == nameKey && t >= bestNameTime) {
+            bestNameTime = t;
+            bestName = e.path;
+        }
+    }
+    return !bestFull.isEmpty() ? bestFull : bestName;
+}
+
 int recycleDeleteOne(const QString &path)
 {
     const int pre = probeDeleteAccess(path);
@@ -743,6 +783,8 @@ QString FileTransferService::actionLabel(const QString &kind)
         return QStringLiteral("新建文件夹");
     if (kind == QStringLiteral("emptyRecycle"))
         return QStringLiteral("清空回收站");
+    if (kind == QStringLiteral("restore"))
+        return QStringLiteral("还原");
     return kind;
 }
 
@@ -986,6 +1028,10 @@ void FileTransferService::decorateTask(QVariantMap &task) const
         stateText = QStringLiteral("已取消");
     else if (state == QStringLiteral("skipped"))
         stateText = QStringLiteral("已跳过");
+    if (task.value(QStringLiteral("cancelRequested")).toBool()
+        && (state == QStringLiteral("running") || state == QStringLiteral("waitingUnlock")
+            || state == QStringLiteral("waitingConflict") || state == QStringLiteral("waitingError")))
+        stateText = QStringLiteral("正在取消…");
     task.insert(QStringLiteral("stateText"), stateText);
     const QStringList sources = task.value(QStringLiteral("sources")).toStringList();
     QString nameText;
@@ -1143,6 +1189,7 @@ int FileTransferService::enqueueTask(const QString &kind, const QStringList &sou
     task.insert(QStringLiteral("selectNames"), selectNames);
     task.insert(QStringLiteral("clearClipboardAfter"), clearClipboardAfter);
     task.insert(QStringLiteral("undoOrigin"), undoOrigin);
+    task.insert(QStringLiteral("cancelRequested"), false);
     task.insert(QStringLiteral("state"),
                 invalid.isEmpty() ? QStringLiteral("queued") : QStringLiteral("failed"));
     task.insert(QStringLiteral("error"), invalid);
@@ -1253,6 +1300,10 @@ void FileTransferService::cancelTask(int id)
             m_exec->cancel.store(true);
             m_exec->cond.wakeAll();
         }
+        QVariantMap pending = t;
+        pending.insert(QStringLiteral("cancelRequested"), true);
+        pending.insert(QStringLiteral("message"), QStringLiteral("正在取消…"));
+        m_tasks[idx] = pending;
         if (m_promptType == QStringLiteral("conflict")) {
             m_conflictInfo.clear();
             m_promptType.clear();
@@ -1331,6 +1382,7 @@ void FileTransferService::retryTask(int id)
     t.insert(QStringLiteral("producedNames"), QStringList());
     t.insert(QStringLiteral("failedSources"), QStringList());
     t.insert(QStringLiteral("decisions"), QVariantList());
+    t.insert(QStringLiteral("cancelRequested"), false);
     m_tasks[idx] = t;
     notifyTasksChanged();
     pumpQueue();
@@ -1540,6 +1592,7 @@ void FileTransferService::pumpQueue()
     m_errorInfo.clear();
     m_exec = exec;
     task.insert(QStringLiteral("state"), QStringLiteral("running"));
+    task.insert(QStringLiteral("cancelRequested"), false);
     task.insert(QStringLiteral("message"), QStringLiteral("正在处理…"));
     task.insert(QStringLiteral("speedBps"), 0.0);
     task.insert(QStringLiteral("etaMs"), qint64(-1));
@@ -1916,6 +1969,17 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         failedSources.append(src);
         lastError = msg;
         lastErrorCode = code;
+    };
+
+    // Undo a just-completed shell restore when a cancel arrived meanwhile:
+    // wait briefly for the item to materialize, then recycle it again.
+    auto undoRestore = [](const QString &original) {
+        if (original.isEmpty())
+            return;
+        for (int wait = 0; wait < 40 && attrsOf(original) == INVALID_FILE_ATTRIBUTES; ++wait)
+            Sleep(50);
+        if (attrsOf(original) != INVALID_FILE_ATTRIBUTES)
+            recycleDeleteOne(original);
     };
 
     auto ask = [&](const QString &type, const QString &path, const QString &target,
@@ -2344,6 +2408,19 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 if (err == 0) {
                     exec->bytesDone.store(bytesBase + srcSize);
                     exec->itemsDone.fetch_add(1);
+                    if (exec->cancel.load()) {
+                        // The cancel arrived while the shell was recycling this
+                        // item (IFileOperation cannot be interrupted): put it
+                        // back so cancelling really leaves the file in place.
+                        QString recycled = recycleItemForSource(src);
+                        for (int tries = 0; recycled.isEmpty() && tries < 10; ++tries) {
+                            Sleep(50);
+                            recycled = recycleItemForSource(src);
+                        }
+                        if (!recycled.isEmpty())
+                            shellRestoreOne(recycled);
+                        return 2;
+                    }
                     return 0;
                 }
             }
@@ -2517,13 +2594,18 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
     };
 
     if (kind == QStringLiteral("emptyRecycle")) {
-        const HRESULT hr = SHEmptyRecycleBinW(nullptr, nullptr,
-                                              SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
-        if (FAILED(hr)) {
-            const int code = win32ErrorFromHresult(hr);
-            failItem(QString(), QStringLiteral("清空回收站失败：%1").arg(win32Message(code)), code);
+        if (exec->cancel.load()) {
+            cancelled = true;
         } else {
-            exec->itemsDone.fetch_add(1);
+            const HRESULT hr = SHEmptyRecycleBinW(nullptr, nullptr,
+                                                  SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI);
+            if (FAILED(hr)) {
+                const int code = win32ErrorFromHresult(hr);
+                failItem(QString(), QStringLiteral("清空回收站失败：%1").arg(win32Message(code)),
+                         code);
+            } else {
+                exec->itemsDone.fetch_add(1);
+            }
         }
     } else if (kind == QStringLiteral("newFolder")) {
         if (processNewFolder() == 2)
@@ -2548,6 +2630,10 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         }
     } else if (kind == QStringLiteral("restore")) {
         for (const QString &src : sources) {
+            if (exec->cancel.load()) {
+                cancelled = true;
+                break;
+            }
             if (!isRecycleItemPath(src)) {
                 failItem(src, QStringLiteral("不是回收站项目：%1").arg(src), ERROR_INVALID_PARAMETER);
                 progressTick(true);
@@ -2560,6 +2646,13 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 progressTick(true);
                 continue;
             }
+            if (exec->cancel.load()) {
+                // Cancelled while the shell restored this item: send it back to
+                // the recycle bin so the restore is genuinely cancelled.
+                undoRestore(original);
+                cancelled = true;
+                break;
+            }
             if (destDir.isEmpty() || original.isEmpty()) {
                 exec->itemsDone.fetch_add(1);
                 produced.append(original.isEmpty() ? QFileInfo(src).fileName()
@@ -2569,9 +2662,17 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 progressTick(true);
                 continue;
             }
-            // Wait briefly for the shell verb to materialize the restored file.
-            for (int wait = 0; wait < 40 && attrsOf(original) == INVALID_FILE_ATTRIBUTES; ++wait)
+            // Wait briefly for the shell verb to materialize the restored file
+            // (bailing out as soon as a cancel is requested).
+            for (int wait = 0; wait < 40 && attrsOf(original) == INVALID_FILE_ATTRIBUTES
+                 && !exec->cancel.load();
+                 ++wait)
                 Sleep(50);
+            if (exec->cancel.load()) {
+                undoRestore(original);
+                cancelled = true;
+                break;
+            }
             const QString origDir =
                 QDir::toNativeSeparators(QFileInfo(original).absolutePath());
             const QString destNorm = QDir::toNativeSeparators(destDir);
@@ -2586,6 +2687,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             QString movedName;
             const int st = processMoveOrCopy(original, &movedName);
             if (st == 2) {
+                undoRestore(original);
                 cancelled = true;
                 break;
             }

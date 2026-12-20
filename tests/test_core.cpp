@@ -162,6 +162,7 @@ private slots:
     void fileManagerPathUtils();
     void winUtilShortcutTarget();
     void desktopDirShortcutDropTarget();
+    void desktopRenameRefreshesItems();
     void appRegistryLockTargetPath();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
@@ -186,6 +187,7 @@ private slots:
     void fileManagerUndoStackAndPlan();
     void fileManagerUndoRecycleDelete();
     void fileTransferUndoCompletion();
+    void transferCancelFeedbackAndRollback();
     void desktopIconLayoutAndPersistence();
     void trayProbeHelpers();
     void weatherCityMapping();
@@ -1764,6 +1766,73 @@ void TestCore::desktopDirShortcutDropTarget()
 
     if (SUCCEEDED(comHr))
         CoUninitialize();
+}
+
+void TestCore::desktopRenameRefreshesItems()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir desktopDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(desktopDir.isValid());
+    const QByteArray prevConfigDir = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    QDir d(desktopDir.path());
+    const QString oldName = QStringLiteral("tender-rename-old.txt");
+    const QString newName = QStringLiteral("tender-rename-new.txt");
+    const QString oldPath = QDir::toNativeSeparators(d.filePath(oldName));
+    const QString newPath = QDir::toNativeSeparators(d.filePath(newName));
+    QVERIFY(writeTestFile(oldPath, "rename-me"));
+
+    {
+        Settings settings;
+        DesktopIconService desktop(
+            &settings, nullptr, nullptr,
+            QStringList{QDir::toNativeSeparators(desktopDir.path()), QString()});
+        desktop.refresh();
+        auto itemWithPath = [&desktop](const QString &path) -> QVariantMap {
+            for (const QVariant &v : desktop.items()) {
+                const QVariantMap m = v.toMap();
+                if (m.value(QStringLiteral("path")).toString().compare(path,
+                                                                       Qt::CaseInsensitive) == 0)
+                    return m;
+            }
+            return {};
+        };
+        QVERIFY(!itemWithPath(oldPath).isEmpty());
+        QCOMPARE(itemWithPath(oldPath).value(QStringLiteral("fileName")).toString(), oldName);
+
+        QSignalSpy itemsSpy(&desktop, &DesktopIconService::itemsChanged);
+        QSignalSpy renameSpy(&desktop, &DesktopIconService::renameRequested);
+        FileTransferService transfer;
+        QObject::connect(&desktop, &DesktopIconService::renameRequested, &transfer,
+                         [&transfer](const QString &path, const QString &name) {
+                             transfer.enqueueRename(path, name);
+                         });
+        QObject::connect(&transfer, &FileTransferService::taskCompleted, &desktop,
+                         [&desktop](int, bool ok, const QString &kind, const QStringList &sources,
+                                    const QString &destDir, const QString &newName, bool,
+                                    const QStringList &, const QStringList &producedPaths, bool) {
+                             desktop.onTaskCompleted(kind, sources, destDir, newName, ok,
+                                                     producedPaths);
+                         });
+        QSignalSpy finished(&transfer, &FileTransferService::taskFinished);
+
+        QVERIFY(desktop.requestRename(oldPath, newName));
+        QCOMPARE(renameSpy.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 5000);
+        QVERIFY(QFileInfo::exists(newPath));
+        QVERIFY(!QFileInfo::exists(oldPath));
+        QTRY_VERIFY_WITH_TIMEOUT(itemsSpy.count() >= 1, 3000);
+        const QVariantMap renamed = itemWithPath(newPath);
+        QVERIFY(!renamed.isEmpty());
+        QCOMPARE(renamed.value(QStringLiteral("fileName")).toString(), newName);
+        QVERIFY(itemWithPath(oldPath).isEmpty());
+    }
+    if (prevConfigDir.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfigDir);
 }
 
 void TestCore::appRegistryLockTargetPath()
@@ -5161,6 +5230,111 @@ void TestCore::fileTransferUndoCompletion()
     }
     QVERIFY(QFileInfo::exists(filePath));
     QVERIFY(!QFileInfo::exists(bPath));
+}
+
+void TestCore::transferCancelFeedbackAndRollback()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("dest")));
+    const QString destDir = QDir::toNativeSeparators(d.filePath(QStringLiteral("dest")));
+    const QString tag = QString::number(QCoreApplication::applicationPid());
+
+    QCOMPARE(FileTransferService::actionLabel(QStringLiteral("restore")), QStringLiteral("还原"));
+    QCOMPARE(FileTransferService::actionLabel(QStringLiteral("delete")), QStringLiteral("删除"));
+
+    FileTransferService svc;
+    QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+    QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+    auto waitFinished = [&](int expected) {
+        return QTest::qWaitFor([&]() { return finished.count() >= expected; }, 8000);
+    };
+
+    // 1. Cancel while waiting on Unlock: immediate in-task feedback, task
+    //    cancelled, source untouched.
+    const QString locked = QDir::toNativeSeparators(
+        d.filePath(QStringLiteral("tender-cancel-lock-%1.txt").arg(tag)));
+    QVERIFY(writeTestFile(locked, "locked"));
+    HANDLE h = CreateFileW(locked.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(h != INVALID_HANDLE_VALUE);
+    const int moveId = svc.enqueueMove({locked}, destDir);
+    QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() >= 1, 5000);
+    QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("waitingUnlock"));
+    svc.cancelTask(moveId);
+    {
+        const QVariantMap during = svc.tasks().at(0).toMap();
+        QVERIFY(during.value(QStringLiteral("cancelRequested")).toBool());
+        QCOMPARE(during.value(QStringLiteral("stateText")).toString(),
+                 QStringLiteral("正在取消…"));
+    }
+    QVERIFY(waitFinished(1));
+    QCOMPARE(finished.at(0).at(1).toBool(), false);
+    QVERIFY(QFileInfo::exists(locked));
+    QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+    CloseHandle(h);
+
+    // 2. Delete-to-recycle waiting on Unlock also cancels cleanly.
+    const QString delPath = QDir::toNativeSeparators(
+        d.filePath(QStringLiteral("tender-cancel-del-%1.txt").arg(tag)));
+    QVERIFY(writeTestFile(delPath, "locked-delete"));
+    HANDLE h2 = CreateFileW(delPath.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(h2 != INVALID_HANDLE_VALUE);
+    const int delId = svc.enqueueDelete({delPath}, false);
+    QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() >= 2, 5000);
+    svc.cancelTask(delId);
+    QVERIFY(waitFinished(2));
+    QCOMPARE(finished.at(1).at(1).toBool(), false);
+    QVERIFY(QFileInfo::exists(delPath));
+    QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+    CloseHandle(h2);
+    QFile::remove(delPath);
+
+    // 3. Restore task cancelled right away leaves the recycled items in the bin
+    //    (even if the shell already restored the in-flight item, it is rolled
+    //    back into the recycle bin).
+    const QString rnA = QStringLiteral("tender-cancel-rb-a-%1.txt").arg(tag);
+    const QString rnB = QStringLiteral("tender-cancel-rb-b-%1.txt").arg(tag);
+    const QString origA = QDir::toNativeSeparators(d.filePath(rnA));
+    const QString origB = QDir::toNativeSeparators(d.filePath(rnB));
+    QVERIFY(writeTestFile(origA, "rb-a"));
+    QVERIFY(writeTestFile(origB, "rb-b"));
+    QVERIFY(sendToRecycleBin(origA));
+    QVERIFY(sendToRecycleBin(origB));
+    const QString rA = findRecyclePathByName(rnA);
+    const QString rB = findRecyclePathByName(rnB);
+    QVERIFY(!rA.isEmpty());
+    QVERIFY(!rB.isEmpty());
+    const int restoreId = svc.enqueueRestore({rA, rB});
+    svc.cancelTask(restoreId);
+    QVERIFY(waitFinished(3));
+    QCOMPARE(finished.at(2).at(1).toBool(), false);
+    QVERIFY(!QFileInfo::exists(origA));
+    QVERIFY(!QFileInfo::exists(origB));
+    QVERIFY(!findRecyclePathByName(rnA).isEmpty());
+    QVERIFY(!findRecyclePathByName(rnB).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+
+    // Clean up the recycle-bin test items.
+    svc.enqueueRestore({findRecyclePathByName(rnA), findRecyclePathByName(rnB)});
+    QVERIFY(waitFinished(4));
+    QVERIFY(QFileInfo::exists(origA));
+    QVERIFY(QFileInfo::exists(origB));
+    QFile::remove(origA);
+    QFile::remove(origB);
+    QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+
+    qunsetenv("TENDER_CONFIG_DIR");
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
 }
 
 void TestCore::fileManagerUndoRecycleDelete()
