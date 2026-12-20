@@ -603,14 +603,14 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         if (!target)
             return;
         if (fileServiceForWindow(target)) {
-            QVariant changedResult;
+            QVariant snapResult;
             const bool called = QMetaObject::invokeMethod(
-                target, "snapWindow", Q_RETURN_ARG(QVariant, changedResult),
+                target, "snapWindow", Q_RETURN_ARG(QVariant, snapResult),
                 Q_ARG(QVariant, direction));
-            if (called && changedResult.toBool() && (direction == QStringLiteral("left")
-                                                     || direction == QStringLiteral("right"))) {
+            const QString snappedSide = called ? snapResult.toString() : QString();
+            if (snappedSide == QStringLiteral("left") || snappedSide == QStringLiteral("right")) {
                 QPointer<QQuickWindow> source = target;
-                const QString dir = direction;
+                const QString dir = snappedSide;
                 QTimer::singleShot(150, this, [this, source, dir]() {
                     if (source && source->isVisible())
                         showSnapAssist(source, dir);

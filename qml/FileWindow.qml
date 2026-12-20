@@ -373,7 +373,7 @@ Window {
     // Win+Up maximizes and Win+Down restores/un-snaps or minimizes —
     // matching Explorer's Win+Arrow behavior for the Tender file window.
     function applySnapGeometry(target) {
-        if (!win.snapped && !win.maximized)
+        if (!win.snapped && !win.maximized && !win.maxAnimating)
             win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
         leaveNativeMaximize()
         win.maximized = false
@@ -381,18 +381,71 @@ Window {
         animateGeometryTo(target, "restore")
     }
 
+    // Which full-height side half the window currently occupies (left/right),
+    // or "" when it is normal, maximized or in a quarter/bottom snap.
+    function horizontalSnapSide(avail, cur) {
+        const tol = 6
+        const minW = win.minimumWidth
+        const minH = win.minimumHeight
+        const halfW = Math.max(160, Math.floor(avail.width / 2))
+        const winW = Math.max(minW, Math.floor(avail.width / 2))
+        const winH = Math.max(minH, avail.height)
+        const assistHalfW = Math.max(760, Math.floor(avail.width / 2))
+        const assistW = Math.max(minW, avail.width - assistHalfW)
+        const dragW = Math.max(minW, halfW)
+        const fullH = Math.max(minH, avail.height)
+        const leftTargets = [
+            Qt.rect(avail.x, avail.y, winW, winH),
+            Qt.rect(avail.x, avail.y, dragW, fullH),
+            Qt.rect(avail.x, avail.y, assistW, winH),
+            Qt.rect(avail.x, avail.y, halfW, fullH)
+        ]
+        const rightTargets = [
+            Qt.rect(avail.x + avail.width - winW, avail.y, winW, winH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, fullH),
+            Qt.rect(avail.x + assistHalfW, avail.y, assistW, winH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, halfW, fullH)
+        ]
+        for (let i = 0; i < leftTargets.length; ++i) {
+            if (geometryNear(cur, leftTargets[i], tol))
+                return "left"
+        }
+        for (let i = 0; i < rightTargets.length; ++i) {
+            if (geometryNear(cur, rightTargets[i], tol))
+                return "right"
+        }
+        return ""
+    }
+
     function snapWindow(direction) {
         if (direction === "left" || direction === "right") {
             const avail = App.screenAvailableGeometry(win.x + win.width / 2,
                                                       win.y + win.height / 2)
+            const cur = Qt.rect(win.x, win.y, win.width, win.height)
+            const side = (win.snapped && !win.maximized) ? horizontalSnapSide(avail, cur) : ""
+            if (side.length > 0 && side !== direction) {
+                // Native Windows: pressing the opposite horizontal arrow on a
+                // side-snapped window restores its pre-snap size/position.
+                const target = win.normalGeometry
+                win.maximized = false
+                win.snapped = false
+                leaveNativeMaximize()
+                animateGeometryTo(target, "restore")
+                return ""
+            }
+            // Native Windows: pressing the same horizontal arrow on a side-
+            // snapped window flips it to the opposite half.
+            const snapSide = side === direction
+                ? (direction === "left" ? "right" : "left")
+                : direction
             const w = Math.max(win.minimumWidth, Math.floor(avail.width / 2))
             const h = Math.max(win.minimumHeight, avail.height)
-            const target = Qt.rect(direction === "left" ? avail.x : avail.x + avail.width - w,
+            const target = Qt.rect(snapSide === "left" ? avail.x : avail.x + avail.width - w,
                                    avail.y, w, h)
             const sameGeom = !win.maximized && win.x === target.x && win.y === target.y
                 && win.width === target.width && win.height === target.height
             win.applySnapGeometry(target)
-            return !sameGeom
+            return sameGeom ? "" : snapSide
         } else if (direction === "up") {
             if (!win.maximized)
                 win.toggleMaximize()
@@ -407,7 +460,7 @@ Window {
                 win.playMinimize()
             }
         }
-        return false
+        return ""
     }
 
     function toggleMaximize() {
