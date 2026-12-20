@@ -319,15 +319,6 @@ int probeDeleteAccess(const QString &path)
 // Shell verbs and IFileOperation need the real recycle-bin IShellItem, which
 // can only be obtained by enumerating the Recycle Bin folder (the synthetic
 // parsing name "::{645FF040-...}\$R..." does not parse).
-bool isRecycleItemPath(const QString &path)
-{
-    const QString p = path.trimmed();
-    if (p.startsWith(QStringLiteral("::")))
-        return p.contains(QStringLiteral("645FF040-5081-101B-9F08-00AA002F954E"),
-                          Qt::CaseInsensitive);
-    const QString normalized = QDir::fromNativeSeparators(p);
-    return normalized.contains(QStringLiteral("/$Recycle.Bin/"), Qt::CaseInsensitive);
-}
 
 QString cleanRecycleDisplayName(QString name)
 {
@@ -637,6 +628,16 @@ private:
 };
 
 } // namespace
+
+bool FileTransferService::isRecycleItemPath(const QString &path)
+{
+    const QString p = path.trimmed();
+    if (p.startsWith(QStringLiteral("::")))
+        return p.contains(QStringLiteral("645FF040-5081-101B-9F08-00AA002F954E"),
+                          Qt::CaseInsensitive);
+    const QString normalized = QDir::fromNativeSeparators(p);
+    return normalized.contains(QStringLiteral("/$Recycle.Bin/"), Qt::CaseInsensitive);
+}
 
 struct FileTransferService::ExecutionState {
     QMutex mutex;

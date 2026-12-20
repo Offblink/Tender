@@ -40,6 +40,7 @@ public:
     static QString keepBothName(const QString &dir, const QString &name);
     static QString duplicateName(const QString &dir, const QString &name, bool isDir);
     static bool isDescendantOrSelf(const QString &candidate, const QString &ancestor);
+    static bool isRecycleItemPath(const QString &path);
     static QString formatSpeed(double bytesPerSec);
     static QString formatEta(qint64 ms);
     static QString actionLabel(const QString &kind);

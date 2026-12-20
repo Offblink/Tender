@@ -2043,8 +2043,12 @@ void FileManagerService::dropPaths(const QVariantList &paths, const QString &tar
 
     const bool targetIsRecycle = isRecyclePath(targetPath)
         || targetPath.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0;
+    const bool recycleSources = std::any_of(
+        sources.cbegin(), sources.cend(), [](const QString &src) {
+            return FileTransferService::isRecycleItemPath(src);
+        });
 
-    if (recycleView()) {
+    if (recycleView() || recycleSources) {
         // Dragging a recycle-bin item onto a folder restores it to that folder
         // (when it differs from the original location the worker moves it
         // after the shell restore).

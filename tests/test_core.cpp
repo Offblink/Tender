@@ -4854,16 +4854,62 @@ void TestCore::recycleBinRestorePermanentDeleteAndDrop()
     restored.close();
     QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);
 
-    // 2. Recycle again and restore to a different target folder (drag-out).
+    // 2. Recycle again and restore to a different target folder (drag-out to
+    //    the desktop layer). The desktop drop must route through restore, not
+    //    move the internal $R item, so the original name is kept.
     QVERIFY(sendToRecycleBin(orig));
     const QString rpath2 = findRecyclePathByName(name);
     QVERIFY(!rpath2.isEmpty());
-    svc.enqueueFromFileManager(QStringLiteral("restore"), {rpath2}, targetDir, false, {},
-                               false);
+    {
+        Settings settings;
+        DesktopIconService desk(&settings, nullptr, nullptr, QStringList{targetDir});
+        desk.refresh();
+        QSignalSpy deskSpy(&desk, &DesktopIconService::transferRequested);
+        desk.dropPaths({rpath2}, QString(), QStringLiteral("move"));
+        QCOMPARE(deskSpy.count(), 1);
+        QCOMPARE(deskSpy.at(0).at(0).toString(), QStringLiteral("restore"));
+        QCOMPARE(deskSpy.at(0).at(1).toStringList(), QStringList{rpath2});
+        QCOMPARE(deskSpy.at(0).at(2).toString(), targetDir);
+        svc.enqueueFromFileManager(deskSpy.at(0).at(0).toString(),
+                                   deskSpy.at(0).at(1).toStringList(),
+                                   deskSpy.at(0).at(2).toString(), false, {}, false);
+    }
     QVERIFY(waitFinished(2));
     QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(targetDir).filePath(name))));
     QVERIFY(!QFileInfo::exists(orig));
     QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);
+
+    // 2b. A directory dragged out of the recycle bin also keeps its name.
+    const QString dirName =
+        QStringLiteral("tender-rb-dir-%1").arg(QCoreApplication::applicationPid());
+    const QString origDirPath = QDir::toNativeSeparators(d.filePath(dirName));
+    QVERIFY(QDir().mkpath(origDirPath));
+    QVERIFY(writeTestFile(QDir::toNativeSeparators(
+                              QDir(origDirPath).filePath(QStringLiteral("child.txt"))),
+                          QByteArrayLiteral("rb-dir")));
+    QVERIFY(sendToRecycleBin(origDirPath));
+    QVERIFY(!QFileInfo::exists(origDirPath));
+    const QString rdir = findRecyclePathByName(dirName);
+    QVERIFY(!rdir.isEmpty());
+    {
+        Settings settings;
+        DesktopIconService desk(&settings, nullptr, nullptr, QStringList{targetDir});
+        desk.refresh();
+        QSignalSpy deskSpy(&desk, &DesktopIconService::transferRequested);
+        desk.dropPaths({rdir}, QString(), QStringLiteral("move"));
+        QCOMPARE(deskSpy.count(), 1);
+        QCOMPARE(deskSpy.at(0).at(0).toString(), QStringLiteral("restore"));
+        svc.enqueueFromFileManager(deskSpy.at(0).at(0).toString(),
+                                   deskSpy.at(0).at(1).toStringList(),
+                                   deskSpy.at(0).at(2).toString(), false, {}, false);
+    }
+    QVERIFY(waitFinished(3));
+    const QString restoredDir = QDir::toNativeSeparators(QDir(targetDir).filePath(dirName));
+    QVERIFY(QFileInfo::exists(restoredDir));
+    QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(
+        QDir(restoredDir).filePath(QStringLiteral("child.txt")))));
+    QVERIFY(!QFileInfo::exists(origDirPath));
+    QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(dirName).isEmpty(), 3000);
 
     // 3. Recycle again and permanently delete from the recycle bin.
     QVERIFY(writeTestFile(orig, "rb-3"));
@@ -4871,7 +4917,7 @@ void TestCore::recycleBinRestorePermanentDeleteAndDrop()
     const QString rpath3 = findRecyclePathByName(name);
     QVERIFY(!rpath3.isEmpty());
     svc.enqueueDelete({rpath3}, true);
-    QVERIFY(waitFinished(3));
+    QVERIFY(waitFinished(4));
     QVERIFY(!QFileInfo::exists(orig));
     QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(targetDir).filePath(name))));
     QTRY_VERIFY_WITH_TIMEOUT(findRecyclePathByName(name).isEmpty(), 3000);

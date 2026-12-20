@@ -1917,6 +1917,25 @@ void DesktopIconService::dropPaths(const QVariantList &paths, const QString &tar
     if (dest.isEmpty())
         return;
 
+    // Dragging a recycle-bin item directly out (to the desktop or a folder)
+    // must restore it with its original name instead of moving/copying the
+    // internal $R file. Route it through the shell restore + move path.
+    const bool recycleSources = std::any_of(
+        sources.cbegin(), sources.cend(), [](const QString &src) {
+            return FileTransferService::isRecycleItemPath(src);
+        });
+    if (recycleSources) {
+        QStringList filtered;
+        for (const QString &src : sources) {
+            if (FileTransferService::isDescendantOrSelf(dest, src))
+                continue;
+            filtered.append(src);
+        }
+        if (!filtered.isEmpty())
+            emit transferRequested(QStringLiteral("restore"), filtered, dest, false, false);
+        return;
+    }
+
     if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0) {
         bool created = false;
         for (const QString &src : sources) {
