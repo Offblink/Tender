@@ -1970,3 +1970,42 @@
 - **UI 层**：`FileManagerService::contextMenuItems` 只在 `if (isExe || isLnk)` 分支添加 `pinStart/pinTaskbar/lockApp`；`DesktopIconService::contextMenuItems` 同样 `appLike = it->isLnk || extension == "exe"` 才加「固定到任务栏/置顶到启动页/设置应用锁」。普通文件和文件夹右键菜单没有「固定到任务栏」项。
 - **解析/数据层**：`AppRegistry::appIdForPath` 只对已扫描的 `.lnk` 条目（路径或 exeTarget 匹配）返回真实 appId，其余合成 `path:<绝对路径>`；`ShellController::pinnedAppInfo` 对 `path:` 条目只能用 `winutil::exeIcon(path, 256)` 取图标（非 exe/文档/文件夹通常无有效图标），显示名取 `completeBaseName`；`AppRegistry::launch` 对 `path:` 用 `ShellExecuteW("open")`；`AppRegistry::lockTarget` 对 `path:` 只接受 `.exe`（或 `.lnk` 解析到 exe），应用锁也复用 `appLike` 分支。
 - **结论**：限制不是存储层硬限制——`toggleFilePathPinned` 实际接受任意存在路径并写入 `taskbar.pinned`（`path:<abs>`），`pinnedAppInfo`/`launch` 也有 `path:` 分支；限制来自任务栏固定项被建模为「应用启动器」（appId/图标/启动/锁目标都按应用设计），普通文件的图标、点击打开与固定态语义未补全，所以菜单只在 exe/lnk 暴露。按用户「万物皆可固定」口径，59.1 落地时需解除 UI 的 exe/lnk 限制（`FileManagerService` / `DesktopIconService` 的右键固定项对所有非回收站项目显示），并补全普通文件/文件夹的固定后图标（shell 文件图标/缩略图/folder glyph）、点击启动（ShellExecute open）、固定态判断与按路径去重；`AppRegistry::lockTarget` 的 exe/lnk 限制仅保留给「设置应用锁」。
+
+## 60. 2026-12-20 第三十九轮：第 38 轮反馈修复 + 万物皆可固定（已实现/部署）
+
+### 60.1 SnapAssist 候选框自动弹出 / 焦点守卫
+- 空候选不再 `return`：没有其他可贴靠窗口时面板仍显示（高度 116，`SnapAssistWindow.qml` 空态「没有其他可贴靠的窗口」）。
+- `windowSnapRequested` 选目标优先 `GetForegroundWindow()`/`GetAncestor(GA_ROOT)` 匹配 FileWindow，其次 Qt `isActive()`，仅一个可见非最小化 FileWindow 时兜底选中；`updateSnapAvailability` 同样认前台 HWND，避免 Qt active 滞后导致 Win+方向无目标。
+- `showSnapAssist` 改 `show()+raise()+forceForeground`；焦点守卫改 160ms 最多 4 次重试激活，只有面板**拿到过焦点后再失焦**才自动收（前台锁拒绝激活时不再 120ms 内秒收）；4s 超时仍自动收。`hideSnapAssist` 对任何已显示面板（含空候选）Esc/取消都恢复来源 FileWindow 前台。
+- 验证：scratch 双 FileWindow，拖标题栏到右边缘 → sample 贴右半屏 + 面板出现在左半屏且 `GetForegroundWindow()==panel`；Enter 把 child 贴左半屏并激活；Esc 收面板并恢复来源前台且 child 不动；持续可见 >1.2s 未秒收。
+
+### 60.2 回收站卡片图标/文件名重叠
+- `qml/components/FileCard.qml`：`showDeleted` 时图标区 `iconY=12/iconSize=44`（普通模式保持 24/52），名称 bottom 锚 `deletedLabel.top - 2`，删除日期 `bottomMargin=8`；两行长文件名顶部约 70px，始终低于图标底部 56px。lnk 角标随 `iconY/iconSize` 移动。
+- 验证：scratch 回收站视图截图（2 行 docx 名 + 多行截图名）图标与名称/日期无重叠。
+
+### 60.3 桌面 Ctrl+Z 撤销回归（多实例后失效）
+- 根因：`28effec` 多实例后 `taskCompleted` 只记录有 origin 的任务；桌面 `transferRequested/renameRequested/newFolderRequested` 入队未映射 origin，且 `DesktopLayer` Ctrl+Z 读全局 `File`（会指向最近激活的 FileWindow）。
+- 修复：`ShellController` 新增专用 `m_desktopUndo`（独立 `FileManagerService` 撤销栈）；桌面转移/重命名/新建任务入队时 `m_taskFileOrigin.insert(id, m_desktopUndo)`；新增 `Q_INVOKABLE undoDesktopLastAction()`，`DesktopLayer` Ctrl+Z 调 `App.undoDesktopLastAction()`；其 `undoActionRequested` 走 `enqueueUndo` 并带原 origin（`undoOrigin=true` 不重复入栈）。
+
+### 60.4 上移/面包屑/后退揭示子目录 + 高亮动画
+- `FileManagerService::back()` 目标为当前目录祖先时，计算刚离开的首层子目录名传给 `loadDirectory(target, Back, {childName})`，选中并 `revealRequested`。
+- `FileManagerService::navigateSelect` 标 `Q_INVOKABLE`；`FileWindow.navigateFromBreadcrumb(target)` 找面包屑当前段，取下一段名调 `File.navigateSelect`（末段/未知路径回落 `File.navigate`）；面包屑 `onNavigateRequested` 改走该 helper。
+- `FileWindow` 新增 `revealRow` + 900ms `revealPulseTimer`，`FileCard` 新增 `revealPulse` 2.5px accent 描边环 480ms 渐隐；`applyRevealRow` 滚动居中并触发脉冲。
+- 验证：单测 `fileManagerUpRevealsChildAndWinRarNaming` 扩展 back reveal / 普通文件+文件夹右键 pin 项（FileManagerService 与 DesktopIconService）；`navigateSelect` 路径由 QML 调用。
+
+### 60.5 FileWindow 白色方角（录屏诊断）与安装副本
+- `openFileWindow` 在首次 `show()` 前显式 `win->setColor(QColor(0,0,0,0))`，`enableNativeSnapStyles` 后再 re-assert，避免 QML `Window.color` 绑定尚未生效时原生窗口以默认白色背景实现，导致圆角 QML surface 外露出纯白方角（录屏帧像素实测：surface `#FEF7FF`，角部 `#FFFFFF`；默认尺寸透明测试四角为背景色）。
+- `tools/install.ps1 -NoStart` 更新 `%LOCALAPPDATA%\Programs\Tender` 固定副本到本轮 dist（此前为旧 SHA `f46b…`）。
+
+### 60.6 万物皆可固定 + 桌面/文件窗口拖入任务栏固定
+- 右键菜单：`FileManagerService::contextMenuItems` 与 `DesktopIconService::contextMenuItems` 对所有非回收站存在项都加 `pinStart`/`pinTaskbar`（在「显示更多选项」子菜单）；`runAsAdmin`/`openLocation`/`lockApp` 仍仅 exe/lnk。
+- `ShellController::pinnedAppInfo("path:…")`：名称按类型（exe/lnk 去扩展名，其余/目录用 `fileName()`）；图标按类型：目录 `shellFileTypeIcon(path,"",false)`、exe/lnk `exeIcon`、图片/视频先 `shellThumbnail`、其余文件 `shellFileTypeIcon`，缓存键 `fp2_<hash>`，失败回落空 iconKey（任务栏首字）。
+- `setFilePathPinned(path, where, pinOnly)` + `toggleFilePathPinned`：要求路径存在；规范化绝对路径比较；等价判定涵盖 registry appId、`path:<abs>` 与 `path:` 规范化小写路径去重；pin 时仅 lnk/uwp appId 直接存，其余统一存 `path:<abs>`；unpin 删除所有等价项。`Q_INVOKABLE pinDroppedPathsToTaskbar(items)` 对 `file:` URL/本地路径逐项幂等固定（已固定不再取消）。
+- `Taskbar.qml`：`contentViewport` 加 taskbar-wide `DropArea`（`pinDrop`，固定区/空白生效；窗口按钮和窗口自身 DropArea 保留优先），拖动悬停显示 accent 高亮 +「松开以固定到任务栏」pill；drop 取 `drop.source.dragPaths` 或 OLE `drop.urls`，调 `App.pinDroppedPathsToTaskbar(paths)` 并 `drop.accept(Qt.IgnoreAction)`（不移动源文件）；移除固定应用槽位上的「拖入即打开应用」DropArea。
+- `TrayMenu.qml` app 菜单：新增 `ShellController::canLockApp(appId)`（`AppRegistry::lockTarget` 非空），仅 exe/lnk 才有「设置应用锁」项。
+- 验证：scratch 拖 FileWindow `a.txt` 卡片到任务栏 → `config.ini` 写入 `taskbar.pinned=path:C:\tmp\...\a.txt`，任务栏显示文本文件关联图标；拖 `child` 目录 → `taskbar.pinned=path:C:\tmp\...\child`，任务栏显示黄色文件夹图标。
+
+### 60.7 测试 / 部署
+- `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- scratch `QT_FORCE_STDERR_LOGGING=1` 文件窗口日志无 QML 告警。
+- 部署 `dist\Tender.exe` SHA256 `ADC9A7AD4F452E5565727BFDE9583174135A87A4BE0900992CFB20759348D98F`（= build），dist pid 23688 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 同步为同一 SHA。
