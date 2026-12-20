@@ -1933,3 +1933,23 @@
   - 取消（Esc/点击外/超时）：只关闭候选框，已贴靠的窗口保持当前半屏不动。
 - **不改动**：外部窗口 Win+Arrow / 鼠标拖边触发的 Windows 原生贴靠助手流程；不改 HKCU `SnapAssist`；不注入 explorer。
 - **验收**：FileWindow 激活时 Win+Left/Right（及拖边贴靠）→ 对面半屏出现候选面板；↑/↓/Enter/点击可把所选 Tender FileWindow 贴到对面；Esc 仅收面板；原生 Snap Assist 对 FileWindow 的纳入不受影响；多显示器/150% DPI/最大化/最小化边界不闪屏、不抢错焦点；ctest + scratch 真机验证。
+
+
+## 58. 2026-12-20 第三十七轮：FileWindow 边界线 / 不持锁路径自适应 / 自研贴靠候选框 / 上移定位 / WinRAR 压缩
+
+- **FileWindow 边界（§57.1，用户要求「老老实实一条线」）**：`qml/FileWindow.qml` 去掉渐变内阴影方案，只保留一条 1px 边框线（`windowEdge`：`border.width: 1`，活动窗口 `content α0.38` / 非活动 `α0.22`，锚在窗口内绘制、不占几何）；`surface.radius` 在最大化或贴靠时归 0；最大化时边框隐藏，贴靠时保留 1px 边框（不露透明缝）。不改原生 Snap 几何。
+- **不长期占用用户目录/文件（§57.2）**：
+  - `FileManagerService` 移除 `QFileSystemWatcher/ReadDirectoryChangesW` 持久句柄；改为 450ms 短命轮询 `GetFileAttributesExW`（无保留句柄）+ 120ms 防抖刷新。目录身份 = `ftCreationTime`（区分重命名与同名删除重建）；`updateWatch` 记录当前路径到根的祖先 `(path, creationTime)` 链，轮询发现当前目录消失时 `tryResolveMovedPath` 逐级在同父目录找相同 creationTime 的目录，命中则 `applyMovedPath`（重写当前路径与 back/forward 历史）；否则 `applyRemovedPath` 清理被删前缀历史并跳 `defaultFallbackPath`（`frequent` 首个有效且不在被删前缀下的目录 → `lastPath` → 家目录）。
+  - 新增 `ShellChangeWatcher`（`src/core/ShellChangeWatcher.{h,cpp}`）：隐藏顶层窗口 + `SHChangeNotifyRegister`（`SHCNRF_InterruptLevel|SHCNRF_ShellLevel|SHCNRF_RecursiveInterrupt`，注册桌面 + 各磁盘根，事件 `RENAMEITEM|RENAMEFOLDER|RMDIR|DELETE`）。实测通知消息 `wParam` 是 **PIDL 指针数组**（rename 两个、delete 一个），`lParam` 是事件号；rename 同时会广播 `RMDIR(old)`，因此 delete/rmdir 延迟 200ms 合并，rename 命中则取消待删除，避免误跳回退目录。跨父目录/其他 shell 应用移动由它覆盖；Tender 内部 `move`/`rename`/`delete` 在 `taskCompleted` 直接调用 `handlePathsMoved/Removed`（含跨卷 move 的 `producedPaths`），无需等通知。
+  - `ShellController::handlePathsMoved/Removed` 对所有 FileWindow 及其 `m_file` 做前缀重写/重定位，同步 `fileManager.lastPath`、`quickAccess`、`frequent`、面包屑/标题/`WindowTracker` 标题并 `reloadLocations()`。同名删除重建因 creationTime 不同按删除处理。
+  - `DesktopIconService` 同样移除 `QFileSystemWatcher`（桌面目录），改为 700ms 短命元数据轮询 + 150ms 防抖刷新。
+  - `UnlockService`：Holder 增加 `self`；Tender 自身 PID 一律 `critical=true`（持久化到 scan 结果，`releaseHolders` 跳过），`UnlockWindow.qml` 显示「Tender 自身（稍后重试）」。
+  - 验证：`ctest` 新增 `fileManagerPathPrefixHelpers`、`fileManagerPathFollowingAndNoHandleLock`、`shellChangeWatcherNotificationParsing`（含运行时 `SHChangeNotify` 反射）；scratch：FileWindow 打开 `bparent/bleaf` 时 `--unlock-scan bparent` holders=[]；外部重命名祖先/叶子、跨父目录移动（`SHChangeNotify`）窗口标题跟随；删除当前目录重定位到有效目录。
+- **Tender 自研贴靠候选框（§57.3，阶段 1+2）**：
+  - 新增 `qml/SnapAssistWindow.qml`（`objectName: snapAssistWindow`，`FramelessWindowHint|WindowStaysOnTopHint|Tool`，玻璃卡片 + 标题「贴靠到另一侧」+ 候选列表卡片与该窗口的 DWM 实况缩略图）；`main.cpp` 加载、`ShellController::initWindows` 绑定 4s 超时与 120ms 失焦检查。
+  - `FileWindow.snapWindow` 返回几何是否实际变化；`ShellController::windowSnapRequested`（Win+Left/Right）仅在 FileWindow 且变化后 150ms 调 `showSnapAssist`；`WindowSnapDrag.qml` 拖边贴靠 left/right 落位后同样调用。Win+Up/Down、重复同向贴靠（几何未变）不弹。
+  - 面板定位到对面半屏（同 `screenAvailableGeometry`，halfW=max(760, avail.width/2)）；候选先列 Tender 可见未最小化的其他 FileWindow（`registerOwnWindow` 标题），阶段 2 再列 `WindowTracker::snapshotForSwitcher()` 的非自身/非 Tender/非最小化/非 cloaked 外部窗口；最多 8 项。
+  - 交互：面板 `forceForeground` + QML `Keys` ↑↓ 循环、Enter/Space 确认、Esc 取消恢复来源窗口前台、点击选择；选中 Tender FileWindow 调 `applySnapGeometry(oppositeRect)` 并激活；外部窗口 `ShowWindow(SW_RESTORE)` + `SetWindowPos` 到对面半屏（best effort）；Enter 后/失焦/超时/下一次贴靠自动收起，取消不改已贴靠窗口。
+  - 验证 scratch：Win+Right 贴右半屏→对面左侧出现面板（DWM 缩略图正常）→ Down/Up/Enter 将另一 FileWindow 贴左半屏并激活；左贴后 Win+Right→面板在左、Esc 收面板且窗口保持贴靠、来源恢复前台；重复同向 Win+Right 不弹；Win+Left→面板超时 4s 自动隐藏且窗口保持贴靠。
+- **上移父目录定位（用户追加）**：`FileManagerService::up()` 传当前目录名给 `loadDirectory(parent, NewEntry, {childName})`，父目录加载后选中刚离开的子目录并通过既有 `revealRequested → applyRevealRow`（`positionViewAtIndex(PositionAtCenter)`）滚到该行，高亮标出；与「打开文件所在位置」一致。单测 `fileManagerUpRevealsChildAndWinRarNaming` + scratch Alt+Up 截图验证。
+- **WinRAR 压缩（用户追加）**：WinRAR 7.01 的 shell 扩展是打包 COM（`WinRAR.ShellExtension` / PackagedCom），不在经典 `HKCR\*\shellex\ContextMenuHandlers`，`IContextMenu` 枚举看不到。新增 `FileManagerService::winRarExecutable()`（`HKLM\SOFTWARE\WinRAR\exe64/exe32` 或 Program Files 路径）、`defaultArchiveName()`（单项目=目录/文件基名，多选=父目录名；同名自动 ` (2)`）、`winRarCompress()`（`WinRAR.exe a -r -y -ibck [-afzip] <archive> <relative sources...>`，工作目录=源父目录，`QProcess::startDetached`）；`FileManagerService::contextMenuItems` 与 `DesktopIconService::contextMenuItems` 在「复制文件地址」后加入顶层子菜单「WinRAR 压缩」→「添加到 "<name>.rar" / "<name>.zip"」，`invokeContextMenu` 支持 `winrarRar`/`winrarZip`（多选时压缩全部选中项）。实测临时目录生成 rar/zip 成功（`-afzip` 为 PK 头）。
