@@ -549,6 +549,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         emit startPinnedAppsChanged();
     });
     connect(m_tracker, &WindowTracker::windowsChanged, this, &ShellController::windowsChanged);
+    connect(m_tracker, &WindowTracker::windowsChanged, this,
+            &ShellController::updateSnapAvailability);
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
@@ -2144,6 +2146,11 @@ void ShellController::updateSnapAvailability()
             if (!e.window || !e.window->isVisible())
                 continue;
             const HWND h = reinterpret_cast<HWND>(e.window->winId());
+            // A minimized FileWindow keeps isVisible()/isActive() true in Qt;
+            // never let it keep Win+Arrow captured while a native window is
+            // in the foreground.
+            if ((e.window->windowState() & Qt::WindowMinimized) || (h && IsIconic(h)))
+                continue;
             if (e.window->isActive() || (fg && h && (fg == h || GetAncestor(fg, GA_ROOT) == h))) {
                 fileActive = true;
                 break;
@@ -2982,6 +2989,9 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
             if (win->isActive())
                 setActiveFileService(svc);
         }
+        updateSnapAvailability();
+    });
+    connect(win, &QWindow::windowStateChanged, this, [this](Qt::WindowState) {
         updateSnapAvailability();
     });
     connect(win, &QObject::destroyed, this, [this, win]() {
