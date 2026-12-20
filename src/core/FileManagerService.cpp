@@ -1838,7 +1838,22 @@ void FileManagerService::back()
     if (m_back.isEmpty())
         return;
     const QString target = m_back.takeLast();
-    loadDirectory(target, HistoryMode::Back);
+    QStringList reveal;
+    const QString cur = QDir::fromNativeSeparators(m_path);
+    QString anc = QDir::fromNativeSeparators(target);
+    if (!anc.isEmpty() && !anc.endsWith(QLatin1Char('/')))
+        anc += QLatin1Char('/');
+    if (!cur.isEmpty() && !anc.isEmpty() && cur.startsWith(anc, Qt::CaseInsensitive)) {
+        QString rest = cur.mid(anc.size());
+        while (rest.startsWith(QLatin1Char('/')))
+            rest.remove(0, 1);
+        const int slash = rest.indexOf(QLatin1Char('/'));
+        if (slash >= 0)
+            rest.truncate(slash);
+        if (!rest.isEmpty())
+            reveal << rest;
+    }
+    loadDirectory(target, HistoryMode::Back, reveal);
 }
 
 void FileManagerService::forward()
@@ -2848,13 +2863,13 @@ QVariantList FileManagerService::contextMenuItems(const QString &path, bool back
         }
     }
 
-    if (isExe || isLnk) {
+    if (isExe || isLnk)
         addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
                 QVariantList(), isAdminRun(path));
-        addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
-        addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+    addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
+    addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+    if (isExe || isLnk)
         addMore(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
-    }
     if (isDir) {
         addMore(QStringLiteral("pinQuick"),
                 isQuickAccessPinned(path) ? QStringLiteral("取消固定快速访问")

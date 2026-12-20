@@ -34,6 +34,7 @@ Window {
     property double lastClickAt: 0
     property bool pendingNewFolderRename: false
     property int pendingRevealRow: -1
+    property int revealRow: -1
     property bool marqueePressed: false
     property bool marqueeActive: false
     property string marqueeMode: ""
@@ -119,6 +120,27 @@ Window {
         win.pendingRevealRow = -1
         grid.currentIndex = row
         grid.positionViewAtIndex(row, GridView.PositionAtCenter)
+        win.revealRow = -1
+        Qt.callLater(function() {
+            if (win.pendingRevealRow < 0 && row < grid.count)
+                win.revealRow = row
+        })
+        revealPulseTimer.restart()
+    }
+
+    function navigateFromBreadcrumb(target) {
+        var segs = File.breadcrumb || []
+        var select = ""
+        for (var i = 0; i < segs.length - 1; ++i) {
+            if (String(segs[i].path || "").toLowerCase() === String(target).toLowerCase()) {
+                select = String(segs[i + 1].name || "")
+                break
+            }
+        }
+        if (select.length > 0 && File.navigateSelect)
+            File.navigateSelect(target, select)
+        else
+            File.navigate(target)
     }
 
     function handleNameClick(path) {
@@ -511,6 +533,13 @@ Window {
         interval: 120
         repeat: false
         onTriggered: App.endExternalDragHint()
+    }
+
+    Timer {
+        id: revealPulseTimer
+        interval: 900
+        repeat: false
+        onTriggered: win.revealRow = -1
     }
 
     Timer {
@@ -1357,7 +1386,7 @@ Window {
                 segments: File.breadcrumb
                 path: File.recycleView ? "shell:RecycleBinFolder" : File.path
                 dropEnabled: true
-                onNavigateRequested: (target) => File.navigate(target)
+                onNavigateRequested: (target) => win.navigateFromBreadcrumb(target)
                 onPathsDropped: (paths, target, action) => {
                     var isRecycle = String(target).toLowerCase() === "shell:recyclebinfolder"
                     if (!win.recycleView || isRecycle)
@@ -1788,6 +1817,7 @@ Window {
                                 cut: cardSlot.cut
                                 showDeleted: win.recycleView
                                 deletedText: cardSlot.deletedText
+                                revealPulse: win.revealRow === cardSlot.index
                                 renaming: win.renamePath === cardSlot.path
                                 dragEnabled: win.renamePath.length === 0 && !win.marqueeActive
                                              && !win.marqueePressed
@@ -2260,6 +2290,8 @@ Window {
             win.lastClickPath = ""
             win.pendingNewFolderRename = false
             win.pendingRevealRow = -1
+            win.revealRow = -1
+            revealPulseTimer.stop()
             if (win.renamePath.length > 0)
                 win.cancelRename()
         }

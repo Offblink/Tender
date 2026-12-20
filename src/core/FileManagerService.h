@@ -179,7 +179,7 @@ public:
     bool sortDescending() const { return m_sortDescending; }
 
     Q_INVOKABLE bool navigate(const QString &input);
-    bool navigateSelect(const QString &input, const QString &select);
+    Q_INVOKABLE bool navigateSelect(const QString &input, const QString &select);
     Q_INVOKABLE void back();
     Q_INVOKABLE void forward();
     Q_INVOKABLE void up();

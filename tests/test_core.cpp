@@ -4882,6 +4882,58 @@ void TestCore::fileManagerUpRevealsChildAndWinRarNaming()
     QCOMPARE(norm(svc.firstSelectedPath()), norm(child));
     QTRY_VERIFY_WITH_TIMEOUT(revealSpy.count() >= 1, 1000);
     QVERIFY(revealSpy.last().at(0).toInt() >= 0);
+
+    // Back/向上一级同样重新定位并选中刚离开的子目录（面包屑点击走 navigateSelect）。
+    QVERIFY(svc.navigate(child));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(child), 5000);
+    revealSpy.clear();
+    svc.back();
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && norm(svc.path()) == norm(parent), 5000);
+    QCOMPARE(svc.selectedCount(), 1);
+    QCOMPARE(norm(svc.firstSelectedPath()), norm(child));
+    QTRY_VERIFY_WITH_TIMEOUT(revealSpy.count() >= 1, 1000);
+    QVERIFY(revealSpy.last().at(0).toInt() >= 0);
+
+    // 普通文件/文件夹右键也有「置顶到启动页 / 固定到任务栏」。
+    auto hasPinMenu = [](const QVariantList &items) {
+        bool pinStart = false;
+        bool pinTaskbar = false;
+        auto scan = [&](auto &&self, const QVariantList &list) -> void {
+            for (const QVariant &v : list) {
+                const QVariantMap item = v.toMap();
+                const QString id = item.value(QStringLiteral("id")).toString();
+                if (id == QStringLiteral("pinStart"))
+                    pinStart = true;
+                else if (id == QStringLiteral("pinTaskbar"))
+                    pinTaskbar = true;
+                const QVariantList sub = item.value(QStringLiteral("submenu")).toList();
+                if (!sub.isEmpty())
+                    self(self, sub);
+            }
+        };
+        scan(scan, items);
+        return pinStart && pinTaskbar;
+    };
+    const QString plainFile = QDir(parent).filePath(QStringLiteral("file0.txt"));
+    QVERIFY(hasPinMenu(svc.contextMenuItems(norm(plainFile), false)));
+    QVERIFY(hasPinMenu(svc.contextMenuItems(norm(child), false)));
+    {
+        DesktopIconService desk(&settings, nullptr, nullptr, QStringList{norm(parent)});
+        desk.refresh();
+        QString deskPlain;
+        QString deskChild;
+        for (const QVariant &v : desk.items()) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("name")).toString() == QStringLiteral("file0.txt"))
+                deskPlain = m.value(QStringLiteral("path")).toString();
+            else if (m.value(QStringLiteral("name")).toString() == QStringLiteral("childDir"))
+                deskChild = m.value(QStringLiteral("path")).toString();
+        }
+        QVERIFY(!deskPlain.isEmpty());
+        QVERIFY(!deskChild.isEmpty());
+        QVERIFY(hasPinMenu(desk.contextMenuItems(deskPlain, false)));
+        QVERIFY(hasPinMenu(desk.contextMenuItems(deskChild, false)));
+    }
     svc.setWatching(false);
 
     // WinRAR archive naming: single folder/file + unique suffix on collision.

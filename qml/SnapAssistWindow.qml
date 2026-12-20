@@ -70,6 +70,15 @@ Window {
             height: parent.height - 52
             clip: true
 
+            Text {
+                visible: win.items.length === 0
+                anchors.centerIn: parent
+                text: "没有其他可贴靠的窗口"
+                color: Expressive.contentVariant
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+            }
+
             Repeater {
                 model: win.items
                 delegate: Item {

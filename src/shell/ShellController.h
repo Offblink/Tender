@@ -408,6 +408,9 @@ public:
     Q_INVOKABLE void snapAssistSelect(int index);
     Q_INVOKABLE void snapAssistCommit();
     Q_INVOKABLE void snapAssistCancel();
+    Q_INVOKABLE bool undoDesktopLastAction();
+    Q_INVOKABLE void pinDroppedPathsToTaskbar(const QVariantList &items);
+    Q_INVOKABLE bool canLockApp(const QString &appId) const;
     Q_INVOKABLE void taskbarWindowClicked(const QString &hwndStr);
     Q_INVOKABLE void activateTaskbarWindow(const QString &hwndStr);
     Q_INVOKABLE void cycleTaskbarWindow(int delta);
@@ -541,6 +544,7 @@ private:
     void seedPinnedDefaults();
     QVariantMap pinnedAppInfo(const QString &appId) const;
     void toggleFilePathPinned(const QString &path, const QString &where);
+    void setFilePathPinned(const QString &path, const QString &where, bool pinOnly);
     void updateTaskbarVisibilityForFullscreen();
     void setTaskbarSuppressed(bool suppressed);
     void updateNotificationWindow();
@@ -622,6 +626,7 @@ private:
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
     FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
+    FileManagerService *m_desktopUndo = nullptr; // desktop-initiated task undo stack (Ctrl+Z on desktop)
     QPointer<FileManagerService> m_activeFile; // service of the active/last active file window
     QList<FileWindowEntry> m_fileWindows;
     bool m_syncingFileLocations = false;
@@ -655,6 +660,8 @@ private:
     QRect m_snapAssistOppositeRect;
     QTimer m_snapAssistTimer;
     QTimer m_snapAssistFocusTimer;
+    bool m_snapAssistHadFocus = false;
+    int m_snapAssistFocusRetries = 0;
     QList<HTHUMBNAIL> m_snapAssistThumbnails;
     QQuickWindow *m_pageWindow = nullptr;
     QQuickWindow *m_taskbarWindow = nullptr;

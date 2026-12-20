@@ -269,15 +269,17 @@ Window {
         if (k === "app") {
             var isStartPinned = startPinned.indexOf(payloadId) >= 0
             var isTaskbarPinned = taskbarPinned.indexOf(payloadId) >= 0
-            return [
+            var appItems = [
                 { label: "打开文件位置", action: "openAppLocation", arg: payloadId,
                   disabled: !App.canOpenAppLocation(payloadId) },
                 { label: isStartPinned ? "取消置顶" : "置顶到启动页",
                   action: "toggleStartPin", arg: payloadId },
                 { label: isTaskbarPinned ? "从任务栏取消固定" : "固定到任务栏",
-                  action: "toggleTaskbarPin", arg: payloadId },
-                { label: "设置应用锁", action: "lockApp", arg: payloadId }
+                  action: "toggleTaskbarPin", arg: payloadId }
             ]
+            if (App.canLockApp(payloadId))
+                appItems.push({ label: "设置应用锁", action: "lockApp", arg: payloadId })
+            return appItems
         }
         if (k === "window") {
             return [

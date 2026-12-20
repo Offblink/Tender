@@ -329,6 +329,16 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_usage = new UsageService(m_settings, icons, this);
 
     m_file = new FileManagerService(icons, m_settings, this);
+    m_desktopUndo = new FileManagerService(icons, m_settings, this);
+    connect(m_desktopUndo, &FileManagerService::undoActionRequested, this,
+            [this](const QString &kind, const QStringList &sources, const QString &destDir,
+                   const QString &newName, bool permanent) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueUndo(kind, sources, destDir, newName, permanent);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, m_desktopUndo);
+            });
     m_activeFile = m_file;
     m_dragOverlayTimer.setInterval(16);
     connect(&m_dragOverlayTimer, &QTimer::timeout, this, [this]() {
@@ -485,19 +495,28 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_desktop, &DesktopIconService::transferRequested, this,
             [this](const QString &kind, const QStringList &sources, const QString &destDir,
                    bool permanent, bool clearClipboardAfter) {
-                if (m_transfer)
-                    m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent, {},
-                                                       clearClipboardAfter);
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueFromFileManager(
+                    kind, sources, destDir, permanent, {}, clearClipboardAfter);
+                if (id > 0 && m_desktopUndo)
+                    m_taskFileOrigin.insert(id, m_desktopUndo);
             });
     connect(m_desktop, &DesktopIconService::renameRequested, this,
             [this](const QString &path, const QString &newName) {
-                if (m_transfer)
-                    m_transfer->enqueueRename(path, newName);
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueRename(path, newName);
+                if (id > 0 && m_desktopUndo)
+                    m_taskFileOrigin.insert(id, m_desktopUndo);
             });
     connect(m_desktop, &DesktopIconService::newFolderRequested, this,
             [this](const QString &dir) {
-                if (m_transfer)
-                    m_transfer->enqueueNewFolder(dir, QString());
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueNewFolder(dir, QString());
+                if (id > 0 && m_desktopUndo)
+                    m_taskFileOrigin.insert(id, m_desktopUndo);
             });
     connect(m_desktop, &DesktopIconService::hideLayerRequested, this,
             [this]() { setDesktopIconsEnabled(false); });
@@ -555,10 +574,27 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::showDesktopTapped, this, &ShellController::onHotkeyShowDesktop);
     connect(m_hook, &HotkeyHook::windowSnapRequested, this, [this](const QString &direction) {
         QQuickWindow *target = nullptr;
+        const HWND fg = GetForegroundWindow();
         for (const FileWindowEntry &e : m_fileWindows) {
-            if (e.window && e.window->isVisible() && e.window->isActive()) {
+            if (!e.window || !e.window->isVisible())
+                continue;
+            const HWND h = reinterpret_cast<HWND>(e.window->winId());
+            if (e.window->isActive() || (fg && h && (fg == h || GetAncestor(fg, GA_ROOT) == h))) {
                 target = e.window;
                 break;
+            }
+        }
+        if (!target) {
+            for (const FileWindowEntry &e : m_fileWindows) {
+                if (e.window && e.window->isVisible()
+                    && !(e.window->windowState() & Qt::WindowMinimized)) {
+                    if (!target)
+                        target = e.window;
+                    else {
+                        target = nullptr;
+                        break;
+                    }
+                }
             }
         }
         if (!target && m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
@@ -852,20 +888,44 @@ void ShellController::initWindows(bool galleryOnly)
             hideSnapAssist(true);
     });
     m_snapAssistFocusTimer.setSingleShot(true);
-    m_snapAssistFocusTimer.setInterval(120);
+    m_snapAssistFocusTimer.setInterval(160);
     connect(&m_snapAssistFocusTimer, &QTimer::timeout, this, [this]() {
-        if (m_snapAssistWindow && m_snapAssistWindow->isVisible()
-            && !m_snapAssistWindow->isActive())
+        if (!m_snapAssistWindow || !m_snapAssistWindow->isVisible())
+            return;
+        if (m_snapAssistWindow->isActive()) {
+            m_snapAssistHadFocus = true;
+            return;
+        }
+        // Foreground-lock can deny activation right after show(); retry a few
+        // times before giving up on keyboard focus. Only hide once the panel
+        // had focus and then lost it (user clicked elsewhere).
+        if (!m_snapAssistHadFocus && m_snapAssistFocusRetries < 4) {
+            ++m_snapAssistFocusRetries;
+            forceForeground(m_snapAssistWindow);
+            m_snapAssistFocusTimer.start();
+            return;
+        }
+        if (m_snapAssistHadFocus && m_snapAssistFocusRetries >= 2) {
             hideSnapAssist(true);
+            return;
+        }
+        if (m_snapAssistFocusRetries < 4) {
+            ++m_snapAssistFocusRetries;
+            m_snapAssistFocusTimer.start();
+        }
     });
     if (m_snapAssistWindow) {
         connect(m_snapAssistWindow, &QQuickWindow::activeChanged, this, [this]() {
             if (!m_snapAssistWindow || !m_snapAssistWindow->isVisible())
                 return;
-            if (m_snapAssistWindow->isActive())
+            if (m_snapAssistWindow->isActive()) {
+                m_snapAssistHadFocus = true;
                 m_snapAssistFocusTimer.stop();
-            else
+            } else if (m_snapAssistHadFocus) {
                 m_snapAssistFocusTimer.start();
+            } else {
+                m_snapAssistFocusTimer.start();
+            }
         });
     }
     m_pageWindow = findWindow(QStringLiteral("pageWindow"));
@@ -2075,10 +2135,14 @@ void ShellController::updateSnapAvailability()
 {
     if (!m_hook)
         return;
+    const HWND fg = GetForegroundWindow();
     bool fileActive = m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive();
     if (!fileActive) {
         for (const FileWindowEntry &e : m_fileWindows) {
-            if (e.window && e.window->isVisible() && e.window->isActive()) {
+            if (!e.window || !e.window->isVisible())
+                continue;
+            const HWND h = reinterpret_cast<HWND>(e.window->winId());
+            if (e.window->isActive() || (fg && h && (fg == h || GetAncestor(fg, GA_ROOT) == h))) {
                 fileActive = true;
                 break;
             }
@@ -2932,6 +2996,11 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
     win->setProperty("maxAnimating", false);
     win->setProperty("snapped", false);
     win->setProperty("normalGeometry", QRectF(target));
+    // Guarantee a per-pixel transparent native surface before the first show:
+    // if the window is realized while the QML Window.color binding is still
+    // the default white, DWM keeps an opaque square background and the white
+    // corner shows outside the rounded QML surface.
+    win->setColor(QColor(0, 0, 0, 0));
     win->show();
     const HWND hwnd = reinterpret_cast<HWND>(win->winId());
     const quintptr hwndKey = reinterpret_cast<quintptr>(hwnd);
@@ -2948,6 +3017,7 @@ void ShellController::openFileWindow(const QString &path, const QString &select)
     DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
                           sizeof(borderColor));
     enableNativeSnapStyles(win);
+    win->setColor(QColor(0, 0, 0, 0));
     if (m_tracker)
         m_tracker->registerOwnWindow(hwnd, svc->windowTitle(), QStringLiteral("glyph:tender"));
     setActiveFileService(svc);
@@ -4573,11 +4643,10 @@ void ShellController::showSnapAssist(QObject *sourceObject, const QString &direc
             items.append(item);
         }
     }
-    if (items.isEmpty())
-        return;
-
     const int panelW = qMin(384, qMax(300, opposite.width() - 48));
     int panelH = 52 + items.size() * 114 + 12;
+    if (items.isEmpty())
+        panelH = 116;
     panelH = qMin(panelH, qMax(160, opposite.height() - 48));
     const int panelX = opposite.x() + (opposite.width() - panelW) / 2;
     const int panelY = opposite.y() + (opposite.height() - panelH) / 2;
@@ -4586,13 +4655,17 @@ void ShellController::showSnapAssist(QObject *sourceObject, const QString &direc
     m_snapAssistOppositeRect = opposite;
     m_snapAssistItems = items;
     m_snapAssistIndex = 0;
+    m_snapAssistHadFocus = false;
+    m_snapAssistFocusRetries = 0;
     emit snapAssistChanged();
 
     m_snapAssistWindow->setGeometry(panelX, panelY, panelW, panelH);
     m_snapAssistWindow->show();
+    m_snapAssistWindow->raise();
     forceForeground(m_snapAssistWindow);
     updateSnapAssistThumbnails();
     m_snapAssistFocusTimer.stop();
+    m_snapAssistFocusTimer.start();
     m_snapAssistTimer.start();
 }
 
@@ -4673,13 +4746,15 @@ void ShellController::hideSnapAssist(bool restoreSource)
     if (m_snapAssistWindow && m_snapAssistWindow->isVisible())
         m_snapAssistWindow->hide();
     const quintptr sourceKey = m_snapAssistSourceHwnd;
-    const bool hadItems = !m_snapAssistItems.isEmpty();
+    const bool hadSource = sourceKey != 0;
     m_snapAssistItems.clear();
     m_snapAssistIndex = 0;
     m_snapAssistSourceHwnd = 0;
     m_snapAssistOppositeRect = QRect();
+    m_snapAssistHadFocus = false;
+    m_snapAssistFocusRetries = 0;
     emit snapAssistChanged();
-    if (restoreSource && sourceKey && hadItems) {
+    if (restoreSource && hadSource) {
         if (QQuickWindow *fw = fileWindowForHwnd(sourceKey))
             forceForeground(fw);
         else if (HWND source = reinterpret_cast<HWND>(sourceKey))
@@ -5095,7 +5170,7 @@ void ShellController::openDynForImage(const QString &path)
 
 QVariantMap ShellController::pinnedAppInfo(const QString &appId) const
 {
-    const QVariantList apps = m_registry->apps();
+    const QVariantList apps = m_registry ? m_registry->apps() : QVariantList();
     for (const QVariant &v : apps) {
         const QVariantMap map = v.toMap();
         if (map.value(QStringLiteral("appId")).toString() == appId)
@@ -5107,42 +5182,89 @@ QVariantMap ShellController::pinnedAppInfo(const QString &appId) const
     const QFileInfo info(path);
     if (!info.exists())
         return {};
+    const QString ext = info.suffix().toLower();
+    const bool appLike = !info.isDir()
+        && (ext == QStringLiteral("exe") || ext == QStringLiteral("lnk"));
     QVariantMap map;
     map.insert(QStringLiteral("appId"), appId);
     map.insert(QStringLiteral("name"),
-               info.completeBaseName().isEmpty() ? info.fileName() : info.completeBaseName());
+               appLike && !info.completeBaseName().isEmpty() ? info.completeBaseName()
+                                                              : info.fileName());
     map.insert(QStringLiteral("group"), QStringLiteral("应用"));
     map.insert(QStringLiteral("kind"), QStringLiteral("path"));
     QString iconKey;
     if (m_icons) {
         iconKey = QStringLiteral("fp2_%1").arg(qHash(path.toLower()), 0, 16);
         if (!m_icons->contains(iconKey)) {
-            const QImage image = winutil::exeIcon(path, 256);
+            QImage image;
+            if (info.isDir()) {
+                image = FileManagerService::shellFileTypeIcon(path, QString(), false);
+            } else {
+                if (appLike)
+                    image = winutil::exeIcon(path, 256);
+                if (image.isNull()
+                    && (FileManagerService::isImageExtension(ext)
+                        || FileManagerService::isVideoExtension(ext)))
+                    image = FileManagerService::shellThumbnail(path, 256);
+                if (image.isNull())
+                    image = FileManagerService::shellFileTypeIcon(path, ext, false);
+                if (image.isNull())
+                    image = FileManagerService::shellFileTypeIcon(path, ext, true);
+            }
             if (!image.isNull())
                 m_icons->setImage(iconKey, image);
+            else
+                iconKey.clear();
         }
     }
     map.insert(QStringLiteral("iconKey"), iconKey);
     return map;
 }
 
-void ShellController::toggleFilePathPinned(const QString &path, const QString &where)
+void ShellController::setFilePathPinned(const QString &path, const QString &where, bool pinOnly)
 {
-    if (path.isEmpty())
+    if (path.isEmpty() || !m_registry || !m_settings)
         return;
-    const QString appId = m_registry->appIdForPath(path);
-    if (appId.isEmpty())
+    const QFileInfo info(path);
+    if (!info.exists())
         return;
-    const QString absolute = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    const QString absolute = QDir::toNativeSeparators(QDir::cleanPath(info.absoluteFilePath()));
+    const QString appId = m_registry->appIdForPath(absolute);
     const QString pathId = QStringLiteral("path:") + absolute;
+    const QString canonical = absolute.toLower();
+    auto equivalent = [&canonical, &appId, &pathId](const QString &id) {
+        if (id.compare(appId, Qt::CaseInsensitive) == 0
+            || id.compare(pathId, Qt::CaseInsensitive) == 0)
+            return true;
+        if (id.startsWith(QStringLiteral("path:"), Qt::CaseInsensitive)) {
+            const QString p = QDir::toNativeSeparators(
+                QDir::cleanPath(QDir::fromNativeSeparators(id.mid(5)))).toLower();
+            return p.compare(canonical, Qt::CaseInsensitive) == 0;
+        }
+        return false;
+    };
     const bool start = where == QStringLiteral("start");
     QStringList ids = start ? m_settings->startPinnedAppIds() : m_settings->pinnedAppIds();
-    const bool pinned = ids.contains(appId) || ids.contains(pathId);
+    bool pinned = false;
+    for (const QString &id : ids) {
+        if (equivalent(id)) {
+            pinned = true;
+            break;
+        }
+    }
     if (pinned) {
-        ids.removeAll(appId);
-        ids.removeAll(pathId);
+        if (pinOnly)
+            return;
+        for (int i = ids.size() - 1; i >= 0; --i) {
+            if (equivalent(ids.at(i)))
+                ids.removeAt(i);
+        }
     } else {
-        ids.append(appId);
+        if (appId.startsWith(QStringLiteral("lnk:"))
+            || appId.startsWith(QStringLiteral("uwp:")))
+            ids.append(appId);
+        else
+            ids.append(pathId);
     }
     if (start)
         m_settings->setStartPinnedAppIds(ids);
@@ -5150,6 +5272,36 @@ void ShellController::toggleFilePathPinned(const QString &path, const QString &w
         m_settings->setPinnedAppIds(ids);
     emit pinnedAppsChanged();
     emit startPinnedAppsChanged();
+}
+
+void ShellController::toggleFilePathPinned(const QString &path, const QString &where)
+{
+    setFilePathPinned(path, where, false);
+}
+
+void ShellController::pinDroppedPathsToTaskbar(const QVariantList &items)
+{
+    for (const QVariant &v : items) {
+        QString path = v.toString().trimmed();
+        if (path.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+            const QUrl url(path);
+            if (url.isLocalFile())
+                path = url.toLocalFile();
+        }
+        if (path.isEmpty() || path.startsWith(QStringLiteral("shell:"), Qt::CaseInsensitive))
+            continue;
+        setFilePathPinned(QDir::toNativeSeparators(path), QStringLiteral("taskbar"), true);
+    }
+}
+
+bool ShellController::undoDesktopLastAction()
+{
+    return m_desktopUndo && m_desktopUndo->undoLastAction();
+}
+
+bool ShellController::canLockApp(const QString &appId) const
+{
+    return m_registry && !m_registry->lockTarget(appId).isEmpty();
 }
 
 QVariantList ShellController::pinnedApps() const

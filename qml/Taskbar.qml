@@ -475,6 +475,62 @@ Window {
             anchors.bottom: parent.bottom
             clip: true
 
+            // Dropping a file/folder anywhere on the taskbar (pinned area or
+            // blank space) pins it; window-button DropAreas sit above this and
+            // keep their activate-window behavior.
+            DropArea {
+                id: pinDrop
+                anchors.fill: parent
+                z: 0
+                onDropped: (drop) => {
+                    var paths = []
+                    if (drop.source && drop.source.dragPaths
+                            && drop.source.dragPaths.length > 0) {
+                        for (var i = 0; i < drop.source.dragPaths.length; ++i)
+                            paths.push(String(drop.source.dragPaths[i]))
+                    } else if (drop.hasUrls) {
+                        for (var j = 0; j < drop.urls.length; ++j) {
+                            var u = drop.urls[j]
+                            paths.push(String(u && u.toString ? u.toString() : u))
+                        }
+                    }
+                    if (paths.length > 0) {
+                        App.pinDroppedPathsToTaskbar(paths)
+                        drop.accept(Qt.IgnoreAction)
+                        win.hideTip()
+                    }
+                }
+            }
+
+            Rectangle {
+                z: 1
+                visible: pinDrop.containsDrag
+                anchors.fill: parent
+                color: Expressive.withAlpha(App.accentColor, 0.14)
+                border.width: 1.5
+                border.color: Expressive.withAlpha(App.accentColor, 0.75)
+                radius: Expressive.shapeSm
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: pinDropHint.implicitWidth + 20
+                    height: 26
+                    radius: Expressive.shapeFull
+                    color: Expressive.surfaceContainerHigh
+                    border.width: 1
+                    border.color: Expressive.withAlpha(Expressive.content, 0.14)
+                    Text {
+                        id: pinDropHint
+                        anchors.centerIn: parent
+                        text: "松开以固定到任务栏"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: Expressive.type.labelMedium.weight
+                    }
+                }
+            }
+
             MouseArea {
                 id: contentWheelArea
                 anchors.fill: parent
@@ -651,21 +707,8 @@ Window {
                         }
                     }
 
-                    // Dragging files over a pinned app opens/activates it so the
-                    // drop can continue into the app window itself.
-                    DropArea {
-                        anchors.fill: parent
-                        onEntered: (drag) => {
-                            if (drag.hasUrls)
-                                App.launchApp(modelData.appId)
-                        }
-                        onDropped: (drop) => {
-                            if (drop.hasUrls) {
-                                App.launchApp(modelData.appId)
-                                drop.accept(Qt.IgnoreAction)
-                            }
-                        }
-                    }
+                    // File drops over the pinned area are handled by the
+                    // taskbar-wide pinDrop DropArea (drop = pin to taskbar).
                 }
             }
         }

@@ -2255,13 +2255,13 @@ QVariantList DesktopIconService::contextMenuItems(const QString &path, bool back
                 winrarSub);
         }
     }
-    if (appLike) {
+    if (appLike)
         addMore(QStringLiteral("runAsAdmin"), QStringLiteral("保持管理员方式运行"), QString(), true,
                 QVariantList(), isAdminRun(it->key));
-        addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
-        addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+    addMore(QStringLiteral("pinStart"), QStringLiteral("置顶到启动页"));
+    addMore(QStringLiteral("pinTaskbar"), QStringLiteral("固定到任务栏"));
+    if (appLike)
         addMore(QStringLiteral("lockApp"), QStringLiteral("设置应用锁"));
-    }
     if (it->isDir) {
         bool pinned = false;
         if (m_settings) {

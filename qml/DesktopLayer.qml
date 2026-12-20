@@ -1508,8 +1508,7 @@ Window {
             return true
         }
         if (ctrl && event.key === Qt.Key_Z) {
-            if (typeof File !== "undefined" && File.canUndo)
-                File.undoLastAction()
+            App.undoDesktopLastAction()
             return true
         }
         if (ctrl && event.key === Qt.Key_A) {

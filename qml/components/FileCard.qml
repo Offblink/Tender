@@ -16,6 +16,7 @@ Item {
     property bool renaming: false
     property bool showDeleted: false
     property string deletedText: ""
+    property bool revealPulse: false
     property bool dragEnabled: false
     property var dragPaths: []
     property bool dragging: false
@@ -76,13 +77,16 @@ Item {
             }
         }
 
+        readonly property int iconY: root.showDeleted ? 12 : 24
+        readonly property int iconSize: root.showDeleted ? 44 : 52
+
         Image {
             id: customIcon
             visible: root.iconFile.length > 0 && status !== Image.Error
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            width: 52
-            height: 52
+            y: parent.iconY
+            width: parent.iconSize
+            height: parent.iconSize
             source: root.iconFile
             sourceSize.width: 256
             sourceSize.height: 256
@@ -99,9 +103,9 @@ Item {
             visible: root.iconFile.length === 0 && root.iconKey.length > 0
                      && status !== Image.Error
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            width: 52
-            height: 52
+            y: parent.iconY
+            width: parent.iconSize
+            height: parent.iconSize
             source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
             sourceSize.width: 256
             sourceSize.height: 256
@@ -114,17 +118,17 @@ Item {
         FileGlyph {
             visible: !customIcon.visible && !appIcon.visible
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            width: 52
-            height: 52
+            y: parent.iconY
+            width: parent.iconSize
+            height: parent.iconSize
             kind: root.iconKind
         }
 
-        // Shortcut corner badge (bottom-left of the 52px icon).
+        // Shortcut corner badge (bottom-left of the icon).
         Rectangle {
             visible: root.isLnk
-            x: parent.width / 2 - 29
-            y: 59
+            x: parent.width / 2 - parent.iconSize / 2 - 3
+            y: parent.iconY + parent.iconSize - 17
             width: 16
             height: 16
             radius: 8
@@ -149,7 +153,7 @@ Item {
             anchors.leftMargin: 10
             anchors.rightMargin: 10
             anchors.bottom: root.showDeleted ? deletedLabel.top : parent.bottom
-            anchors.bottomMargin: root.showDeleted ? 4 : 14
+            anchors.bottomMargin: root.showDeleted ? 2 : 14
             text: root.name
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
@@ -166,11 +170,26 @@ Item {
             visible: root.showDeleted && root.deletedText.length > 0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 10
+            anchors.bottomMargin: 8
             text: root.deletedText
             color: Expressive.contentVariant
             font.family: Expressive.fontFamily
             font.pixelSize: Expressive.type.caption.size
+        }
+
+        // Brief accent ring when "up"/breadcrumb/back reveals this item.
+        Rectangle {
+            anchors.fill: parent
+            radius: Expressive.shapeLgInc
+            color: "transparent"
+            border.width: 2.5
+            border.color: App.accentColor
+            opacity: root.revealPulse ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity {
+                enabled: !App.reducedMotion
+                NumberAnimation { duration: 480; easing.type: Easing.OutCubic }
+            }
         }
     }
 
