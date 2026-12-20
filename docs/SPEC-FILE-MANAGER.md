@@ -2042,3 +2042,19 @@
   - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - **部署**：`dist\Tender.exe` SHA256 `D5E08724EDBFFBFD1AE3E298CA0F46B2EEDBCCE362A8382C3D7F07D52165AC2D`（= build），pid 9416 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
 - **备注**：窗口标题 `Desktop — Tender` 按既有设计保留（本次只补原生窗口/可执行文件图标）。
+
+## 63. 2026-12-21 第四十三轮：Win+Left/Right 贴合原生三态循环（左边 → 原始大小 → 右边）
+
+- **用户反馈**：「原生是左边->原始大小->右边，tender 是左边->右边、↓原始，请你让 tender 贴合原生」。
+- **原生实测（Windows 11 build 26300、150% DPI；tk 窗口 + 注入 Win+Arrow）**：整高左右半屏的三态循环——`Win+Left`：正常→左半屏→右半屏→正常；`Win+Right`：正常→右半屏→左半屏→正常。即：已贴左半屏时按 `Win+Right`（对侧方向）**先恢复原始大小/位置**，再按一次 `Win+Right` 才贴右半屏；同侧方向再按一次（左半屏+`Win+Left` / 右半屏+`Win+Right`）翻到对侧半屏。
+- **实现**：
+  - `qml/FileWindow.qml` 新增 `horizontalSnapSide(avail, cur)`：在 `win.snapped && !win.maximized` 时按当前几何匹配整高左/右半屏（覆盖 snapWindow、拖边 clamp、SnapAssist、原生半屏各目标变体，容差 6）。
+  - `snapWindow(direction)` 左/右分支改为返回结果侧字符串：`win.snapped` 且当前侧与请求相反 → 恢复 `normalGeometry`（`snapped=false`，返回 `""`，不弹 SnapAssist）；当前侧与请求相同 → 翻到对侧半屏；正常/最大化 → 贴请求侧，返回 `"left"`/`"right"`。
+  - `applySnapGeometry` 记录 `normalGeometry` 增加 `!win.maxAnimating` 守卫，避免连续按键在恢复动画进行中把中间几何写成原始大小。
+  - `ShellController::windowSnapRequested` 读取 `snapWindow` 返回的实际侧字符串（`QVariant.toString()`），用实际落位侧调 `showSnapAssist`（翻转时面板出现在结果对侧；恢复原大小时不弹面板）。
+  - Win+Up / Win+Down 语义保持不变（最大化 / 最大化→还原、贴靠→还原、普通→最小化）；未实现原生 Win+Up/Down 的四分屏网格行为。
+- **验证（scratch；停止真实 dist Tender 以避免双钩子干扰；`--allow-multiple --no-folder-redirect --no-desktop-layer --show-file-window`，150% DPI workarea 2240x1340）**：
+  - 序列 `Left → Right → Right → Left → Left → Left → Right → Left` 对 FileWindow 的实测：`LEFT → NORMAL → RIGHT → NORMAL → LEFT → RIGHT → LEFT → RIGHT`，全部符合原生循环；日志无 QML 警告。
+  - SnapAssist 面板侧验证：贴左半屏后候选面板在右（x=1401..1977）；贴右半屏后候选面板在左（x=261..837）；`左半屏+Left` 翻到右半屏后面板出现在左；恢复原始大小时无面板。
+  - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 routine）+ tokens 通过。
+- **部署**：`dist\Tender.exe` SHA256 `22590C374D75199DD70EE048582EEC0DED28C5BF6CA211441D6987A601CF438E`（= build），pid 31752 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
