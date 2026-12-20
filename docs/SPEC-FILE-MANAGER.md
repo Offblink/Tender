@@ -2069,3 +2069,17 @@
   - 修复（`qml/FileWindow.qml`）：新增 `geometryNearHalf(a, b, tol)`，全高半屏目标（Win+Left/Right、拖边左右半屏、SnapAssist 对侧半屏、原生半屏）在高度上允许额外底部余量 12 逻辑像素；`isSnapGeometry` 把全高半屏目标与 quarter/bottom 分离匹配，`horizontalSnapSide` 同样使用 `geometryNearHalf`。
   - 验证：用真实 Windows 原生「贴靠助手」（UIA 点选 `sample — Tender` 列表项）贴右半屏 `(1100,0,2240,1328)` → 拖标题栏离开 → 恢复原尺寸（宽高回到初始 1680×1080，e2e RESULT PASS）；外部 `SetWindowPos` 复现原生左/右半屏矩形后拖离同样恢复。`ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - **备注**：同日曾实现「SnapAssist 选外部窗口后自动收起原生贴靠助手」，因仍有约 0.2s 原生叠层闪现，用户要求整体回退到 f9e47c4，未保留；本轮不含该改动。
+
+## 65. 2026-12-21 第五轮修：最小化 FileWindow 不再吞掉原生窗口的 Win+方向
+
+- **现象**：按住 Win+方向键对原生窗口贴靠时无响应（Tender 自己的 FileWindow 主动贴靠正常）。
+- **复现/根因**：FileWindow 用 `Win+Down`（`showMinimized()`）最小化后，Qt 侧 `isVisible()`/`isActive()` 仍为 true（且 Qt `activeChanged` 未可靠刷新），`ShellController::updateSnapAvailability` 仍把 `windowSnapEnabled` 置 true；之后聚焦原生窗口按 Win+Left/Right，Tender 低级钩子把按键吞掉并派发 `winSnapLeft/Right`，不再转发给系统 → 原生窗口无响应。hook log 实测：最小化后原生窗口 Win+Left 记录为 `swallow=1 action=winSnapLeft`（应为 `inject=+5b;+25`）。
+- **修复（`src/shell/ShellController.cpp`）**：
+  - `updateSnapAvailability` 跳过最小化 FileWindow（`windowState() & Qt::WindowMinimized` 或 `IsIconic(hwnd)`），绝不因最小化窗口把 `windowSnapEnabled` 保持 true。
+  - `wireFileService` 连接 `QWindow::windowStateChanged` → `updateSnapAvailability`（最小化/还原立即刷新）。
+  - 构造函数额外连接 `WindowTracker::windowsChanged` → `updateSnapAvailability`（前台切换 500ms 轮询兜底）。
+- **验证**（scratch dist-smoke，`--show-file-window`，带钩子与 `--hook-probe`，150% DPI）：
+  - 激活 FileWindow → `Win+Down` 最小化（`IsIconic=true`）→ 激活原生 tk 窗口 → `Win+Left`：hook log 显示 `inject=+5b;+25`（转发），原生 tk 从 `(300,200,1222,906)` 贴左到 `(-9,0,1129,1337)`，最小化 FileWindow 保持最小化（`(-32000,...)`）；PASS。
+  - 回归：FileWindow 激活时 `Win+Left` 仍由 Tender 处理并贴左 `(0,0,1140,1340)`；FileWindow 可见但非激活时按原生窗口 `Win+Left` 正常转发贴靠；真实原生 Snap Assist 选中 FileWindow 后拖离恢复原大小仍 PASS（前置轮次）。
+  - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- **部署**：`dist\Tender.exe` = build = `%LOCALAPPDATA%\Programs\Tender\Tender.exe`，SHA256 `780DC534CB2F0CFF5BC04B5F44666DAC89F499D8330EB707C997B8062ADABE56`；部署后 pid 27004 Responding=True。
