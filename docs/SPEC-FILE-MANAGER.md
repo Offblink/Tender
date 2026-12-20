@@ -1845,3 +1845,11 @@
 ### 53.4 选择器接管默认关闭
 
 - 详见 `docs/SPEC-FILE-DIALOGS.md` §12：`fileManager.takeoverFileDialogs` 默认值已改为 `false`（设置页开关保留；**第三十三轮已实现**，测试与文档已同步）。
+
+## 54. 2026-12-20 第三十四轮：回收站直接移出保留原名称
+
+- **用户要求**：「回收站直接移出的文件或目录，恢复原来的名称」。
+- **根因**：从回收站视图拖出到 Tender 桌面层（`DesktopIconService::dropPaths`）时来源是 `$R...` 回收站内部路径，被当作普通 move/copy 执行，目标位置得到 `$R...` 名称；`FileManagerService::dropPaths` 也只在当前视图为回收站时才走 restore。
+- **实现**：`FileTransferService::isRecycleItemPath` 提为公开静态；`DesktopIconService::dropPaths` 检测回收站来源后改发 `restore`（带目标目录 `dest`），由 restore 任务先 shell undelete 还原原位置/原名、再在目标目录不同时移动过去，因此文件与目录都保留原名称；`FileManagerService::dropPaths` 对任意当前视图收到回收站来源同样走 restore 分支。
+- **验证**：扩展 `tests/test_core.cpp::recycleBinRestorePermanentDeleteAndDrop`（真实回收站文件 + 目录）：`DesktopIconService` 拖出到桌面目录发出 `restore`；恢复后目标目录出现原名称文件、原名称目录及子文件；`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- 涉及文件：`src/core/FileTransferService.{h,cpp}`、`src/core/DesktopIconService.cpp`、`src/core/FileManagerService.cpp`、`tests/test_core.cpp`。
