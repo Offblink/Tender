@@ -2029,3 +2029,16 @@
   - SnapAssist 外部窗口：tk 窗口 902x648 → FileWindow 拖右边缘触发面板 → 点候选 0 → 外部窗口被原生贴到左半屏（visible frame 0,0,1120,1327；原生半屏物理宽 1120）→ 拖离恢复 902x648。通过。
   - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 routine）+ tokens 通过。
 - **部署**：`dist\Tender.exe` SHA256 `1CB9E14BDD61028A85E3B1520A6018F2D3F349C8493C2FFAD148112FB14810B8`（= build），pid 3432 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
+
+## 62. 2026-12-21 第四十二轮：Tender 原生窗口 / 可执行文件图标（Windows Alt+Tab/任务视图/系统 shell 统一为 T 图标）
+
+- **问题**：Windows 原生 shell 界面（Alt+Tab / 任务视图 / 原生任务栏 / Snap Assist / 窗口图标）里 `Desktop — Tender` 显示的是系统通用可执行文件图标（蓝绿小窗）；原因是 `Tender.exe` 没有内嵌图标资源、`QQuickWindow` 也没有 `WM_SETICON`，只有 Tender 自己的任务栏用 QML `FileGlyph`（`glyph:tender`，accent 圆角方块 + T）显示 T 图标，造成内外不一致。
+- **实现**：
+  - 新增 `assets/tender.ico`（16/20/24/32/40/48/64/128/256 多尺寸，accent 圆角方块 `#AA00FF` + 白色 T，透明圆角外区域）与 `assets/tender.rc`（`1 ICON "tender.ico"`）；`CMakeLists.txt` 启用 `RC` 语言并把 `assets/tender.rc` 加入 `qt_add_executable(Tender WIN32 ...)`（`/I assets`），exe 内嵌图标资源。
+  - `ShellController::makeTenderWindowIcon()` 用 QPainter 生成与 `FileGlyph "tender"` 相同的图标（当前 accent / onAccent，9 档尺寸）；`applyTenderWindowIcons()` 调 `QGuiApplication::setWindowIcon` 并遍历 `QGuiApplication::topLevelWindows()` 调 `QWindow::setIcon`；在构造、`initWindows`、`onSettingsChanged`（accent 切换跟随）调用；动态创建的 FileWindow 在 `openFileWindow` 中 `win->setIcon(makeTenderWindowIcon())`。
+- **验证**：
+  - scratch 图标探测：`WM_GETICON` big/small 均非 0（之前 0）；保存的窗口图标中心为白 T、填充为当前 accent（scratch 默认 cobalt `(0,80,239)`；真实配置 violet `(170,0,255)`）。
+  - dist `Tender.exe`：`ExtractAssociatedIcon` 32px 像素 `(8,8)=(170,0,255)` 白 T、外角透明（非默认通用图标）。
+  - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- **部署**：`dist\Tender.exe` SHA256 `D5E08724EDBFFBFD1AE3E298CA0F46B2EEDBCCE362A8382C3D7F07D52165AC2D`（= build），pid 9416 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
+- **备注**：窗口标题 `Desktop — Tender` 按既有设计保留（本次只补原生窗口/可执行文件图标）。
