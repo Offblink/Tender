@@ -2009,3 +2009,23 @@
 - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - scratch `QT_FORCE_STDERR_LOGGING=1` 文件窗口日志无 QML 告警。
 - 部署 `dist\Tender.exe` SHA256 `ADC9A7AD4F452E5565727BFDE9583174135A87A4BE0900992CFB20759348D98F`（= build），dist pid 23688 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 同步为同一 SHA。
+
+## 61. 2026-12-20 第四十一轮：原生贴靠 / 最大化状态同步 + SnapAssist 外部窗口真原生贴靠（已实现/部署）
+
+- **背景**：第四十轮调研发现（1）原生 Windows 贴靠/原生最大化只改 HWND 几何，Tender `FileWindow` 的 `snapped/maximized/normalGeometry` 不更新，拖标题栏离开不能恢复贴靠前尺寸，且普通移动/缩放不更新 `normalGeometry`；（2）Tender SnapAssist 对原生外部窗口只 `ShowWindow(SW_RESTORE)+SetWindowPos`，Windows 不记录 native snap/restore 状态，拖离不恢复。
+- **FileWindow 原生状态同步（`qml/FileWindow.qml`）**：
+  - 新增 `geometrySyncSuppressed`；几何变化（x/y/width/height/visibility/maximizing）经 160ms `geometrySyncTimer` 调 `syncNativeGeometryState()`：最小化跳过；`visibility === Window.Maximized` → `maximized=true, snapped=false`（保留 `normalGeometry`）；`isSnapGeometry(avail, cur)` 命中（Win+Left/Right 半屏、拖边 half/quarter/bottom、SnapAssist opposite half、原生半屏；容差 6，含 C++ 最小宽高 clamp 后的实际矩形）→ `snapped=true, maximized=false`（保留 `normalGeometry`）；否则清状态并把当前普通几何写入 `normalGeometry`（≥ 最小尺寸）。
+  - `leaveNativeMaximize()` → `App.restoreWindowFromMaximize(win)`；在 `applySnapGeometry`、`snapWindow("down")`、`toggleMaximize` 还原分支调用，保证从原生最大化直接切 Tender 贴靠/还原时不卡在 WS_MAXIMIZE。
+  - **坑**：QML `Window` 没有可读的 `windowState`（读到 undefined，位与恒 0，原生最大化会误判成普通几何并覆盖 `normalGeometry`）；必须用 `win.visibility === Window.Maximized / Window.Minimized`。
+- **拖拽同步（`qml/components/WindowSnapDrag.qml`）**：拖动期间 `setSyncSuppressed(true)`（松开/取消/隐藏时清并 `scheduleGeometrySync()`）；从最大化/贴靠拖离时调用 `App.restoreWindowFromMaximize(targetWindow)` 再恢复尺寸。
+- **`ShellController::restoreWindowFromMaximize(QObject*)`（Q_INVOKABLE）**：`IsZoomed(hwnd)` → `ShowWindow(SW_RESTORE)`，并把仍为 `Qt::WindowMaximized` 的 QWindow state 清为 `WindowNoState`（仅 QML `showNormal()` 在原生最大化下不足以清掉 WS_MAXIMIZE）。
+- **SnapAssist 外部窗口真原生贴靠**：
+  - `HotkeyHook::synthesizeWinArrow(bool right)`（public static）：用带 `kInjectedTag` 的 scan-code `SendInput` 注入 Win down + Left/Right down/up + Win up；Tender 自己的低级钩子视为 injected 直接放行，Windows 执行原生 Win+Arrow 贴靠；`sendKey` 复用 `sendTaggedKey`。
+  - `ShellController::snapAssistCommit` 外部窗口分支：`WindowTracker::activateWindow(target)` → 60ms 后若前台为 target 则注入 Win+Left/Right（按 `targetRect` 相对屏幕 available center 决定方向）；未拿到前台重试一次（再 90ms）；仍失败则回退 `ShowWindow(SW_RESTORE)+SetWindowPos` best-effort。
+  - 已知行为：Windows 原生「贴靠助手」可能在注入 Win+Arrow 后弹出（Windows 侧行为；未改 HKCU SnapAssist、未注入 explorer，不抑制）。
+- **验证（scratch `TENDER_CONFIG_DIR`，`--no-hook --no-folder-redirect --no-desktop-layer --allow-multiple`，150% DPI 物理 2240x1400 / workarea 2240x1340）**：
+  - FileWindow 同步：外部 `SetWindowPos` 左半屏（0,0,1140,1340）→ SendInput 拖标题栏离开 → 恢复 1680x1080；普通外部缩放 1350x900 → 原生右半屏 → 拖离恢复 1350x900；`ShowWindow(SW_MAXIMIZE)` → 拖离恢复 1350x900。全过；`QT_FORCE_STDERR_LOGGING=1` 日志无 QML 告警。
+  - 原生贴靠后再被 Tender 候选框移动：FileWindow 先外部左半屏（1140x1340）→ 另一 FileWindow 拖左边缘触发面板 → 点选候选 0 → 被移到右半屏（1140..2280,1340）→ 拖离恢复初始 1680x1080。通过。
+  - SnapAssist 外部窗口：tk 窗口 902x648 → FileWindow 拖右边缘触发面板 → 点候选 0 → 外部窗口被原生贴到左半屏（visible frame 0,0,1120,1327；原生半屏物理宽 1120）→ 拖离恢复 902x648。通过。
+  - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 routine）+ tokens 通过。
+- **部署**：`dist\Tender.exe` SHA256 `1CB9E14BDD61028A85E3B1520A6018F2D3F349C8493C2FFAD148112FB14810B8`（= build），pid 3432 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
