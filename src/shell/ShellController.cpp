@@ -4621,8 +4621,8 @@ void ShellController::showSnapAssist(QObject *sourceObject, const QString &direc
             break;
         if (!e.window || !e.window->isVisible())
             continue;
-        if (e.window->windowState() & Qt::WindowMinimized)
-            continue;
+        // Minimized FileWindows are valid snap targets: snapAssistCommit
+        // restores them with showNormal() before applying the snapped rect.
         const HWND h = reinterpret_cast<HWND>(e.window->winId());
         if (!h || h == sourceHwnd)
             continue;
@@ -4645,7 +4645,9 @@ void ShellController::showSnapAssist(QObject *sourceObject, const QString &direc
             const QVariantMap entry = v.toMap();
             const QString hwndText = entry.value(QStringLiteral("hwnd")).toString();
             const HWND h = winutil::stringToHwnd(hwndText);
-            if (!h || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h) || h == sourceHwnd)
+            // Minimized windows are valid snap targets; activateWindow()
+            // restores them before the native Win+Arrow snap is injected.
+            if (!h || !IsWindow(h) || !IsWindowVisible(h) || h == sourceHwnd)
                 continue;
             const quintptr key = reinterpret_cast<quintptr>(h);
             if (fileHwnds.contains(key))

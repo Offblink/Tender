@@ -252,6 +252,16 @@ Window {
             && Math.abs(a.width - b.width) <= tol && Math.abs(a.height - b.height) <= tol
     }
 
+    // Windows native Snap Assist snaps to the native work area (48px taskbar
+    // reservation), while Tender's AppBar reserves 40px, so native-snapped
+    // halves are ~8 logical px shorter at the bottom than Tender's own snap
+    // targets. Full-height half matches allow that extra bottom slack.
+    function geometryNearHalf(a, b, tol) {
+        return Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol
+            && Math.abs(a.width - b.width) <= tol
+            && Math.abs(a.height - b.height) <= Math.max(tol, 12)
+    }
+
     // Tender's own snap targets (Win+Left/Right, drag-to-edge half/quarter/
     // bottom, SnapAssist opposite half) plus native Windows snap halves, all
     // clamped the same way the C++ geometry animator clamps them.
@@ -269,23 +279,29 @@ Window {
         const dragH = Math.max(minH, halfH)
         const fullH = Math.max(minH, avail.height)
         const fullW = Math.max(minW, avail.width)
-        const targets = [
+        const halfTargets = [
             // Win+Left / Win+Right (snapWindow)
             Qt.rect(avail.x, avail.y, winW, winH),
             Qt.rect(avail.x + avail.width - winW, avail.y, winW, winH),
             // Tender drag-edge left/right half (updateSnap + C++ min clamp)
             Qt.rect(avail.x, avail.y, dragW, fullH),
             Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, fullH),
-            // Drag-edge top-left / top-right quarter and bottom half
-            Qt.rect(avail.x, avail.y, dragW, dragH),
-            Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, dragH),
-            Qt.rect(avail.x, avail.y + avail.height - halfH, fullW, dragH),
             // SnapAssist opposite half
             Qt.rect(avail.x, avail.y, assistW, winH),
             Qt.rect(avail.x + assistHalfW, avail.y, assistW, winH),
             // Native Windows snap halves (DPI-rounded physical split)
             Qt.rect(avail.x, avail.y, halfW, fullH),
             Qt.rect(avail.x + avail.width - halfW, avail.y, halfW, fullH)
+        ]
+        for (let i = 0; i < halfTargets.length; ++i) {
+            if (geometryNearHalf(cur, halfTargets[i], tol))
+                return true
+        }
+        const targets = [
+            // Drag-edge top-left / top-right quarter and bottom half
+            Qt.rect(avail.x, avail.y, dragW, dragH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, dragH),
+            Qt.rect(avail.x, avail.y + avail.height - halfH, fullW, dragH)
         ]
         for (let i = 0; i < targets.length; ++i) {
             if (geometryNear(cur, targets[i], tol))
@@ -407,11 +423,11 @@ Window {
             Qt.rect(avail.x + avail.width - halfW, avail.y, halfW, fullH)
         ]
         for (let i = 0; i < leftTargets.length; ++i) {
-            if (geometryNear(cur, leftTargets[i], tol))
+            if (geometryNearHalf(cur, leftTargets[i], tol))
                 return "left"
         }
         for (let i = 0; i < rightTargets.length; ++i) {
-            if (geometryNear(cur, rightTargets[i], tol))
+            if (geometryNearHalf(cur, rightTargets[i], tol))
                 return "right"
         }
         return ""
