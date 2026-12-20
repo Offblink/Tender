@@ -1572,3 +1572,33 @@
 - `TenderTests` 构建 + `ctest --preset windows-msvc-release`：2/2 通过，core **80 passed** + tokens。
 - `Tender` 构建成功；部署 `dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `42b906eca0afdd48c7bd173c6a8c7da408ff9d53b6ddb725b638667b56b5cae8`；运行中 pid `27228`，Responding=True。
 - 测试副作用清理：测试 Win+E/贴靠曾改动真实 `fileManager.windowGeometry`，已恢复为原值 `"338,61,1083,775"` 并重启 Tender；`%APPDATA%\Tender` 其余配置未手工改。
+
+## 47. 2026-12-20 第二十六轮（桌面图标重命名修复 + 传输窗口取消反馈与回滚）
+
+### 47.1 桌面图标层慢双击重命名（用户反馈：回车/点空白无反应、回车会把文件或目录打开、刷新仍旧名；资源管理器正常）
+
+- 根因：
+  - `qml/components/DesktopIconCard.qml` 的 `TextInput` 只用 `onAccepted` 提交，未消费回车事件；提交后 `renamePath` 已清空，同一次回车冒泡到 `DesktopLayer.qml` 的 `rootItem.Keys.onPressed → handleKey`（此时 `renamePath.length === 0`）→ 命中 Enter 分支 `openSelected()`，把选中项打开。
+  - `DesktopLayer.qml` 的 `bgMouse.onPressed` 在重命名中调用 `win.cancelRename()`（取消）而不是提交；`cardPressed` / `cardRightClicked` 直接忽略点击。
+  - `commitRename` / `cancelRename` 在按键处理内同步 `rootItem.forceActiveFocus()`，在事件处理中途切换焦点。
+- 修复：
+  - `DesktopIconCard.qml`：`TextInput` 改 `Keys.onReturnPressed` / `Keys.onEnterPressed: root.renameCommitted(root.editText)`（与 `FileWindow.qml` 一致），保留 `Keys.onEscapePressed` 与失焦提交。
+  - `DesktopLayer.qml`：空白按下、任意卡片按下、卡片右键均先 `commitRename()`（不再取消）；`renameCommitAt` + `handleKey` 回车 250ms 守卫防自动重复误开；`commitRename` / `cancelRename` 的焦点恢复改 `Qt.callLater` 且要求 `win.active`；空名/未变/非法名不提交。
+  - 服务端链路已由新增单测 `desktopRenameRefreshesItems` 确认：`requestRename → FileTransferService::taskCompleted → DesktopIconService::onTaskCompleted → refresh → itemsChanged` 生效更新路径/名称（QML Repeater 数组模型更新会重建 delegate）。
+
+### 47.2 传输窗口取消无响应（删除/还原任务）
+
+- 根因：
+  - `cancelTask` 置取消标志后任务状态仍为 `running`，UI 无「正在取消」反馈；`restore` 分支完全没有检查 `exec->cancel`；`delete`（到回收站）的 `recycleDeleteOne` 为阻塞 shell 调用，返回成功后直接 `done`，取消被忽略；`emptyRecycle` 不检查取消；`actionLabel("restore")` 原样返回 `restore`。
+- 修复（`src/core/FileTransferService.cpp`、`qml/TransferWindow.qml`）：
+  - 任务新增 `cancelRequested`：`cancelTask` 立即置位（`message=正在取消…`），`decorateTask` 在活动状态显示「正在取消…」；TransferWindow 单任务 ✕ 在取消请求后隐藏、「全部取消」切换为「正在取消…」并禁用。
+  - `restore` 每项检查取消；若 shell 已还原该瞬时项则 `undoRestore`（等待落盘后重新回收）使取消真实生效，后续项不再处理。
+  - `delete` 到回收站：`recycleDeleteOne` 返回成功但 `cancel` 已置位时，用 `recycleItemForSource` 按原路径在回收站查找并 `shellRestoreOne` 回滚当前项，返回 `cancelled`；`emptyRecycle` 开始前检查取消。
+  - `actionLabel("restore")` → 「还原」。
+- 单测：`transferCancelFeedbackAndRollback`（等待 Unlock 时取消的即时反馈与取消、删除取消、还原立即取消后回收站内仍保留项目并清理测试回收项）。
+
+### 47.3 验证与部署
+
+- `ctest --preset windows-msvc-release`：core **81 passed, 1 failed**（唯一失败 `routineServiceRecurrenceCompletionAndSnooze` 是既有日期敏感用例：用例固定 `2026-12-20 09:00`，运行时已过 09:00；与本轮改动无关）+ tokens 通过。
+- scratch dist-smoke（`TENDER_CONFIG_DIR` 隔离）：`--show-transfer` 与 `--show-desktop` 截图/日志无 QML 错误/警告；退出后原生 DefView 由 Tender 重新隐藏、无遗留副作用。
+- 部署 `dist\Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `3b91667742a86bf5896d64d4098f43270bf9ec578e53099ba71a4aeb75eefae0`；新实例 pid `17492` Responding，桌面层（owner=Progman 全屏）与任务栏状态正常。
