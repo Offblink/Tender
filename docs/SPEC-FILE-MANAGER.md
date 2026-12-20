@@ -1661,7 +1661,7 @@
     - 连接 `m_transfer->tasksChanged`/`taskCompleted` 更新任务栏标题与结果摘要；`WindowTracker::registerOwnWindow/unregisterOwnWindow` 生命周期。
     - `notifications()` / `notificationHistory()` 返回 transfer 虚拟项；`activateNotification` / `activateNotificationHistory` / `dismissNotification` / `dismissNotificationHistory` / `hideNotification` / `clearNotificationHistory` 全部加 transfer 分支（运行中不可清除、点击打开窗口）。
   - `FileTransferService`：为「关闭隐藏期间保留结果」加开关（建议 `setKeepFinished(bool)` 或等价机制，由 ShellController 控制）：hold 时 `maybeCloseWhenIdle` 不清空已完成任务、不发隐藏关闭（或发空闲事件由 ShellController 决策）；失败/取消任务当前在 `onWorkerFinished` 直接丢弃，hold 模式需保留供结果列表展示与摘要统计；打开窗口/清完成通知/新任务时释放并恢复原清空逻辑。
-  - `qml/NotificationToast.qml`：`keyOf()` 支持 `transfer:*`；`kind==="transfer"` 卡片来源图标/名称、运行中无 Get It/无关闭动作、5s 自动隐藏（`App.hideNotification` 只撤 Toast）；点击卡片打开传输窗。`qml/NotificationCenter.qml`：行渲染 `kind==="transfer"`，运行中隐藏 X，点击行打开传输窗；`全部清除` 不清运行中项。
+  - `qml/NotificationToast.qml`：`keyOf()` 支持 `transfer:*`；`kind==="transfer"` 卡片来源图标/名称、5s 自动隐藏（`App.hideNotification` 只撤 Toast）；Get It 只隐藏 Toast，运行中/完成通知保留在 Win+N 历史（2026-12-20 用户修订：运行中同样显示 Get It）；点击卡片打开传输窗。`qml/NotificationCenter.qml`：行渲染 `kind==="transfer"`，运行中隐藏 X，点击行打开传输窗；`全部清除` 不清运行中项。
 - 验收（实现时）：QML 冒烟 `--show-transfer` 截图确认「—」；scratch 下最小化 `IsIconic(hwnd)`、任务栏按钮出现/完成消失；关闭→Toast 5s 消失但通知中心保留→X/全部清除无效→点击重开传输窗；完成→完成通知+提示音+通知中心可清除→点击打开能看到结果；最小化期间新任务保持最小化；ctest 基线 84 passed + 1 既有日期用例失败（tokens 通过）。
 
 ### 49.4 实现记录（2026-12-20）
@@ -1780,3 +1780,20 @@
   - `ctest --preset windows-msvc-release`：core **88 passed, 1 failed**（仍仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
   - scratch（`TENDER_CONFIG_DIR` 隔离，`--show-transfer --grab-window transferWindow`）：截图正常、无 QML 警告/错误；任务卡片布局无拥挤。
   - 部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `A8C7F1E1594C3FD583D1A29DF2CCC6419779E6ECB3F3CFD86616D5414D7D9703`；新实例 pid `22020` Responding=True。
+
+## 51. 2026-12-20 第三十轮（传输 Toast Get It + 重叠判定细化 + 长路径复制 + 拖拽翻页复位；已实现并部署）
+
+- **传输中 Toast 也有 Get It**（用户口径：Get It 只收起 Toast，通知仍留在 Win+N 通知历史里，所以无所谓）：`qml/NotificationToast.qml` 的 `getItButton.visible` 由 `!card.isRoutine && !card.transferRunning` 改为 `!card.isRoutine`；点击仍走 `card.isTransfer ? App.hideTransferToast() : App.dismissNotification(notifId)`，即只撤 Toast、保留中心里的 `transfer:running` 项；5s 自动隐藏行为不变。
+- **轻任务被长复制卡住（用户截图：复制 `C:\Users\37549\Desktop\Vibe Coding` 期间，`Desktop\tender.md → s.md` 的轻 rename 一直等待）**：
+  - 根因：`transferTaskPaths()` 对 copy/move 直接把整个 `destDir` 当作受影响路径。复制目标是 `Desktop\Vibe Coding`（destDir=`Desktop`），于是 Desktop 根下的任何 rename/newFolder 都命中祖先/后代重叠判定，被 `pumpLane(LightLane)` 延后到重任务结束（screenshot 里 27 分钟）。
+  - 修复：copy/move 只登记实际写入路径 `destDir/<source basename>`（每个 source 一条），不再登记整个 destDir；rename 登记旧路径+新路径；newFolder 只登记 `dir/<newName 或 新建文件夹>`（不再登记父目录本身）；delete/restore 仍登记 sources。这样 `Desktop\tender.md` 与 `Desktop\Vibe Coding` 互不重叠，轻 rename 立即在轻通道执行；真正写同一目标路径（如向 `d2\lockedA.txt` 新建同名项）仍会延后。
+  - 测试：`transferDualLaneParallelAndOverlap` 增加「同一 destDir 的 sibling 新文件夹立即完成」回归断言，并把原重叠用例改为与活动目标同名（`d2\lockedA.txt`）。
+- **复制深层目录失败：「系统找不到指定的路径」（error 3）**：
+  - 根因：`Vibe Coding` 下存在 270 字符的 node_modules 路径；Tender exe 内嵌 manifest 没有 `longPathAware`（即便系统 `LongPathsEnabled=1`），`CreateDirectoryW`/`CopyFile2`/`GetFileAttributesExW` 等 Win32 API 在 ~260 字符处返回 `ERROR_PATH_NOT_FOUND`；`copyTree` 把错误冒泡成顶层 source 的「复制失败：系统找不到指定的路径。」（`--transfer-probe` 已用 299 字符 fixture 复现，errorCode 3）。
+  - 修复：`FileTransferService.cpp` 新增 `extendedWinPath()`（本地绝对路径 → `\\?\C:\...`，UNC → `\\?\UNC\...`）与 `listDirectoryChildren()`（`FindFirstFileW` 扩展路径枚举，替代 `QDir::entryInfoList`）；`attrsOf/fileSizeOf/computePathSize/copyFileMeta/copyTree/copyFileStreaming/deleteSimpleRecursive/deleteRecursiveProgress/removeExisting/同卷 MoveFileExW/rename MoveFileExW/newFolder CreateDirectoryW` 全部走扩展路径。清理半成品也走扩展路径。
+  - 测试：新增 `transferLongPathCopy`（QTemporaryDir 下构造 >280 字符嵌套目录+文件，复制后读回内容；清理走扩展路径），通过。
+- **桌面拖拽复制 Vibe Coding 后「学习/页面」跑到 page 2（`desktop-icons.json` 仍写 学习 page 0）**：
+  - 根因：桌面翻页在拖拽指针停靠屏幕边缘时切换页面；`ensureAdjacentPage(-1)` 在 page 0 左边缘会创建 `m_tempPage && m_tempPrepend` 临时前置页，使内存里所有已有页整体 +1（学习 page 0 → page 1 = UI 第 2 页）。`DesktopLayer.qml` 在拖拽移出窗口启动外部 OLE 拖拽（`startDesktopFileDrag`）时只调用 `endDrag()`，没有 `cancelTemporaryPage(true)`；外部拖拽返回后 `dragPath` 已清空，`cardReleased` 早退，临时页残留——于是只改内存不改 JSON，正好对应「JSON 里学习还在 page 0、界面却在 page 2」。普通文件拖放分支也未恢复被边缘停靠切换的现有页。
+  - 修复：`qml/DesktopLayer.qml` 新增 `restoreDragPage()`（临时页 → `cancelTemporaryPage(true)`；现有页被切走 → `setCurrentPage(dragStartPage)`）；`cancelDrag`、移出窗口启动 OLE 拖拽、立即启动 native 拖拽、`draggingExternal` 释放、普通文件拖放（reorder 除外，保持其跨页提交语义）均调用/恢复到 `dragStartPage`。
+- **验证**：`ctest --preset windows-msvc-release` → core **89 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`transferLongPathCopy`、`transferDualLaneParallelAndOverlap` 通过；`--transfer-probe` 长路径 fixture 修复后复制成功。
+- 部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `debf2cc8c86912acb7e73e04baf5568f9533f65b8178b4f35c8494d070c517d3`；新实例 pid `21920` Responding=True，Shell_TrayWnd/Tender 任务栏与工作区 0..2240×1340 正常。
