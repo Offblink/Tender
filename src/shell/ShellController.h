@@ -198,6 +198,10 @@ public:
     Q_INVOKABLE void animateWindowGeometry(QObject *window, int x, int y, int w, int h,
                                            int durationMs = 120);
     Q_INVOKABLE void cancelWindowGeometryAnimation(QObject *window);
+    /// Restores a window that Windows maximized natively (ShowWindow/Snap
+    /// Assist/Win+Up), so Tender can then animate/resize it away from the
+    /// native maximized state.
+    Q_INVOKABLE void restoreWindowFromMaximize(QObject *window);
     /// Show a top-level helper window at an exact geometry (position set
     /// BEFORE show() so the first frame never flashes at the stale origin).
     Q_INVOKABLE void showTooltipAt(QObject *window, int x, int y, int w, int h);

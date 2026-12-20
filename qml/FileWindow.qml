@@ -21,6 +21,7 @@ Window {
     property bool maxAnimating: false
     property bool snapped: false
     property rect normalGeometry: Qt.rect(0, 0, 1120, 720)
+    property bool geometrySyncSuppressed: false
     property Item draggingCard: null
     property string dragTargetLabel: ""
     property int openDuration: 280
@@ -246,6 +247,99 @@ Window {
         surface.opacity = 1
     }
 
+    function geometryNear(a, b, tol) {
+        return Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol
+            && Math.abs(a.width - b.width) <= tol && Math.abs(a.height - b.height) <= tol
+    }
+
+    // Tender's own snap targets (Win+Left/Right, drag-to-edge half/quarter/
+    // bottom, SnapAssist opposite half) plus native Windows snap halves, all
+    // clamped the same way the C++ geometry animator clamps them.
+    function isSnapGeometry(avail, cur) {
+        const tol = 6
+        const minW = win.minimumWidth
+        const minH = win.minimumHeight
+        const halfW = Math.max(160, Math.floor(avail.width / 2))
+        const halfH = Math.max(120, Math.floor(avail.height / 2))
+        const winW = Math.max(minW, Math.floor(avail.width / 2))
+        const winH = Math.max(minH, avail.height)
+        const assistHalfW = Math.max(760, Math.floor(avail.width / 2))
+        const assistW = Math.max(minW, avail.width - assistHalfW)
+        const dragW = Math.max(minW, halfW)
+        const dragH = Math.max(minH, halfH)
+        const fullH = Math.max(minH, avail.height)
+        const fullW = Math.max(minW, avail.width)
+        const targets = [
+            // Win+Left / Win+Right (snapWindow)
+            Qt.rect(avail.x, avail.y, winW, winH),
+            Qt.rect(avail.x + avail.width - winW, avail.y, winW, winH),
+            // Tender drag-edge left/right half (updateSnap + C++ min clamp)
+            Qt.rect(avail.x, avail.y, dragW, fullH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, fullH),
+            // Drag-edge top-left / top-right quarter and bottom half
+            Qt.rect(avail.x, avail.y, dragW, dragH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, dragW, dragH),
+            Qt.rect(avail.x, avail.y + avail.height - halfH, fullW, dragH),
+            // SnapAssist opposite half
+            Qt.rect(avail.x, avail.y, assistW, winH),
+            Qt.rect(avail.x + assistHalfW, avail.y, assistW, winH),
+            // Native Windows snap halves (DPI-rounded physical split)
+            Qt.rect(avail.x, avail.y, halfW, fullH),
+            Qt.rect(avail.x + avail.width - halfW, avail.y, halfW, fullH)
+        ]
+        for (let i = 0; i < targets.length; ++i) {
+            if (geometryNear(cur, targets[i], tol))
+                return true
+        }
+        return false
+    }
+
+    function leaveNativeMaximize() {
+        App.restoreWindowFromMaximize(win)
+    }
+
+    // Reconcile Tender's snap/maximize state with OS-driven geometry changes
+    // (native Win+Arrow, Windows Snap Assist selection, native maximize).
+    // Tender's own animations/drags set maxAnimating or
+    // geometrySyncSuppressed so they are never misread as external changes.
+    function syncNativeGeometryState() {
+        if (!win.visible || win.closingRequested || win.maxAnimating
+                || win.geometrySyncSuppressed)
+            return
+        if (win.visibility === Window.Minimized)
+            return
+        const cur = Qt.rect(win.x, win.y, win.width, win.height)
+        const avail = App.screenAvailableGeometry(Math.round(win.x + win.width / 2),
+                                                  Math.round(win.y + win.height / 2))
+        if (!avail || avail.width < 200 || avail.height < 160)
+            return
+        if (win.visibility === Window.Maximized) {
+            win.maximized = true
+            win.snapped = false
+            return
+        }
+        if (isSnapGeometry(avail, cur)) {
+            if (!win.snapped || win.maximized) {
+                win.maximized = false
+                win.snapped = true
+            }
+            return
+        }
+        if (win.maximized
+                && geometryNear(cur, Qt.rect(avail.x, avail.y, avail.width, avail.height), 4))
+            return
+        if (win.maximized || win.snapped) {
+            win.maximized = false
+            win.snapped = false
+        }
+        if (cur.width >= win.minimumWidth && cur.height >= win.minimumHeight)
+            win.normalGeometry = cur
+    }
+
+    function scheduleGeometrySync() {
+        geometrySyncTimer.restart()
+    }
+
     // Every geometry transition (snap, Win+Arrow, maximize/restore, title-bar
     // double-click, drag release) goes through this one entry. State
     // (maximized/snapped/normalGeometry) is decided by the caller first; the
@@ -281,6 +375,7 @@ Window {
     function applySnapGeometry(target) {
         if (!win.snapped && !win.maximized)
             win.normalGeometry = Qt.rect(win.x, win.y, win.width, win.height)
+        leaveNativeMaximize()
         win.maximized = false
         win.snapped = true
         animateGeometryTo(target, "restore")
@@ -306,6 +401,7 @@ Window {
                 const target = win.normalGeometry
                 win.maximized = false
                 win.snapped = false
+                leaveNativeMaximize()
                 animateGeometryTo(target, "restore")
             } else {
                 win.playMinimize()
@@ -328,6 +424,7 @@ Window {
             const target = win.normalGeometry
             win.maximized = false
             win.snapped = false
+            leaveNativeMaximize()
             animateGeometryTo(target, "restore")
         }
     }
@@ -338,6 +435,23 @@ Window {
             if (targetWindow === win)
                 win.maxAnimating = false
         }
+    }
+
+    Timer {
+        id: geometrySyncTimer
+        interval: 160
+        repeat: false
+        onTriggered: win.syncNativeGeometryState()
+    }
+
+    onXChanged: win.scheduleGeometrySync()
+    onYChanged: win.scheduleGeometrySync()
+    onWidthChanged: win.scheduleGeometrySync()
+    onHeightChanged: win.scheduleGeometrySync()
+    onWindowStateChanged: win.scheduleGeometrySync()
+    onMaxAnimatingChanged: {
+        if (!win.maxAnimating)
+            win.scheduleGeometrySync()
     }
 
     // Scene-graph settle overlaying the geometry interpolation.
@@ -423,7 +537,9 @@ Window {
             win.closingRequested = false
             if (!win.wasMinimized)
                 win.playOpen(false)
+            win.scheduleGeometrySync()
         } else {
+            geometrySyncTimer.stop()
             win.cancelMaxAnimation()
         }
     }

@@ -39,6 +39,10 @@ public:
     bool winDown() const;
     /// Thread-safe: mark the current Win hold as a consumed combo.
     void markWinComboConsumed();
+    /// Injects Win+Left/Right tagged as synthetic input so our own low-level
+    /// hook passes it through and Windows applies native snapping to the
+    /// current foreground window (used by Snap Assist for external windows).
+    static bool synthesizeWinArrow(bool right);
 
 signals:
     void startTapped();

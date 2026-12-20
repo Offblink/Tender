@@ -3256,6 +3256,22 @@ void ShellController::cancelWindowGeometryAnimation(QObject *windowObj)
     }
 }
 
+void ShellController::restoreWindowFromMaximize(QObject *windowObj)
+{
+    auto *win = qobject_cast<QQuickWindow *>(windowObj);
+    if (!win)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+    if (!hwnd)
+        return;
+    if (!IsZoomed(hwnd) && win->windowState() != Qt::WindowMaximized)
+        return;
+    if (IsZoomed(hwnd))
+        ShowWindow(hwnd, SW_RESTORE);
+    if (win->windowState() == Qt::WindowMaximized)
+        win->setWindowState(Qt::WindowNoState);
+}
+
 void ShellController::animateWindowGeometry(QObject *windowObj, int x, int y, int w, int h,
                                             int durationMs)
 {
@@ -4719,18 +4735,52 @@ void ShellController::snapAssistCommit()
         forceForeground(fileWin);
         return;
     }
-    // Phase 2 (best effort): snap an external window into the opposite half.
-    if (IsIconic(target))
-        ShowWindow(target, SW_RESTORE);
-    QScreen *screen = QGuiApplication::screenAt(targetRect.center());
+    // Phase 2: ask Windows itself to snap the external window (Win+Left/Right)
+    // so the OS owns the native snap/restore state; dragging it away later
+    // restores its pre-snap size. Fall back to direct placement when the
+    // target cannot be activated (UIPI / foreground denial).
+    const QScreen *screen = QGuiApplication::screenAt(targetRect.center());
     if (!screen)
         screen = QGuiApplication::primaryScreen();
-    const qreal dpr = screen ? screen->devicePixelRatio() : 1.0;
-    const QRect pxRect(qRound(targetRect.x() * dpr), qRound(targetRect.y() * dpr),
-                       qRound(targetRect.width() * dpr), qRound(targetRect.height() * dpr));
-    SetWindowPos(target, nullptr, pxRect.x(), pxRect.y(), pxRect.width(), pxRect.height(),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    const QRect avail = screen ? screen->availableGeometry() : targetRect;
+    const bool snapRight = targetRect.center().x() > avail.center().x();
+    auto foregroundIsTarget = [target]() {
+        const HWND fg = GetForegroundWindow();
+        return fg && (fg == target || GetAncestor(fg, GA_ROOT) == target);
+    };
+    auto fallbackPlace = [target, targetRect]() {
+        if (!IsWindow(target))
+            return;
+        if (IsIconic(target))
+            ShowWindow(target, SW_RESTORE);
+        QScreen *scr = QGuiApplication::screenAt(targetRect.center());
+        if (!scr)
+            scr = QGuiApplication::primaryScreen();
+        const qreal dpr = scr ? scr->devicePixelRatio() : 1.0;
+        const QRect pxRect(qRound(targetRect.x() * dpr), qRound(targetRect.y() * dpr),
+                           qRound(targetRect.width() * dpr), qRound(targetRect.height() * dpr));
+        SetWindowPos(target, nullptr, pxRect.x(), pxRect.y(), pxRect.width(), pxRect.height(),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    };
     WindowTracker::activateWindow(target);
+    QTimer::singleShot(60, this, [this, target, snapRight, foregroundIsTarget, fallbackPlace]() {
+        if (!IsWindow(target))
+            return;
+        if (foregroundIsTarget()) {
+            if (HotkeyHook::synthesizeWinArrow(snapRight))
+                return;
+        }
+        WindowTracker::activateWindow(target);
+        QTimer::singleShot(90, this, [target, snapRight, foregroundIsTarget, fallbackPlace]() {
+            if (!IsWindow(target))
+                return;
+            if (foregroundIsTarget()) {
+                if (HotkeyHook::synthesizeWinArrow(snapRight))
+                    return;
+            }
+            fallbackPlace();
+        });
+    });
 }
 
 void ShellController::snapAssistCancel()

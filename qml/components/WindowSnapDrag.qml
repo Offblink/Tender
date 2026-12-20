@@ -40,6 +40,16 @@ MouseArea {
         App.hideSnapPreview()
     }
 
+    function setSyncSuppressed(v) {
+        if (root.targetWindow && root.targetWindow.geometrySyncSuppressed !== undefined)
+            root.targetWindow.geometrySyncSuppressed = v
+    }
+
+    function scheduleSync() {
+        if (root.targetWindow && root.targetWindow.scheduleGeometrySync)
+            root.targetWindow.scheduleGeometrySync()
+    }
+
     function updateSnap(pt) {
         if (!root.supportsSnap || !root.targetWindow) {
             clearPreview()
@@ -115,6 +125,7 @@ MouseArea {
             if (Math.abs(p.x - pressGlobalX) < 4 && Math.abs(p.y - pressGlobalY) < 4)
                 return
             draggingFlag = true
+            setSyncSuppressed(true)
             if (targetWindow.cancelMaxAnimation)
                 targetWindow.cancelMaxAnimation()
             if (restorePending) {
@@ -126,6 +137,7 @@ MouseArea {
                     (pressGlobalX - targetWindow.x) / Math.max(1, targetWindow.width)))
                 targetWindow.maximized = false
                 targetWindow.snapped = false
+                App.restoreWindowFromMaximize(targetWindow)
                 targetWindow.width = normal.width
                 targetWindow.height = normal.height
                 dragOffX = ratio * normal.width
@@ -151,8 +163,11 @@ MouseArea {
         var kind = snapKind
         var target = snapTarget
         clearPreview()
-        if (!wasDragging || !targetWindow || kind.length === 0)
+        if (!wasDragging || !targetWindow || kind.length === 0) {
+            setSyncSuppressed(false)
+            scheduleSync()
             return
+        }
         if (kind === "max") {
             if (!targetWindow.maximized && targetWindow.toggleMaximize)
                 targetWindow.toggleMaximize()
@@ -161,12 +176,16 @@ MouseArea {
             if (kind === "left" || kind === "right")
                 App.showSnapAssist(targetWindow, kind)
         }
+        setSyncSuppressed(false)
+        scheduleSync()
     }
 
     onCanceled: {
         draggingFlag = false
         restorePending = false
         clearPreview()
+        setSyncSuppressed(false)
+        scheduleSync()
     }
 
     onDoubleClicked: {
@@ -181,6 +200,7 @@ MouseArea {
                 root.draggingFlag = false
                 root.restorePending = false
                 root.clearPreview()
+                root.setSyncSuppressed(false)
             }
         }
     }

@@ -30,6 +30,27 @@ std::condition_variable g_hookCv;
 std::thread g_hookThread;
 bool g_hookThreadReady = false;
 DWORD g_hookThreadId = 0;
+
+bool sendTaggedKey(int vk, bool down)
+{
+    UINT mapped = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC_EX);
+    const bool extended = HotkeyState::isExtendedKey(vk) || ((mapped & 0xFF00) == 0xE000);
+    WORD scan = static_cast<WORD>(mapped & 0xFF);
+    if (scan == 0)
+        scan = static_cast<WORD>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
+    INPUT input{};
+    input.type = INPUT_KEYBOARD;
+    input.ki.wVk = 0;
+    input.ki.wScan = scan;
+    DWORD flags = KEYEVENTF_SCANCODE;
+    if (extended)
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    if (!down)
+        flags |= KEYEVENTF_KEYUP;
+    input.ki.dwFlags = flags;
+    input.ki.dwExtraInfo = kInjectedTag;
+    return SendInput(1, &input, sizeof(input)) == 1;
+}
 } // namespace
 
 std::atomic<HotkeyHook *> HotkeyHook::s_instance{nullptr};
@@ -212,23 +233,17 @@ void HotkeyHook::setProbeFile(const QString &path)
 
 bool HotkeyHook::sendKey(int vk, bool down)
 {
-    UINT mapped = MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC_EX);
-    const bool extended = HotkeyState::isExtendedKey(vk) || ((mapped & 0xFF00) == 0xE000);
-    WORD scan = static_cast<WORD>(mapped & 0xFF);
-    if (scan == 0)
-        scan = static_cast<WORD>(MapVirtualKeyW(static_cast<UINT>(vk), MAPVK_VK_TO_VSC));
-    INPUT input{};
-    input.type = INPUT_KEYBOARD;
-    input.ki.wVk = 0;
-    input.ki.wScan = scan;
-    DWORD flags = KEYEVENTF_SCANCODE;
-    if (extended)
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    if (!down)
-        flags |= KEYEVENTF_KEYUP;
-    input.ki.dwFlags = flags;
-    input.ki.dwExtraInfo = kInjectedTag;
-    return SendInput(1, &input, sizeof(input)) == 1;
+    return sendTaggedKey(vk, down);
+}
+
+bool HotkeyHook::synthesizeWinArrow(bool right)
+{
+    const int arrow = right ? HotkeyState::KeyRight : HotkeyState::KeyLeft;
+    const bool winDown = sendTaggedKey(HotkeyState::KeyLWin, true);
+    const bool arrowDown = sendTaggedKey(arrow, true);
+    const bool arrowUp = sendTaggedKey(arrow, false);
+    const bool winUp = sendTaggedKey(HotkeyState::KeyLWin, false);
+    return winDown && arrowDown && arrowUp && winUp;
 }
 
 void HotkeyHook::applyInjections(const QVector<HotkeyState::Inject> &injects)
