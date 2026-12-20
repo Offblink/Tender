@@ -1682,3 +1682,101 @@
   - 点击 ✕：窗口隐藏，右下角「传输中 / 进行中 1 · 等待 1」Toast 出现（无 Get It）；点击 Toast 重新打开传输窗；再次关闭后 Toast 5s 自动消失、窗口保持隐藏。
   - `--show-transfer --show-notification-center` + `WM_CLOSE`：通知中心保留「传输中」行（无 X）；点击「全部清除」后该行仍在；点击该行重新打开传输窗并关闭通知中心。
   - 构建/部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `6ded8077d81733cd0453ebdff84feb31d660cd6cb9b29868c18ab2ef0bcf0d04`；新实例 pid `19036` Responding=True。
+
+## 50. 2026-12-20 第二十九轮（双通道传输调度 + 重队列置顶/上下移 + 平滑行移动；**已实现并部署**，记录见 §50.6）
+
+> 用户确认口径（2026-12-20）：轻任务与重任务走**双通道**（各自单线程）；重队列支持状态列表式的「置顶 / 上移 / 下移」，**置顶 = 照状态列表的一次性移到队首（不存持久 pinned 标记）**，**上下移只限重队列内部**；任务卡片行移动要**平滑动画**（状态的平滑重排效果）。设计阶段用户要求只写 SPEC 与 handoff；随后「29轮开做」点名实现，§50.1–§50.5 保留为设计记录，§50.6 为实现与验收记录。
+
+### 50.1 双通道调度（两条单线程通道）
+
+- 执行模型：不再单一 `m_runningTaskId`/`m_exec` 串行所有任务，而是**两条互不抢占的单线程通道**，每条通道同一时刻最多 1 个 worker，可同时各跑 1 个任务（总计最多 2 个活动任务）：
+  - **轻通道**（metadata-only）：`rename`、`newFolder`。单线程 FIFO。与重通道并行，普通重任务在跑时 `rename`/`newFolder` 立即执行（除非路径重叠保护或全局提示串行化要求等待，见下文）。
+  - **重通道**：`copy`、`move`、`delete`、`restore`、`emptyRecycle`。保持单线程，保持现有 FIFO 顺序，但按 50.2 的置顶/上下移在当前重队列中重排。
+- 轻/重判定用纯静态函数（便于单测），规则：
+  - 轻：`kind == "rename"` 或 `kind == "newFolder"`（元数据操作，无字节流、无 `computePathSize`）。
+  - 重：`copy` / `move` / `delete` / `restore` / `emptyRecycle`，以及未知 kind（失败安全）。
+  - 不按体积/目录大小动态判定；轻/重只由 kind 决定。
+- 不做单文件分块多线程，不把 `CopyFile2` 改成多线程；「多线程」仅指上述两条独立通道。
+- 入队/出队：
+  - 重任务 append 到任务列表末尾（保持现有卡片追加体验），重通道取队列中当前顺序最靠前的 queued 重任务。
+  - 轻任务也 append 到列表末尾（不在卡片列表里自动插队跳动）；轻通道取最靠前的 queued 轻任务立即调度。
+  - `windowRequested`（1.2s 弹传输窗）只由重通道任务触发；`rename`/`newFolder` 不弹传输窗（保持现有 `rename` 排除；`newFolder` 通常瞬间结束）。
+  - 传输窗任务栏标题「传输 · 进行中 N」与 `summaryText` 的活动任务计数包含两通道（`busy()` 语义不变：queued/running/waiting* 任一存在即忙）。
+  - `maybeCloseWhenIdle` / 自动清理 / round 28 的 `keepFinished` 结果保留按「两通道均无活动任务」判定（现有 `m_runningTaskId != 0 || busy()` 改为活动任务表为空 + `busy()` 判定）；任务全部完成后 500ms 清空并 `closeWindowRequested` 的行为不变；关闭时 `busy()` 为真（任一通道在做或排队）仍挂「传输中」通知。
+- `FileTransferService` 内部改造要点（实现时参考）：
+  - 活动执行状态由单个 `m_exec` 换成 `taskId -> std::shared_ptr<ExecutionState>` 映射（或两条通道各存一个 + 映射查找），`onWorkerProgress(taskId, ...)`、`onWorkerFinished(taskId, ...)`、`cancelTask(id)`、`cancelAll()`、`maybeCloseWhenIdle()`、`windowRequested` 1.2s 校验、`onWorkerPrompt()`、`resolveConflict()`、`resolveError()`、`handleUnlockResult()` 均按 taskId 查找/更新，不再假设 `taskId == m_runningTaskId`。
+  - `pumpQueue()` 拆成 `pumpLane(Light)` / `pumpLane(Heavy)`（或等价逻辑）：每通道只允许 1 个活动任务；某任务完成/取消后立即补位下一同通道任务。
+  - `cancelTask(id)`：活动任务按 id 找到对应 `ExecutionState` 置 `cancel` 并唤醒提示等待；queued 任务仍按现有规则移除（`cancelAll` 遍历取消两通道活动任务并删除 queued）。
+  - `m_completionGeneration` 等空闲收尾逻辑随双通道调整；`retryTask(id)` 对 failed/cancelled 任务重新入队后按 50.2 排序键放回重队列（建议保留原 order 或队尾，实现时定一条并测试）。
+- 提示串行化：
+  - 现有冲突对话框 / 错误对话框 / UnlockWindow 都是单实例（`m_conflictInfo`/`m_errorInfo`/`m_promptTaskId`/`ShellController::openUnlockForPath`）。轻通道的 `rename` 也可能因占用走 Unlock，重通道可能正在等冲突/错误提示。
+  - 必须全局串行：同一时刻只允许一个任务持有提示（提示请求排队，或 worker 在 `ask()` 内先获取全局提示锁再进入现有 `promptActive/answered/cond` 等待）；`resolveConflict` / `resolveError` / `handleUnlockResult` 用 `m_promptTaskId` 在活动任务 map 中查找对应 exec；取消等待提示的任务要能解锁/解除等待；`onWorkerPrompt` 只在提示锁持有者上设置 UI 状态与 `promptChanged()`。
+  - ShellController 侧 `openUnlockForPath(path, hint)` 一次只显示一个；服务串行化保证不会并发调用。
+- 路径重叠保护：
+  - 轻任务与重任务可能操作同一路径树（复制/删除目录中 rename 或 newFolder，或目标目录内新建）。调度任一通道任务前检查它与另一通道当前活动任务的源路径/目标路径是否重叠（祖先/后代关系，复用 `isDescendantOrSelf`；大小写不敏感、native 分隔符规范化）。
+  - 重叠规则：轻任务与活动重任务重叠 → 轻任务延后（留在 queued，等重任务结束后再调度）；活动轻任务与重任务重叠 → 重任务延后派发（轻任务 O(1) 很快结束）。无重叠则并行。
+  - 不重叠的轻任务立即跑；重通道仍只单线程。
+
+### 50.2 重队列排序：状态列表式「置顶 / 上移 / 下移」
+
+参考实现（已存在）：`qml/Flyout.qml` 日历状态列表（`EntryActionButton`：置顶 `\uE718` / 上移 `\uE70E` / 下移 `\uE70D`，26×28；仅行 hover 时显示；`dayList` 的 `move`/`displaced` 过渡 180ms OutBack）与 `src/core/StateService.cpp`（`moveState(id, delta)` 与相邻同日期项交换 order、边界报错；`pinState(id)` 把 order 设为同日期最小值 - 1、到顶报错）。
+
+传输队列语义（**用户已确认**）：
+- **置顶 = 一次性移到重队列队首**（照状态列表 `pinState`，不存持久 `pinned` 布尔标记）：把该 queued 重任务的顺序键设为当前 queued 重任务最小顺序 - 1（或等价地移动到第一个 queued 重任务之前）；已在队首则 no-op/按钮禁用。后续新入队的重任务仍 append 到队尾，不会越到它前面。
+- **上移 / 下移 = 只限重队列内部**：只在 queued 重任务集合内与相邻 queued 重任务交换顺序；不跨过运行中/已完成/失败任务，不对轻任务（`rename`/`newFolder`）显示或响应排序操作（轻通道是 FIFO 即时通道）。到队首/队尾 no-op（按钮禁用或点击无效）。
+- 排序键实现建议：任务 map 增加 `order`（int，按入队递增；`pin`/`move` 只改 `order` 或等价地改 `m_tasks` 内相对位置）；「queued 重的顺序」由 `order` 决定，调度与显示都取该顺序；保留同一重队列任务间的相对顺序稳定（稳定排序，order 相同按 id/入队序）。
+- 新增 `Q_INVOKABLE`（命名实现时定，建议）：`moveTransferTask(int id, int delta)`（delta 只接受 -1/+1，越界/非 queued 重任务返回 false 不改动）、`pinTransferTask(int id)`（队首返回 false 不改动）。两者都会改任务顺序并发 `tasksChanged()`（供 QML 平滑移动）。
+- 卡片操作只对 `state === "queued"` 且属于重通道的任务显示/可用；运行中、完成、失败、取消及轻任务不显示排序按钮（取消 ✕ 仍按现有逻辑保留）。是否在卡片上显示「轻/重」小标记可选（未定，默认不做/或只对轻任务显示）。
+
+### 50.3 QML：卡片按钮 + 平滑行移动
+
+- `qml/TransferWindow.qml`：
+  - 任务卡片 delegate（92px 高）右侧现有：右上 `stateText`、右下 `taskButtons` 取消 ✕（`qml/TransferWindow.qml:449`）、进度条右锚 `taskButtons.left`。为 queued 重任务在 hover 时显示置顶/上移/下移三个 26×28/28×28 按钮（状态列表同款 glyph `\uE718` / `\uE70E` / `\uE70D`，hover 高亮；按钮组放 `taskButtons` 旁或右侧操作组），未 hover 时隐藏但预留宽度防文字/进度条跳动；取消 ✕ 保持常显。队首禁用上移、队尾禁用下移、已在队首禁用置顶（视觉禁用态）。
+  - **平滑行移动动画（用户已确认要）**：当前任务列表 `ListView { model: Transfer.tasks }` 直接绑定 C++ `QVariantList`，且进度每 ~100ms `notifyTasksChanged()` 重发整个列表；直接交换列表项会重置 delegate/丢失平滑移动，进度更新也会干扰动画。需改为 keyed `ListModel` 增量同步（参考 `NotificationCenter.qml`/`NotificationToast.qml` 的 `syncHistory/syncItems` 模式）：
+    - `ListModel` 每行带 `taskId` 与 `task` 对象/必要字段；`syncTasks()` 按 taskId 做 drop stale / insert new / move reorder / update fields in place，**仅顺序变化时调用 `ListModel.move`**，进度更新只 `setProperty` 同行不重建 delegate。
+    - `ListView` 增加 `move: Transition` 与 `displaced: Transition`（y 动画，`App.reducedMotion ? 1 : 180ms`，`Easing.OutBack` overshoot `1.04`，与 `Flyout.qml` 状态列表一致）；`add/remove` 保留/补充淡入淡出。
+    - 委托字段当前从 `modelData` 取 `task`（kindLabel/nameText/destText/stateText/percent/speedText/etaText/bytesDoneText/bytesTotalText/cancelRequested 等），改 ListModel 后需把委托里所有使用到的字段都纳入同步 row 或在 row 里保留完整 `task` map 并于 in-place 更新（更新 `task` role 属性会触发绑定刷新）。
+    - 动画/排序验收：hover 卡片出现三按钮；点置顶/上移/下移后卡片行平滑滑动到新位置（非重置闪烁），进度条在移动期间继续更新；`reducedMotion` 下立即到位。
+- 其他 QML/controller 行为保持：最小化按钮、任务栏 own window 标题、关闭/Toast/通知中心 transfer 分支、完成通知/keepFinished 等 round 28 语义不因排序/双通道改变。
+
+### 50.4 验收（实现时）
+
+- 单测（`tests/test_core.cpp`）：
+  - 轻/重分类静态规则（`rename`/`newFolder` 轻；`copy`/`move`/`delete`/`restore`/`emptyRecycle`/未知 重）。
+  - 双通道并行：重通道长任务（可用等待 Unlock 或慢拷贝）运行中入队 `rename` → 轻任务先完成；重队列任务仍单线程 FIFO；两通道均完成才触发空闲清理/关闭。
+  - 重队列置顶/上移/下移：`pinTransferTask` 一次性移到队首、再次置顶 no-op；`moveTransferTask(id, ±1)` 只在 queued 重任务间交换，边界 no-op；不越过 running/done/轻任务；顺序变化发 `tasksChanged`。
+  - 路径重叠保护：重任务活动时同树 `rename`/`newFolder` 延后到重任务完成；不同路径轻任务立即完成。
+  - 提示串行化：重通道等待冲突/错误提示时轻通道任务不覆盖提示（按排队规则等待或执行后不弹第二个提示）；取消等待提示任务能释放。
+  - `cancelTask` 对轻/重活动任务分别生效；`cancelAll` 取消两通道；round 28 `transferKeepFinishedRetainsResults` 在双通道下仍通过。
+- QML/scratch 冒烟：
+  - `--show-transfer` 卡片 hover 显示置顶/上移/下移（仅排队重任务）；点置顶/上下移观察平滑移动（截图/录帧）；边界按钮禁用；轻任务卡片无排序按钮。
+  - 现有 round 28 冒烟（最小化、任务栏、关闭 Toast/通知中心、`全部清除`、点击重开）回归不退化。
+- 基线：本轮开工前 `ctest --preset windows-msvc-release` core **85 passed, 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens。
+
+### 50.5 未决/实现注意
+
+- 当前仅设计记录，用户明确「不实现」；开工前等用户点名。
+- 排序键/列表同步实现方式（`order` 字段 vs `m_tasks` 位置）需保持「显示顺序 = 队列顺序」一致；若选择 `m_tasks` 位置，注意 `cancelTask` 删除 queued 项、`clearFinished`、`retryTask` 插入位置、`transferKeepFinished` 保留终态任务与快速进度重发列表之间的交互。
+- 轻通道任务若弹 Unlock/错误提示会占用全局提示；需保证重通道冲突对话框不丢状态，且 `ShellController::openUnlockForPath` 单实例不被并发打开。
+- 用户指定图标/按钮布局可参照 `Flyout.qml` 的 `EntryActionButton`，但传输卡片右侧已有 `stateText` 与取消 ✕，注意进度条宽度和窄窗口（620 逻辑宽）不拥挤。
+
+### 50.6 实现记录（2026-12-20 第二十九轮）
+
+- **双通道（`FileTransferService.{h,cpp}`）**：
+  - 新增公开静态 `isLightKind(kind)`：`rename`/`newFolder` 轻，其余（含未知 kind）重。
+  - 单一 `m_pool`/`m_exec`/`m_runningTaskId` 换成两条 `QThreadPool`（各 `maxThreadCount(1)`：`m_lightPool`/`m_heavyPool`）+ `QHash<int, shared_ptr<ExecutionState>> m_active` + `m_lightTaskId`/`m_heavyTaskId`。`pumpQueue()` 依次 `pumpLane(LightLane)`/`pumpLane(HeavyLane)`，每条通道只取队列头同 lane queued 任务，完成/取消后立刻补位。
+  - 调度前路径重叠保护：`transferTaskPaths`（sources + rename 目标/新建文件夹路径/destDir）与 `transferTasksOverlap`（`isDescendantOrSelf` 双向、大小写不敏感）检查另一通道活动任务；重叠则本通道队首延后（保持 FIFO），解除后由 `pumpQueue()` 自动补位。
+  - `onWorkerProgress`/`onWorkerFinished`/`cancelTask` 均按 `m_active` 查 taskId；`maybeCloseWhenIdle` 与 500ms 收尾改用 `m_active.isEmpty()`；1.2s `windowRequested` 只对重通道任务排定并校验 `m_heavyTaskId`；重通道冲突/错误提示才 `emit windowRequested()`（轻通道只走独立对话框/Unlock 窗口）。
+  - 全局提示串行化：`onWorkerPrompt(int taskId)` 在 `m_promptTaskId` 被其他任务占用时直接返回（worker 继续 `cond.wait`）；`resolveConflict`/`resolveError`/`handleUnlockResult`/`cancelTask`/`onWorkerFinished` 用 `m_promptTaskId` 在 `m_active` 找 exec，清空后 `promptNextPending()` 按任务顺序展示下一个等待提示；`handleUnlockResult` 用 `QTimer::singleShot(0)` 延后下一提示避免与 `closeUnlockWindow` 重入；worker `ask()` 取消退出时清 `promptActive`；`cancelAll` 用 `m_suppressPromptNext` 批量取消两通道活动任务并避免闪现排队提示。
+- **重队列排序**：
+  - 直接用 `m_tasks` 位置作为显示顺序=重队列顺序（无持久 pinned 字段）。新增 `Q_INVOKABLE pinTransferTask(id)`（移到首个 queued 重任务位置，队首 no-op 返回 false）与 `moveTransferTask(id, delta)`（仅 ±1，在当前 queued 重任务集合内与相邻项交换 `m_tasks` 位置，越界/非 queued 重/轻任务/运行中返回 false）；两者改序后 `notifyTasksChanged()` 并 `pumpQueue()`。
+  - `decorateTask` 为每项追加 `light`、`canPin`、`canMoveUp`、`canMoveDown` 供 QML 用。
+  - `retryTask` 保留原位（原 `m_tasks` 位置即重队列顺序）；`cancelAll`/`clearFinished`/`keepFinished` 语义不变。
+- **QML（`qml/TransferWindow.qml`）**：
+  - `ListView` 模型改为 keyed `ListModel` + `syncTasks()`（drop stale / insert / `ListModel.move` 改序 / `setProperty` 原地更新进度字段），`Connections { target: Transfer; onTasksChanged: syncTasks() }`；`add/remove` 淡入淡出、`move/displaced` y 180ms `Easing.OutBack` overshoot 1.04（`reducedMotion ? 1`）。
+  - 卡片 delegate 改用 `model.*` 角色；新增 `actionArea` 固定 116px 宽（进度条右锚 `actionArea.left`，hover 显隐不跳动），内部 `OrderButton`（26×28，Segoe MDL2 Assets，`\uE718`/`\uE70E`/`\uE70D`，hover 高亮、禁用 0.32 透明度）仅在 `!light && state==="queued"` 且卡片 hover 时显示；取消 ✕ 保持常显。
+- **验证**：
+  - 新增 `transferLaneClassificationAndReordering`、`transferDualLaneParallelAndOverlap`、`transferPromptSerializationAndCancelAll`：覆盖轻/重分类、双通道并行（重任务等 Unlock 时轻 `rename` 先完成）、双向路径重叠延后、提示串行化（重通道解锁提示占用时轻提示排队、resolve 后展示）、`cancelAll` 双通道取消且不闪现排队提示、置顶/上下移/边界/轻任务拒绝、`canPin/canMoveUp/canMoveDown`。
+  - `ctest --preset windows-msvc-release`：core **88 passed, 1 failed**（仍仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+  - scratch（`TENDER_CONFIG_DIR` 隔离，`--show-transfer --grab-window transferWindow`）：截图正常、无 QML 警告/错误；任务卡片布局无拥挤。
+  - 部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `A8C7F1E1594C3FD583D1A29DF2CCC6419779E6ECB3F3CFD86616D5414D7D9703`；新实例 pid `22020` Responding=True。
