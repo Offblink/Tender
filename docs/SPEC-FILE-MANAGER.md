@@ -1797,3 +1797,13 @@
   - 修复：`qml/DesktopLayer.qml` 新增 `restoreDragPage()`（临时页 → `cancelTemporaryPage(true)`；现有页被切走 → `setCurrentPage(dragStartPage)`）；`cancelDrag`、移出窗口启动 OLE 拖拽、立即启动 native 拖拽、`draggingExternal` 释放、普通文件拖放（reorder 除外，保持其跨页提交语义）均调用/恢复到 `dragStartPage`。
 - **验证**：`ctest --preset windows-msvc-release` → core **89 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`transferLongPathCopy`、`transferDualLaneParallelAndOverlap` 通过；`--transfer-probe` 长路径 fixture 修复后复制成功。
 - 部署：`dist\Tender.exe` = `build\release\Release\Tender.exe`，SHA256 `debf2cc8c86912acb7e73e04baf5568f9533f65b8178b4f35c8494d070c517d3`；新实例 pid `21920` Responding=True，Shell_TrayWnd/Tender 任务栏与工作区 0..2240×1340 正常。
+
+## 52. 2026-12-20 第三十一轮（桌面新图标分页错位交换修复 + Unlock 窗口重试；已实现并部署）
+
+- **拖入桌面新目录后与原图标交换位置（用户：拖 Tender 到桌面第 2 页，结果落点成了第 1 页的「学习」，学习跑到 Tender 该在的位置）**：
+  - 根因：`DesktopIconService::refresh()` 分页分支为每个当前 key 构造 `savedForLayout` 时，对**没有保存过位置的新 key** 也塞入了三元组 `{0,0,0}`（`savedBase.value(lower, {0,0}).value...` 与默认 page 0）。`computeLayout()` 因此把新项当成「已保存于 page0 (0,0)」的项参与占位，新项（按 locale 排序靠前时）抢走 page0 (0,0) 槽位，原占用者被判冲突后按 `currentPage`（用户正在第 2 页）找当前页第一个空位——两图标跨页互换。
+  - 修复：分页分支中 `if (!savedBase.contains(lower)) continue;`，新项不进入 `savedForLayout`，由 `computeLayout()` 放到当前页第一个空位；`originalSaved` 已只含旧 key，故 `saveCurrentLayout()` 会持久化新项的当前页位置。
+  - 回归测试：`desktopPagingNewItemDoesNotStealSlot`（Zeta page0(0,0)、Beta page1(0,0)、currentPage=1，新增 Alpha 后断言 Zeta 仍在 page0(0,0)、Beta 在 page1(0,0)、Alpha 落 page1(1,0)）。
+- **Unlock 窗口加重试**：`qml/UnlockWindow.qml` 新增 `retryAction()` 与失败态的「重试」主按钮（`finished && !resultOk && !executing`）；复用已选 move 目标目录 / rename 输入框文本 / delete 动作直接重新 `Unlock.execute()`，成功后仍走 `App.closeUnlockWindow(true)` 自动关闭并触发传输队列重试。三个 hint（强制删除 / 强制移动 / 强制重命名）共用同一窗口与逻辑。
+  - 实测（scratch `--unlock-context a.txt --unlock-action-hint rename`）：先改名到已存在的 `b.txt` → 失败显示「重试」；外部删除 `b.txt` 后点击「重试」→ `a.txt` 改名为 `b.txt` 成功、窗口自动关闭。
+- **验证**：`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`desktopPagingNewItemDoesNotStealSlot`、`fileDialogWatcherHelpers`、`settingsDefaultsAndPersistence` 通过。

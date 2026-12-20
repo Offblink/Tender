@@ -226,3 +226,13 @@
 - **上一轮（§10）已交付仍待真机复测**：拖放提示浮标/Alt 快捷方式 .lnk、回收站拖出还原到目标文件夹、行内重命名框、Ctrl+X 取消剪切、失败/取消任务不留传输窗、Unlock 冲突不弹传输窗。
 
 > 2026-12-19 第五轮已修复上述两条：拖拽期间隐藏 Qt 原光标（C++ QDrag + 透明 pixmap 全动作 setDragCursor）、最大化/还原改为几何一次到位 + 120ms 纯 scene-graph scale/opacity 过渡；并完成 M2 系统右键菜单。详见 `docs/SPEC-FILE-MANAGER.md` §19。
+
+## 12. 外部应用文件对话框接管（F6，2026-12-20 已实现）
+
+- **开关**：设置 → 文件管理器 →「接管其他应用的文件选择器」，配置键 `fileManager.takeoverFileDialogs`（默认 `true`，`[General]` 下扁平点号键）；关闭后停 hook 并中止进行中的接管（原生对话框从未被隐藏，直接露出）。
+- **范围**：只接管其他进程的经典 Win32 `#32770` 打开文件对话框（`Edit id=1148`）与选择文件夹对话框（`Edit id=1152`，`FOS_PICKFOLDERS`）。保存对话框（`Edit id=1001`）保持系统原生；提权/无法查询完整性级别的进程、Tender 自身、非 `DUIViewWndClassName` 的自绘/现代 WinRT 选择器一律放行。
+- **检测**：`FileDialogWatcher`（`src/core/FileDialogWatcher.{h,cpp}`）安装跨进程 `SetWinEventHook(EVENT_OBJECT_CREATE..EVENT_OBJECT_HIDE)`；顶层 `#32770` 创建后随子控件 `CREATE` 事件轮询识别（`inspectDialog` 要求 `DUIViewWndClassName` + 对应文件名 Edit），在 `EVENT_OBJECT_SHOW` 前发出 `dialogDetected`；`EVENT_OBJECT_SHOW` 时读取文件类型下拉框（ComboBox 1136）解析过滤器并通知 `dialogShown`；`EVENT_OBJECT_DESTROY`/200ms 轮询发出 `dialogGone`。若 `SHOW` 先于识别则直接放弃（宁可不接管也不晚盖）。
+- **零闪烁遮挡**：`ShellController` 收到 `dialogDetected` 后立刻显示一个**原生 Win32 无激活置顶全屏窗口** `TenderDialogShield`（`WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE`，GDI 纯色填充 = `Expressive.surface` 深/浅色，`SetWindowPos` 后 `RedrawWindow(RDW_UPDATENOW)` 同步绘制），再把 Tender `FilePickerWindow` 置顶显示在它上面。原生对话框**不隐藏**、保持可见但被遮挡（所以异常/退出时只是露出原生对话框，不会留下隐身模态窗）。不能用 QQuickWindow 做遮罩：首次 `show()` 的 scene-graph/RHI 初始化实测延迟 ~700ms，而原生对话框创建后 ~0.8–3s 就会出现；原生 GDI 窗口 show→上屏实测 13–54ms，早于对话框 SHOW 约 0.5–0.9s。
+- **焦点**：原生对话框在遮罩下 SHOW 时可能抢到前台；`dialogShown` 槽立即 `forceForeground(pickerWindow)`，并由 30ms `m_externalFocusTimer` 轮询：前台若为目标对话框或遮罩则重新抢回 Tender picker。
+- **回填/取消**：`FileDialogWatcher::acceptDialog()` 重查控件 → `SendMessageTimeout(edit, WM_SETTEXT, path)` → 打开对话框 `PostMessage(dlg, WM_COMMAND, IDOK)`，文件夹选择器用 `SendMessageTimeout(okBtn, BM_CLICK)`（文件夹对话框不认 WM_COMMAND IDOK）；`cancelDialog()` 发 `PostMessage(dlg, WM_COMMAND, IDCANCEL)`（三种类型实测均生效）。`ShellController` 在确认/取消后保持遮罩并 30ms 轮询 `IsWindow(dialog)`，对话框销毁才隐藏遮罩；1200ms 仍未关闭则隐藏遮罩并用 `WindowTracker::activateWindow(dialog)` 把未完成的原生框（校验/覆盖提示等）交给用户，控件找不到时立即回落原生框。
+- **验证（2026-12-20）**：`--probe` 子进程 `IFileOpenDialog` / `FOS_PICKFOLDERS` / `IFileSaveDialog` 端到端：打开/文件夹选中路径通过 `GetResult` 正确回传（`sample.txt` / `picks`，子进程 rc 0）；Esc 取消子进程收到 `ERROR_CANCELLED`（rc 2）；保存对话框不接管、原生可见；`fileManager.takeoverFileDialogs=false` 时不出现 picker/遮罩；z-order `picker < shield < dialog` 且前两者 `WS_EX_TOPMOST`；60Hz 屏幕采样在 SHOW 前已由遮罩覆盖、无原生对话框像素；`ctest` 新增 `fileDialogWatcherHelpers` 通过。
