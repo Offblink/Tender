@@ -101,9 +101,10 @@ private:
     void pumpQueue();
     void runTaskWorker(int taskId, QVariantMap task, std::shared_ptr<ExecutionState> exec);
     void onWorkerPrompt();
-    void postProgressFromWorker(int taskId, qint64 bytesDone, int itemsDone,
+    void postProgressFromWorker(int taskId, qint64 bytesDone, int itemsDone, qint64 bytesTotal,
                                 const QString &message);
-    void onWorkerProgress(int taskId, qint64 bytesDone, int itemsDone, const QString &message);
+    void onWorkerProgress(int taskId, qint64 bytesDone, int itemsDone, qint64 bytesTotal,
+                          const QString &message);
     void postFinishedFromWorker(int taskId, const QString &state, const QString &error,
                                 int errorCode, const QStringList &produced,
                                 const QStringList &producedPaths, const QStringList &failed);

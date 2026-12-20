@@ -38,6 +38,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QProcess>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -198,6 +199,9 @@ private slots:
     void lockServiceSetupRulesAndPersistence();
     void faceTemplatesAndLockPersistence();
     void unlockValidationAndSyncOps();
+    void unlockScanFindsChildHandleHolder();
+    void unlockScanFindsWorkingDirHolder();
+    void transferProgressTotals();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
     void usageStoreQueriesAndLegacyImport();
@@ -3068,6 +3072,138 @@ void TestCore::unlockValidationAndSyncOps()
 
     QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), dir.filePath(QStringLiteral("missing.txt")),
                                     QString(), false, &message), 2);
+}
+
+void TestCore::unlockScanFindsChildHandleHolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QDir root(dir.path());
+    QVERIFY(root.mkdir(QStringLiteral("BigFolder")));
+    QVERIFY(root.mkdir(QStringLiteral("BigFolder/sub")));
+    const QString child = QDir::toNativeSeparators(
+        root.filePath(QStringLiteral("BigFolder/sub/held.txt")));
+    {
+        QFile f(child);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("held");
+    }
+    const QString folder = QDir::toNativeSeparators(
+        root.filePath(QStringLiteral("BigFolder")));
+    // Hold a child file open without FILE_SHARE_DELETE: renaming the parent
+    // directory fails with ERROR_ACCESS_DENIED.
+    HANDLE h = CreateFileW(child.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(h != INVALID_HANDLE_VALUE);
+    const QVariantMap scan = UnlockService::scanSync(folder, 6000);
+    CloseHandle(h);
+    QVERIFY(scan.value(QStringLiteral("ok")).toBool());
+    QVERIFY(scan.value(QStringLiteral("isDir")).toBool());
+    bool foundSelf = false;
+    for (const QVariant &v : scan.value(QStringLiteral("holders")).toList()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("pid")).toInt() == int(QCoreApplication::applicationPid()))
+            foundSelf = true;
+    }
+    const QVariantList holders = scan.value(QStringLiteral("holders")).toList();
+    QVERIFY2(foundSelf, qPrintable(QStringLiteral("holders=%1 timedOut=%2 note=%3")
+                                       .arg(holders.size())
+                                       .arg(scan.value(QStringLiteral("timedOut")).toBool())
+                                       .arg(scan.value(QStringLiteral("note")).toString())));
+}
+
+void TestCore::unlockScanFindsWorkingDirHolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QDir root(dir.path());
+    QVERIFY(root.mkdir(QStringLiteral("BigFolder")));
+    QVERIFY(root.mkdir(QStringLiteral("BigFolder/sub")));
+    const QString folder = QDir::toNativeSeparators(
+        root.filePath(QStringLiteral("BigFolder")));
+    const QString inner = QDir::toNativeSeparators(
+        root.filePath(QStringLiteral("BigFolder/sub")));
+    // A process whose CWD is inside the folder also blocks a directory rename
+    // (ERROR_ACCESS_DENIED) without owning an open file handle.
+    QProcess holder;
+    holder.setProgram(QStringLiteral("ping.exe"));
+    holder.setArguments({QStringLiteral("-n"), QStringLiteral("20"),
+                         QStringLiteral("127.0.0.1")});
+    holder.setWorkingDirectory(inner);
+    holder.start();
+    QVERIFY(holder.waitForStarted(3000));
+    QTRY_VERIFY_WITH_TIMEOUT(holder.state() == QProcess::Running, 2000);
+    const int holderPid = int(holder.processId());
+    const QVariantMap scan = UnlockService::scanSync(folder, 6000);
+    holder.kill();
+    holder.waitForFinished(2000);
+    QVERIFY(scan.value(QStringLiteral("ok")).toBool());
+    bool found = false;
+    for (const QVariant &v : scan.value(QStringLiteral("holders")).toList()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("pid")).toInt() != holderPid)
+            continue;
+        found = true;
+        const QString held = m.value(QStringLiteral("heldPath")).toString();
+        const QString source = m.value(QStringLiteral("source")).toString();
+        QVERIFY2(source == QStringLiteral("working-directory") || source == QStringLiteral("handle-table"),
+                 qPrintable(source));
+        QVERIFY2(held.compare(inner, Qt::CaseInsensitive) == 0
+                     || held.startsWith(inner + QLatin1Char('\\'), Qt::CaseInsensitive),
+                 qPrintable(held));
+    }
+    QVERIFY2(found, qPrintable(QStringLiteral("holders=%1 timedOut=%2 note=%3")
+                                   .arg(scan.value(QStringLiteral("holders")).toList().size())
+                                   .arg(scan.value(QStringLiteral("timedOut")).toBool())
+                                   .arg(scan.value(QStringLiteral("note")).toString())));
+}
+
+void TestCore::transferProgressTotals()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QDir root(dir.path());
+    QVERIFY(root.mkdir(QStringLiteral("dest")));
+    const QString src = QDir::toNativeSeparators(root.filePath(QStringLiteral("big.bin")));
+    const QString destDir = QDir::toNativeSeparators(root.filePath(QStringLiteral("dest")));
+    const qint64 size = 4LL * 1024 * 1024;
+    {
+        QFile f(src);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QByteArray chunk(64 * 1024, 'x');
+        qint64 written = 0;
+        while (written < size)
+            written += f.write(chunk);
+        QVERIFY(written == size);
+    }
+    FileTransferService svc;
+    bool sawRunningWithTotal = false;
+    bool sawIncrementalPercent = false;
+    QObject::connect(&svc, &FileTransferService::tasksChanged, &svc, [&]() {
+        for (const QVariant &v : svc.tasks()) {
+            const QVariantMap t = v.toMap();
+            if (t.value(QStringLiteral("kind")).toString() != QStringLiteral("copy"))
+                continue;
+            const qint64 total = t.value(QStringLiteral("bytesTotal")).toLongLong();
+            const double percent = t.value(QStringLiteral("percent")).toDouble();
+            if (total == size && t.value(QStringLiteral("state")).toString()
+                                    == QStringLiteral("running"))
+                sawRunningWithTotal = true;
+            if (percent > 0.0 && percent < 1.0)
+                sawIncrementalPercent = true;
+        }
+    });
+    QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+    svc.enqueueCopy({src}, destDir);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 10000);
+    QCOMPARE(finished.at(0).at(1).toBool(), true);
+    QVERIFY(sawRunningWithTotal);
+    const QVariantMap task = svc.tasks().at(0).toMap();
+    QCOMPARE(task.value(QStringLiteral("bytesTotal")).toLongLong(), size);
+    QCOMPARE(task.value(QStringLiteral("bytesDone")).toLongLong(), size);
+    QCOMPARE(task.value(QStringLiteral("percent")).toDouble(), 1.0);
+    QVERIFY(!task.value(QStringLiteral("bytesTotalText")).toString().isEmpty());
+    Q_UNUSED(sawIncrementalPercent);
 }
 
 void TestCore::usageTrackerSegmentsAndMidnight()

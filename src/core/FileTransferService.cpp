@@ -18,6 +18,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -62,18 +63,34 @@ qint64 fileSizeOf(const QString &path)
     return (qint64(fad.nFileSizeHigh) << 32) | qint64(fad.nFileSizeLow);
 }
 
-qint64 computePathSize(const QString &path)
+qint64 computePathSize(const QString &path, const std::function<void(qint64, int)> &tick = {})
 {
-    const DWORD a = attrsOf(path);
-    if (a == INVALID_FILE_ATTRIBUTES)
-        return 0;
-    if (!isDirAttrs(a))
-        return fileSizeOf(path);
     qint64 total = 0;
-    const QFileInfoList entries = QDir(path).entryInfoList(
-        QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-    for (const QFileInfo &fi : entries)
-        total += computePathSize(QDir::toNativeSeparators(fi.absoluteFilePath()));
+    int items = 0;
+    QStringList stack;
+    stack.append(path);
+    while (!stack.isEmpty()) {
+        const QString cur = stack.takeLast();
+        const DWORD a = attrsOf(cur);
+        if (a == INVALID_FILE_ATTRIBUTES)
+            continue;
+        if (isDirAttrs(a)) {
+            // Never follow junctions/symlinks: size totals would loop forever.
+            if (a & FILE_ATTRIBUTE_REPARSE_POINT)
+                continue;
+            const QFileInfoList entries = QDir(cur).entryInfoList(
+                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+            for (const QFileInfo &fi : entries)
+                stack.append(QDir::toNativeSeparators(fi.absoluteFilePath()));
+        } else {
+            total += fileSizeOf(cur);
+            ++items;
+            if (tick && (items & 0xFF) == 0)
+                tick(total, items);
+        }
+    }
+    if (tick)
+        tick(total, items);
     return total;
 }
 
@@ -1001,7 +1018,8 @@ void FileTransferService::decorateTask(QVariantMap &task) const
     double percent = total > 0 ? double(done) / double(total) : -1.0;
     if (state == QStringLiteral("done"))
         percent = 1.0;
-    task.insert(QStringLiteral("percent"), qBound(0.0, percent, 1.0));
+    task.insert(QStringLiteral("percent"),
+                percent < 0.0 ? -1.0 : qBound(0.0, percent, 1.0));
     task.insert(QStringLiteral("kindLabel"), actionLabel(kind));
     task.insert(QStringLiteral("speedText"),
                 formatSpeed(task.value(QStringLiteral("speedBps")).toDouble()));
@@ -1010,8 +1028,10 @@ void FileTransferService::decorateTask(QVariantMap &task) const
     QString stateText;
     if (state == QStringLiteral("queued"))
         stateText = QStringLiteral("等待中");
-    else if (state == QStringLiteral("running"))
-        stateText = QStringLiteral("正在处理…");
+    else if (state == QStringLiteral("running")) {
+        const QString msg = task.value(QStringLiteral("message")).toString();
+        stateText = msg.isEmpty() ? QStringLiteral("正在处理…") : msg;
+    }
     else if (state == QStringLiteral("waitingUnlock"))
         stateText = QStringLiteral("等待解锁");
     else if (state == QStringLiteral("waitingConflict"))
@@ -1627,20 +1647,20 @@ void FileTransferService::pumpQueue()
 }
 
 void FileTransferService::postProgressFromWorker(int taskId, qint64 bytesDone, int itemsDone,
-                                                 const QString &message)
+                                                 qint64 bytesTotal, const QString &message)
 {
     if (m_destroying.load())
         return;
     QMetaObject::invokeMethod(
         this,
-        [this, taskId, bytesDone, itemsDone, message]() {
-            onWorkerProgress(taskId, bytesDone, itemsDone, message);
+        [this, taskId, bytesDone, itemsDone, bytesTotal, message]() {
+            onWorkerProgress(taskId, bytesDone, itemsDone, bytesTotal, message);
         },
         Qt::QueuedConnection);
 }
 
 void FileTransferService::onWorkerProgress(int taskId, qint64 bytesDone, int itemsDone,
-                                           const QString &message)
+                                           qint64 bytesTotal, const QString &message)
 {
     if (taskId != m_runningTaskId)
         return;
@@ -1656,8 +1676,10 @@ void FileTransferService::onWorkerProgress(int taskId, qint64 bytesDone, int ite
              qMax(t.value(QStringLiteral("bytesDone")).toLongLong(), bytesDone));
     t.insert(QStringLiteral("itemsDone"),
              qMax(t.value(QStringLiteral("itemsDone")).toInt(), itemsDone));
-    if (!message.isEmpty())
-        t.insert(QStringLiteral("message"), message);
+    if (bytesTotal > 0)
+        t.insert(QStringLiteral("bytesTotal"),
+                 qMax(t.value(QStringLiteral("bytesTotal")).toLongLong(), bytesTotal));
+    t.insert(QStringLiteral("message"), message);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 lastMs = t.value(QStringLiteral("lastTickMs")).toLongLong();
     const qint64 lastBytes = t.value(QStringLiteral("lastBytes")).toLongLong();
@@ -1940,11 +1962,29 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
     const QString newName = task.value(QStringLiteral("newName")).toString();
     const bool permanent = task.value(QStringLiteral("permanent")).toBool();
 
+    // Rename is a single metadata operation: never walk the tree for a byte
+    // total (a large directory would stall for a long time before MoveFileEx).
     qint64 totalBytes = 0;
+    QHash<QString, qint64> sourceSizes;
     if (kind == QStringLiteral("copy") || kind == QStringLiteral("move")
-        || kind == QStringLiteral("delete") || kind == QStringLiteral("rename")) {
-        for (const QString &s : sources)
-            totalBytes += computePathSize(s);
+        || kind == QStringLiteral("delete")) {
+        postProgressFromWorker(taskId, 0, 0, 0, QStringLiteral("正在统计大小…"));
+        qint64 lastScanPost = 0;
+        auto scanTick = [&](qint64, int items) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (now - lastScanPost < 150)
+                return;
+            lastScanPost = now;
+            postProgressFromWorker(taskId, 0, 0, 0,
+                                   QStringLiteral("正在统计大小… %1 项").arg(items));
+        };
+        for (const QString &s : sources) {
+            const qint64 sz = computePathSize(s, scanTick);
+            sourceSizes.insert(s, sz);
+            totalBytes += sz;
+        }
+        if (totalBytes > 0)
+            postProgressFromWorker(taskId, 0, 0, totalBytes, QString());
     }
     exec->bytesTotal.store(totalBytes);
     exec->itemsTotal.store(qMax(1, sources.size()));
@@ -1962,7 +2002,8 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         if (!force && now - lastPostMs < 100)
             return;
         lastPostMs = now;
-        postProgressFromWorker(taskId, exec->bytesDone.load(), exec->itemsDone.load(), QString());
+        postProgressFromWorker(taskId, exec->bytesDone.load(), exec->itemsDone.load(),
+                               exec->bytesTotal.load(), QString());
     };
 
     auto failItem = [&](const QString &src, const QString &msg, int code) {
@@ -2040,7 +2081,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 ctx->lastPostMs = now;
                 if (ctx->svc && !ctx->svc->m_destroying.load())
                     ctx->svc->postProgressFromWorker(ctx->taskId, done, st->itemsDone.load(),
-                                                     QString());
+                                                     st->bytesTotal.load(), QString());
             }
         }
         return COPYFILE2_PROGRESS_CONTINUE;
@@ -2129,7 +2170,9 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             return 1;
         }
         QString target = QDir::toNativeSeparators(QDir(destDir).filePath(base));
-        const qint64 srcSize = computePathSize(src);
+        const auto cachedSize = sourceSizes.constFind(src);
+        const qint64 srcSize =
+            cachedSize != sourceSizes.constEnd() ? cachedSize.value() : computePathSize(src);
         const qint64 bytesBase = exec->bytesDone.load();
         bool targetResolved = false;
         bool forceConflict = false;
@@ -2380,7 +2423,9 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         }
         int unlockTries = 0;
         bool attempted = false;
-        const qint64 srcSize = computePathSize(src);
+        const auto cachedSize = sourceSizes.constFind(src);
+        const qint64 srcSize =
+            cachedSize != sourceSizes.constEnd() ? cachedSize.value() : computePathSize(src);
         const qint64 bytesBase = exec->bytesDone.load();
         for (int guard = 0; guard < 20; ++guard) {
             if (exec->cancel.load())
@@ -2469,6 +2514,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         bool targetResolved = caseOnly;
         bool forceConflict = false;
         int unlockTries = 0;
+        int busyRetries = 0;
         for (int guard = 0; guard < 24; ++guard) {
             if (exec->cancel.load())
                 return 2;
@@ -2528,6 +2574,13 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                 continue;
             }
             if (isBusyError(err)) {
+                // Indexers/thumbnails often hold a child handle transiently:
+                // retry briefly before sending the user to the Unlock window.
+                if (busyRetries < 5 && !exec->cancel.load()) {
+                    ++busyRetries;
+                    Sleep(80);
+                    continue;
+                }
                 const QString u = askUnlockMaybe(src, QStringLiteral("rename"), err, unlockTries);
                 if (exec->cancel.load())
                     return 2;
@@ -2717,7 +2770,8 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         }
     }
 
-    postProgressFromWorker(taskId, exec->bytesDone.load(), exec->itemsDone.load(), QString());
+    postProgressFromWorker(taskId, exec->bytesDone.load(), exec->itemsDone.load(),
+                           exec->bytesTotal.load(), QString());
     QString finalState;
     QString error;
     int errorCode = 0;

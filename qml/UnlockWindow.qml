@@ -324,7 +324,8 @@ Window {
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.source === "restart-manager" ? "重启管理器" : "句柄表"
+                        text: modelData.source === "restart-manager" ? "重启管理器"
+                            : (modelData.source === "working-directory" ? "工作目录" : "句柄表")
                         color: Expressive.contentVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size

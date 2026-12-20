@@ -8,6 +8,7 @@
 #include <restartmanager.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 
 #include "core/UnlockService.h"
 
@@ -35,6 +36,7 @@ using NTSTATUS = LONG;
 extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtQueryObject(HANDLE, ULONG, PVOID, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtQueryInformationProcess(HANDLE, ULONG, PVOID, ULONG, PULONG);
 }
 
 namespace {
@@ -570,6 +572,15 @@ void scanHandlesCore(const QList<ScanTarget> &targets, const std::shared_ptr<Han
         state->done = true;
         return;
     }
+    // Open the probe handle BEFORE taking the handle-table snapshot: the probe
+    // is used to learn the File object-type index by locating its own entry in
+    // the snapshot, so it must already exist when the snapshot is taken.
+    const QString firstExt = extPath(targets.first().fullPath);
+    HANDLE probe = CreateFileW(reinterpret_cast<LPCWSTR>(firstExt.utf16()), FILE_READ_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+
     ULONG size = 1u << 20;
     const ULONG maxSize = 256u * 1024u * 1024u;
     unsigned char *buffer = nullptr;
@@ -589,6 +600,8 @@ void scanHandlesCore(const QList<ScanTarget> &targets, const std::shared_ptr<Han
         size = std::max<ULONG>(size * 2, returned);
     }
     if (!buffer) {
+        if (probe != INVALID_HANDLE_VALUE)
+            CloseHandle(probe);
         state->done = true;
         return;
     }
@@ -599,11 +612,6 @@ void scanHandlesCore(const QList<ScanTarget> &targets, const std::shared_ptr<Han
     constexpr int kOffsetTypeIndex = 30;
     constexpr int kOffsetEntries = 16;
 
-    const QString firstExt = extPath(targets.first().fullPath);
-    HANDLE probe = CreateFileW(reinterpret_cast<LPCWSTR>(firstExt.utf16()), FILE_READ_ATTRIBUTES,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                               OPEN_EXISTING,
-                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     const ULONG_PTR count = *reinterpret_cast<const ULONG_PTR *>(buffer);
     const ULONG_PTR entries = reinterpret_cast<ULONG_PTR>(buffer) + kOffsetEntries;
     USHORT fileTypeIndex = 0;
@@ -715,6 +723,107 @@ void scanHandleTable(const QList<ScanTarget> &targets, int timeoutMs,
     *out = state->found;
 }
 
+// A directory rename also fails with ERROR_ACCESS_DENIED while any process has
+// its current working directory inside it. Such processes do not necessarily
+// own an open file handle, so read each process PEB's CurrentDirectory.
+QString processWorkingDirectory(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process)
+        process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process)
+        return {};
+    struct ProcessBasicInfo
+    {
+        PVOID Reserved1;
+        PVOID PebBaseAddress;
+        PVOID Reserved2[2];
+        ULONG_PTR UniqueProcessId;
+        PVOID Reserved3;
+    } pbi{};
+    ULONG returned = 0;
+    const NTSTATUS st = NtQueryInformationProcess(process, 7 /*ProcessBasicInformation*/, &pbi,
+                                                 sizeof(pbi), &returned);
+    QString result;
+    if (st == 0 && pbi.PebBaseAddress) {
+        SIZE_T params = 0;
+#ifdef _WIN64
+        constexpr SIZE_T kPebProcessParameters = 0x20;
+        constexpr SIZE_T kCurDirOffset = 0x38;
+#else
+        constexpr SIZE_T kPebProcessParameters = 0x10;
+        constexpr SIZE_T kCurDirOffset = 0x24;
+#endif
+        const SIZE_T peb = reinterpret_cast<SIZE_T>(pbi.PebBaseAddress);
+        if (ReadProcessMemory(process, reinterpret_cast<LPCVOID>(peb + kPebProcessParameters),
+                              &params, sizeof(params), nullptr)
+            && params != 0) {
+            struct CurDirString
+            {
+                USHORT Length;
+                USHORT MaximumLength;
+#ifdef _WIN64
+                ULONG Padding;
+#endif
+                ULONG_PTR Buffer;
+            } us{};
+            if (ReadProcessMemory(process, reinterpret_cast<LPCVOID>(params + kCurDirOffset), &us,
+                                  sizeof(us), nullptr)
+                && us.Length > 0 && us.Length < 4096 * 2 && us.Buffer != 0) {
+                std::wstring buf(us.Length / 2, L'\0');
+                SIZE_T bytesRead = 0;
+                if (ReadProcessMemory(process, reinterpret_cast<LPCVOID>(us.Buffer), buf.data(),
+                                      us.Length, &bytesRead)
+                    && bytesRead >= 2) {
+                    result = QDir::toNativeSeparators(QString::fromWCharArray(
+                        buf.data(), int(bytesRead / 2)));
+                }
+            }
+        }
+    }
+    CloseHandle(process);
+    return result;
+}
+
+void scanWorkingDirectories(const QList<ScanTarget> &targets, QList<Holder> *out)
+{
+    if (!out || targets.isEmpty())
+        return;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return;
+    const DWORD self = GetCurrentProcessId();
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const DWORD pid = pe.th32ProcessID;
+            if (pid <= 4)
+                continue;
+            const QString cwd = processWorkingDirectory(pid);
+            if (cwd.isEmpty())
+                continue;
+            for (const ScanTarget &target : targets) {
+                if (!target.isDir || !target.matches(cwd))
+                    continue;
+                Holder holder;
+                holder.pid = static_cast<int>(pid);
+                holder.name = QString::fromWCharArray(pe.szExeFile);
+                holder.imagePath = processImagePath(pid);
+                if (!holder.imagePath.isEmpty())
+                    holder.name = QFileInfo(holder.imagePath).fileName();
+                holder.sessionId = sessionIdFor(holder.pid);
+                holder.source = QStringLiteral("working-directory");
+                holder.heldPath = cwd;
+                holder.critical = pid == self || isCriticalProcess(holder.pid, holder.name);
+                out->append(holder);
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
 ScanResult scanTargets(const QList<ScanTarget> &targets, int timeoutMs)
 {
     ScanResult result;
@@ -732,6 +841,23 @@ ScanResult scanTargets(const QList<ScanTarget> &targets, int timeoutMs)
         scanHandleTable(targets, timeoutMs, &fromHandles, &timedOut);
         result.timedOut = timedOut;
         for (const Holder &h : fromHandles) {
+            bool merged = false;
+            for (Holder &existing : result.holders) {
+                if (existing.pid == h.pid) {
+                    if (existing.heldPath.isEmpty())
+                        existing.heldPath = h.heldPath;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged)
+                result.holders.append(h);
+        }
+    }
+    if (hasDir) {
+        QList<Holder> cwdHolders;
+        scanWorkingDirectories(targets, &cwdHolders);
+        for (const Holder &h : cwdHolders) {
             bool merged = false;
             for (Holder &existing : result.holders) {
                 if (existing.pid == h.pid) {

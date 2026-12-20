@@ -402,6 +402,10 @@ Window {
                                 if (taskCard.task.etaText)
                                     bits.push("剩余 " + taskCard.task.etaText)
                             }
+                            if (taskCard.task.percent !== undefined
+                                    && taskCard.task.percent >= 0
+                                    && taskCard.task.state !== "done")
+                                bits.unshift(Math.round(taskCard.task.percent * 100) + "%")
                             if (taskCard.task.bytesTotalText)
                                 bits.push(taskCard.task.bytesDoneText + " / " + taskCard.task.bytesTotalText)
                             return bits.join(" · ")
