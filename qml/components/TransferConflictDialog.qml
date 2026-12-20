@@ -20,17 +20,41 @@ Window {
     property var info: ({})
     property bool open: false
     property bool shown: false
+    property bool hasSavedPos: false
+    property real savedX: 0
+    property real savedY: 0
     signal chosen(string policy)
 
     readonly property bool renameConflict: info && info.type === "renameConflict"
 
+    onXChanged: {
+        if (win.shown) {
+            win.savedX = win.x
+            win.hasSavedPos = true
+        }
+    }
+    onYChanged: {
+        if (win.shown) {
+            win.savedY = win.y
+            win.hasSavedPos = true
+        }
+    }
+
     onOpenChanged: {
         if (open) {
             hideTimer.stop()
-            win.x = Math.round(Screen.virtualX
-                + (Screen.desktopAvailableWidth - win.width) / 2)
-            win.y = Math.round(Screen.virtualY
-                + (Screen.desktopAvailableHeight - win.height) / 2)
+            var minX = Screen.virtualX
+            var minY = Screen.virtualY
+            var maxX = minX + Math.max(0, Screen.desktopAvailableWidth - win.width)
+            var maxY = minY + Math.max(0, Screen.desktopAvailableHeight - win.height)
+            var px = Math.round(minX + (Screen.desktopAvailableWidth - win.width) / 2)
+            var py = Math.round(minY + (Screen.desktopAvailableHeight - win.height) / 2)
+            if (win.hasSavedPos) {
+                px = Math.min(Math.max(Math.round(win.savedX), minX), maxX)
+                py = Math.min(Math.max(Math.round(win.savedY), minY), maxY)
+            }
+            win.x = px
+            win.y = py
             win.show()
             win.raise()
             win.requestActivate()

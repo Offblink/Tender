@@ -22,6 +22,7 @@ Window {
     property string resultText: ""
     property bool resultOk: false
     property string handledContext: ""
+    property bool pendingRetry: false
 
     readonly property string fileName: {
         if (path.length === 0)
@@ -69,6 +70,7 @@ Window {
         finished = false
         resultText = ""
         resultOk = false
+        pendingRetry = false
         Unlock.clearResult()
         scanPending = true
         Unlock.scan(path)
@@ -113,10 +115,10 @@ Window {
         App.closeUnlockWindow(false)
     }
 
-    // Retry after a failed attempt (or after the user resolved the lock by
-    // hand): reuse the already chosen target / new name without asking again.
+    // Retry: rescan the lock holders and re-run the current action (delete /
+    // move / rename) without asking for the target again.
     function retryAction() {
-        if (executing || Unlock.busy)
+        if (executing || Unlock.busy || scanPending)
             return
         localError = ""
         finished = false
@@ -142,8 +144,9 @@ Window {
         } else if (hint !== "delete") {
             return
         }
-        executing = true
-        Unlock.execute(hint, path, dest, allowSystem)
+        pendingRetry = true
+        scanPending = true
+        Unlock.scan(path)
     }
 
     function handleEscape() {
@@ -163,6 +166,8 @@ Window {
             startFromContext()
         } else {
             handledContext = ""
+            pendingRetry = false
+            scanPending = false
         }
     }
 
@@ -193,8 +198,15 @@ Window {
             }
             if (win.scanPending && !Unlock.busy) {
                 win.scanPending = false
-                if (win.hint === "rename" && !win.finished && !win.executing)
+                if (win.pendingRetry) {
+                    win.pendingRetry = false
+                    if (win.visible && !win.executing) {
+                        win.executing = true
+                        Unlock.execute(win.hint, win.path, win.dest, win.allowSystem)
+                    }
+                } else if (win.hint === "rename" && !win.finished && !win.executing) {
                     renameField.forceFocus()
+                }
             }
             if (win.executing && !Unlock.busy) {
                 win.executing = false
@@ -270,6 +282,15 @@ Window {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                onPressed: (mouse) => {
+                    if (mouse.button === Qt.LeftButton)
+                        win.startSystemMove()
+                }
             }
         }
 
@@ -453,9 +474,10 @@ Window {
             }
 
             Button {
-                visible: win.finished && !win.resultOk && !win.executing
+                visible: !win.executing
                 text: "重试"
-                buttonRole: 1
+                buttonRole: 0
+                enabled: !Unlock.busy && !win.scanPending
                 onClicked: win.retryAction()
             }
 

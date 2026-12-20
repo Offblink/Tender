@@ -587,7 +587,7 @@ void Settings::setRedirectWindows(bool value)
 
 bool Settings::takeoverFileDialogs() const
 {
-    return m_settings.value(QStringLiteral("fileManager.takeoverFileDialogs"), true).toBool();
+    return m_settings.value(QStringLiteral("fileManager.takeoverFileDialogs"), false).toBool();
 }
 
 void Settings::setTakeoverFileDialogs(bool value)

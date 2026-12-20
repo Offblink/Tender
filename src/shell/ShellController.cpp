@@ -197,6 +197,14 @@ bool isFullscreenOnMonitor(HWND window, HMONITOR monitor)
     return (style & WS_POPUP) != 0 || (style & WS_CAPTION) != WS_CAPTION;
 }
 
+QPoint clampWindowPos(const QPoint &pos, const QRect &avail, int w, int h)
+{
+    const int maxX = qMax(avail.x(), avail.x() + avail.width() - w);
+    const int maxY = qMax(avail.y(), avail.y() + avail.height() - h);
+    return QPoint(qBound(avail.x(), pos.x(), maxX),
+                  qBound(avail.y(), pos.y(), maxY));
+}
+
 } // namespace
 
 ShellController::ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -770,6 +778,16 @@ void ShellController::initWindows(bool galleryOnly)
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
+    if (m_unlockWindow) {
+        auto saveUnlockPos = [this]() {
+            if (m_unlockWindow && m_unlockWindow->isVisible()) {
+                m_unlockSavedPos = m_unlockWindow->position();
+                m_unlockHasSavedPos = true;
+            }
+        };
+        connect(m_unlockWindow, &QWindow::xChanged, this, saveUnlockPos);
+        connect(m_unlockWindow, &QWindow::yChanged, this, saveUnlockPos);
+    }
     m_fileWindow = findWindow(QStringLiteral("fileWindow"));
     auto updateSnap = [this]() {
         if (!m_hook)
@@ -802,19 +820,27 @@ void ShellController::initWindows(bool galleryOnly)
     m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
     m_snapPreviewWindow = findWindow(QStringLiteral("snapPreviewWindow"));
     if (m_transferWindow) {
+        auto saveTransferPos = [this]() {
+            if (m_transferWindow && m_transferWindow->isVisible()) {
+                m_transferSavedPos = m_transferWindow->position();
+                m_transferHasSavedPos = true;
+            }
+        };
+        connect(m_transferWindow, &QWindow::xChanged, this, saveTransferPos);
+        connect(m_transferWindow, &QWindow::yChanged, this, saveTransferPos);
         connect(m_transferWindow, &QWindow::heightChanged, this, [this](int h) {
             if (!m_transferWindow || !m_transferWindow->isVisible())
                 return;
             // Only move: writing height from C++ would break the QML binding
-            // that derives the window height from the task count.
+            // that derives the window height from the task count. Keep the
+            // user's position; only nudge back inside the screen if needed.
             const QRect avail = primaryGeometry();
             const int w = m_transferWindow->width() > 0 ? m_transferWindow->width() : 620;
-            const int x = avail.x() + (avail.width() - w) / 2;
-            const int y = avail.y() + (avail.height() - h) / 2;
-            if (m_transferWindow->x() != x)
-                m_transferWindow->setX(x);
-            if (m_transferWindow->y() != y)
-                m_transferWindow->setY(y);
+            const QPoint pos = clampWindowPos(m_transferWindow->position(), avail, w, h);
+            if (m_transferWindow->x() != pos.x())
+                m_transferWindow->setX(pos.x());
+            if (m_transferWindow->y() != pos.y())
+                m_transferWindow->setY(pos.y());
         });
     }
     if (m_lock)
@@ -1343,8 +1369,11 @@ void ShellController::openUnlockForPath(const QString &path, const QString &acti
     QRect avail = primaryGeometry();
     if (QScreen *screen = QGuiApplication::primaryScreen())
         avail = screen->availableGeometry();
-    m_unlockWindow->setGeometry(avail.x() + (avail.width() - w) / 2,
-                                avail.y() + (avail.height() - h) / 2, w, h);
+    const QPoint pos = m_unlockHasSavedPos
+        ? clampWindowPos(m_unlockSavedPos, avail, w, h)
+        : QPoint(avail.x() + (avail.width() - w) / 2,
+                 avail.y() + (avail.height() - h) / 2);
+    m_unlockWindow->setGeometry(pos.x(), pos.y(), w, h);
     m_unlockWindow->show();
     forceForeground(m_unlockWindow);
 }
@@ -1826,8 +1855,12 @@ void ShellController::showTransferWindow()
         const QRect avail = primaryGeometry();
         const int w = 620;
         const int h = qMin(avail.height(), qMax(220, m_transferWindow->height()));
-        m_transferWindow->setX(avail.x() + (avail.width() - w) / 2);
-        m_transferWindow->setY(avail.y() + (avail.height() - h) / 2);
+        const QPoint pos = m_transferHasSavedPos
+            ? clampWindowPos(m_transferSavedPos, avail, w, h)
+            : QPoint(avail.x() + (avail.width() - w) / 2,
+                     avail.y() + (avail.height() - h) / 2);
+        m_transferWindow->setX(pos.x());
+        m_transferWindow->setY(pos.y());
         const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
         const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
         DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
@@ -2001,14 +2034,22 @@ void ShellController::setDesktopIconsPagingEnabled(bool value)
 
 void ShellController::desktopPageNext()
 {
-    if (m_desktop && m_settings && m_settings->desktopIconsPagingEnabled())
-        m_desktop->nextPage();
+    if (!(m_desktop && m_settings && m_settings->desktopIconsPagingEnabled()))
+        return;
+    if (m_desktopWindow
+        && QMetaObject::invokeMethod(m_desktopWindow, "flipPage", Q_ARG(QVariant, 1)))
+        return;
+    m_desktop->nextPage();
 }
 
 void ShellController::desktopPagePrev()
 {
-    if (m_desktop && m_settings && m_settings->desktopIconsPagingEnabled())
-        m_desktop->prevPage();
+    if (!(m_desktop && m_settings && m_settings->desktopIconsPagingEnabled()))
+        return;
+    if (m_desktopWindow
+        && QMetaObject::invokeMethod(m_desktopWindow, "flipPage", Q_ARG(QVariant, -1)))
+        return;
+    m_desktop->prevPage();
 }
 
 void ShellController::desktopPageGo(int page)

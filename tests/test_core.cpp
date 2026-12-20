@@ -486,7 +486,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.fileManagerCustomIcons(), QStringList());
         QCOMPARE(s.fileManagerAdminRun(), QStringList());
         QCOMPARE(s.mediaKeysEnabled(), true);
-        QCOMPARE(s.takeoverFileDialogs(), true);
+        QCOMPARE(s.takeoverFileDialogs(), false);
         QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.switcherAltTab(), true);

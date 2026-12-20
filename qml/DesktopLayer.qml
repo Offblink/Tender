@@ -28,8 +28,14 @@ Window {
     readonly property int currentPage: Desktop.currentPage
     // Continuous page offset: integer at rest, fractional while sliding.
     property real pageOffset: 0
+    property real pageOverscroll: 0
+    property int pageBounceDir: 0
+    property bool pageBouncing: false
     property bool pageAnimEnabled: true
-    readonly property bool pageSettled: Math.abs(pageOffset - currentPage) < 0.01
+    readonly property real pageBouncePixels: Math.min(96, Math.max(48, width * 0.08))
+    readonly property real pageBounceOffset: pageBouncePixels / Math.max(1, width)
+    readonly property real visualPageOffset: pageOffset + pageOverscroll
+    readonly property bool pageSettled: !pageBouncing && Math.abs(pageOffset - currentPage) < 0.01
     property bool pageIndicatorVisible: false
     property bool pageIndicatorHovered: false
     property string edgeHoverSide: ""
@@ -704,15 +710,28 @@ Window {
     }
 
     function flipPage(dir) {
-        if (!pagingEnabled || dragMoved || !pageSettled)
+        if (!pagingEnabled || dragMoved || !pageSettled || menuOpen
+                || renamePath.length > 0)
             return
         var before = currentPage
         if (dir > 0)
             Desktop.nextPage()
         else
             Desktop.prevPage()
-        if (currentPage !== before)
+        if (currentPage !== before) {
             showPageIndicator()
+        } else if ((dir > 0 && currentPage >= pageCount - 1)
+                   || (dir < 0 && currentPage <= 0)) {
+            bouncePage(dir)
+        }
+    }
+
+    function bouncePage(dir) {
+        if (!pagingEnabled || pageBouncing)
+            return
+        pageBounceDir = dir
+        pageBouncing = true
+        pageBounceAnim.restart()
     }
 
     function jumpToPage(index) {
@@ -1516,7 +1535,38 @@ Window {
         }
     }
 
+    SequentialAnimation {
+        id: pageBounceAnim
+        NumberAnimation {
+            target: win
+            property: "pageOverscroll"
+            from: 0
+            to: win.pageBounceDir * win.pageBounceOffset
+            duration: App.reducedMotion ? 1 : 60
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: win
+            property: "pageOverscroll"
+            from: win.pageBounceDir * win.pageBounceOffset
+            to: 0
+            duration: App.reducedMotion ? 1 : 200
+            easing.type: Easing.OutCubic
+        }
+        onFinished: {
+            win.pageOverscroll = 0
+            win.pageBounceDir = 0
+            win.pageBouncing = false
+        }
+    }
+
     onCurrentPageChanged: {
+        if (win.pageBouncing) {
+            pageBounceAnim.stop()
+            win.pageOverscroll = 0
+            win.pageBounceDir = 0
+            win.pageBouncing = false
+        }
         if (!win.pagingEnabled)
             return
         win.pageOffset = win.currentPage
@@ -1526,6 +1576,12 @@ Window {
         win.edgeHoverSide = ""
         win.edgeButtonSide = ""
         win.cancelDragEdge()
+        if (win.pageBouncing || win.pageOverscroll !== 0) {
+            pageBounceAnim.stop()
+            win.pageOverscroll = 0
+            win.pageBounceDir = 0
+            win.pageBouncing = false
+        }
         win.pageOffset = win.pagingEnabled ? win.currentPage : 0
     }
 
@@ -1870,9 +1926,9 @@ Window {
                        : (settling
                           ? win.pad + slot[0] * win.cellW
                             + settleOff[0] * (1 - win.reorderSettleT)
-                            + (itemPage - win.pageOffset) * win.width
+                            + (itemPage - win.visualPageOffset) * win.width
                           : win.pad + slot[0] * win.cellW
-                            + (itemPage - win.pageOffset) * win.width))
+                            + (itemPage - win.visualPageOffset) * win.width))
                 y: isReorderDragged
                     ? (itemPath === win.dragPath
                        ? win.reorderVisY

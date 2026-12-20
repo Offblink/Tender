@@ -604,10 +604,14 @@ private:
     QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
     QQuickWindow *m_unlockWindow = nullptr;
+    QPoint m_unlockSavedPos;
+    bool m_unlockHasSavedPos = false;
     QQuickWindow *m_fileWindow = nullptr;
     QQuickWindow *m_pickerWindow = nullptr;
     void *m_dialogShieldHwnd = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
+    QPoint m_transferSavedPos;
+    bool m_transferHasSavedPos = false;
     QString m_transferNoticeState; // "" | "running" | "done"
     QString m_transferSummary;
     qint64 m_transferNoticeTimestamp = 0;
