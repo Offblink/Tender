@@ -549,7 +549,7 @@ CLI（对齐现有风格）：
 - `qml/DesktopLayer.qml`：`findFolderTarget()` 接受 `isDirShortcut`；delegate 传入 `isDirShortcut`（高亮、拖拽提示、松手落点与真实文件夹一致）。
 - 验证：`--desktop-probe` 实测真实桌面 `屏幕截图.lnk` 输出 `isDirShortcut=true`、`shortcutTargetDir=C:\Users\37549\Pictures\Screenshots`；单测 `desktopDirShortcutDropTarget` 覆盖解析、item 暴露、move/copy/link 目标目录、同目录/子孙守卫、目标消失忽略与刷新降级；`ctest` core 79 passed + tokens 通过。部署 SHA256 `8f84f3f45dadf69d2998f7e50234b318c9df8044fa693cd15eddfc5a30fcff6a`。
 
-## 22. 2026-12-20 待办（仅记录，未实现）：首页/末页翻页越界回弹（橡皮筋）
+## 22. 2026-12-20 第三十三轮（已实现）：首页/末页翻页越界回弹（橡皮筋）
 
 > 用户原话：「能否在第一页和最后一页尝试上/下一页时，不像现在那样无响应，而是翻过一点再弹回来」。用户明确「将所有内容记入 handoff 和 spec，不实现」。
 
@@ -562,4 +562,9 @@ CLI（对齐现有风格）：
   - 不改变 `currentPage`、不写 `desktop-icons.json`、不创建/删除页、不触发空页清理；回弹中忽略新的翻页触发（或合并），不能与真正翻页动画叠加跳帧。
   - 适用于用户可见的所有「上一页/下一页」入口：滚轮翻页、快捷键、边缘/圆点入口（边缘按钮本身在边界可能隐藏，但快捷键/滚轮必须触发回弹）；拖动中/菜单/重命名等禁止翻页的状态保持现有规则不触发。
   - 视觉口径：与 §12.3「页之间连在一起」一致，只移动 `DesktopLayer` 的卡片/图标层，壁纸不动；不要出现空白页或页指示圆点误报新页。
-- 状态：**仅设计记录，未实现、未构建、未部署**。
+- **实现（第三十三轮）**：
+  - `qml/DesktopLayer.qml` 新增 `pageOverscroll`（视觉附加偏移，`visualPageOffset = pageOffset + pageOverscroll`，卡片 x 位置改用它），`pageBouncing` 期间 `pageSettled` 为 false，阻止新的翻页/跳页/拖拽触发。
+  - `flipPage(dir)` 在 `nextPage/prevPage` 未改变 `currentPage` 且处于首/末边界时调用 `bouncePage(dir)`：`pageBouncePixels = clamp(width * 0.08, 48, 96)`，`SequentialAnimation` 先 60ms 推出再 200ms `OutCubic` 弹回 0（`reducedMotion` 两段各 1ms），完成后清 `pageOverscroll/pageBounceDir/pageBouncing`；不改变 `currentPage`、不写 JSON、不显示页指示器。
+  - `flipPage` 统一拦截 `menuOpen` 与 `renamePath.length > 0`；`ShellController::desktopPageNext/Prev`（Win+PageUp/PageDown 快捷键）改为 `QMetaObject::invokeMethod(m_desktopWindow, "flipPage", ...)`，失败才回落直接调 Service；滚轮、边缘按钮、圆点入口原本就走 `flipPage/jumpToPage`。
+  - `onCurrentPageChanged` / `onPagingEnabledChanged` 停止回弹并清零 `pageOverscroll`。
+- 状态（第三十三轮）：**已实现、已构建、已部署**（详见 handoff）。
