@@ -2058,3 +2058,14 @@
   - SnapAssist 面板侧验证：贴左半屏后候选面板在右（x=1401..1977）；贴右半屏后候选面板在左（x=261..837）；`左半屏+Left` 翻到右半屏后面板出现在左；恢复原始大小时无面板。
   - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 routine）+ tokens 通过。
 - **部署**：`dist\Tender.exe` SHA256 `22590C374D75199DD70EE048582EEC0DED28C5BF6CA211441D6987A601CF438E`（= build），pid 31752 Responding=True；`%LOCALAPPDATA%\Programs\Tender\Tender.exe` 已同步同 SHA。
+
+## 64. 2026-12-21 第四十四轮：SnapAssist 候选包含最小化窗口 + 原生贴靠助手选中 FileWindow 后拖离恢复原大小
+
+- **需求 1**：Tender SnapAssist 候选列表此前跳过了最小化窗口（`FileWindow.windowState & Qt::WindowMinimized` 与 `IsIconic(h)` 过滤）。现在最小化的 FileWindow 与最小化的外部原生窗口都作为候选；提交时已有的 `showNormal()` / `WindowTracker::activateWindow`（`raiseWindow` 还原）会先恢复窗口再贴靠。
+  - `ShellController::showSnapAssist`：移除 FileWindow 候选循环的 minimized 跳过与外部 `snapshotForSwitcher` 候选循环的 `IsIconic(h)` 跳过。
+  - 验证：scratch `--show-file-window` + Win+E 开第二个 FileWindow；缩小化第二个 FileWindow 后触发 SnapAssist → 候选 0 选中后恢复并贴到右半屏 `(1140,0,2280,1340)`；缩小化外部 tk 窗口（900×650）后触发 SnapAssist → 选中对应候选后恢复并原生贴到右半屏 `(1111,0,2249,1337)`（e2e 两次 PASS）。
+- **需求 2（Bug）**：从 Windows 原生「贴靠助手」选中 Tender FileWindow 贴靠后，拖标题栏离开侧边不恢复原始大小（Tender 自己触发的贴靠正常）。
+  - 根因：Windows 原生贴靠助手按原生工作区（原生 48px 任务栏预留）贴靠，而 Tender AppBar 预留 40px，原生半屏比 Tender 自己的半屏在底部短约 8 逻辑像素（150% DPI 实测：右半屏 `(1100,0,2240,1328)`，Tender 目标高 1340）；`syncNativeGeometryState` 的 `isSnapGeometry` 容差 6 匹配失败，于是把贴靠矩形误当普通几何清掉 `snapped` 并覆盖 `normalGeometry`，拖离时 `WindowSnapDrag.restorePending` 为 false。
+  - 修复（`qml/FileWindow.qml`）：新增 `geometryNearHalf(a, b, tol)`，全高半屏目标（Win+Left/Right、拖边左右半屏、SnapAssist 对侧半屏、原生半屏）在高度上允许额外底部余量 12 逻辑像素；`isSnapGeometry` 把全高半屏目标与 quarter/bottom 分离匹配，`horizontalSnapSide` 同样使用 `geometryNearHalf`。
+  - 验证：用真实 Windows 原生「贴靠助手」（UIA 点选 `sample — Tender` 列表项）贴右半屏 `(1100,0,2240,1328)` → 拖标题栏离开 → 恢复原尺寸（宽高回到初始 1680×1080，e2e RESULT PASS）；外部 `SetWindowPos` 复现原生左/右半屏矩形后拖离同样恢复。`ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- **备注**：同日曾实现「SnapAssist 选外部窗口后自动收起原生贴靠助手」，因仍有约 0.2s 原生叠层闪现，用户要求整体回退到 f9e47c4，未保留；本轮不含该改动。
