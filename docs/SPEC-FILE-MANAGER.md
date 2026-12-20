@@ -1916,3 +1916,20 @@
   - 其他模块同样原则：`WallpaperService`（dyn）、视频首帧/缩略图/图标提取等不要跨交互长期持有用户文件句柄；短命打开后立即关闭。
   - Unlock 安全网：`UnlockService` 过滤 Tender 自身 PID，或对自身 holder 显示"Tender 自身，稍后重试"，禁止"退出程序"杀死 Tender；目录/文件操作遇 busy 做退避重试。
   - 验收：FileWindow 打开目录时 `--unlock-scan <父/祖先目录>` holders=[]；Explorer/Tender 移动祖先目录成功不再 WinError 5/32；移动/重命名后窗口路径、标题、面包屑、历史、侧栏配置同步；删除当前目录/被删祖先 → 跳 frequent 第一有效目录；Tender 内部跨卷 move 能跟到新路径；多窗口同时受影响各自正确；ctest + scratch 真机验证。
+
+
+### 57.3 Tender 自研贴靠候选框（用户已选：方案 1，尚未实现）
+
+- **决定**：采用**方案 1（Tender 自研 SnapAssistWindow，只接 Tender 自己触发的贴靠）**，不采用「停止吞 Win+方向、蹭原生 Snap Assist」的方案 2；也不全局屏蔽/接管原生候选框（外部窗口触发的原生 Snap Assist 保持不动，FileWindow 已因 §56 的 B 方案出现在其候选中）。
+- **触发**：仅当 Tender 自己触发的贴靠落到左/右半屏后显示——FileWindow 激活时的 Win+Left/Right（`HotkeyHook` 已吞掉走 `ShellController::windowSnapRequested → FileWindow.snapWindow()`，不会与原生冲突）以及 Tender 自绘拖边松手贴靠（`WindowSnapDrag` 落位左/右半屏；可选接入）。Win+Up（最大化）/Win+Down（还原/最小化）不弹；贴靠未实际改变几何不弹。
+- **候选面板**：
+  - 新建顶层 QML `SnapAssistWindow`（objectName 例如 `snapAssistWindow`，`FramelessWindowHint | WindowStaysOnTopHint | Tool`，透明圆角卡片风格，Tender M3/Expressive 视觉），定位到另一半工作区（取 `App.screenAvailableGeometry`，跟随 AppBar workarea），先定位后 `show()`，不闪左上角。
+  - 候选来源复用 `WindowTracker::snapshotForSwitcher()` + `DwmRegisterThumbnail` 实况缩略图（`Switcher.qml` 卡片样式）；排除来源窗口自身、Tender 工具窗口（Taskbar/Start/页/面板/overlay）、最小化/cloaked/无效窗口；Tender 自有 FileWindow 通过 `registerOwnWindow` 来源自然可选。
+  - **阶段**：阶段 1（MVP）先只列 Tender 自己的可见 FileWindow 实例；阶段 2 再纳入外部窗口（`SetWindowPos` 到对面 workarea，需按每屏 DPI/物理像素、最小尺寸/窗口风格处理；局限：不进入 Windows 原生贴靠态，Win+Down/拖出还原语义丢失，elevated/UWP 受 UIPI 可能失败；可作为 best-effort）。
+- **交互**：
+  - 面板设为激活窗口（同 `SwitcherWindow` 的 `forceForeground` 模式），QML `Keys` 处理 ↑/↓ 切换、Enter/点击确认、Esc 取消（恢复原前台）；焦点离开/点击面板外/超时（如 4s）或下一次贴靠/输入自动收起。不通过 LL hook 抢方向键。
+  - 选中 Tender FileWindow：调该窗口 `applySnapGeometry(oppositeRect)`（同步 `snapped=true`、`maximized=false`、`normalGeometry`），并激活该窗口。
+  - 选中外部窗口（阶段 2）：必要时恢复最小化后 `SetWindowPos` 到对面半屏；失败/不可移动时保持原状并收起面板（不报错弹窗，可静默或轻提示）。
+  - 取消（Esc/点击外/超时）：只关闭候选框，已贴靠的窗口保持当前半屏不动。
+- **不改动**：外部窗口 Win+Arrow / 鼠标拖边触发的 Windows 原生贴靠助手流程；不改 HKCU `SnapAssist`；不注入 explorer。
+- **验收**：FileWindow 激活时 Win+Left/Right（及拖边贴靠）→ 对面半屏出现候选面板；↑/↓/Enter/点击可把所选 Tender FileWindow 贴到对面；Esc 仅收面板；原生 Snap Assist 对 FileWindow 的纳入不受影响；多显示器/150% DPI/最大化/最小化边界不闪屏、不抢错焦点；ctest + scratch 真机验证。
