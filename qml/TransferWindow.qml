@@ -167,7 +167,7 @@ Window {
             Row {
                 anchors.left: parent.left
                 anchors.leftMargin: 16
-                anchors.right: closeButton.left
+                anchors.right: minimizeButton.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10
@@ -184,6 +184,36 @@ Window {
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: 500
+                }
+            }
+
+            Rectangle {
+                id: minimizeButton
+                anchors.right: closeButton.left
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                width: 36
+                height: 32
+                radius: Expressive.shapeFull
+                color: minMouse.containsMouse
+                    ? Expressive.withAlpha(Expressive.content, 0.10)
+                    : "transparent"
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    text: "—"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 14
+                }
+                MouseArea {
+                    id: minMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: App.minimizeTransferWindow()
                 }
             }
 
@@ -496,7 +526,7 @@ Window {
                 anchors.right: parent.right
                 anchors.rightMargin: 110
                 anchors.verticalCenter: parent.verticalCenter
-                text: "完成后自动关闭 · 关闭窗口后任务继续在后台执行"
+                text: "完成后自动关闭 · 最小化到任务栏 · 关闭后任务继续在后台执行"
                 elide: Text.ElideRight
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily

@@ -41,6 +41,7 @@ public:
     static QString formatSpeed(double bytesPerSec);
     static QString formatEta(qint64 ms);
     static QString actionLabel(const QString &kind);
+    static QString batchResultSummary(const QVariantList &tasks);
 
     // CLI probes (headless, no dialogs).
     static bool probeTransferToFile(const QString &specFile);
@@ -52,6 +53,11 @@ public:
     QVariantMap conflictInfo() const { return m_conflictInfo; }
     QVariantMap errorInfo() const { return m_errorInfo; }
     QString summaryText() const;
+
+    /// While enabled, a closed/hidden transfer window keeps its finished,
+    /// failed and cancelled results instead of auto-clearing/auto-closing.
+    void setKeepFinished(bool keep);
+    bool keepFinished() const { return m_keepFinished; }
 
     Q_INVOKABLE int enqueueCopy(const QStringList &sources, const QString &destDir);
     Q_INVOKABLE int enqueueMove(const QStringList &sources, const QString &destDir);
@@ -122,6 +128,7 @@ private:
     QVariantList m_tasks;
     QVariantMap m_conflictInfo;
     QVariantMap m_errorInfo;
+    bool m_keepFinished = false;
     QThreadPool m_pool;
     std::shared_ptr<ExecutionState> m_exec;
     int m_nextTaskId = 1;

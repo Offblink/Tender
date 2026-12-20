@@ -208,7 +208,10 @@ public:
                                 const QString &requester = QString());
     Q_INVOKABLE void showTransferWindow();
     Q_INVOKABLE void closeTransferWindow();
+    Q_INVOKABLE void minimizeTransferWindow();
     Q_INVOKABLE void finishHideTransferWindow();
+    Q_INVOKABLE void openTransferFromNotification();
+    Q_INVOKABLE void hideTransferToast();
     Q_INVOKABLE void finishHidePicker();
     Q_INVOKABLE void seedDemoTransfer();
     QString fileWindowTitle() const;
@@ -513,6 +516,15 @@ private:
     void updateTaskbarVisibilityForFullscreen();
     void setTaskbarSuppressed(bool suppressed);
     void updateNotificationWindow();
+    void onTransferTasksChanged();
+    bool transferWindowMinimized() const;
+    void registerTransferOwnWindow();
+    void unregisterTransferOwnWindow();
+    void updateTransferOwnWindowTitle();
+    QString transferOwnWindowTitle() const;
+    void consumeTransferNotification();
+    QVariantMap transferNoticeItem() const;
+    void discardTransferResults();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
     void updateLockWindowState();
@@ -578,6 +590,12 @@ private:
     QQuickWindow *m_fileWindow = nullptr;
     QQuickWindow *m_pickerWindow = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
+    QString m_transferNoticeState; // "" | "running" | "done"
+    QString m_transferSummary;
+    qint64 m_transferNoticeTimestamp = 0;
+    bool m_transferToastVisible = false;
+    bool m_transferOwnRegistered = false;
+    QString m_transferOwnTitle;
     QQuickWindow *m_desktopWindow = nullptr;
     QQuickWindow *m_dragOverlayWindow = nullptr;
     QQuickWindow *m_snapPreviewWindow = nullptr;

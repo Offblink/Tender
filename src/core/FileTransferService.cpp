@@ -1089,12 +1089,41 @@ void FileTransferService::notifyTasksChanged()
     emit tasksChanged();
 }
 
+void FileTransferService::setKeepFinished(bool keep)
+{
+    if (m_keepFinished == keep)
+        return;
+    m_keepFinished = keep;
+    if (keep)
+        ++m_completionGeneration;
+}
+
+QString FileTransferService::batchResultSummary(const QVariantList &tasks)
+{
+    int done = 0;
+    int failed = 0;
+    int cancelled = 0;
+    for (const QVariant &v : tasks) {
+        const QString s = v.toMap().value(QStringLiteral("state")).toString();
+        if (s == QStringLiteral("done"))
+            ++done;
+        else if (s == QStringLiteral("failed"))
+            ++failed;
+        else if (s == QStringLiteral("cancelled") || s == QStringLiteral("skipped"))
+            ++cancelled;
+    }
+    return QStringLiteral("完成 %1 · 失败 %2 · 已取消 %3").arg(done).arg(failed).arg(cancelled);
+}
+
 // Failed/cancelled tasks are discarded (cancelled = abandoned). When the
 // queue goes idle, briefly show the remaining done tasks and then clear and
-// close the transfer window.
+// close the transfer window. While keepFinished is enabled (transfer window
+// closed with running work), results are retained for the completion notice.
 void FileTransferService::maybeCloseWhenIdle()
 {
     if (m_runningTaskId != 0 || busy())
+        return;
+    if (m_keepFinished)
         return;
     for (const QVariant &v : m_tasks) {
         const QVariantMap tm = v.toMap();
@@ -1238,6 +1267,30 @@ int FileTransferService::enqueueTask(const QString &kind, const QStringList &sou
     if (!invalid.isEmpty() && probeOptions.isEmpty()) {
         // Non-probe invalid requests never stay in the transfer window.
         return id;
+    }
+    bool retainFinished = false;
+    for (const QVariant &v : m_tasks) {
+        const QString s = v.toMap().value(QStringLiteral("state")).toString();
+        if (s == QStringLiteral("done") || s == QStringLiteral("failed")
+            || s == QStringLiteral("cancelled") || s == QStringLiteral("skipped")) {
+            retainFinished = true;
+            break;
+        }
+    }
+    if (m_keepFinished && !busy() && retainFinished) {
+        // A new task starts after the retained batch finished: the old held
+        // results are released so the next completion summary covers only the
+        // new batch.
+        m_keepFinished = false;
+        QVariantList kept;
+        for (const QVariant &v : m_tasks) {
+            const QString s = v.toMap().value(QStringLiteral("state")).toString();
+            if (s == QStringLiteral("done") || s == QStringLiteral("failed")
+                || s == QStringLiteral("cancelled") || s == QStringLiteral("skipped"))
+                continue;
+            kept.append(v);
+        }
+        m_tasks = kept;
     }
     m_tasks.append(task);
     notifyTasksChanged();
@@ -1734,7 +1787,7 @@ void FileTransferService::onWorkerFinished(int taskId, const QString &state,
     const int idx = indexOfTask(taskId);
     QVariantMap t = idx >= 0 ? m_tasks.at(idx).toMap() : QVariantMap();
     const bool probeMode = t.value(QStringLiteral("probeMode")).toBool();
-    const bool discard = idx >= 0 && !probeMode
+    const bool discard = idx >= 0 && !probeMode && !m_keepFinished
         && (state == QStringLiteral("failed") || state == QStringLiteral("cancelled"));
     if (idx >= 0 && discard) {
         // Failed/cancelled tasks are not kept in the transfer window.

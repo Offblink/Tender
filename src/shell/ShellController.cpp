@@ -38,6 +38,7 @@
 #include <QVariantAnimation>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDrag>
@@ -347,16 +348,27 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this]() { handlePickerResult(false, QString()); });
     connect(m_transfer, &FileTransferService::unlockRequested, this,
             [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
-    connect(m_transfer, &FileTransferService::windowRequested, this,
-            [this]() { showTransferWindow(); });
-    connect(m_transfer, &FileTransferService::closeWindowRequested, this, [this]() {
-        if (!m_transferWindow || !m_transferWindow->isVisible())
+    connect(m_transfer, &FileTransferService::windowRequested, this, [this]() {
+        // Minimized means "keep working in the background": never steal focus
+        // or restore the window; the taskbar title updates via tasksChanged.
+        if (m_transferWindow && transferWindowMinimized())
             return;
-        if (reducedMotion())
+        showTransferWindow();
+    });
+    connect(m_transfer, &FileTransferService::closeWindowRequested, this, [this]() {
+        if (!m_transferWindow)
+            return;
+        unregisterTransferOwnWindow();
+        const bool minimized = transferWindowMinimized();
+        if (!minimized && !m_transferWindow->isVisible())
+            return;
+        if (minimized || reducedMotion())
             m_transferWindow->hide();
         else
             QMetaObject::invokeMethod(m_transferWindow, "fadeOutToHide");
     });
+    connect(m_transfer, &FileTransferService::tasksChanged, this,
+            &ShellController::onTransferTasksChanged);
     connect(m_transfer, &FileTransferService::transferFinished, this,
             [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
                 if (m_file)
@@ -1115,6 +1127,10 @@ void ShellController::finishNotificationCenterClose()
 
 void ShellController::activateNotificationHistory(const QString &key)
 {
+    if (key.startsWith(QStringLiteral("transfer:"))) {
+        openTransferFromNotification();
+        return;
+    }
     if (!m_notifyService || key.startsWith(QStringLiteral("routine:")))
         return;
     QString appId;
@@ -1147,6 +1163,20 @@ void ShellController::activateNotificationHistory(const QString &key)
 
 void ShellController::dismissNotificationHistory(const QString &key)
 {
+    if (key.startsWith(QStringLiteral("transfer:"))) {
+        // Running transfer notice is pinned: only the finished notice can be
+        // dismissed (this also drops the retained results).
+        if (m_transferNoticeState == QStringLiteral("done")) {
+            m_transferNoticeState.clear();
+            m_transferSummary.clear();
+            m_transferNoticeTimestamp = 0;
+            m_transferToastVisible = false;
+            discardTransferResults();
+            emit notificationsChanged();
+            updateNotificationWindow();
+        }
+        return;
+    }
     if (key.startsWith(QStringLiteral("routine:"))) {
         if (m_routines)
             m_routines->completeReminder(key.mid(8));
@@ -1180,12 +1210,26 @@ void ShellController::dismissNotificationHistory(const QString &key)
 
 void ShellController::clearNotificationHistory()
 {
-    if (!m_notifyService)
-        return;
-    const QVariantList active = m_notifyService->notifications();
-    for (const QVariant &value : active)
-        m_notifyService->dismiss(value.toMap().value(QStringLiteral("id")).toUInt(), false);
-    m_notifyService->clearHistory();
+    bool transferCleared = false;
+    if (m_transferNoticeState == QStringLiteral("done")) {
+        // The running transfer item is pinned and skipped here.
+        m_transferNoticeState.clear();
+        m_transferSummary.clear();
+        m_transferNoticeTimestamp = 0;
+        m_transferToastVisible = false;
+        discardTransferResults();
+        transferCleared = true;
+    }
+    if (m_notifyService) {
+        const QVariantList active = m_notifyService->notifications();
+        for (const QVariant &value : active)
+            m_notifyService->dismiss(value.toMap().value(QStringLiteral("id")).toUInt(), false);
+        m_notifyService->clearHistory();
+    }
+    if (transferCleared) {
+        emit notificationsChanged();
+        updateNotificationWindow();
+    }
 }
 
 void ShellController::performShare(HWND target)
@@ -1370,10 +1414,169 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
         forceForeground(m_fileWindow);
 }
 
+bool ShellController::transferWindowMinimized() const
+{
+    if (!m_transferWindow)
+        return false;
+    if (m_transferWindow->windowState() & Qt::WindowMinimized)
+        return true;
+    const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
+    return hwnd && IsIconic(hwnd);
+}
+
+QString ShellController::transferOwnWindowTitle() const
+{
+    int active = 0;
+    if (m_transfer) {
+        const QVariantList tasks = m_transfer->tasks();
+        for (const QVariant &v : tasks) {
+            const QString s = v.toMap().value(QStringLiteral("state")).toString();
+            if (s == QStringLiteral("queued") || s == QStringLiteral("running")
+                || s == QStringLiteral("waitingUnlock") || s == QStringLiteral("waitingConflict")
+                || s == QStringLiteral("waitingError"))
+                ++active;
+        }
+    }
+    if (active > 0)
+        return QStringLiteral("传输 · 进行中 %1").arg(active);
+    return QStringLiteral("传输 — Tender");
+}
+
+void ShellController::registerTransferOwnWindow()
+{
+    if (!m_transferWindow || !m_tracker)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
+    if (!hwnd)
+        return;
+    m_transferOwnTitle = transferOwnWindowTitle();
+    m_tracker->registerOwnWindow(hwnd, m_transferOwnTitle, QStringLiteral("glyph:tender"));
+    m_transferOwnRegistered = true;
+}
+
+void ShellController::unregisterTransferOwnWindow()
+{
+    if (!m_transferOwnRegistered)
+        return;
+    if (m_transferWindow && m_tracker) {
+        const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
+        if (hwnd)
+            m_tracker->unregisterOwnWindow(hwnd);
+    }
+    m_transferOwnRegistered = false;
+    m_transferOwnTitle.clear();
+}
+
+void ShellController::updateTransferOwnWindowTitle()
+{
+    if (!m_transferOwnRegistered || !m_transferWindow || !m_tracker)
+        return;
+    const QString title = transferOwnWindowTitle();
+    if (title == m_transferOwnTitle)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(m_transferWindow->winId());
+    if (!hwnd)
+        return;
+    m_transferOwnTitle = title;
+    m_tracker->registerOwnWindow(hwnd, title, QStringLiteral("glyph:tender"));
+}
+
+QVariantMap ShellController::transferNoticeItem() const
+{
+    const bool running = m_transferNoticeState == QStringLiteral("running");
+    const qint64 ts = m_transferNoticeTimestamp > 0 ? m_transferNoticeTimestamp
+                                                    : QDateTime::currentSecsSinceEpoch();
+    QVariantMap map;
+    map.insert(QStringLiteral("key"),
+               running ? QStringLiteral("transfer:running") : QStringLiteral("transfer:done"));
+    map.insert(QStringLiteral("kind"), QStringLiteral("transfer"));
+    map.insert(QStringLiteral("transferState"),
+               running ? QStringLiteral("running") : QStringLiteral("done"));
+    map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+    map.insert(QStringLiteral("appId"), QString());
+    map.insert(QStringLiteral("appName"), QStringLiteral("传输"));
+    map.insert(QStringLiteral("title"),
+               running ? QStringLiteral("传输中") : QStringLiteral("传输完成"));
+    map.insert(QStringLiteral("body"), m_transferSummary);
+    map.insert(QStringLiteral("timeText"),
+               QDateTime::fromSecsSinceEpoch(ts).toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("iconKey"), QString());
+    map.insert(QStringLiteral("timestamp"), ts);
+    return map;
+}
+
+void ShellController::consumeTransferNotification()
+{
+    bool changed = false;
+    if (!m_transferNoticeState.isEmpty() || m_transferToastVisible) {
+        m_transferNoticeState.clear();
+        m_transferSummary.clear();
+        m_transferNoticeTimestamp = 0;
+        m_transferToastVisible = false;
+        changed = true;
+    }
+    if (m_transfer && m_transfer->keepFinished()) {
+        m_transfer->setKeepFinished(false);
+        changed = true;
+    }
+    if (changed) {
+        emit notificationsChanged();
+        updateNotificationWindow();
+    }
+}
+
+void ShellController::discardTransferResults()
+{
+    if (m_transfer) {
+        m_transfer->setKeepFinished(false);
+        if (!m_transfer->busy())
+            m_transfer->clearFinished();
+    }
+}
+
+void ShellController::onTransferTasksChanged()
+{
+    updateTransferOwnWindowTitle();
+    if (!m_transfer || m_transferNoticeState.isEmpty())
+        return;
+    const bool busy = m_transfer->busy();
+    if (m_transferNoticeState == QStringLiteral("running") && !busy) {
+        // Closed while running and the queue just went idle: replace the
+        // pinned "running" item with a normal completion notice (results are
+        // still retained because keepFinished stays enabled).
+        m_transferSummary = FileTransferService::batchResultSummary(m_transfer->tasks());
+        m_transferNoticeState = QStringLiteral("done");
+        m_transferToastVisible = true;
+        m_transferNoticeTimestamp = QDateTime::currentSecsSinceEpoch();
+        MessageBeep(MB_ICONASTERISK);
+        emit notificationsChanged();
+        updateNotificationWindow();
+    } else if (m_transferNoticeState == QStringLiteral("done") && busy) {
+        // A new task began while the previous completion result was held:
+        // drop the stale notice.
+        m_transferNoticeState.clear();
+        m_transferSummary.clear();
+        m_transferNoticeTimestamp = 0;
+        m_transferToastVisible = false;
+        m_transfer->setKeepFinished(false);
+        emit notificationsChanged();
+        updateNotificationWindow();
+    }
+}
+
 void ShellController::showTransferWindow()
 {
     if (!m_transferWindow || lockActive())
         return;
+    consumeTransferNotification();
+    if (transferWindowMinimized()) {
+        m_transferWindow->showNormal();
+        registerTransferOwnWindow();
+        if (m_tracker)
+            m_tracker->refreshNow();
+        forceForeground(m_transferWindow);
+        return;
+    }
     if (m_transferWindow->isVisible())
         QMetaObject::invokeMethod(m_transferWindow, "cancelFadeOut");
     if (!m_transferWindow->isVisible()) {
@@ -1389,7 +1592,38 @@ void ShellController::showTransferWindow()
         DwmSetWindowAttribute(hwnd, 34, &borderColor, sizeof(borderColor));
         m_transferWindow->show();
     }
+    registerTransferOwnWindow();
+    if (m_tracker)
+        m_tracker->refreshNow();
     forceForeground(m_transferWindow);
+}
+
+void ShellController::minimizeTransferWindow()
+{
+    if (!m_transferWindow || lockActive())
+        return;
+    if (!m_transferWindow->isVisible() || transferWindowMinimized())
+        return;
+    registerTransferOwnWindow();
+    m_transferWindow->showMinimized();
+    if (m_tracker)
+        m_tracker->refreshNow();
+}
+
+void ShellController::openTransferFromNotification()
+{
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        closeNotificationCenter();
+    showTransferWindow();
+}
+
+void ShellController::hideTransferToast()
+{
+    if (!m_transferToastVisible)
+        return;
+    m_transferToastVisible = false;
+    emit notificationsChanged();
+    updateNotificationWindow();
 }
 
 void ShellController::finishHidePicker()
@@ -1406,18 +1640,37 @@ void ShellController::finishHidePicker()
 
 void ShellController::closeTransferWindow()
 {
+    if (!m_transferWindow)
+        return;
+    const bool visible = m_transferWindow->isVisible();
+    const bool minimized = transferWindowMinimized();
+    const bool busy = m_transfer && m_transfer->busy();
     if (m_transfer)
         m_transfer->clearFinished();
-    if (m_transferWindow && m_transferWindow->isVisible()) {
-        if (reducedMotion())
+    unregisterTransferOwnWindow();
+    if (visible || minimized) {
+        if (minimized || reducedMotion())
             m_transferWindow->hide();
         else
             QMetaObject::invokeMethod(m_transferWindow, "fadeOutToHide");
+    }
+    if (busy) {
+        if (m_transfer)
+            m_transfer->setKeepFinished(true);
+        if (m_transferNoticeState != QStringLiteral("running")) {
+            m_transferNoticeState = QStringLiteral("running");
+            m_transferSummary = m_transfer ? m_transfer->summaryText() : QString();
+            m_transferNoticeTimestamp = QDateTime::currentSecsSinceEpoch();
+            m_transferToastVisible = true;
+            emit notificationsChanged();
+            updateNotificationWindow();
+        }
     }
 }
 
 void ShellController::finishHideTransferWindow()
 {
+    unregisterTransferOwnWindow();
     if (m_transferWindow && m_transferWindow->isVisible())
         m_transferWindow->hide();
 }
@@ -3020,6 +3273,8 @@ QString ShellController::notifyError() const
 QVariantList ShellController::notifications() const
 {
     QVariantList out;
+    if (!m_transferNoticeState.isEmpty() && m_transferToastVisible)
+        out.push_back(transferNoticeItem());
     if (m_routines) {
         const QVariantList reminders = m_routines->activeReminders();
         for (const QVariant &value : reminders) {
@@ -3067,6 +3322,8 @@ QVariantList ShellController::notificationHistory() const
             out.push_back(map);
         }
     }
+    if (!m_transferNoticeState.isEmpty())
+        out.push_back(transferNoticeItem());
     if (m_notifyService)
         out.append(m_notifyService->history());
     return out;
@@ -3487,10 +3744,14 @@ void ShellController::onHotkeyShowDesktop()
                                        m_notificationCenterWindow, m_runWindow, m_unlockWindow,
                                        m_pickerWindow, m_transferWindow};
             for (QQuickWindow *w : managed) {
-                if (w && w->isVisible()) {
-                    reopened = true;
-                    break;
-                }
+                if (!w || !w->isVisible())
+                    continue;
+                // A transfer window kept minimized across Win+D is not a
+                // reopened window.
+                if (w == m_transferWindow && transferWindowMinimized())
+                    continue;
+                reopened = true;
+                break;
             }
         }
         if (reopened) {
@@ -3566,7 +3827,7 @@ void ShellController::enterShowDesktop()
         m_showDesktopPickerVisible = true;
         finishHidePicker();
     }
-    if (m_transferWindow && m_transferWindow->isVisible()) {
+    if (m_transferWindow && m_transferWindow->isVisible() && !transferWindowMinimized()) {
         m_showDesktopTransferVisible = true;
         QMetaObject::invokeMethod(m_transferWindow, "cancelFadeOut");
         m_transferWindow->hide();
@@ -3621,6 +3882,7 @@ void ShellController::leaveShowDesktop()
     }
     if (transfer && m_transferWindow) {
         m_transferWindow->show();
+        registerTransferOwnWindow();
         forceForeground(m_transferWindow);
     }
     if (unlock && m_unlockWindow) {

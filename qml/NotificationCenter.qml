@@ -26,6 +26,7 @@ Window {
         return {
             key: keyOf(src),
             kind: src.kind || "",
+            transferState: src.transferState || "",
             routineId: src.routineId || "",
             notifId: src.id !== undefined ? src.id : 0,
             appId: src.appId || "",
@@ -296,6 +297,8 @@ Window {
                     delegate: Rectangle {
                         id: card
                         readonly property bool isRoutine: (kind || "") === "routine"
+                        readonly property bool isTransfer: (kind || "") === "transfer"
+                        readonly property bool transferRunning: isTransfer && transferState === "running"
                         readonly property string itemKey: key || ""
                         readonly property string itemIconKey: iconKey || ""
                         width: list.width
@@ -314,7 +317,11 @@ Window {
                             hoverEnabled: true
                             cursorShape: card.isRoutine ? Qt.ArrowCursor : Qt.PointingHandCursor
                             onClicked: {
-                                if (!card.isRoutine)
+                                if (card.isRoutine)
+                                    return
+                                if (card.isTransfer)
+                                    App.openTransferFromNotification()
+                                else
                                     App.activateNotificationHistory(card.itemKey)
                             }
                         }
@@ -327,11 +334,17 @@ Window {
                             radius: Expressive.shapeLg
                             color: Expressive.withAlpha(Expressive.content, 0.08)
 
+                            FileGlyph {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                visible: card.isTransfer
+                                kind: "tender"
+                            }
                             Image {
                                 id: appIcon
                                 anchors.fill: parent
                                 anchors.margins: 4
-                                visible: status === Image.Ready
+                                visible: !card.isTransfer && status === Image.Ready
                                 source: card.itemIconKey.length > 0
                                     ? "image://icon/" + card.itemIconKey
                                     : ""
@@ -342,7 +355,7 @@ Window {
                             }
                             Text {
                                 anchors.centerIn: parent
-                                visible: !appIcon.visible
+                                visible: !card.isTransfer && !appIcon.visible
                                 text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                                 color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                                 font.family: "Segoe MDL2 Assets"
@@ -357,10 +370,12 @@ Window {
                             width: parent.width - x - (card.isRoutine ? 78 : 44) - 88
                             text: appName || "通知"
                             elide: Text.ElideRight
-                            color: card.isRoutine ? App.accentColor : Expressive.contentVariant
+                            color: (card.isRoutine || card.isTransfer)
+                                ? App.accentColor
+                                : Expressive.contentVariant
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
-                            font.weight: card.isRoutine ? 600 : Expressive.type.caption.weight
+                            font.weight: (card.isRoutine || card.isTransfer) ? 600 : Expressive.type.caption.weight
                         }
 
                         Text {
@@ -403,9 +418,10 @@ Window {
                             font.pixelSize: Expressive.type.bodyMedium.size
                         }
 
-                        // System notification: dismiss X.
+                        // System notification: dismiss X. Running transfer notices
+                        // are pinned in the center until the queue finishes.
                         Rectangle {
-                            visible: !card.isRoutine
+                            visible: !card.isRoutine && !card.transferRunning
                             anchors.right: parent.right
                             anchors.rightMargin: 8
                             y: 8

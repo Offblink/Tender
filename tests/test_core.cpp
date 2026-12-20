@@ -202,6 +202,7 @@ private slots:
     void unlockScanFindsChildHandleHolder();
     void unlockScanFindsWorkingDirHolder();
     void transferProgressTotals();
+    void transferKeepFinishedRetainsResults();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
     void usageStoreQueriesAndLegacyImport();
@@ -3204,6 +3205,88 @@ void TestCore::transferProgressTotals()
     QCOMPARE(task.value(QStringLiteral("percent")).toDouble(), 1.0);
     QVERIFY(!task.value(QStringLiteral("bytesTotalText")).toString().isEmpty());
     Q_UNUSED(sawIncrementalPercent);
+}
+
+void TestCore::transferKeepFinishedRetainsResults()
+{
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    QTemporaryDir configDir;
+    QTemporaryDir dir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    QDir root(dir.path());
+    QVERIFY(root.mkdir(QStringLiteral("dest")));
+    const QString src = QDir::toNativeSeparators(root.filePath(QStringLiteral("held.bin")));
+    const QString destDir = QDir::toNativeSeparators(root.filePath(QStringLiteral("dest")));
+    QVERIFY(writeTestFile(src, "held"));
+
+    QVariantList fake;
+    auto addState = [&fake](const QString &state) {
+        QVariantMap m;
+        m.insert(QStringLiteral("state"), state);
+        fake.append(m);
+    };
+    addState(QStringLiteral("done"));
+    addState(QStringLiteral("done"));
+    addState(QStringLiteral("failed"));
+    addState(QStringLiteral("cancelled"));
+    addState(QStringLiteral("skipped"));
+    QCOMPARE(FileTransferService::batchResultSummary(fake),
+             QStringLiteral("完成 2 · 失败 1 · 已取消 2"));
+
+    FileTransferService svc;
+    QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+    QSignalSpy closed(&svc, &FileTransferService::closeWindowRequested);
+
+    // Closed/hidden window: finished results stay and the queue does not
+    // auto-clear/auto-close.
+    svc.setKeepFinished(true);
+    svc.enqueueCopy({src}, destDir);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 8000);
+    QCOMPARE(finished.at(0).at(1).toBool(), true);
+    QTest::qWait(700);
+    QCOMPARE(svc.tasks().size(), 1);
+    QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("done"));
+    QCOMPARE(closed.count(), 0);
+
+    // A new task while idle releases the retained batch and resumes the normal
+    // idle auto-clear/auto-close.
+    svc.enqueueNewFolder(destDir, QStringLiteral("made"));
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 8000);
+    QCOMPARE(finished.at(1).at(1).toBool(), true);
+    QVERIFY(!svc.keepFinished());
+    QTRY_VERIFY_WITH_TIMEOUT(closed.count() >= 1, 3000);
+    QVERIFY(svc.tasks().isEmpty());
+
+    // Failed/cancelled tasks are retained while the hold is enabled (window
+    // closed mid-flight), so the completion notice can summarize them.
+    const QString locked = QDir::toNativeSeparators(root.filePath(QStringLiteral("locked.txt")));
+    QVERIFY(writeTestFile(locked, "locked"));
+    HANDLE h = CreateFileW(locked.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(h != INVALID_HANDLE_VALUE);
+    QSignalSpy unlockSpy(&svc, &FileTransferService::unlockRequested);
+    const int moveId = svc.enqueueMove({locked}, destDir);
+    QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() >= 1, 5000);
+    svc.setKeepFinished(true);
+    svc.cancelTask(moveId);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 3, 8000);
+    QCOMPARE(finished.at(2).at(1).toBool(), false);
+    QCOMPARE(svc.tasks().size(), 1);
+    QCOMPARE(svc.tasks().at(0).toMap().value(QStringLiteral("state")).toString(),
+             QStringLiteral("cancelled"));
+    QCOMPARE(FileTransferService::batchResultSummary(svc.tasks()),
+             QStringLiteral("完成 0 · 失败 0 · 已取消 1"));
+    CloseHandle(h);
+    svc.setKeepFinished(false);
+    svc.clearFinished();
+    QVERIFY(svc.tasks().isEmpty());
+    QFile::remove(locked);
+    qunsetenv("TENDER_CONFIG_DIR");
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
 }
 
 void TestCore::usageTrackerSegmentsAndMidnight()

@@ -21,9 +21,11 @@ Window {
     function keyOf(r) {
         if (!r)
             return ""
-        return r.kind === "routine"
-            ? "routine:" + (r.routineId || "")
-            : "sys:" + (r.id !== undefined ? r.id : "")
+        if (r.kind === "routine")
+            return "routine:" + (r.routineId || "")
+        if (r.kind === "transfer")
+            return "transfer:" + (r.transferState || "")
+        return "sys:" + (r.id !== undefined ? r.id : "")
     }
 
     function syncItems() {
@@ -46,6 +48,7 @@ Window {
             var row = {
                 key: keyOf(src),
                 kind: src.kind || "",
+                transferState: src.transferState || "",
                 notifId: src.id !== undefined ? src.id : 0,
                 routineId: src.routineId || "",
                 appId: src.appId || "",
@@ -112,6 +115,8 @@ Window {
             delegate: Rectangle {
                 id: card
                 readonly property bool isRoutine: kind === "routine"
+                readonly property bool isTransfer: kind === "transfer"
+                readonly property bool transferRunning: isTransfer && transferState === "running"
                 property int snoozeMinutes: 10
                 property bool dismissing: false
                 property var afterFade: null
@@ -163,13 +168,19 @@ Window {
                     }
                 }
 
-                // System notification cards auto-hide after 5s. Reminder cards
+                // System and transfer cards auto-hide after 5s. Reminder cards
                 // stay until the user picks 延后 / 下次别叫我 / Get It.
+                // Hiding a transfer toast never removes its pinned notice.
                 Timer {
                     id: autoHideTimer
                     interval: 5000
                     running: !card.isRoutine
-                    onTriggered: card.fadeOut(function() { App.hideNotification(notifId) })
+                    onTriggered: card.fadeOut(function() {
+                        if (card.isTransfer)
+                            App.hideTransferToast()
+                        else
+                            App.hideNotification(notifId)
+                    })
                 }
 
                 Rectangle {
@@ -190,7 +201,11 @@ Window {
                     hoverEnabled: true
                     cursorShape: card.isRoutine ? Qt.ArrowCursor : Qt.PointingHandCursor
                     onClicked: {
-                        if (!card.isRoutine && !card.dismissing)
+                        if (card.isRoutine || card.dismissing)
+                            return
+                        if (card.isTransfer)
+                            App.openTransferFromNotification()
+                        else
                             App.activateNotification(notifId)
                     }
                 }
@@ -204,10 +219,16 @@ Window {
                     radius: Expressive.shapeLg
                     color: Expressive.withAlpha(Expressive.content, 0.08)
 
+                    FileGlyph {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        visible: card.isTransfer
+                        kind: "tender"
+                    }
                     Image {
                         anchors.fill: parent
                         anchors.margins: 4
-                        visible: iconKey.length > 0
+                        visible: !card.isTransfer && iconKey.length > 0
                         source: iconKey.length > 0 ? "image://icon/" + iconKey : ""
                         sourceSize.width: 96
                         sourceSize.height: 96
@@ -216,7 +237,7 @@ Window {
                     }
                     Text {
                         anchors.centerIn: parent
-                        visible: iconKey.length === 0
+                        visible: !card.isTransfer && iconKey.length === 0
                         text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                         color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                         font.family: "Segoe MDL2 Assets"
@@ -235,12 +256,12 @@ Window {
                         width: parent.width
                         text: appName
                         elide: Text.ElideRight
-                        color: card.isRoutine
+                        color: (card.isRoutine || card.isTransfer)
                             ? App.accentColor
                             : Expressive.contentVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
-                        font.weight: card.isRoutine ? 600 : Expressive.type.caption.weight
+                        font.weight: (card.isRoutine || card.isTransfer) ? 600 : Expressive.type.caption.weight
                     }
                     Text {
                         width: parent.width
@@ -418,7 +439,7 @@ Window {
 
                 Rectangle {
                     id: getItButton
-                    visible: !card.isRoutine
+                    visible: !card.isRoutine && !card.transferRunning
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.bottom: parent.bottom
@@ -448,7 +469,12 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: card.fadeOut(function() { App.dismissNotification(notifId) })
+                        onClicked: card.fadeOut(function() {
+                            if (card.isTransfer)
+                                App.hideTransferToast()
+                            else
+                                App.dismissNotification(notifId)
+                        })
                     }
                 }
             }
