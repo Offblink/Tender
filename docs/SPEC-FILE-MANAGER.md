@@ -1863,3 +1863,26 @@
   - `FileWindow.qml`：回收站视图空白 DropArea 恢复启用（`acceptDrop(drop, File.path, win.recycleView)` → `dropPaths(..., "shell:RecycleBinFolder", "move")`）；`SideRow` 增加 `recycleRow` 使当前回收站行也接受拖放；面包屑 `dropEnabled: true` 并对回收站目标放行；拖入回收站目标统一显示 `App.updateExternalDragHint("", "delete")`（「移入回收站」）。
 - **验证**：`recycleBinRestorePermanentDeleteAndDrop` 增加断言：回收站视图内 `dropPaths({普通文件}, "shell:RecycleBinFolder", "move")` 发 `delete`（非永久），`dropPaths({回收站项}, "shell:RecycleBinFolder", "move")` 不产生信号；`ctest` core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；scratch `--show-file-window --file-path shell:RecycleBinFolder` 截图与日志无 QML 告警。
 - 涉及文件：`src/core/FileManagerService.cpp`、`qml/FileWindow.qml`、`tests/test_core.cpp`。
+
+
+## 56. 2026-12-20 第三十六轮：文件窗口多实例 / Win+E 新实例 / FileWindow 纳入原生 Snap Assist
+
+- **用户要求**：文件窗口支持多实例（用户可能同时打开多个文件夹）；Win+E 不再激活已有窗口，而是新建一个实例，并定位到「经常访问」的第一个目录。
+- **多实例实现**：
+  - 每个 FileWindow 实例独占一个 `FileManagerService`（导航历史/选中/排序/watcher/撤销栈各自独立）；`ShellController::openFileWindow()` 动态创建 `QQmlComponent("qrc:/qt/qml/Tender/qml/FileWindow.qml")` + 子 `QQmlContext`，把该实例服务以 `File` 注入子上下文；`FileWindow.qml` 的 `File.*` 绑定自然落到各自服务，`title` 改为 `File.windowTitle`。
+  - `FileWindow.qml` 关闭/拖拽调用改为带窗口对象：`App.closeFileWindow(win)` / `App.finishCloseFileWindow(win)` / `App.startFileDrag(win, ...)`；`ShellController` 维护 `m_fileWindows` 列表，按窗口查找关闭、拖动源、Win+方向贴靠目标、任务栏最小化动画、锁定时隐藏、shutdown 清理、`--grab-window` 查找（`findQmlWindow`）。
+  - 全局 `File` 上下文跟随当前激活的文件窗口（`setActiveFileService` 更新 rootContext；无窗口时回退默认服务），供桌面 Ctrl+Z、选择器面包屑、Unlock 窗口刷新等使用。
+  - 服务间信号按实例接线（`wireFileService`）：pathChanged/标题注册、locationsChanged 同步侧栏（quick/frequent）、pick/文件传输/重命名/新建/还原/撤销的 origin 服务映射（`m_taskFileOrigin`，`taskCompleted` 记录撤销 / `transferFinished` 刷新来源窗口）、picker 来源窗口恢复前台；`FileManagerService` 新增 `windowTitle` 属性与 `reloadLocations()`。
+  - 新窗口初始目录：`initialFileWindowPath()` 取 `fileManager.frequent` 中第一个仍存在的目录，回退 `lastPath` / 家目录；这是 Win+E（`explorerTapped -> openFileWindow()` 空路径）与 `--show-file-window` 的初始目录。多窗口几何按打开数量 +32px 级联并钳制在屏幕内。
+  - 关闭窗口动画结束后 `finishCloseFileWindow` 保存几何、注销自有窗口、移除实例并 `deleteLater` 窗口/子上下文/服务；第一个窗口关闭后若有其他可见窗口则激活其服务续为全局 `File`。
+- **FileWindow 纳入原生 Snap Assist（§39.2 的 B 方案）**：
+  - 先做 Win32 原型（scratch）：`WS_POPUP|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX|WS_SYSMENU` + `WM_NCCALCSIZE` 返回 0 的窗口（含 `WS_EX_LAYERED` 不透明 alpha 255）会出现在 Windows 11「贴靠助手」（`XamlExplorerHostIslandWindow`，标题「贴靠助手」）候选里；纯 `WS_POPUP`（无 `WS_THICKFRAME`）对照窗口不出现。
+  - 落地：`ShellController` 安装 `QAbstractNativeEventFilter`，缓存 FileWindow HWND 集合，仅对这些 hwnd 吞 `WM_NCCALCSIZE`（返回 0），窗口 `show()` 后 `enableNativeSnapStyles()` 追加 `WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX|WS_SYSMENU` 并 `SWP_FRAMECHANGED`（不出现原生边框，QML surface 仍占满整窗）。
+  - 实测（scratch 同一二进制 + 部署版）：外部窗口 Win+Right 后原生 Snap Assist 列出「fb — Tender」卡片；方向键/Enter 选中后 Tender 文件窗口被原生贴靠到左半屏（rect 约 0,0,1140,1328，渲染正常、无原生标题栏）；Windows 样式 `0x960f0000` 含 THICKFRAME/MAX/MIN/SYSMENU；窗口关闭路径正常。
+- **验证**：
+  - scratch（`TENDER_CONFIG_DIR` 隔离）：`--show-file-window --file-path fb --open-folder fa` 同开两窗标题分别 `fa — Tender` / `fb — Tender`、位置级联；关闭其一另一存活、全关进程仍存活；仅 `--show-file-window`（空路径）打开窗口定位到 frequent 第一个目录 `fb`；`out*.log` 无 QML 报错。
+  - 原生 Snap Assist：上述截图 + Enter 选择后窗口落到左半屏；`XamlExplorerHostIslandWindow`「贴靠助手」窗口存在。
+  - 部署版：`--open-folder` 第二实例消息连续打开两个独立窗口（fa/fb 标题、几何独立），关闭后进程仍存活。
+  - `ctest --preset windows-msvc-release`：core **91 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+  - 部署：pid 29204 Responding，dist 与 build SHA256 `4E10487D8A371362C83111A498240A1E501F78E1FC477CAF111640FA62F12442` 一致。
+- 涉及文件：`src/shell/ShellController.{h,cpp}`、`src/core/FileManagerService.{h,cpp}`、`qml/FileWindow.qml`、`src/main.cpp`、`docs/SPEC-FILE-MANAGER.md`。

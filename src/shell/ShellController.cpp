@@ -36,6 +36,7 @@
 #include <winstring.h>
 
 #include <QAbstractAnimation>
+#include <QAbstractNativeEventFilter>
 #include <QVariantAnimation>
 #include <QApplication>
 #include <QCoreApplication>
@@ -61,6 +62,8 @@
 #include <QPointer>
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQmlContext>
 #include <QQuickWindow>
 #include <QWindow>
 #include <QQmlEngine>
@@ -74,6 +77,27 @@
 #include <functional>
 
 namespace {
+
+// FileWindow is a frameless WS_POPUP window. Adding WS_THICKFRAME /
+// WS_MAXIMIZEBOX / WS_SYSMENU makes Windows treat it as a snappable window
+// (listed in native Snap Assist); WM_NCCALCSIZE is swallowed so the native
+// frame never appears and QML keeps drawing the whole surface.
+class TenderNativeEventFilter : public QAbstractNativeEventFilter
+{
+public:
+    explicit TenderNativeEventFilter(ShellController *controller)
+        : m_controller(controller)
+    {
+    }
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override
+    {
+        Q_UNUSED(eventType);
+        return m_controller && m_controller->filterNativeMessage(message, result);
+    }
+
+private:
+    ShellController *m_controller = nullptr;
+};
 
 bool shellLaunchPath(const QString &file, const QString &params, DWORD *pidOut)
 {
@@ -304,6 +328,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_usage = new UsageService(m_settings, icons, this);
 
     m_file = new FileManagerService(icons, m_settings, this);
+    m_activeFile = m_file;
     m_dragOverlayTimer.setInterval(16);
     connect(&m_dragOverlayTimer, &QTimer::timeout, this, [this]() {
         if (m_dragOverlayMode == QStringLiteral("own")) {
@@ -315,37 +340,17 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         }
         positionDragOverlayWindow();
     });
-    connect(m_file, &FileManagerService::pathChanged, this, [this]() {
-        emit fileWindowTitleChanged();
-        if (m_file && !m_file->path().isEmpty() && !FileManagerService::isRecyclePath(m_file->path()))
-            m_settings->setFileManagerLastPath(m_file->path());
-        updateFileWindowTitle();
-    });
-    connect(m_file, &FileManagerService::pinRequested, this,
-            [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
-    connect(m_file, &FileManagerService::lockAppRequested, this, [this](const QString &path) {
-        if (!m_registry || path.isEmpty())
-            return;
-        const QString appId = m_registry->appIdForPath(path);
-        if (!appId.isEmpty())
-            lockApp(appId);
-    });
 
     m_folderAssoc = std::make_unique<FolderAssociation>(
         nullptr, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
         FolderAssociation::defaultBackupFile());
     m_shellWatcher = new FileShellWatcher(this);
     m_shellWatcher->setRedirectHandler([this](const QString &path) -> bool {
-        if (lockActive() || !m_file || !m_fileWindow)
+        if (lockActive())
             return false;
         openFileWindow(path);
         return true;
     });
-    connect(m_file, &FileManagerService::explorerLaunched, this,
-            [this](const QString &dir) {
-                if (m_shellWatcher)
-                    m_shellWatcher->suppressPath(dir, 8000);
-            });
     m_assocTimer.setInterval(10 * 60 * 1000);
     connect(&m_assocTimer, &QTimer::timeout, this, [this]() { reconcileFolderAssociation(); });
 
@@ -400,52 +405,23 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::onTransferTasksChanged);
     connect(m_transfer, &FileTransferService::transferFinished, this,
             [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
-                if (m_file)
-                    m_file->finishTransfer(selectNames, clearCut, wasDelete);
-            });
-    connect(m_file, &FileManagerService::transferRequested, this,
-            [this](const QString &kind, const QStringList &sources, const QString &destDir,
-                   bool permanent, const QStringList &selectNames, bool clearClipboardAfter) {
-                if (m_transfer)
-                    m_transfer->enqueueFromFileManager(kind, sources, destDir, permanent,
-                                                       selectNames, clearClipboardAfter);
-            });
-    connect(m_file, &FileManagerService::renameRequested, this,
-            [this](const QString &path, const QString &newName) {
-                if (m_transfer)
-                    m_transfer->enqueueRename(path, newName);
-            });
-    connect(m_file, &FileManagerService::newFolderRequested, this,
-            [this](const QString &dir, const QString &name) {
-                if (m_transfer)
-                    m_transfer->enqueueNewFolder(dir, name);
-            });
-    connect(m_file, &FileManagerService::restoreRequested, this,
-            [this](const QStringList &sources) {
-                if (m_transfer)
-                    m_transfer->enqueueRestore(sources);
-            });
-    connect(m_file, &FileManagerService::undoActionRequested, this,
-            [this](const QString &kind, const QStringList &sources, const QString &destDir,
-                   const QString &newName, bool permanent) {
-                if (m_transfer)
-                    m_transfer->enqueueUndo(kind, sources, destDir, newName, permanent);
+                FileManagerService *svc = m_lastCompletedFileService.data();
+                m_lastCompletedFileService.clear();
+                if (svc)
+                    svc->finishTransfer(selectNames, clearCut, wasDelete);
             });
     connect(m_transfer, &FileTransferService::taskCompleted, this,
-            [this](int, bool ok, const QString &kind, const QStringList &sources,
+            [this](int taskId, bool ok, const QString &kind, const QStringList &sources,
                    const QString &destDir, const QString &newName, bool permanent,
                    const QStringList &producedNames, const QStringList &producedPaths,
                    bool undoOrigin) {
-                if (ok && !undoOrigin && m_file)
-                    m_file->recordUndoFromTask(kind, sources, destDir, newName, permanent,
+                FileManagerService *origin = m_taskFileOrigin.take(taskId).data();
+                m_lastCompletedFileService = origin;
+                if (ok && !undoOrigin && origin)
+                    origin->recordUndoFromTask(kind, sources, destDir, newName, permanent,
                                                producedNames, producedPaths);
                 if (m_desktop)
                     m_desktop->onTaskCompleted(kind, sources, destDir, newName, ok, producedPaths);
-            });
-    connect(m_file, &FileManagerService::pickerRequested, this,
-            [this](const QString &mode, const QString &filter, const QString &startDir,
-                   const QString &requester, const QString &context) {
-                openPickerInternal(mode, filter, startDir, requester, context);
             });
     auto forwardPicker = [this](const QString &mode, const QString &filter,
                                 const QString &startDir, const QString &requester) {
@@ -467,8 +443,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_desktop, &DesktopIconService::pinRequested, this,
             [this](const QString &path, const QString &where) {
                 if (where == QStringLiteral("quick")) {
-                    if (m_file)
-                        m_file->toggleQuickAccessPin(path);
+                    if (FileManagerService *svc = activeFileService())
+                        svc->toggleQuickAccessPin(path);
                     return;
                 }
                 toggleFilePathPinned(path, where);
@@ -559,9 +535,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_hook, &HotkeyHook::showDesktopTapped, this, &ShellController::onHotkeyShowDesktop);
     connect(m_hook, &HotkeyHook::windowSnapRequested, this, [this](const QString &direction) {
         QQuickWindow *target = nullptr;
-        if (m_fileWindow && m_fileWindow->isVisible() && m_fileWindow->isActive())
-            target = m_fileWindow;
-        else if (m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
+        for (const FileWindowEntry &e : m_fileWindows) {
+            if (e.window && e.window->isVisible() && e.window->isActive()) {
+                target = e.window;
+                break;
+            }
+        }
+        if (!target && m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
             target = m_pickerWindow;
         if (target)
             QMetaObject::invokeMethod(target, "snapWindow", Q_ARG(QVariant, direction));
@@ -760,8 +740,66 @@ QQuickWindow *ShellController::findWindow(const QString &objectName) const
     return nullptr;
 }
 
+QQuickWindow *ShellController::findQmlWindow(const QString &objectName) const
+{
+    QQuickWindow *firstMatch = nullptr;
+    if (m_engine) {
+        for (QObject *obj : m_engine->rootObjects()) {
+            if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+                if (win->objectName() == objectName) {
+                    if (win->isVisible())
+                        return win;
+                    if (!firstMatch)
+                        firstMatch = win;
+                }
+            }
+        }
+    }
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->objectName() == objectName) {
+            if (e.window->isVisible())
+                return e.window;
+            if (!firstMatch)
+                firstMatch = e.window;
+        }
+    }
+    return firstMatch;
+}
+
+bool ShellController::filterNativeMessage(void *message, qintptr *result)
+{
+    MSG *msg = static_cast<MSG *>(message);
+    if (!msg || !msg->hwnd || msg->message != WM_NCCALCSIZE)
+        return false;
+    if (!m_fileWindowHwnds.contains(reinterpret_cast<quintptr>(msg->hwnd)))
+        return false;
+    // Keep the QML surface edge-to-edge: no native caption/border inset.
+    *result = 0;
+    return true;
+}
+
+void ShellController::enableNativeSnapStyles(QQuickWindow *win)
+{
+    if (!win)
+        return;
+    const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+    if (!hwnd)
+        return;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    style |= WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU;
+    if (style == GetWindowLongPtrW(hwnd, GWL_STYLE))
+        return;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
 void ShellController::initWindows(bool galleryOnly)
 {
+    if (!m_nativeFilter && QCoreApplication::instance()) {
+        m_nativeFilter = new TenderNativeEventFilter(this);
+        QCoreApplication::instance()->installNativeEventFilter(m_nativeFilter);
+    }
     m_startWindow = findWindow(QStringLiteral("startWindow"));
     if (m_startWindow) {
         connect(m_startWindow, &QWindow::visibleChanged, this,
@@ -788,34 +826,20 @@ void ShellController::initWindows(bool galleryOnly)
         connect(m_unlockWindow, &QWindow::xChanged, this, saveUnlockPos);
         connect(m_unlockWindow, &QWindow::yChanged, this, saveUnlockPos);
     }
-    m_fileWindow = findWindow(QStringLiteral("fileWindow"));
-    auto updateSnap = [this]() {
-        if (!m_hook)
-            return;
-        const bool fileActive = (m_fileWindow && m_fileWindow->isVisible()
-                                 && m_fileWindow->isActive())
-            || (m_pickerWindow && m_pickerWindow->isVisible()
-                && m_pickerWindow->isActive());
-        m_hook->setWindowSnapEnabled(fileActive);
-        const bool desktopActive = m_desktopWindow && m_desktopWindow->isVisible()
-            && m_desktopWindow->isActive();
-        m_hook->setDesktopActive(desktopActive);
-        m_hook->setDesktopPagingEnabled(m_settings && m_settings->desktopIconsPagingEnabled());
-    };
-    if (m_fileWindow) {
-        connect(m_fileWindow, &QQuickWindow::activeChanged, this, updateSnap);
-        connect(m_fileWindow, &QQuickWindow::visibleChanged, this, updateSnap);
-    }
     m_pickerWindow = findWindow(QStringLiteral("pickerWindow"));
     if (m_pickerWindow) {
-        connect(m_pickerWindow, &QQuickWindow::activeChanged, this, updateSnap);
-        connect(m_pickerWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+        connect(m_pickerWindow, &QQuickWindow::activeChanged, this,
+                &ShellController::updateSnapAvailability);
+        connect(m_pickerWindow, &QQuickWindow::visibleChanged, this,
+                &ShellController::updateSnapAvailability);
     }
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
     if (m_desktopWindow) {
-        connect(m_desktopWindow, &QQuickWindow::activeChanged, this, updateSnap);
-        connect(m_desktopWindow, &QQuickWindow::visibleChanged, this, updateSnap);
+        connect(m_desktopWindow, &QQuickWindow::activeChanged, this,
+                &ShellController::updateSnapAvailability);
+        connect(m_desktopWindow, &QQuickWindow::visibleChanged, this,
+                &ShellController::updateSnapAvailability);
     }
     m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
     m_snapPreviewWindow = findWindow(QStringLiteral("snapPreviewWindow"));
@@ -1396,7 +1420,7 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
         return;
     if (m_externalDialogHwnd && requester != QStringLiteral("external.dialog"))
         return;
-    if (m_fileWindow && m_fileWindow->isVisible())
+    if (anyFileWindowVisible())
         rememberForeground();
     m_pickerRequester = requester;
     m_pickerContext = context;
@@ -1436,6 +1460,8 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
 {
     const QString requester = m_pickerRequester;
     const QString context = m_pickerContext;
+    QPointer<FileManagerService> originFile = m_pickerFileOrigin;
+    m_pickerFileOrigin.clear();
     m_pickerRequester.clear();
     m_pickerContext.clear();
     if (m_pickerWindow && m_pickerWindow->isVisible()) {
@@ -1448,26 +1474,30 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
         finishExternalDialog(accepted, path);
         return;
     }
+    FileManagerService *file = originFile ? originFile.data() : activeFileService();
     if (accepted && requester == QStringLiteral("file.icon") && !context.isEmpty()) {
-        if (m_file) {
-            m_file->setCustomIcon(context, QDir::toNativeSeparators(path));
-            m_file->refresh();
+        if (file) {
+            file->setCustomIcon(context, QDir::toNativeSeparators(path));
+            file->refresh();
         }
     } else if (accepted && requester == QStringLiteral("file.openWith")) {
-        if (m_file) {
+        if (file) {
             const QJsonDocument doc = QJsonDocument::fromJson(context.toUtf8());
             QStringList files;
             for (const QJsonValue &v : doc.array())
                 files.append(v.toString());
-            m_file->openWithExecutable(path, files);
+            file->openWithExecutable(path, files);
         }
     } else {
         emit pickerResult(requester, accepted, path);
     }
-    if (m_unlockWindow && m_unlockWindow->isVisible())
+    if (m_unlockWindow && m_unlockWindow->isVisible()) {
         forceForeground(m_unlockWindow);
-    else if (m_fileWindow && m_fileWindow->isVisible())
-        forceForeground(m_fileWindow);
+    } else if (QQuickWindow *fw = fileWindowForService(originFile.data())) {
+        forceForeground(fw);
+    } else if (QQuickWindow *fw = activeOrVisibleFileWindow()) {
+        forceForeground(fw);
+    }
 }
 
 namespace {
@@ -1960,15 +1990,219 @@ void ShellController::seedDemoTransfer()
 
 QString ShellController::fileWindowTitle() const
 {
-    if (!m_file || m_file->path().isEmpty())
-        return QStringLiteral("Tender 文件");
-    if (m_file->recycleView())
-        return QStringLiteral("回收站 — Tender");
-    const QFileInfo info(m_file->path());
-    QString name = info.fileName();
-    if (name.isEmpty())
-        name = m_file->path();
-    return name + QStringLiteral(" — Tender");
+    FileManagerService *svc = activeFileService();
+    return svc ? svc->windowTitle() : QStringLiteral("Tender 文件");
+}
+
+FileManagerService *ShellController::activeFileService() const
+{
+    return m_activeFile ? m_activeFile.data() : m_file;
+}
+
+void ShellController::setActiveFileService(FileManagerService *svc)
+{
+    FileManagerService *target = svc ? svc : m_file;
+    if (activeFileService() == target)
+        return;
+    m_activeFile = target;
+    if (m_engine && m_engine->rootContext())
+        m_engine->rootContext()->setContextProperty(QStringLiteral("File"), target);
+    emit fileWindowTitleChanged();
+}
+
+void ShellController::updateSnapAvailability()
+{
+    if (!m_hook)
+        return;
+    bool fileActive = m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive();
+    if (!fileActive) {
+        for (const FileWindowEntry &e : m_fileWindows) {
+            if (e.window && e.window->isVisible() && e.window->isActive()) {
+                fileActive = true;
+                break;
+            }
+        }
+    }
+    m_hook->setWindowSnapEnabled(fileActive);
+    const bool desktopActive = m_desktopWindow && m_desktopWindow->isVisible()
+        && m_desktopWindow->isActive();
+    m_hook->setDesktopActive(desktopActive);
+    m_hook->setDesktopPagingEnabled(m_settings && m_settings->desktopIconsPagingEnabled());
+}
+
+bool ShellController::anyFileWindowVisible() const
+{
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->isVisible())
+            return true;
+    }
+    return false;
+}
+
+QQuickWindow *ShellController::activeOrVisibleFileWindow() const
+{
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->isVisible() && e.window->isActive())
+            return e.window;
+    }
+    if (QQuickWindow *activeSvcWindow = fileWindowForService(activeFileService())) {
+        if (activeSvcWindow->isVisible())
+            return activeSvcWindow;
+    }
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->isVisible())
+            return e.window;
+    }
+    return nullptr;
+}
+
+QQuickWindow *ShellController::fileWindowForService(FileManagerService *svc) const
+{
+    if (!svc)
+        return nullptr;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service == svc)
+            return e.window;
+    }
+    return nullptr;
+}
+
+FileManagerService *ShellController::fileServiceForWindow(QQuickWindow *window) const
+{
+    if (!window)
+        return nullptr;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window == window)
+            return e.service;
+    }
+    return nullptr;
+}
+
+ShellController::FileWindowEntry *ShellController::fileWindowEntryFor(QObject *windowObj)
+{
+    QQuickWindow *w = qobject_cast<QQuickWindow *>(windowObj);
+    if (!w)
+        return nullptr;
+    for (FileWindowEntry &e : m_fileWindows) {
+        if (e.window == w)
+            return &e;
+    }
+    return nullptr;
+}
+
+ShellController::FileWindowEntry *ShellController::fileWindowEntryForService(FileManagerService *svc) const
+{
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service == svc)
+            return const_cast<FileWindowEntry *>(&e);
+    }
+    return nullptr;
+}
+
+void ShellController::reloadOtherFileLocations(FileManagerService *except)
+{
+    if (m_syncingFileLocations)
+        return;
+    m_syncingFileLocations = true;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service && e.service != except)
+            e.service->reloadLocations();
+    }
+    m_syncingFileLocations = false;
+}
+
+void ShellController::wireFileService(FileManagerService *svc)
+{
+    connect(svc, &FileManagerService::pathChanged, this, [this, svc]() {
+        if (!svc->path().isEmpty() && !FileManagerService::isRecyclePath(svc->path()))
+            m_settings->setFileManagerLastPath(svc->path());
+        updateFileWindowTitleForService(svc);
+        emit fileWindowTitleChanged();
+    });
+    connect(svc, &FileManagerService::locationsChanged, this, [this, svc]() {
+        reloadOtherFileLocations(svc);
+    });
+    connect(svc, &FileManagerService::pinRequested, this,
+            [this](const QString &path, const QString &where) { toggleFilePathPinned(path, where); });
+    connect(svc, &FileManagerService::lockAppRequested, this, [this](const QString &path) {
+        if (!m_registry || path.isEmpty())
+            return;
+        const QString appId = m_registry->appIdForPath(path);
+        if (!appId.isEmpty())
+            lockApp(appId);
+    });
+    connect(svc, &FileManagerService::explorerLaunched, this, [this](const QString &dir) {
+        if (m_shellWatcher)
+            m_shellWatcher->suppressPath(dir, 8000);
+    });
+    connect(svc, &FileManagerService::transferRequested, this,
+            [this, svc](const QString &kind, const QStringList &sources, const QString &destDir,
+                        bool permanent, const QStringList &selectNames, bool clearClipboardAfter) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueFromFileManager(
+                    kind, sources, destDir, permanent, selectNames, clearClipboardAfter);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, svc);
+            });
+    connect(svc, &FileManagerService::renameRequested, this,
+            [this, svc](const QString &path, const QString &newName) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueRename(path, newName);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, svc);
+            });
+    connect(svc, &FileManagerService::newFolderRequested, this,
+            [this, svc](const QString &dir, const QString &name) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueNewFolder(dir, name);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, svc);
+            });
+    connect(svc, &FileManagerService::restoreRequested, this,
+            [this, svc](const QStringList &sources) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueRestore(sources);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, svc);
+            });
+    connect(svc, &FileManagerService::undoActionRequested, this,
+            [this, svc](const QString &kind, const QStringList &sources, const QString &destDir,
+                        const QString &newName, bool permanent) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueUndo(kind, sources, destDir, newName, permanent);
+                if (id > 0)
+                    m_taskFileOrigin.insert(id, svc);
+            });
+    connect(svc, &FileManagerService::pickerRequested, this,
+            [this, svc](const QString &mode, const QString &filter, const QString &startDir,
+                        const QString &requester, const QString &context) {
+                m_pickerFileOrigin = svc;
+                openPickerInternal(mode, filter, startDir, requester, context);
+            });
+}
+
+QString ShellController::initialFileWindowPath() const
+{
+    if (m_settings) {
+        for (const QString &raw : m_settings->fileManagerFrequent()) {
+            const int tab = raw.indexOf(QLatin1Char('\t'));
+            if (tab <= 0)
+                continue;
+            const QString path = FileManagerService::normalizeInputPath(raw.mid(tab + 1));
+            if (!path.isEmpty() && !FileManagerService::isShellPath(path)
+                && QFileInfo(path).isDir())
+                return path;
+        }
+        const QString last = m_settings->fileManagerLastPath();
+        if (!last.isEmpty() && QDir(last).exists())
+            return last;
+    }
+    return QDir::homePath();
 }
 
 bool ShellController::hotkeyExplorerEnabled() const
@@ -2374,10 +2608,13 @@ void ShellController::runRedirectProbe(const QString &target, const QString &out
                     object.insert(QStringLiteral("elapsedMs"), elapsed);
                     object.insert(QStringLiteral("explorerWindowClosed"),
                                   !IsWindow(reinterpret_cast<HWND>(hwnd)));
-                    object.insert(QStringLiteral("fileWindowVisible"),
-                                  m_fileWindow && m_fileWindow->isVisible());
+                    QQuickWindow *fw = activeOrVisibleFileWindow();
+                    FileManagerService *fs = fw ? fileServiceForWindow(fw) : nullptr;
+                    object.insert(QStringLiteral("fileWindowVisible"), fw != nullptr);
                     object.insert(QStringLiteral("fileWindowPath"),
-                                  m_file ? m_file->path() : QString());
+                                  fs ? fs->path()
+                                     : (fileManagerService() ? fileManagerService()->path()
+                                                             : QString()));
                     writeAndQuit(object);
                 });
             });
@@ -2430,89 +2667,163 @@ void ShellController::runRedirectProbe(const QString &target, const QString &out
     ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
-void ShellController::updateFileWindowTitle()
+void ShellController::updateFileWindowTitleForService(FileManagerService *svc)
 {
-    if (!m_fileWindow || !m_fileWindow->isVisible())
+    FileWindowEntry *entry = fileWindowEntryForService(svc);
+    if (!entry || !entry->window || !entry->window->isVisible())
         return;
-    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
-    m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("glyph:tender"));
+    const HWND hwnd = reinterpret_cast<HWND>(entry->window->winId());
+    if (m_tracker)
+        m_tracker->registerOwnWindow(hwnd, svc->windowTitle(), QStringLiteral("glyph:tender"));
 }
 
 void ShellController::openFileWindow(const QString &path, const QString &select)
 {
-    if (!m_fileWindow || !m_file || lockActive())
+    if (!m_engine || lockActive())
         return;
+
+    // Each folder window owns its own FileManagerService (navigation history,
+    // selection, sort, watcher, undo stack) exposed to QML as `File` through a
+    // per-window child context. The global `File` context follows the active
+    // window for cross-window QML (desktop Ctrl+Z, picker breadcrumb, ...).
+    auto *svc = new FileManagerService(m_icons, m_settings, this);
+    wireFileService(svc);
+    auto *ctx = new QQmlContext(m_engine->rootContext(), this);
+    ctx->setContextProperty(QStringLiteral("File"), svc);
+
+    QQmlComponent component(m_engine,
+                            QUrl(QStringLiteral("qrc:/qt/qml/Tender/qml/FileWindow.qml")));
+    QObject *obj = component.create(ctx);
+    auto *win = qobject_cast<QQuickWindow *>(obj);
+    if (!win) {
+        qWarning("Tender: failed to create FileWindow instance: %s",
+                 qPrintable(component.errorString()));
+        if (obj)
+            delete obj;
+        delete ctx;
+        delete svc;
+        return;
+    }
+    QQmlEngine::setObjectOwnership(win, QQmlEngine::CppOwnership);
+
     if (!path.isEmpty()) {
         const QString normalized = FileManagerService::normalizeInputPath(path);
         if (!select.isEmpty() && !normalized.isEmpty() && QFileInfo(normalized).isDir())
-            m_file->navigateSelect(normalized, select);
+            svc->navigateSelect(normalized, select);
         else
-            m_file->navigate(path);
-    } else if (m_file->path().isEmpty()) {
-        QString initial = m_settings->fileManagerLastPath();
-        if (initial.isEmpty() || !QDir(initial).exists())
-            initial = QDir::homePath();
-        m_file->navigate(initial);
+            svc->navigate(path);
+    } else {
+        const QString initial = initialFileWindowPath();
+        if (!initial.isEmpty())
+            svc->navigate(initial);
     }
-    if (m_fileWindow->property("closingRequested").toBool())
-        m_fileWindow->setProperty("closingRequested", false);
-    if (!m_fileWindow->isVisible()) {
-        const QRect avail = primaryGeometry();
-        QRect target;
-        const QString saved = m_settings->fileManagerWindowGeometry();
-        if (!saved.isEmpty()) {
-            const QStringList parts = saved.split(QLatin1Char(','), Qt::SkipEmptyParts);
-            if (parts.size() == 4) {
-                bool okX = false, okY = false, okW = false, okH = false;
-                const int x = parts.at(0).toInt(&okX);
-                const int y = parts.at(1).toInt(&okY);
-                const int w = parts.at(2).toInt(&okW);
-                const int h = parts.at(3).toInt(&okH);
-                if (okX && okY && okW && okH) {
-                    const QRect candidate(x, y, qMax(760, w), qMax(480, h));
-                    if (candidate.intersects(avail) && candidate.width() > 200
-                        && candidate.height() > 200)
-                        target = candidate;
-                }
+
+    // Geometry: reuse the saved rect for the first window and cascade any
+    // additional windows so they never land exactly on top of each other.
+    const QRect avail = primaryGeometry();
+    QRect target;
+    const QString saved = m_settings->fileManagerWindowGeometry();
+    if (!saved.isEmpty()) {
+        const QStringList parts = saved.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        if (parts.size() == 4) {
+            bool okX = false, okY = false, okW = false, okH = false;
+            const int x = parts.at(0).toInt(&okX);
+            const int y = parts.at(1).toInt(&okY);
+            const int w = parts.at(2).toInt(&okW);
+            const int h = parts.at(3).toInt(&okH);
+            if (okX && okY && okW && okH) {
+                const QRect candidate(x, y, qMax(760, w), qMax(480, h));
+                if (candidate.intersects(avail) && candidate.width() > 200
+                    && candidate.height() > 200)
+                    target = candidate;
             }
         }
-        if (!target.isValid()) {
-            const int w = qMin(1120, qMax(760, avail.width() - 80));
-            const int h = qMin(720, qMax(480, avail.height() - 80));
-            target = QRect(avail.x() + (avail.width() - w) / 2,
-                           avail.y() + (avail.height() - h) / 2, w, h);
-        }
-        cancelWindowGeometryAnimation(m_fileWindow);
-        m_fileWindow->setGeometry(target);
-        m_fileWindow->setProperty("maximized", false);
-        m_fileWindow->setProperty("maxAnimating", false);
-        m_fileWindow->setProperty("snapped", false);
-        m_fileWindow->setProperty("normalGeometry", QRectF(target));
-        m_fileWindow->show();
-        const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
-        // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
-        // rounding + frame would expose the native title-bar icon in the
-        // transparent corner (the top-left "T" artifact).
-        const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
-        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
-                              sizeof(cornerPref));
-        const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-        DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
-                              sizeof(borderColor));
-        m_tracker->registerOwnWindow(hwnd, fileWindowTitle(), QStringLiteral("glyph:tender"));
     }
-    forceForeground(m_fileWindow);
+    if (!target.isValid()) {
+        const int w = qMin(1120, qMax(760, avail.width() - 80));
+        const int h = qMin(720, qMax(480, avail.height() - 80));
+        target = QRect(avail.x() + (avail.width() - w) / 2,
+                       avail.y() + (avail.height() - h) / 2, w, h);
+    }
+    int openWindows = 0;
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.window && e.window->isVisible())
+            ++openWindows;
+    }
+    if (openWindows > 0) {
+        const int step = 32 * (((openWindows - 1) % 6) + 1);
+        target.translate(step, step);
+        target.moveLeft(qBound(avail.x(), target.x(),
+                               qMax(avail.x(), avail.x() + avail.width() - target.width())));
+        target.moveTop(qBound(avail.y(), target.y(),
+                              qMax(avail.y(), avail.y() + avail.height() - target.height())));
+    }
+
+    m_fileWindows.append(FileWindowEntry{win, svc, ctx});
+
+    connect(win, &QQuickWindow::activeChanged, this, [this, svc, win]() {
+        if (win->isVisible() && win->isActive())
+            setActiveFileService(svc);
+        updateSnapAvailability();
+    });
+    connect(win, &QQuickWindow::visibleChanged, this, [this, svc, win]() {
+        if (win->isVisible()) {
+            updateFileWindowTitleForService(svc);
+            if (win->isActive())
+                setActiveFileService(svc);
+        }
+        updateSnapAvailability();
+    });
+    connect(win, &QObject::destroyed, this, [this, win]() {
+        for (int i = m_fileWindows.size() - 1; i >= 0; --i) {
+            if (m_fileWindows.at(i).window == win)
+                m_fileWindows.removeAt(i);
+        }
+        updateSnapAvailability();
+    });
+
+    cancelWindowGeometryAnimation(win);
+    win->setGeometry(target);
+    win->setProperty("maximized", false);
+    win->setProperty("maxAnimating", false);
+    win->setProperty("snapped", false);
+    win->setProperty("normalGeometry", QRectF(target));
+    win->show();
+    const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+    const quintptr hwndKey = reinterpret_cast<quintptr>(hwnd);
+    m_fileWindowHwnds.insert(hwndKey);
+    connect(win, &QObject::destroyed, this,
+            [this, hwndKey]() { m_fileWindowHwnds.remove(hwndKey); });
+    // QML surface (radius 28) draws the only rounded shape. DWM's own 8px
+    // rounding + frame would expose the native title-bar icon in the
+    // transparent corner (the top-left "T" artifact).
+    const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
+    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref,
+                          sizeof(cornerPref));
+    const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &borderColor,
+                          sizeof(borderColor));
+    enableNativeSnapStyles(win);
+    if (m_tracker)
+        m_tracker->registerOwnWindow(hwnd, svc->windowTitle(), QStringLiteral("glyph:tender"));
+    setActiveFileService(svc);
+    forceForeground(win);
+    updateSnapAvailability();
 }
 
-void ShellController::closeFileWindow()
+void ShellController::closeFileWindow(QObject *windowObj)
 {
-    if (!m_fileWindow || !m_fileWindow->isVisible())
+    QQuickWindow *win = qobject_cast<QQuickWindow *>(windowObj);
+    if (!win)
+        win = activeOrVisibleFileWindow();
+    FileWindowEntry *entry = fileWindowEntryFor(win);
+    if (!entry || !win || !win->isVisible())
         return;
-    if (reducedMotion() || !m_fileWindow->property("closingRequested").isValid()) {
-        finishCloseFileWindow();
+    if (reducedMotion() || !win->property("closingRequested").isValid()) {
+        finishCloseFileWindow(win);
         return;
     }
-    m_fileWindow->setProperty("closingRequested", true);
+    win->setProperty("closingRequested", true);
 }
 
 QRect ShellController::screenAvailableGeometry(int x, int y) const
@@ -2526,16 +2837,17 @@ QRect ShellController::screenAvailableGeometry(int x, int y) const
 
 QPoint ShellController::fileWindowCursorPos() const
 {
-    if (!m_fileWindow)
+    QQuickWindow *win = activeOrVisibleFileWindow();
+    if (!win)
         return {};
     POINT p{};
     if (!GetCursorPos(&p))
         return {};
-    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
+    const HWND hwnd = reinterpret_cast<HWND>(win->winId());
     RECT rc{};
     if (!GetWindowRect(hwnd, &rc))
         return {};
-    const qreal dpr = m_fileWindow->devicePixelRatio() > 0 ? m_fileWindow->devicePixelRatio() : 1.0;
+    const qreal dpr = win->devicePixelRatio() > 0 ? win->devicePixelRatio() : 1.0;
     return QPoint(qRound((p.x - rc.left) / dpr), qRound((p.y - rc.top) / dpr));
 }
 
@@ -2596,9 +2908,13 @@ bool ShellController::desktopDragShouldStartNative() const
     return true;
 }
 
-void ShellController::startFileDrag(const QStringList &paths, const QString &action)
+void ShellController::startFileDrag(QObject *window, const QStringList &paths,
+                                    const QString &action)
 {
-    startFileDragFrom(m_fileWindow, paths, action);
+    QObject *source = window;
+    if (!qobject_cast<QQuickWindow *>(source))
+        source = activeOrVisibleFileWindow();
+    startFileDragFrom(source, paths, action);
 }
 
 void ShellController::startDesktopFileDrag(const QStringList &paths, const QString &action)
@@ -2902,32 +3218,69 @@ void ShellController::startFileDragFrom(QObject *source, const QStringList &path
     finishDragOverlay();
 }
 
-void ShellController::finishCloseFileWindow()
+void ShellController::finishCloseFileWindow(QObject *windowObj)
 {
-    if (!m_fileWindow)
+    QQuickWindow *win = qobject_cast<QQuickWindow *>(windowObj);
+    if (!win)
+        win = activeOrVisibleFileWindow();
+    if (!win)
         return;
-    if (m_fileWindow->property("closingRequested").toBool())
-        m_fileWindow->setProperty("closingRequested", false);
-    if (m_fileWindow->isVisible()) {
-        QRect g = m_fileWindow->geometry();
-        if (m_fileWindow->property("maximized").toBool()) {
-            const QRect normal = m_fileWindow->property("normalGeometry").toRect();
+    int idx = -1;
+    for (int i = 0; i < m_fileWindows.size(); ++i) {
+        if (m_fileWindows.at(i).window == win) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0)
+        return;
+    const FileWindowEntry entry = m_fileWindows.takeAt(idx);
+    QQuickWindow *w = entry.window;
+    if (w->property("closingRequested").toBool())
+        w->setProperty("closingRequested", false);
+    if (w->isVisible()) {
+        QRect g = w->geometry();
+        if (w->property("maximized").toBool()) {
+            const QRect normal = w->property("normalGeometry").toRect();
             if (normal.isValid() && normal.width() >= 760 && normal.height() >= 480)
                 g = normal;
         }
         m_settings->setFileManagerWindowGeometry(
             QStringLiteral("%1,%2,%3,%4").arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
     }
-    if (m_fileWindow->isVisible())
-        m_fileWindow->hide();
-    if (m_fileWindow->property("maximized").toBool()) {
-        m_fileWindow->setProperty("maximized", false);
-        m_fileWindow->setProperty("maxAnimating", false);
+    if (w->isVisible())
+        w->hide();
+    if (w->property("maximized").toBool()) {
+        w->setProperty("maximized", false);
+        w->setProperty("maxAnimating", false);
     }
-    if (m_fileWindow->property("snapped").toBool())
-        m_fileWindow->setProperty("snapped", false);
-    const HWND hwnd = reinterpret_cast<HWND>(m_fileWindow->winId());
-    m_tracker->unregisterOwnWindow(hwnd);
+    if (w->property("snapped").toBool())
+        w->setProperty("snapped", false);
+    const HWND hwnd = reinterpret_cast<HWND>(w->winId());
+    m_fileWindowHwnds.remove(reinterpret_cast<quintptr>(hwnd));
+    if (m_tracker)
+        m_tracker->unregisterOwnWindow(hwnd);
+    if (m_pickerFileOrigin == entry.service)
+        m_pickerFileOrigin.clear();
+    if (activeFileService() == entry.service) {
+        FileManagerService *next = nullptr;
+        for (const FileWindowEntry &other : m_fileWindows) {
+            if (other.window && other.window->isVisible()) {
+                next = other.service;
+                break;
+            }
+        }
+        setActiveFileService(next);
+    }
+    QPointer<QQmlContext> ctx = entry.context;
+    QPointer<FileManagerService> svc = entry.service;
+    connect(w, &QObject::destroyed, this, [ctx, svc]() {
+        delete ctx.data();
+        if (svc)
+            svc->deleteLater();
+    });
+    w->deleteLater();
+    updateSnapAvailability();
 }
 
 void ShellController::setSettingsScrollY(qreal value)
@@ -3217,8 +3570,10 @@ void ShellController::setFileManagerShowHidden(bool value)
     if (m_settings->fileManagerShowHidden() == value)
         return;
     m_settings->setFileManagerShowHidden(value);
-    if (m_file)
-        m_file->refresh();
+    for (const FileWindowEntry &e : m_fileWindows) {
+        if (e.service)
+            e.service->refresh();
+    }
     emit settingsChanged();
 }
 
@@ -4244,9 +4599,16 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
     if (!IsIconic(hwnd) && fgIsTarget) {
         // Tender's own file window fades/scales down before minimizing; the
         // native minimizer would snap abruptly.
-        if (m_fileWindow && m_fileWindow->isVisible()
-            && hwnd == reinterpret_cast<HWND>(m_fileWindow->winId()))
-            QMetaObject::invokeMethod(m_fileWindow, "playMinimize");
+        QQuickWindow *ownFileWin = nullptr;
+        for (const FileWindowEntry &e : m_fileWindows) {
+            if (e.window && e.window->isVisible()
+                && hwnd == reinterpret_cast<HWND>(e.window->winId())) {
+                ownFileWin = e.window;
+                break;
+            }
+        }
+        if (ownFileWin)
+            QMetaObject::invokeMethod(ownFileWin, "playMinimize");
         else
             WindowTracker::minimizeWindow(hwnd);
     } else {
@@ -5130,13 +5492,17 @@ void ShellController::updateLockWindowState()
         }
         if (m_transferWindow && m_transferWindow->isVisible())
             m_transferWindow->hide();
-        if (m_fileWindow && m_fileWindow->isVisible()) {
-            if (m_fileWindow->property("closingRequested").toBool())
-                m_fileWindow->setProperty("closingRequested", false);
-            m_fileWindow->hide();
+        for (const FileWindowEntry &e : m_fileWindows) {
+            if (!e.window || !e.window->isVisible())
+                continue;
+            if (e.window->property("closingRequested").toBool())
+                e.window->setProperty("closingRequested", false);
+            e.window->hide();
             if (m_tracker)
-                m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(m_fileWindow->winId()));
+                m_tracker->unregisterOwnWindow(reinterpret_cast<HWND>(e.window->winId()));
         }
+        if (!m_fileWindows.isEmpty())
+            setActiveFileService(nullptr);
         if (m_notifyWindow && m_notifyWindow->isVisible())
             m_notifyWindow->hide();
         if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible()) {
@@ -5198,8 +5564,37 @@ void ShellController::shutdown()
         m_runWindow->hide();
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
-    if (m_fileWindow && m_fileWindow->isVisible())
-        finishCloseFileWindow();
+    while (!m_fileWindows.isEmpty()) {
+        const FileWindowEntry e = m_fileWindows.takeLast();
+        if (e.window) {
+            if (e.window->isVisible()) {
+                QRect g = e.window->geometry();
+                if (e.window->property("maximized").toBool()) {
+                    const QRect normal = e.window->property("normalGeometry").toRect();
+                    if (normal.isValid() && normal.width() >= 760 && normal.height() >= 480)
+                        g = normal;
+                }
+                m_settings->setFileManagerWindowGeometry(
+                    QStringLiteral("%1,%2,%3,%4")
+                        .arg(g.x()).arg(g.y()).arg(g.width()).arg(g.height()));
+            }
+            const HWND hwnd = reinterpret_cast<HWND>(e.window->winId());
+            m_fileWindowHwnds.remove(reinterpret_cast<quintptr>(hwnd));
+            if (m_tracker)
+                m_tracker->unregisterOwnWindow(hwnd);
+            e.window->hide();
+            delete e.window;
+        }
+        delete e.context;
+        delete e.service;
+    }
+    setActiveFileService(nullptr);
+    if (m_nativeFilter) {
+        if (QCoreApplication::instance())
+            QCoreApplication::instance()->removeNativeEventFilter(m_nativeFilter);
+        delete m_nativeFilter;
+        m_nativeFilter = nullptr;
+    }
     unregisterThumbnails();
     if (m_appBar)
         m_appBar->unregister();
@@ -5211,7 +5606,7 @@ void ShellController::shutdown()
         m_tray->deleteLater();
         m_tray = nullptr;
     }
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_fileWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_unlockWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

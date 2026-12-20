@@ -6,10 +6,13 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
@@ -19,6 +22,8 @@
 
 class QQuickWindow;
 class QQuickCloseEvent;
+class QQmlContext;
+class QAbstractNativeEventFilter;
 class QQmlApplicationEngine;
 class QPropertyAnimation;
 class QVariantAnimation;
@@ -159,7 +164,7 @@ public:
     WallpaperService *wallpaperService() const { return m_wallpaper; }
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
-    FileManagerService *fileManagerService() const { return m_file; }
+    FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
     bool desktopIconsEnabled() const;
     bool desktopIconsAutoArrange() const;
@@ -219,12 +224,15 @@ public:
     QString fileWindowTitle() const;
     bool hotkeyExplorerEnabled() const;
     Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
-    Q_INVOKABLE void closeFileWindow();
-    Q_INVOKABLE void finishCloseFileWindow();
+    Q_INVOKABLE void closeFileWindow(QObject *window = nullptr);
+    Q_INVOKABLE void finishCloseFileWindow(QObject *window = nullptr);
     Q_INVOKABLE QRect screenAvailableGeometry(int x, int y) const;
     Q_INVOKABLE QPoint fileWindowCursorPos() const;
     Q_INVOKABLE QString dragActionModifier() const;
-    Q_INVOKABLE void startFileDrag(const QStringList &paths, const QString &action = QString());
+    Q_INVOKABLE void startFileDrag(QObject *window, const QStringList &paths,
+                                   const QString &action = QString());
+    QQuickWindow *findQmlWindow(const QString &objectName) const;
+    bool filterNativeMessage(void *message, qintptr *result);
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
     Q_INVOKABLE void setFolderHandlerEnabled(bool enabled);
     Q_INVOKABLE void setRedirectWindowsEnabled(bool enabled);
@@ -533,7 +541,27 @@ private:
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
     void updateLockWindowState();
-    void updateFileWindowTitle();
+    struct FileWindowEntry {
+        QQuickWindow *window = nullptr;
+        FileManagerService *service = nullptr;
+        QQmlContext *context = nullptr;
+    };
+    void wireFileService(FileManagerService *svc);
+    void updateFileWindowTitleForService(FileManagerService *svc);
+    FileWindowEntry *fileWindowEntryFor(QObject *windowObj);
+    FileWindowEntry *fileWindowEntryForService(FileManagerService *svc) const;
+    FileManagerService *activeFileService() const;
+    void setActiveFileService(FileManagerService *svc);
+    void updateSnapAvailability();
+    bool anyFileWindowVisible() const;
+    QQuickWindow *activeOrVisibleFileWindow() const;
+    QQuickWindow *fileWindowForService(FileManagerService *svc) const;
+    FileManagerService *fileServiceForWindow(QQuickWindow *window) const;
+    QString initialFileWindowPath() const;
+    void reloadOtherFileLocations(FileManagerService *except);
+    void enableNativeSnapStyles(QQuickWindow *win);
+    QAbstractNativeEventFilter *m_nativeFilter = nullptr;
+    QSet<quintptr> m_fileWindowHwnds;
     void openPickerInternal(const QString &mode, const QString &filter, const QString &startDir,
                             const QString &requester, const QString &context);
     void handlePickerResult(bool accepted, const QString &path);
@@ -575,7 +603,13 @@ private:
     WallpaperService *m_wallpaper = nullptr;
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
-    FileManagerService *m_file = nullptr;
+    FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
+    QPointer<FileManagerService> m_activeFile; // service of the active/last active file window
+    QList<FileWindowEntry> m_fileWindows;
+    bool m_syncingFileLocations = false;
+    QHash<int, QPointer<FileManagerService>> m_taskFileOrigin;
+    QPointer<FileManagerService> m_lastCompletedFileService;
+    QPointer<FileManagerService> m_pickerFileOrigin;
     FilePickerService *m_picker = nullptr;
     FileTransferService *m_transfer = nullptr;
     DesktopIconService *m_desktop = nullptr;
@@ -606,7 +640,6 @@ private:
     QQuickWindow *m_unlockWindow = nullptr;
     QPoint m_unlockSavedPos;
     bool m_unlockHasSavedPos = false;
-    QQuickWindow *m_fileWindow = nullptr;
     QQuickWindow *m_pickerWindow = nullptr;
     void *m_dialogShieldHwnd = nullptr;
     QQuickWindow *m_transferWindow = nullptr;

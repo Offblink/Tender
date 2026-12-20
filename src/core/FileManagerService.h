@@ -28,6 +28,7 @@ class FileManagerService : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
+    Q_PROPERTY(QString windowTitle READ windowTitle NOTIFY pathChanged)
     Q_PROPERTY(bool recycleView READ recycleView NOTIFY pathChanged)
     Q_PROPERTY(QVariantList breadcrumb READ breadcrumb NOTIFY pathChanged)
     Q_PROPERTY(QVariantList locations READ locations NOTIFY locationsChanged)
@@ -126,6 +127,8 @@ public:
     void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
 
     QString path() const { return m_path; }
+    QString windowTitle() const;
+    void reloadLocations();
     bool recycleView() const { return isRecyclePath(m_path); }
     QVariantList breadcrumb() const;
     QVariantList locations() const { return m_locations; }

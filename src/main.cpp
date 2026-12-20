@@ -979,7 +979,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FileWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1090,14 +1090,7 @@ int main(int argc, char **argv)
         const int delay = parser.isSet(grabDelayOpt) ? parser.value(grabDelayOpt).toInt() : 1200;
         QTimer::singleShot(delay > 0 ? delay : 500, &app,
                            [&controller, &engine, &app, winName, file]() {
-            QQuickWindow *target = nullptr;
-            for (QObject *o : engine.rootObjects()) {
-                auto *w = qobject_cast<QQuickWindow *>(o);
-                if (w && w->objectName() == winName) {
-                    target = w;
-                    break;
-                }
-            }
+            QQuickWindow *target = controller.findQmlWindow(winName);
             if (target) {
                 const QImage img = target->grabWindow();
                 if (!img.isNull())

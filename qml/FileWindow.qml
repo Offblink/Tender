@@ -12,7 +12,7 @@ Window {
     height: 720
     minimumWidth: 760
     minimumHeight: 480
-    title: App.fileWindowTitle
+    title: File.windowTitle
 
     property bool closingRequested: false
     property bool minimizeRequested: false
@@ -371,7 +371,7 @@ Window {
         openAnim.stop()
         minimizeAnim.stop()
         if (App.reducedMotion) {
-            App.finishCloseFileWindow()
+            App.finishCloseFileWindow(win)
             return
         }
         closeAnim.start()
@@ -492,13 +492,13 @@ Window {
         }
         onStopped: {
             if (win.closingRequested && surface.opacity < 0.05)
-                App.finishCloseFileWindow()
+                App.finishCloseFileWindow(win)
         }
     }
 
     onClosing: function(close) {
         close.accepted = false
-        App.closeFileWindow()
+        App.closeFileWindow(win)
     }
 
     Timer {
@@ -1208,7 +1208,7 @@ Window {
                                 else if (winBtn.modelData.action === "max")
                                     win.toggleMaximize()
                                 else
-                                    App.closeFileWindow()
+                                    App.closeFileWindow(win)
                             }
                         }
                     }
@@ -1796,7 +1796,7 @@ Window {
                                     var dragAction = App.dragActionModifier()
                                     Qt.callLater(function() {
                                         if (card.dragging && dragPathsCopy && dragPathsCopy.length > 0)
-                                            App.startFileDrag(dragPathsCopy, dragAction)
+                                            App.startFileDrag(win, dragPathsCopy, dragAction)
                                         if (win.draggingCard === card) {
                                             win.draggingCard = null
                                             win.dragTargetLabel = ""
@@ -2327,7 +2327,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+W"
-        onActivated: App.closeFileWindow()
+        onActivated: App.closeFileWindow(win)
     }
     Shortcut {
         sequence: "Ctrl+Shift+C"

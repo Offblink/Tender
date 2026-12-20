@@ -1122,6 +1122,27 @@ void FileManagerService::rebuildFrequent()
     }
 }
 
+QString FileManagerService::windowTitle() const
+{
+    if (m_path.isEmpty())
+        return QStringLiteral("Tender 文件");
+    if (recycleView())
+        return QStringLiteral("回收站 — Tender");
+    const QFileInfo info(m_path);
+    QString name = info.fileName();
+    if (name.isEmpty())
+        name = m_path;
+    return name + QStringLiteral(" — Tender");
+}
+
+void FileManagerService::reloadLocations()
+{
+    rebuildQuickAccess();
+    rebuildFrequent();
+    rebuildSidebar();
+    emit locationsChanged();
+}
+
 void FileManagerService::rebuildSidebar()
 {
     m_sidebar.clear();
