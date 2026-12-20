@@ -1963,10 +1963,10 @@
 - **实现方向（待排期）**：
   - `Taskbar.qml` 给固定应用区/任务栏背景加 DropArea（窗口按钮的 DropArea 保留优先：拖到窗口按钮仍激活窗口；拖到空固定区/任务栏空白显示高亮与「固定到任务栏」提示），drop 读取本地路径（内部拖动 dragPaths / OLE urls），逐项固定到 taskbar（不 toggle 取消：已固定则保持/去重），完成后刷新置顶列表与提示；escape/拖出不落。
   - 需兼容 Tender 内部桌面/文件窗口拖拽与外部 OLE 拖拽（CF_HDROP）；多文件 drop 逐项固定；拖到任务栏固定区的反馈与现有 accent hover 一致。
-  - 待确认：文件夹是否允许固定；普通文件固定后在任务栏的点击行为（ShellExecute 打开）、图标（shell 文件图标/缩略图）、与运行窗口按钮的区分/去重。
+  - **用户已定口径：万物皆可固定**——任何存在的文件系统项目（任意文件、文件夹、快捷方式、exe 等）都可固定到任务栏（以及启动页），不再按 exe/lnk 限制；`taskbar.pinned` 统一存 `path:<绝对路径>`（.lnk/exe 仍优先解析已有 appId 以复用既有图标/启动；其余走 path 条目）。文件夹也可固定；固定项的图标按类型取（exe/lnk→应用图标，文件→shell 文件图标/图片视频缩略图，文件夹→folder glyph）；点击按 ShellExecute("open") 打开（文件用关联应用，文件夹按当前 folderHandler：Tender FileWindow 或 explorer）；按规范化路径去重，重复拖入视为已固定、不再取消；固定区 DropArea 与运行窗口按钮互不误触（拖到窗口按钮仍激活窗口，固定区/任务栏空白接收固定）；「设置应用锁」仍仅对 exe/lnk 提供（应用锁目标语义不同，不属于本次固定口径）。
 
-### 59.2 为什么当前只允许固定 exe / lnk（用户提问，代码事实）
+### 59.2 为什么当前只允许固定 exe / lnk（用户提问，代码事实；待按「万物皆可固定」解除）
 
 - **UI 层**：`FileManagerService::contextMenuItems` 只在 `if (isExe || isLnk)` 分支添加 `pinStart/pinTaskbar/lockApp`；`DesktopIconService::contextMenuItems` 同样 `appLike = it->isLnk || extension == "exe"` 才加「固定到任务栏/置顶到启动页/设置应用锁」。普通文件和文件夹右键菜单没有「固定到任务栏」项。
 - **解析/数据层**：`AppRegistry::appIdForPath` 只对已扫描的 `.lnk` 条目（路径或 exeTarget 匹配）返回真实 appId，其余合成 `path:<绝对路径>`；`ShellController::pinnedAppInfo` 对 `path:` 条目只能用 `winutil::exeIcon(path, 256)` 取图标（非 exe/文档/文件夹通常无有效图标），显示名取 `completeBaseName`；`AppRegistry::launch` 对 `path:` 用 `ShellExecuteW("open")`；`AppRegistry::lockTarget` 对 `path:` 只接受 `.exe`（或 `.lnk` 解析到 exe），应用锁也复用 `appLike` 分支。
-- **结论**：限制不是存储层硬限制——`toggleFilePathPinned` 实际接受任意存在路径并写入 `taskbar.pinned`（`path:<abs>`），`pinnedAppInfo`/`launch` 也有 `path:` 分支；限制来自任务栏固定项被建模为「应用启动器」（appId/图标/启动/锁目标都按应用设计），普通文件的图标、点击打开与固定态语义未补全，所以菜单只在 exe/lnk 暴露。59.1 落地时需一并决定并补全普通文件/文件夹的固定后图标（shell 文件图标/缩略图）、点击启动（ShellExecute open）、固定态与去重。
+- **结论**：限制不是存储层硬限制——`toggleFilePathPinned` 实际接受任意存在路径并写入 `taskbar.pinned`（`path:<abs>`），`pinnedAppInfo`/`launch` 也有 `path:` 分支；限制来自任务栏固定项被建模为「应用启动器」（appId/图标/启动/锁目标都按应用设计），普通文件的图标、点击打开与固定态语义未补全，所以菜单只在 exe/lnk 暴露。按用户「万物皆可固定」口径，59.1 落地时需解除 UI 的 exe/lnk 限制（`FileManagerService` / `DesktopIconService` 的右键固定项对所有非回收站项目显示），并补全普通文件/文件夹的固定后图标（shell 文件图标/缩略图/folder glyph）、点击启动（ShellExecute open）、固定态判断与按路径去重；`AppRegistry::lockTarget` 的 exe/lnk 限制仅保留给「设置应用锁」。
