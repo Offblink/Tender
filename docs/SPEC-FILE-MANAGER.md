@@ -1602,3 +1602,25 @@
 - `ctest --preset windows-msvc-release`：core **81 passed, 1 failed**（唯一失败 `routineServiceRecurrenceCompletionAndSnooze` 是既有日期敏感用例：用例固定 `2026-12-20 09:00`，运行时已过 09:00；与本轮改动无关）+ tokens 通过。
 - scratch dist-smoke（`TENDER_CONFIG_DIR` 隔离）：`--show-transfer` 与 `--show-desktop` 截图/日志无 QML 错误/警告；退出后原生 DefView 由 Tender 重新隐藏、无遗留副作用。
 - 部署 `dist\Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `3b91667742a86bf5896d64d4098f43270bf9ec578e53099ba71a4aeb75eefae0`；新实例 pid `17492` Responding，桌面层（owner=Progman 全屏）与任务栏状态正常。
+
+## 48. 2026-12-20 第二十七轮（大目录重命名无响应/无占用 + 传输进度条）
+
+### 48.1 大目录重命名很久不响应后弹强制重命名、却不见占用进程
+
+- 根因 1：`FileTransferService::runTaskWorker` 对 `rename` 也在开头递归 `computePathSize(src)` 统计整棵目录树（15k 文件实测 6.5s 才开始 MoveFileEx）；目录含 junction/符号链接时还会循环。改为**重命名不再统计大小**（约 0.27s，含进程启动），`computePathSize` 改迭代实现并跳过 `FILE_ATTRIBUTE_REPARSE_POINT` 目录；copy/move/delete 的每源大小缓存复用（`sourceSizes`），不再二次扫描。
+- 根因 2：目录改名在任一进程打开其**子文件/子目录句柄**（`MoveFileEx` 返回 5）或某进程**当前工作目录在该目录内**（同样返回 5，无打开句柄）时失败；`UnlockService` 的句柄表扫描因**探测句柄在 NtQuerySystemInformation 快照之后才打开**永远找不到 File 类型索引（`hasFileType=0`），所以扫描结果恒为空；且不检测 CWD 占用方。
+- 修复（`UnlockService.cpp`）：把 probe 句柄打开移到快照之前；新增 `scanWorkingDirectories`（Toolhelp32 枚举进程 + 读 PEB `ProcessParameters.CurrentDirectory`）把 CWD 在目标目录内的进程列为占用方（source `working-directory`，自身进程标 critical）；`UnlockWindow.qml` 显示来源「工作目录」。
+- 修复（`FileTransferService.cpp` rename）：遇到 transient busy 先自动重试 5 次×80ms 再弹 Unlock，避免索引器/杀毒/缩略图瞬时占用就弹窗。
+- 单测：`unlockScanFindsChildHandleHolder`（子文件被无 FILE_SHARE_DELETE 打开 → 扫描命中自身进程）、`unlockScanFindsWorkingDirHolder`（工作目录在目标目录内的 ping 进程 → 命中）。
+
+### 48.2 传输进度条
+
+- 根因：`decorateTask` 用 `qBound(0.0, percent, 1.0)` 把未知总大小的 `-1` 夹成 `0.0`（进度条永远是 0）；且 worker 的 `bytesTotal` 从未同步到任务 map（`percent`/`bytesTotalText` 恒空）。
+- 修复：`postProgressFromWorker/onWorkerProgress` 增 `bytesTotal` 参数并写入任务；未知大小保留 `percent = -1`（`qml/components/ProgressBar.qml` 走不确定动画）；`decorateTask` 运行态用 `message` 作 stateText；扫描大小期间显示「正在统计大小… N 项」；`TransferWindow.qml` 进度文本加百分比。
+- 单测：`transferProgressTotals`（4MB 复制：运行中 `bytesTotal == size`、结束 `percent == 1.0` 且 `bytesTotalText` 非空）。
+
+### 48.3 验证与部署
+
+- `ctest --preset windows-msvc-release`：core **84 passed, 1 failed**（仍为既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
+- 真机探针（scratch dist-smoke）：`--unlock-scan` 目录目标命中子文件句柄持有者 powershell 与 CWD 持有者 ping；15k 文件目录 rename `--transfer-probe` 旧 build 6.53s → 新 build 0.27s；`--show-transfer` QML 冒烟无告警。
+- 部署 `dist\Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `4ba8b14ba042c8f38e76f922c20f2df5433b986dfe829a2f148b361ab10123ff`；新实例 pid `10104` Responding，桌面层/taskbar 正常。
