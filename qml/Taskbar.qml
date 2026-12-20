@@ -510,25 +510,6 @@ Window {
                 border.width: 1.5
                 border.color: Expressive.withAlpha(App.accentColor, 0.75)
                 radius: Expressive.shapeSm
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: pinDropHint.implicitWidth + 20
-                    height: 26
-                    radius: Expressive.shapeFull
-                    color: Expressive.surfaceContainerHigh
-                    border.width: 1
-                    border.color: Expressive.withAlpha(Expressive.content, 0.14)
-                    Text {
-                        id: pinDropHint
-                        anchors.centerIn: parent
-                        text: "松开以固定到任务栏"
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: Expressive.type.labelMedium.weight
-                    }
-                }
             }
 
             MouseArea {
