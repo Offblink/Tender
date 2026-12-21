@@ -2083,3 +2083,21 @@
   - 回归：FileWindow 激活时 `Win+Left` 仍由 Tender 处理并贴左 `(0,0,1140,1340)`；FileWindow 可见但非激活时按原生窗口 `Win+Left` 正常转发贴靠；真实原生 Snap Assist 选中 FileWindow 后拖离恢复原大小仍 PASS（前置轮次）。
   - `ctest --preset windows-msvc-release`：core **95 passed / 1 failed**（仅既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过。
 - **部署**：`dist\Tender.exe` = build = `%LOCALAPPDATA%\Programs\Tender\Tender.exe`，SHA256 `780DC534CB2F0CFF5BC04B5F44666DAC89F499D8330EB707C997B8062ADABE56`；部署后 pid 27004 Responding=True。
+
+## 66. 2026-12-21 第四十六轮：桌面图标悬停浮层恢复 + 文件窗口卡片悬停（创建时间/修改时间）
+
+- **用户需求**：
+  1. 桌面图标悬停显示全名和大小（「这个之前有，不知道怎么丢失了，请你照之前设计就好」）。
+  2. 文件资源管理器（FileWindow）卡片也加悬停工具提示：「悬停的内容变成创建时间和修改时间，分行显示、宽度自适应，跟随鼠标」。
+- **桌面图标悬停浮层（`qml/components/DesktopIconCard.qml`、`qml/DesktopLayer.qml`）**：
+  - 原实现（§13.4 / §31.5）保留：300ms 延迟、完整名称（`Text.Wrap` 不截断）+ 大小行（文件 `formatSize`；目录先「计算中…」再异步回填，截断 `≥ …（部分）`；驱动器 `已用 / 总量`）、按 `TextMetrics.advanceWidth` 自适应宽度 clamp 112..300、跟随指针 +16/+20 并贴边翻转夹紧。
+  - 触发路径改为 `DesktopIconCard` 的 MouseArea（`hoverEnabled: true`）`onEntered/onExited/onPositionChanged`（未按下时）发 `hoverEntered/hoverMoved/hoverExited`（坐标 `mapToItem(null, …)` 为场景坐标），不再从 `HoverHandler.onHoveredChanged/onPointChanged` 发信号；`HoverHandler` 仅保留 `hovered` 提供高亮/缩放样式。
+  - `DesktopLayer.flipPage` / `jumpToPage` 时调用 `hideTooltip()`，避免翻页后浮层滞留。
+  - 真机验证（dist）：悬停桌面 `Big3-A-Review` 显示「Big3-A-Review / ≥ 192 MB（部分）」，浮层宽随内容收缩（非固定 280）、跟随鼠标；无 QML 告警。
+- **文件窗口卡片悬停工具提示（`qml/components/FileCard.qml`、`qml/FileWindow.qml`）**：
+  - `FileCard` 新增 `hoverEntered/hoverMoved/hoverExited` 信号；MouseArea `hoverEnabled: true`，`onEntered/onExited/onPositionChanged`（未按下时发 hoverMoved；按下逻辑不变）。
+  - `FileWindow` GridView delegate 增加 `required property string createdText/modifiedText`（`FileListModel` 既有 `createdText`/`modifiedText` 角色），连接 FileCard hover 信号到 `win.cardHoverEntered/Moved/Exited`；hover 状态保存在窗口级（`hoverCardPath/Created/Modified/X/Y/Active`）+ 300ms `cardHoverTimer`。
+  - 浮层：两行 `创建时间：yyyy-MM-dd HH:mm` / `修改时间：yyyy-MM-dd HH:mm`（空值显示 `—`），风格对齐桌面浮层（`surfaceContainerHigh` + `shapeMd` + 1px outlineVariant 0.6），宽度 `max(TextMetrics.advanceWidth)+24` clamp 112..300，位置 `+16/+20` 跟随指针并贴窗口边缘翻转夹紧（z 950，位于 `surface` 内）。
+  - 隐藏时机：离开卡片、点击/双击卡片、右键或空白按下、开始拖拽、重命名、打开任意菜单、导航（`pathChanged`）、排序（`sortChanged`）、GridView `contentY` 变化/`countChanged`、窗口 resize 导致网格重排（`countChanged`/`contentY`）。
+  - scratch 验证（`--show-file-window` + scratch 配置，悬停「短名.txt」）：浮层显示「创建时间：2026-12-21 11:01 / 修改时间：2026-12-19 11:01」两行，宽度贴合内容、随光标定位，无 QML 告警。
+- **测试/部署**：`ctest --preset windows-msvc-release` core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`dist\Tender.exe` = build = `%LOCALAPPDATA%\Programs\Tender\Tender.exe`，SHA256 `6E4C22F4155C4D4C0D466F516D297C7D70240A9CB9C0A6AA3CD6EC6499A562D6`，部署后 pid 21288 Responding=True。
