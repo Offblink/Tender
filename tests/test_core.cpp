@@ -33,6 +33,7 @@
 #include "core/AwayBackup.h"
 #include "core/AwayDiscovery.h"
 #include "core/AwaySession.h"
+#include "core/AwayTools.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -307,6 +308,9 @@ private slots:
     void awayDiscoveryProtocolAndUdpLoopback();
     void awaySessionLoopbackTransfer();
     void awaySessionUntrustedAndResume();
+    void awayToolsPathAndReadWrite();
+    void awayToolsMoveCopyRenameDelete();
+    void awayToolsSearchAndErrors();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -9429,6 +9433,818 @@ void TestCore::awaySessionUntrustedAndResume()
         QCOMPARE(QString::fromLatin1(hasher.finish().toHex()),
                  QString::fromLatin1(NearbyCrypto::sha256(content).toHex()));
         QVERIFY(awayTenderPartFiles(executorDir).isEmpty());
+    }
+}
+
+void TestCore::awayToolsPathAndReadWrite()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    const QString root = QDir::toNativeSeparators(dataDir.path());
+    auto p = [&root](const QString &rel) { return root + QStringLiteral("\\") + rel; };
+
+    AwayToolContext ctx;
+    ctx.configDir = configDir.path();
+    ctx.exchangeId = QStringLiteral("0123456789abcdef");
+    ctx.peer = QStringLiteral("测试电脑");
+    ctx.backupBeforeWrite = true;
+
+    // ---- path resolution ----
+    const QString userProfile = qEnvironmentVariable("USERPROFILE");
+    QVERIFY(!userProfile.isEmpty());
+    const QString envResolved =
+        AwayTools::resolvePath(QStringLiteral("%USERPROFILE%\\away-probe.txt"));
+    QCOMPARE(QDir::cleanPath(envResolved).toLower(),
+             QDir::cleanPath(QDir::toNativeSeparators(userProfile)
+                             + QStringLiteral("\\away-probe.txt"))
+                 .toLower());
+    const QString tildeResolved = AwayTools::resolvePath(QStringLiteral("~"));
+    QVERIFY(!tildeResolved.isEmpty());
+    QCOMPARE(QDir::cleanPath(tildeResolved).toLower(),
+             QDir::cleanPath(QDir::toNativeSeparators(QDir::homePath())).toLower());
+    const QString relResolved = AwayTools::resolvePath(QStringLiteral("away-probe.txt"));
+    QVERIFY(relResolved.toLower().startsWith(
+        QDir::toNativeSeparators(QDir::cleanPath(QDir::toNativeSeparators(QDir::homePath())))
+            .toLower()));
+    QString pathErr;
+    QVERIFY(AwayTools::resolvePath(QStringLiteral("   "), &pathErr).isEmpty());
+    QVERIFY(!pathErr.isEmpty());
+
+    // ---- write create (UTF-8 Chinese) ----
+    const QString notePath = p(QString::fromUtf8("笔记.txt"));
+    QJsonObject args;
+    args.insert(QStringLiteral("path"), notePath);
+    args.insert(QStringLiteral("content"), QString::fromUtf8("你好 Tender"));
+    AwayProtocol::AwayAction action;
+    QJsonObject r = AwayTools::execute(QStringLiteral("write_file"), args, ctx, &action);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(action.op, QStringLiteral("write_file"));
+    QVERIFY(action.ok);
+    QVERIFY(action.path.endsWith(QString::fromUtf8("笔记.txt")));
+    QVERIFY(QFileInfo::exists(notePath));
+
+    // create on existing -> exists, untouched
+    r = AwayTools::execute(QStringLiteral("write_file"), args, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("exists"));
+
+    // read text
+    QJsonObject readArgs;
+    readArgs.insert(QStringLiteral("path"), notePath);
+    r = AwayTools::execute(QStringLiteral("read_file"), readArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("encoding")).toString(), QStringLiteral("utf8"));
+    QCOMPARE(r.value(QStringLiteral("text")).toString(), QString::fromUtf8("你好 Tender"));
+    QCOMPARE(r.value(QStringLiteral("truncated")).toBool(), false);
+    QVERIFY(r.value(QStringLiteral("eof")).toBool());
+
+    // createParents
+    const QString nested = p(QString::fromUtf8("子目录\\深一层\\a.txt"));
+    QJsonObject nestedArgs;
+    nestedArgs.insert(QStringLiteral("path"), nested);
+    nestedArgs.insert(QStringLiteral("content"), QStringLiteral("x"));
+    r = AwayTools::execute(QStringLiteral("write_file"), nestedArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("parent_missing"));
+    nestedArgs.insert(QStringLiteral("createParents"), true);
+    r = AwayTools::execute(QStringLiteral("write_file"), nestedArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(QFileInfo::exists(nested));
+
+    // overwrite with pre-write backup
+    QJsonObject overwriteArgs;
+    overwriteArgs.insert(QStringLiteral("path"), notePath);
+    overwriteArgs.insert(QStringLiteral("content"), QStringLiteral("second"));
+    overwriteArgs.insert(QStringLiteral("mode"), QStringLiteral("overwrite"));
+    r = AwayTools::execute(QStringLiteral("write_file"), overwriteArgs, ctx, &action);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    const QString backup1 = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!backup1.isEmpty());
+    QVERIFY(QFileInfo::exists(backup1));
+    QVERIFY(!action.backupPath.isEmpty());
+    {
+        QFile bf(backup1);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), QByteArray("你好 Tender"));
+    }
+    AwayBackupItem item;
+    QVERIFY2(AwayBackup::readManifest(QFileInfo(backup1).absolutePath(), &item),
+             "backup manifest readable");
+    QCOMPARE(item.op, QStringLiteral("write_file:overwrite"));
+    QCOMPARE(item.exchangeId, ctx.exchangeId);
+    QCOMPARE(QDir::toNativeSeparators(item.originalPath).toLower(), notePath.toLower());
+    {
+        QFile nf(notePath);
+        QVERIFY(nf.open(QIODevice::ReadOnly));
+        QCOMPARE(nf.readAll(), QByteArray("second"));
+    }
+
+    // append with pre-write backup
+    QJsonObject appendArgs;
+    appendArgs.insert(QStringLiteral("path"), notePath);
+    appendArgs.insert(QStringLiteral("content"), QStringLiteral("+append"));
+    appendArgs.insert(QStringLiteral("mode"), QStringLiteral("append"));
+    r = AwayTools::execute(QStringLiteral("write_file"), appendArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    const QString backup2 = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!backup2.isEmpty());
+    {
+        QFile bf(backup2);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), QByteArray("second"));
+        QFile nf(notePath);
+        QVERIFY(nf.open(QIODevice::ReadOnly));
+        QCOMPARE(nf.readAll(), QByteArray("second+append"));
+    }
+
+    // ---- base64 binary write/read ----
+    QByteArray bin;
+    bin.append('\0');
+    bin.append('\x01');
+    bin.append('\x02');
+    bin.append("\xFF", 1);
+    const QString binPath = p(QString::fromUtf8("数据.bin"));
+    QJsonObject binArgs;
+    binArgs.insert(QStringLiteral("path"), binPath);
+    binArgs.insert(QStringLiteral("content"), QString::fromLatin1(bin.toBase64()));
+    binArgs.insert(QStringLiteral("encoding"), QStringLiteral("base64"));
+    r = AwayTools::execute(QStringLiteral("write_file"), binArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QJsonObject binRead;
+    binRead.insert(QStringLiteral("path"), binPath);
+    r = AwayTools::execute(QStringLiteral("read_file"), binRead, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("encoding")).toString(), QStringLiteral("base64"));
+    QCOMPARE(QByteArray::fromBase64(r.value(QStringLiteral("base64")).toString().toLatin1()), bin);
+    QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), int(bin.size()));
+    binArgs.insert(QStringLiteral("content"), QStringLiteral("@@@not-base64@@@"));
+    binArgs.insert(QStringLiteral("path"), p(QStringLiteral("bad.bin")));
+    r = AwayTools::execute(QStringLiteral("write_file"), binArgs, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("invalid_argument"));
+
+    // ---- read offsets / truncation ----
+    const QByteArray big = QByteArray("0123456789").repeated(20);
+    QJsonObject bigArgs;
+    bigArgs.insert(QStringLiteral("path"), p(QStringLiteral("big.txt")));
+    bigArgs.insert(QStringLiteral("content"), QString::fromLatin1(big));
+    r = AwayTools::execute(QStringLiteral("write_file"), bigArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QJsonObject bigRead;
+    bigRead.insert(QStringLiteral("path"), p(QStringLiteral("big.txt")));
+    bigRead.insert(QStringLiteral("maxBytes"), 50);
+    r = AwayTools::execute(QStringLiteral("read_file"), bigRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("text")).toString().toLatin1(), big.left(50));
+    QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), 50);
+    QVERIFY(r.value(QStringLiteral("truncated")).toBool());
+    bigRead.insert(QStringLiteral("offset"), 50);
+    r = AwayTools::execute(QStringLiteral("read_file"), bigRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("text")).toString().toLatin1(), big.mid(50, 50));
+    QVERIFY(r.value(QStringLiteral("truncated")).toBool());
+    bigRead.insert(QStringLiteral("offset"), 1000);
+    r = AwayTools::execute(QStringLiteral("read_file"), bigRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), 0);
+    QVERIFY(r.value(QStringLiteral("eof")).toBool());
+    QCOMPARE(r.value(QStringLiteral("truncated")).toBool(), false);
+    bigRead.remove(QStringLiteral("offset"));
+    bigRead.insert(QStringLiteral("maxBytes"), 200000);
+    r = AwayTools::execute(QStringLiteral("read_file"), bigRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), int(big.size()));
+    QCOMPARE(r.value(QStringLiteral("truncated")).toBool(), false);
+
+    // ---- read errors ----
+    QJsonObject missingRead;
+    missingRead.insert(QStringLiteral("path"), p(QStringLiteral("missing.txt")));
+    r = AwayTools::execute(QStringLiteral("read_file"), missingRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("not_found"));
+    QJsonObject dirRead;
+    dirRead.insert(QStringLiteral("path"), root);
+    r = AwayTools::execute(QStringLiteral("read_file"), dirRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("is_directory"));
+
+    // ---- read-only overwrite is rejected (access denied), backup failure aborts ----
+    const QString roPath = p(QStringLiteral("ro.txt"));
+    QVERIFY(writeTestFile(roPath, "ro"));
+    QVERIFY(SetFileAttributesW(QDir::toNativeSeparators(roPath).toStdWString().c_str(),
+                               FILE_ATTRIBUTE_READONLY));
+    {
+        QJsonObject roArgs;
+        roArgs.insert(QStringLiteral("path"), roPath);
+        roArgs.insert(QStringLiteral("content"), QStringLiteral("new"));
+        roArgs.insert(QStringLiteral("mode"), QStringLiteral("overwrite"));
+        r = AwayTools::execute(QStringLiteral("write_file"), roArgs, ctx);
+        QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("access_denied"));
+        QFile roFile(roPath);
+        QVERIFY(roFile.open(QIODevice::ReadOnly));
+        QCOMPARE(roFile.readAll(), QByteArray("ro"));
+    }
+    QVERIFY(SetFileAttributesW(QDir::toNativeSeparators(roPath).toStdWString().c_str(),
+                               FILE_ATTRIBUTE_NORMAL));
+
+    QTemporaryDir badConfigDir;
+    QVERIFY(badConfigDir.isValid());
+    QVERIFY(writeTestFile(QDir(badConfigDir.path()).filePath(QStringLiteral("away-backup")),
+                          QByteArrayLiteral("blocker")));
+    AwayToolContext badCtx = ctx;
+    badCtx.configDir = badConfigDir.path();
+    const QString guardedPath = p(QStringLiteral("guarded.txt"));
+    QVERIFY(writeTestFile(guardedPath, "old"));
+    {
+        QJsonObject guardedArgs;
+        guardedArgs.insert(QStringLiteral("path"), guardedPath);
+        guardedArgs.insert(QStringLiteral("content"), QStringLiteral("new"));
+        guardedArgs.insert(QStringLiteral("mode"), QStringLiteral("overwrite"));
+        r = AwayTools::execute(QStringLiteral("write_file"), guardedArgs, badCtx);
+        QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("backup_failed"));
+        QFile guardedFile(guardedPath);
+        QVERIFY(guardedFile.open(QIODevice::ReadOnly));
+        QCOMPARE(guardedFile.readAll(), QByteArray("old"));
+    }
+
+    // ---- list_directory / stat_path / create_directory ----
+    const QString listDir = p(QStringLiteral("listing"));
+    QVERIFY(QDir().mkpath(listDir + QStringLiteral("\\sub")));
+    QVERIFY(writeTestFile(listDir + QStringLiteral("\\one.txt"), QByteArrayLiteral("hello")));
+    QJsonObject listArgs;
+    listArgs.insert(QStringLiteral("path"), listDir);
+    r = AwayTools::execute(QStringLiteral("list_directory"), listArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("count")).toInt(), 2);
+    {
+        const QJsonArray entries = r.value(QStringLiteral("entries")).toArray();
+        bool sawFile = false;
+        bool sawDir = false;
+        for (const QJsonValue &value : entries) {
+            const QJsonObject entry = value.toObject();
+            if (entry.value(QStringLiteral("name")).toString() == QLatin1String("one.txt")) {
+                sawFile = true;
+                QCOMPARE(entry.value(QStringLiteral("type")).toString(), QStringLiteral("file"));
+                QCOMPARE(entry.value(QStringLiteral("size")).toInt(), 5);
+                QVERIFY(!entry.value(QStringLiteral("mtime")).toString().isEmpty());
+            } else if (entry.value(QStringLiteral("name")).toString()
+                       == QLatin1String("sub")) {
+                sawDir = true;
+                QCOMPARE(entry.value(QStringLiteral("type")).toString(),
+                         QStringLiteral("directory"));
+            }
+        }
+        QVERIFY(sawFile);
+        QVERIFY(sawDir);
+    }
+    listArgs.insert(QStringLiteral("path"), p(QStringLiteral("big.txt")));
+    r = AwayTools::execute(QStringLiteral("list_directory"), listArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("not_a_directory"));
+
+    QJsonObject statArgs;
+    statArgs.insert(QStringLiteral("path"), p(QStringLiteral("big.txt")));
+    r = AwayTools::execute(QStringLiteral("stat_path"), statArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QVERIFY(r.value(QStringLiteral("exists")).toBool());
+    QCOMPARE(r.value(QStringLiteral("type")).toString(), QStringLiteral("file"));
+    QCOMPARE(r.value(QStringLiteral("size")).toInt(), int(big.size()));
+    QCOMPARE(r.value(QStringLiteral("readonly")).toBool(), false);
+    QVERIFY(r.value(QStringLiteral("hidden")).isBool());
+    statArgs.insert(QStringLiteral("path"), root);
+    r = AwayTools::execute(QStringLiteral("stat_path"), statArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("type")).toString(), QStringLiteral("directory"));
+    statArgs.insert(QStringLiteral("path"), p(QStringLiteral("does-not-exist")));
+    r = AwayTools::execute(QStringLiteral("stat_path"), statArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("exists")).toBool(), false);
+
+    const QString createDir = p(QString::fromUtf8("新建\\嵌套目录"));
+    QJsonObject cdArgs;
+    cdArgs.insert(QStringLiteral("path"), createDir);
+    r = AwayTools::execute(QStringLiteral("create_directory"), cdArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("created")).toBool(), true);
+    r = AwayTools::execute(QStringLiteral("create_directory"), cdArgs, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("created")).toBool(), false);
+    cdArgs.insert(QStringLiteral("path"), p(QStringLiteral("big.txt")));
+    r = AwayTools::execute(QStringLiteral("create_directory"), cdArgs, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("exists"));
+
+    // ---- long path (\\?\\) ----
+    QString longPath = QStringLiteral("\\\\?\\") + root;
+    for (int i = 0; i < 4; ++i)
+        longPath += QStringLiteral("\\") + QString(60, QChar(QLatin1Char('a' + i)));
+    QVERIFY(longPath.size() > 260);
+    const QString longFile = longPath + QString::fromUtf8("\\深文件.txt");
+    QJsonObject longArgs;
+    longArgs.insert(QStringLiteral("path"), longFile);
+    longArgs.insert(QStringLiteral("content"), QStringLiteral("long"));
+    longArgs.insert(QStringLiteral("createParents"), true);
+    r = AwayTools::execute(QStringLiteral("write_file"), longArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QJsonObject longRead;
+    longRead.insert(QStringLiteral("path"), longFile);
+    r = AwayTools::execute(QStringLiteral("read_file"), longRead, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(r.value(QStringLiteral("text")).toString(), QStringLiteral("long"));
+    QJsonObject longStat;
+    longStat.insert(QStringLiteral("path"), longFile);
+    r = AwayTools::execute(QStringLiteral("stat_path"), longStat, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QVERIFY(r.value(QStringLiteral("exists")).toBool());
+    // Remove the deep tree before QTemporaryDir teardown.
+    {
+        AwayToolContext noBackupCtx = ctx;
+        noBackupCtx.backupBeforeWrite = false;
+        QJsonObject delLong;
+        delLong.insert(QStringLiteral("path"), longPath);
+        delLong.insert(QStringLiteral("permanent"), true);
+        r = AwayTools::execute(QStringLiteral("delete_path"), delLong, noBackupCtx);
+        QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(r.value(QStringLiteral("message")).toString()));
+    }
+
+    // ---- audit log (no file contents, has ops) ----
+    const QString auditPath = QDir(configDir.path()).filePath(QStringLiteral("away-audit.jsonl"));
+    QVERIFY(QFileInfo::exists(auditPath));
+    QFile auditFile(auditPath);
+    QVERIFY(auditFile.open(QIODevice::ReadOnly));
+    const QByteArray audit = auditFile.readAll();
+    QVERIFY(audit.contains("\"op\":\"write_file\""));
+    QVERIFY(audit.contains("\"op\":\"read_file\""));
+    QVERIFY(audit.contains("\"exchangeId\":\"0123456789abcdef\""));
+    QVERIFY(!audit.contains("你好 Tender"));
+    QVERIFY(!audit.contains("second+append"));
+}
+
+void TestCore::awayToolsMoveCopyRenameDelete()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    const QString root = QDir::toNativeSeparators(dataDir.path());
+    auto p = [&root](const QString &rel) { return root + QStringLiteral("\\") + rel; };
+
+    AwayToolContext ctx;
+    ctx.configDir = configDir.path();
+    ctx.exchangeId = QStringLiteral("fedcba9876543210");
+    ctx.peer = QStringLiteral("测试电脑");
+    ctx.backupBeforeWrite = true;
+
+    const QString srcDir = p(QStringLiteral("src"));
+    QVERIFY(QDir().mkpath(srcDir + QStringLiteral("\\sub")));
+    QVERIFY(writeTestFile(srcDir + QStringLiteral("\\a.txt"), "alpha"));
+    QVERIFY(writeTestFile(srcDir + QStringLiteral("\\sub\\b.txt"), "beta"));
+
+    // ---- copy file ----
+    QJsonObject args;
+    args.insert(QStringLiteral("src"), srcDir + QStringLiteral("\\a.txt"));
+    args.insert(QStringLiteral("dst"), p(QStringLiteral("copy-a.txt")));
+    QJsonObject r = AwayTools::execute(QStringLiteral("copy_path"), args, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    {
+        QFile f(p(QStringLiteral("copy-a.txt")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("alpha"));
+    }
+    // exists without overwrite
+    r = AwayTools::execute(QStringLiteral("copy_path"), args, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("exists"));
+    // overwrite with backup of old target
+    QVERIFY(writeTestFile(p(QStringLiteral("copy-a.txt")), "old-copy"));
+    args.insert(QStringLiteral("overwrite"), true);
+    r = AwayTools::execute(QStringLiteral("copy_path"), args, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    const QString copyBackup = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!copyBackup.isEmpty());
+    {
+        QFile bf(copyBackup);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), QByteArray("old-copy"));
+        QFile nf(p(QStringLiteral("copy-a.txt")));
+        QVERIFY(nf.open(QIODevice::ReadOnly));
+        QCOMPARE(nf.readAll(), QByteArray("alpha"));
+    }
+    // copy to missing parent
+    args.insert(QStringLiteral("src"), srcDir + QStringLiteral("\\a.txt"));
+    args.insert(QStringLiteral("dst"), p(QStringLiteral("no-such-dir\\a.txt")));
+    args.remove(QStringLiteral("overwrite"));
+    r = AwayTools::execute(QStringLiteral("copy_path"), args, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("parent_missing"));
+
+    // ---- copy directory recursively ----
+    QJsonObject dirCopy;
+    dirCopy.insert(QStringLiteral("src"), srcDir);
+    dirCopy.insert(QStringLiteral("dst"), p(QStringLiteral("copy-dir")));
+    r = AwayTools::execute(QStringLiteral("copy_path"), dirCopy, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(r.value(QStringLiteral("files")).toInt(), 2);
+    QVERIFY(QFileInfo::exists(p(QStringLiteral("copy-dir\\sub\\b.txt"))));
+    // copy dir into itself
+    dirCopy.insert(QStringLiteral("dst"), srcDir + QStringLiteral("\\inner"));
+    r = AwayTools::execute(QStringLiteral("copy_path"), dirCopy, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("invalid_argument"));
+
+    // ---- move file ----
+    QJsonObject moveArgs;
+    moveArgs.insert(QStringLiteral("src"), p(QStringLiteral("copy-a.txt")));
+    moveArgs.insert(QStringLiteral("dst"), p(QStringLiteral("moved-a.txt")));
+    r = AwayTools::execute(QStringLiteral("move_path"), moveArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(!QFileInfo::exists(p(QStringLiteral("copy-a.txt"))));
+    QVERIFY(QFileInfo::exists(p(QStringLiteral("moved-a.txt"))));
+    // target exists without overwrite
+    QVERIFY(writeTestFile(p(QStringLiteral("target.txt")), "target"));
+    moveArgs.insert(QStringLiteral("src"), p(QStringLiteral("moved-a.txt")));
+    moveArgs.insert(QStringLiteral("dst"), p(QStringLiteral("target.txt")));
+    r = AwayTools::execute(QStringLiteral("move_path"), moveArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("exists"));
+    QVERIFY(QFileInfo::exists(p(QStringLiteral("moved-a.txt"))));
+    // overwrite target with backup
+    moveArgs.insert(QStringLiteral("overwrite"), true);
+    r = AwayTools::execute(QStringLiteral("move_path"), moveArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    const QString moveBackup = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!moveBackup.isEmpty());
+    {
+        QFile bf(moveBackup);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), QByteArray("target"));
+        QFile nf(p(QStringLiteral("target.txt")));
+        QVERIFY(nf.open(QIODevice::ReadOnly));
+        QCOMPARE(nf.readAll(), QByteArray("alpha"));
+    }
+    QVERIFY(!QFileInfo::exists(p(QStringLiteral("moved-a.txt"))));
+    // move to missing parent
+    moveArgs.insert(QStringLiteral("src"), p(QStringLiteral("target.txt")));
+    moveArgs.insert(QStringLiteral("dst"), p(QStringLiteral("missing-parent\\target.txt")));
+    moveArgs.remove(QStringLiteral("overwrite"));
+    r = AwayTools::execute(QStringLiteral("move_path"), moveArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("parent_missing"));
+    // move directory
+    QJsonObject moveDir;
+    moveDir.insert(QStringLiteral("src"), p(QStringLiteral("copy-dir")));
+    moveDir.insert(QStringLiteral("dst"), p(QStringLiteral("moved-dir")));
+    r = AwayTools::execute(QStringLiteral("move_path"), moveDir, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(!QFileInfo::exists(p(QStringLiteral("copy-dir"))));
+    QVERIFY(QFileInfo::exists(p(QStringLiteral("moved-dir\\sub\\b.txt"))));
+
+    // ---- rename ----
+    QJsonObject renameArgs;
+    renameArgs.insert(QStringLiteral("path"), p(QStringLiteral("target.txt")));
+    renameArgs.insert(QStringLiteral("newName"), QStringLiteral("renamed.txt"));
+    r = AwayTools::execute(QStringLiteral("rename_path"), renameArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(!QFileInfo::exists(p(QStringLiteral("target.txt"))));
+    QVERIFY(QFileInfo::exists(p(QStringLiteral("renamed.txt"))));
+    QVERIFY(writeTestFile(p(QStringLiteral("other.txt")), "other"));
+    renameArgs.insert(QStringLiteral("path"), p(QStringLiteral("renamed.txt")));
+    renameArgs.insert(QStringLiteral("newName"), QStringLiteral("other.txt"));
+    r = AwayTools::execute(QStringLiteral("rename_path"), renameArgs, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("exists"));
+    for (const QString &bad : {QStringLiteral("a/b"), QStringLiteral(".."),
+                               QStringLiteral("bad:name"), QString()}) {
+        QJsonObject badRename;
+        badRename.insert(QStringLiteral("path"), p(QStringLiteral("renamed.txt")));
+        badRename.insert(QStringLiteral("newName"), bad);
+        r = AwayTools::execute(QStringLiteral("rename_path"), badRename, ctx);
+        QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("invalid_argument"));
+    }
+    {
+        QJsonObject missingRename;
+        missingRename.insert(QStringLiteral("path"), p(QStringLiteral("nope.txt")));
+        missingRename.insert(QStringLiteral("newName"), QStringLiteral("x.txt"));
+        r = AwayTools::execute(QStringLiteral("rename_path"), missingRename, ctx);
+        QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("not_found"));
+    }
+
+    // ---- permanent delete with backup ----
+    const QString permPath = p(QStringLiteral("perm.txt"));
+    QVERIFY(writeTestFile(permPath, "bye"));
+    QJsonObject delArgs;
+    delArgs.insert(QStringLiteral("path"), permPath);
+    delArgs.insert(QStringLiteral("permanent"), true);
+    r = AwayTools::execute(QStringLiteral("delete_path"), delArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(!QFileInfo::exists(permPath));
+    const QString permBackup = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!permBackup.isEmpty());
+    {
+        QFile bf(permBackup);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QCOMPARE(bf.readAll(), QByteArray("bye"));
+    }
+    AwayBackupItem permItem;
+    QVERIFY(AwayBackup::readManifest(QFileInfo(permBackup).absolutePath(), &permItem));
+    QCOMPARE(permItem.op, QStringLiteral("delete_path:permanent"));
+
+    // permanent delete directory with backup
+    QJsonObject delDir;
+    delDir.insert(QStringLiteral("path"), p(QStringLiteral("moved-dir")));
+    delDir.insert(QStringLiteral("permanent"), true);
+    r = AwayTools::execute(QStringLiteral("delete_path"), delDir, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QVERIFY(!QFileInfo::exists(p(QStringLiteral("moved-dir"))));
+    const QString dirBackup = r.value(QStringLiteral("backupPath")).toString();
+    QVERIFY(!dirBackup.isEmpty());
+    QVERIFY(QFileInfo::exists(QDir(dirBackup).filePath(QStringLiteral("sub/b.txt"))));
+
+    // permanent delete missing
+    QJsonObject delMissing;
+    delMissing.insert(QStringLiteral("path"), p(QStringLiteral("nope.txt")));
+    delMissing.insert(QStringLiteral("permanent"), true);
+    r = AwayTools::execute(QStringLiteral("delete_path"), delMissing, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("not_found"));
+
+    // backup failure aborts permanent delete
+    QTemporaryDir badConfigDir;
+    QVERIFY(badConfigDir.isValid());
+    QVERIFY(writeTestFile(QDir(badConfigDir.path()).filePath(QStringLiteral("away-backup")),
+                          QByteArrayLiteral("blocker")));
+    AwayToolContext badCtx = ctx;
+    badCtx.configDir = badConfigDir.path();
+    const QString guardPath = p(QStringLiteral("delete-guard.txt"));
+    QVERIFY(writeTestFile(guardPath, "keep"));
+    {
+        QJsonObject guardDel;
+        guardDel.insert(QStringLiteral("path"), guardPath);
+        guardDel.insert(QStringLiteral("permanent"), true);
+        r = AwayTools::execute(QStringLiteral("delete_path"), guardDel, badCtx);
+        QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("backup_failed"));
+        QVERIFY(QFileInfo::exists(guardPath));
+    }
+
+    // ---- default delete -> recycle bin, then restore via FileTransferService ----
+    const QString recycleName =
+        QStringLiteral("tender-away-recycle-%1.txt").arg(QCoreApplication::applicationPid());
+    const QString recyclePath = p(recycleName);
+    QVERIFY(writeTestFile(recyclePath, "recycle-me"));
+    QJsonObject recycleArgs;
+    recycleArgs.insert(QStringLiteral("path"), recyclePath);
+    r = AwayTools::execute(QStringLiteral("delete_path"), recycleArgs, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(r.value(QStringLiteral("permanent")).toBool(), false);
+    QCOMPARE(r.value(QStringLiteral("recycled")).toBool(), true);
+    QVERIFY(!QFileInfo::exists(recyclePath));
+    const QString recycleItem = findRecyclePathByName(recycleName);
+    QVERIFY(!recycleItem.isEmpty());
+    {
+        FileTransferService svc;
+        QSignalSpy finished(&svc, &FileTransferService::taskFinished);
+        svc.enqueueRestore({recycleItem});
+        QVERIFY(QTest::qWaitFor([&]() { return finished.count() >= 1; }, 8000));
+    }
+    QVERIFY(QFileInfo::exists(recyclePath));
+    {
+        QFile rf(recyclePath);
+        QVERIFY(rf.open(QIODevice::ReadOnly));
+        QCOMPARE(rf.readAll(), QByteArray("recycle-me"));
+    }
+    QVERIFY(QFile::remove(recyclePath));
+
+    // ---- audit ----
+    const QString auditPath = QDir(configDir.path()).filePath(QStringLiteral("away-audit.jsonl"));
+    QFile auditFile(auditPath);
+    QVERIFY(auditFile.open(QIODevice::ReadOnly));
+    const QByteArray audit = auditFile.readAll();
+    QVERIFY(audit.contains("\"op\":\"copy_path\""));
+    QVERIFY(audit.contains("\"op\":\"move_path\""));
+    QVERIFY(audit.contains("\"op\":\"rename_path\""));
+    QVERIFY(audit.contains("\"op\":\"delete_path\""));
+    QVERIFY(!audit.contains("alpha"));
+    QVERIFY(!audit.contains("recycle-me"));
+}
+
+void TestCore::awayToolsSearchAndErrors()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    const QString root = QDir::toNativeSeparators(dataDir.path());
+
+    AwayToolContext ctx;
+    ctx.configDir = configDir.path();
+    ctx.exchangeId = QStringLiteral("aaaabbbbccccdddd");
+    ctx.peer = QStringLiteral("测试电脑");
+    ctx.searchRoots = QStringList{root};
+    ctx.forceSearchFallback = true;
+    ctx.searchTimeBudgetMs = 3000;
+    ctx.searchMaxDepth = 5;
+    ctx.searchMaxVisited = 5000;
+
+    QVERIFY(QDir().mkpath(root + QStringLiteral("\\docs\\nested")));
+    QVERIFY(writeTestFile(root + QStringLiteral("\\report-final.txt"), "r1"));
+    QVERIFY(writeTestFile(root + QStringLiteral("\\report-draft.txt"), "r2"));
+    QVERIFY(writeTestFile(root + QStringLiteral("\\docs\\nested\\deep-report.txt"), "r3"));
+    QVERIFY(writeTestFile(root + QString::fromUtf8("\\中文文档.txt"), "cn"));
+
+    // fallback search
+    QJsonObject args;
+    args.insert(QStringLiteral("query"), QStringLiteral("report"));
+    args.insert(QStringLiteral("limit"), 10);
+    QJsonObject r = AwayTools::execute(QStringLiteral("search_files"), args, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("fallback"));
+    QVERIFY(r.value(QStringLiteral("count")).toInt() >= 3);
+
+    // limit + truncated
+    args.insert(QStringLiteral("limit"), 1);
+    r = AwayTools::execute(QStringLiteral("search_files"), args, ctx);
+    QCOMPARE(r.value(QStringLiteral("count")).toInt(), 1);
+    QVERIFY(r.value(QStringLiteral("truncated")).toBool());
+
+    // Chinese query
+    args.insert(QStringLiteral("query"), QString::fromUtf8("中文"));
+    args.insert(QStringLiteral("limit"), 10);
+    r = AwayTools::execute(QStringLiteral("search_files"), args, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    bool sawChinese = false;
+    for (const QJsonValue &value : r.value(QStringLiteral("results")).toArray()) {
+        if (value.toObject().value(QStringLiteral("name")).toString()
+            == QString::fromUtf8("中文文档.txt"))
+            sawChinese = true;
+    }
+    QVERIFY(sawChinese);
+
+    // empty query
+    args.insert(QStringLiteral("query"), QStringLiteral("   "));
+    r = AwayTools::execute(QStringLiteral("search_files"), args, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("invalid_argument"));
+
+    // depth limit
+    AwayToolContext shallowCtx = ctx;
+    shallowCtx.searchMaxDepth = 2;
+    QJsonObject deepArgs;
+    deepArgs.insert(QStringLiteral("query"), QStringLiteral("deep-report"));
+    deepArgs.insert(QStringLiteral("limit"), 10);
+    r = AwayTools::execute(QStringLiteral("search_files"), deepArgs, shallowCtx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("count")).toInt(), 0);
+
+    // visited cap -> truncated
+    AwayToolContext cappedCtx = ctx;
+    cappedCtx.searchMaxVisited = 2;
+    QJsonObject capArgs;
+    capArgs.insert(QStringLiteral("query"), QStringLiteral("report"));
+    capArgs.insert(QStringLiteral("limit"), 10);
+    r = AwayTools::execute(QStringLiteral("search_files"), capArgs, cappedCtx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QVERIFY(r.value(QStringLiteral("truncated")).toBool());
+
+    // Everything path when available, otherwise fallback (both valid)
+    AwayToolContext liveCtx = ctx;
+    liveCtx.forceSearchFallback = false;
+    QJsonObject liveArgs;
+    liveArgs.insert(QStringLiteral("query"), QStringLiteral("report-final"));
+    liveArgs.insert(QStringLiteral("limit"), 10);
+    r = AwayTools::execute(QStringLiteral("search_files"), liveArgs, liveCtx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    const QString source = r.value(QStringLiteral("source")).toString();
+    QVERIFY(source == QLatin1String("everything") || source == QLatin1String("fallback"));
+    QVERIFY(r.value(QStringLiteral("count")).toInt() >= 1);
+
+    // ---- permission denied (System32, non-admin) ----
+    const QString sysFile =
+        QStringLiteral("C:/Windows/System32/tender-away-denied-%1.txt")
+            .arg(QCoreApplication::applicationPid());
+    QJsonObject sysArgs;
+    sysArgs.insert(QStringLiteral("path"), sysFile);
+    sysArgs.insert(QStringLiteral("content"), QStringLiteral("x"));
+    r = AwayTools::execute(QStringLiteral("write_file"), sysArgs, ctx);
+    QVERIFY2(!r.value(QStringLiteral("ok")).toBool(),
+             "expected System32 write to be denied for non-admin");
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("access_denied"));
+
+    // ---- locked file -> busy ----
+    const QString lockedPath = root + QStringLiteral("\\locked.txt");
+    QVERIFY(writeTestFile(lockedPath, "locked"));
+    HANDLE lockHandle = CreateFileW(QDir::toNativeSeparators(lockedPath).toStdWString().c_str(),
+                                    GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(lockHandle != INVALID_HANDLE_VALUE);
+    QJsonObject lockedRead;
+    lockedRead.insert(QStringLiteral("path"), lockedPath);
+    r = AwayTools::execute(QStringLiteral("read_file"), lockedRead, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("busy"));
+    AwayToolContext noBackupCtx = ctx;
+    noBackupCtx.backupBeforeWrite = false;
+    QJsonObject lockedWrite;
+    lockedWrite.insert(QStringLiteral("path"), lockedPath);
+    lockedWrite.insert(QStringLiteral("content"), QStringLiteral("new"));
+    lockedWrite.insert(QStringLiteral("mode"), QStringLiteral("overwrite"));
+    r = AwayTools::execute(QStringLiteral("write_file"), lockedWrite, noBackupCtx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("access_denied"));
+    CloseHandle(lockHandle);
+    r = AwayTools::execute(QStringLiteral("read_file"), lockedRead, ctx);
+    QVERIFY(r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("text")).toString(), QStringLiteral("locked"));
+
+    // ---- send_files validation ----
+    QJsonObject sf;
+    sf.insert(QStringLiteral("paths"),
+              QJsonArray{root + QStringLiteral("\\report-final.txt")});
+    r = AwayTools::execute(QStringLiteral("send_files"), sf, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("no_session"));
+    QJsonObject sfDir;
+    sfDir.insert(QStringLiteral("paths"), QJsonArray{root});
+    r = AwayTools::execute(QStringLiteral("send_files"), sfDir, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("is_directory"));
+    QJsonObject sfMissing;
+    sfMissing.insert(QStringLiteral("paths"),
+                     QJsonArray{root + QStringLiteral("\\nope.bin")});
+    r = AwayTools::execute(QStringLiteral("send_files"), sfMissing, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("not_found"));
+
+    // ---- unknown / forbidden tools ----
+    r = AwayTools::execute(QStringLiteral("ask_peer"), QJsonObject{}, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("forbidden"));
+    r = AwayTools::execute(QStringLiteral("nope_tool"), QJsonObject{}, ctx);
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("unknown_tool"));
+
+    // ---- send_files through a live loopback exchange ----
+    QTemporaryDir loopDir;
+    QVERIFY(loopDir.isValid());
+    const QString loopBase = loopDir.path();
+    NearbyStore storeExec(QDir(loopBase).filePath(QStringLiteral("cfg-exec")));
+    NearbyStore storeReq(QDir(loopBase).filePath(QStringLiteral("cfg-req")));
+    QVERIFY(storeExec.load());
+    QVERIFY(storeReq.load());
+    QVERIFY(storeExec.trustPeer(storeReq.deviceId(), QStringLiteral("PC-B"),
+                                storeReq.publicKeyBlob()));
+    QVERIFY(storeReq.trustPeer(storeExec.deviceId(), QStringLiteral("PC-A"),
+                               storeExec.publicKeyBlob()));
+    const QString execRecv = QDir(loopBase).filePath(QStringLiteral("recv-exec"));
+    const QString reqRecv = QDir(loopBase).filePath(QStringLiteral("recv-req"));
+    QVERIFY(QDir().mkpath(execRecv));
+    QVERIFY(QDir().mkpath(reqRecv));
+    const QString payload = QDir(loopBase).filePath(QStringLiteral("payload.bin"));
+    const QByteArray payloadBytes = awayTestData(4096, 7u);
+    QVERIFY(writeTestFile(payload, payloadBytes));
+
+    bool toolOk = false;
+    QString toolOp;
+    const AwayRequestHandler toolHandler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &session) -> AwayHandlerReply {
+        AwayToolContext tctx;
+        tctx.configDir = QDir(loopBase).filePath(QStringLiteral("cfg-exec"));
+        tctx.exchangeId = session.exchangeId();
+        tctx.peer = session.peerDeviceId();
+        tctx.session = &session;
+        QJsonObject toolArgs;
+        toolArgs.insert(QStringLiteral("paths"), QJsonArray{payload});
+        AwayProtocol::AwayAction action;
+        const QJsonObject result =
+            AwayTools::execute(QStringLiteral("send_files"), toolArgs, tctx, &action);
+        toolOk = result.value(QStringLiteral("ok")).toBool();
+        toolOp = action.op;
+        AwayHandlerReply reply;
+        reply.ok = toolOk;
+        reply.reply = toolOk ? QStringLiteral("sent") : action.error;
+        reply.actions.push_back(action);
+        return reply;
+    };
+    const AwayLoopbackRun run = runAwayLoopback(storeExec, storeReq, execRecv, reqRecv,
+                                                QStringLiteral("发送文件"), QStringList(),
+                                                toolHandler);
+    QVERIFY2(run.executorRan, qPrintable(run.executor.error));
+    QVERIFY2(run.requesterRan, qPrintable(run.requester.error));
+    QVERIFY2(run.requester.ok, qPrintable(run.requester.error));
+    QVERIFY(toolOk);
+    QCOMPARE(toolOp, QStringLiteral("send_files"));
+    const QString received = QDir(reqRecv).filePath(QStringLiteral("payload.bin"));
+    QVERIFY(QFileInfo::exists(received));
+    {
+        QFile rf(received);
+        QVERIFY(rf.open(QIODevice::ReadOnly));
+        QCOMPARE(rf.readAll(), payloadBytes);
     }
 }
 

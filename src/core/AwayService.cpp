@@ -2,6 +2,7 @@
 
 #include "core/AwayDiscovery.h"
 #include "core/AwaySession.h"
+#include "core/AwayTools.h"
 #include "core/NearbyProtocol.h"
 
 #include <QDateTime>
@@ -254,9 +255,10 @@ bool loadFakeScript(const QString &path, FakeScript *out, QString *error)
     return true;
 }
 
-AwayRequestHandler makeFakeHandler(const std::shared_ptr<FakeScript> &script)
+AwayRequestHandler makeFakeHandler(const std::shared_ptr<FakeScript> &script,
+                                   const QString &configDir)
 {
-    return [script](const AwayProtocol::Envelope &request, AwaySession &session) {
+    return [script, configDir](const AwayProtocol::Envelope &request, AwaySession &session) {
         AwayHandlerReply reply;
         FakeEntry entry;
         if (script && !script->entries.isEmpty()) {
@@ -265,8 +267,17 @@ AwayRequestHandler makeFakeHandler(const std::shared_ptr<FakeScript> &script)
             ++script->nextIndex;
         }
         const QString requestText = request.body.value(QStringLiteral("text")).toString();
-        QString content = entry.content;
-        int sentFiles = 0;
+        AwayToolContext ctx;
+        ctx.configDir = configDir;
+        ctx.exchangeId = session.exchangeId();
+        ctx.peer = session.peerName().isEmpty() ? session.peerDeviceId() : session.peerName();
+        ctx.session = &session;
+        {
+            const QSettings ini(Settings::configFile(), QSettings::IniFormat);
+            ctx.backupBeforeWrite =
+                ini.value(QStringLiteral("away.backupBeforeWrite"), true).toBool();
+        }
+        QJsonArray toolResults;
         for (const QJsonValue &value : entry.toolCalls) {
             const QJsonObject toolCall = value.toObject();
             QString name;
@@ -293,41 +304,23 @@ AwayRequestHandler makeFakeHandler(const std::shared_ptr<FakeScript> &script)
                     arguments = rawArgs.toObject();
                 }
             }
-            if (name != QLatin1String("send_files"))
+            if (name.trimmed().isEmpty())
                 continue;
-            QStringList paths;
-            const QJsonValue pathsValue = arguments.value(QStringLiteral("paths"));
-            if (pathsValue.isArray()) {
-                for (const QJsonValue &pathValue : pathsValue.toArray()) {
-                    if (pathValue.isString() && !pathValue.toString().trimmed().isEmpty())
-                        paths.push_back(pathValue.toString());
-                }
-            } else if (pathsValue.isString() && !pathsValue.toString().trimmed().isEmpty()) {
-                paths.push_back(pathsValue.toString());
-            }
-            if (paths.isEmpty() && arguments.value(QStringLiteral("path")).isString())
-                paths.push_back(arguments.value(QStringLiteral("path")).toString());
-            if (paths.isEmpty())
-                continue;
-            QVector<AwayFileTransferResult> results;
-            QString fileError;
-            const bool ok = session.sendFiles(paths, &results, &fileError);
             AwayProtocol::AwayAction action;
-            action.op = QStringLiteral("send_files");
-            action.path = paths.join(QStringLiteral("; "));
-            action.ok = ok;
-            action.error = fileError;
+            const QJsonObject result = AwayTools::execute(name, arguments, ctx, &action);
             reply.actions.push_back(action);
-            if (ok)
-                sentFiles += results.size();
-            else if (content.isEmpty())
-                content = fileError;
+            toolResults.append(result);
         }
+        QString content = entry.content;
         if (content.isEmpty()) {
-            if (sentFiles > 0)
-                content = QStringLiteral("已发送 %1 个文件").arg(sentFiles);
-            else
+            if (!toolResults.isEmpty()) {
+                const QJsonDocument doc = toolResults.size() == 1
+                                              ? QJsonDocument(toolResults.first().toObject())
+                                              : QJsonDocument(toolResults);
+                content = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+            } else {
                 content = QStringLiteral("已收到请求：%1").arg(requestText);
+            }
         }
         reply.ok = true;
         reply.reply = content;
@@ -913,7 +906,7 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
         writeJsonOut(outFile, result.json, nullptr);
         return result;
     }
-    AwayRequestHandler handler = makeFakeHandler(script);
+    AwayRequestHandler handler = makeFakeHandler(script, configDir);
 
     QTcpServer server;
     if (!server.listen(QHostAddress::AnyIPv4, port)) {
