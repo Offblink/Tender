@@ -165,7 +165,7 @@ Window {
 
     objectName: "captureOverlayWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: win.isRecording ? "transparent" : "#101014"
+    color: "transparent"
     visibility: Window.Hidden
     x: 0
     y: 0
@@ -1309,6 +1309,12 @@ Window {
         anchors.fill: parent
         focus: true
         Keys.onPressed: function(event) { win.handleKey(event) }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: !win.isRecording
+            color: "#101014"
+        }
 
         Image {
             anchors.fill: parent
