@@ -178,6 +178,7 @@ set(QML_FILES
     qml/RunWindow.qml
     qml/UnlockWindow.qml
     qml/CaptureOverlay.qml
+    qml/CaptureFrameOverlay.qml
     qml/VoiceHud.qml
     qml/FileWindow.qml
     qml/DesktopLayer.qml

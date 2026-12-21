@@ -1726,6 +1726,15 @@ int main(int argc, char **argv)
                 root.insert(QStringLiteral("windowTitles"), winTitles);
                 if (QQuickWindow *toastWin = controller.findQmlWindow(QStringLiteral("notificationToastWindow")))
                     root.insert(QStringLiteral("toastWindowVisible"), toastWin->isVisible());
+                if (QQuickWindow *fr = controller.findQmlWindow(QStringLiteral("captureFrameWindow"))) {
+                    QJsonObject frameObj;
+                    frameObj.insert(QStringLiteral("x"), fr->x());
+                    frameObj.insert(QStringLiteral("y"), fr->y());
+                    frameObj.insert(QStringLiteral("w"), fr->width());
+                    frameObj.insert(QStringLiteral("h"), fr->height());
+                    frameObj.insert(QStringLiteral("visible"), fr->isVisible());
+                    root.insert(QStringLiteral("frame"), frameObj);
+                }
                 if (QQuickWindow *ov = controller.findQmlWindow(QStringLiteral("captureOverlayWindow"))) {
                     QJsonObject overlayObj;
                     overlayObj.insert(QStringLiteral("x"), ov->x());

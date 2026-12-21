@@ -183,6 +183,7 @@ public:
     void beginCapturePreview(const QString &mode, const QImage &image);
     void showCaptureOverlays();
     void hideCaptureOverlays();
+    void updateCaptureFrameWindows();
     QSet<quintptr> captureExcludedWindowHwnds() const;
     Q_INVOKABLE void pickCaptureDir(const QString &kind);
     Q_INVOKABLE void pickCaptureSaveDir();
@@ -667,6 +668,7 @@ private:
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
     QList<QQuickWindow *> m_captureOverlays;
+    QList<QQuickWindow *> m_captureFrames;
     int m_captureToastSerial = 0;
     FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
     FileManagerService *m_desktopUndo = nullptr; // desktop-initiated task undo stack (Ctrl+Z on desktop)

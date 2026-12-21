@@ -341,6 +341,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::showCaptureOverlays);
     connect(m_capture, &CaptureService::overlayHideRequested, this,
             &ShellController::hideCaptureOverlays);
+    connect(m_capture, &CaptureService::stateChanged, this,
+            &ShellController::updateCaptureFrameWindows);
     connect(m_capture, &CaptureService::overlayFocusRequested, this, [this]() {
         if (!m_capture)
             return;
@@ -992,12 +994,16 @@ void ShellController::initWindows(bool galleryOnly)
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_captureOverlays.clear();
+    m_captureFrames.clear();
     if (m_engine) {
         for (QObject *obj : m_engine->rootObjects()) {
             if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
                 if (win->objectName() == QStringLiteral("captureOverlayWindow")
                     && !m_captureOverlays.contains(win))
                     m_captureOverlays.append(win);
+                if (win->objectName() == QStringLiteral("captureFrameWindow")
+                    && !m_captureFrames.contains(win))
+                    m_captureFrames.append(win);
             }
         }
     }
@@ -1145,6 +1151,43 @@ void ShellController::showCaptureOverlays()
             break;
         ++guard;
     }
+    int frameGuard = 0;
+    while (m_captureFrames.size() < screens.size() && m_engine && frameGuard < 8) {
+        const int before = m_engine->rootObjects().size();
+        m_engine->loadFromModule(QStringLiteral("Tender"), QStringLiteral("CaptureFrameOverlay"));
+        const QList<QObject *> roots = m_engine->rootObjects();
+        for (int i = before; i < roots.size(); ++i) {
+            if (auto *win = qobject_cast<QQuickWindow *>(roots.at(i))) {
+                if (win->objectName() == QStringLiteral("captureFrameWindow")
+                    && !m_captureFrames.contains(win))
+                    m_captureFrames.append(win);
+            }
+        }
+        if (m_engine->rootObjects().size() == before)
+            break;
+        ++frameGuard;
+    }
+    for (int i = 0; i < m_captureFrames.size(); ++i) {
+        QQuickWindow *win = m_captureFrames.at(i);
+        if (!win)
+            continue;
+        if (i >= screens.size()) {
+            if (win->isVisible())
+                win->hide();
+            continue;
+        }
+        const QVariantMap sc = screens.at(i).toMap();
+        win->setProperty("overlayScreenIndex", i);
+        win->setProperty("physX", sc.value(QStringLiteral("physX")).toInt());
+        win->setProperty("physY", sc.value(QStringLiteral("physY")).toInt());
+        win->setProperty("physW", sc.value(QStringLiteral("physW")).toInt());
+        win->setProperty("physH", sc.value(QStringLiteral("physH")).toInt());
+        win->setProperty("overlayDpr", sc.value(QStringLiteral("dpr")).toDouble());
+        win->setGeometry(sc.value(QStringLiteral("logicalX")).toInt(),
+                         sc.value(QStringLiteral("logicalY")).toInt(),
+                         sc.value(QStringLiteral("logicalW")).toInt(),
+                         sc.value(QStringLiteral("logicalH")).toInt());
+    }
     const int activeIndex = m_capture->primaryScreenIndex();
     for (int i = 0; i < m_captureOverlays.size(); ++i) {
         QQuickWindow *win = m_captureOverlays.at(i);
@@ -1174,11 +1217,44 @@ void ShellController::showCaptureOverlays()
     }
     if (QQuickWindow *active = m_captureOverlays.value(activeIndex))
         forceForeground(active);
+    updateCaptureFrameWindows();
+}
+
+void ShellController::updateCaptureFrameWindows()
+{
+    if (!m_capture)
+        return;
+    const bool recording = m_capture->state() == QStringLiteral("recording")
+        && m_capture->hasSelection();
+    for (QQuickWindow *win : m_captureFrames) {
+        if (!win)
+            continue;
+        if (!recording) {
+            if (win->isVisible())
+                win->hide();
+            continue;
+        }
+        if (!win->isVisible())
+            win->show();
+        win->raise();
+        const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+        if (hwnd)
+            SetWindowDisplayAffinity(hwnd, 0x11); // WDA_EXCLUDEFROMCAPTURE
+    }
+    if (recording) {
+        const int activeIndex = m_capture->primaryScreenIndex();
+        if (QQuickWindow *bar = m_captureOverlays.value(activeIndex))
+            bar->raise();
+    }
 }
 
 void ShellController::hideCaptureOverlays()
 {
     for (QQuickWindow *win : m_captureOverlays) {
+        if (win && win->isVisible())
+            win->hide();
+    }
+    for (QQuickWindow *win : m_captureFrames) {
         if (win && win->isVisible())
             win->hide();
     }
