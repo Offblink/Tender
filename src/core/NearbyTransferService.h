@@ -111,6 +111,7 @@ public:
     Q_INVOKABLE void startSendQueue();
     Q_INVOKABLE void forgetPeer(const QString &deviceId);
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void retry();
     void shutdown();
 
     // ---- Headless CLI entry points ----
@@ -144,7 +145,6 @@ private:
     void sendWorker(QStringList files, bool bleEnabled, bool autoAcceptTrusted);
     bool waitForDecision(int kind, const QString &sas, const NearbyOffer &offer);
     void postState(const QString &state, const QString &status, const QString &error = QString());
-    void postTransfers(const QVariantList &transfers);
     void postProgress(quint32 fileId, const QString &name, quint64 done, quint64 total);
     void postResults(const QVector<NearbyFileResult> &results, bool senderSide,
                      const QString &errorText);

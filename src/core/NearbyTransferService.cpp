@@ -378,14 +378,6 @@ void NearbyTransferService::postState(const QString &state, const QString &statu
     }, Qt::QueuedConnection);
 }
 
-void NearbyTransferService::postTransfers(const QVariantList &transfers)
-{
-    QMetaObject::invokeMethod(this, [this, transfers]() {
-        m_transfers = transfers;
-        emit transfersChanged();
-    }, Qt::QueuedConnection);
-}
-
 void NearbyTransferService::postProgress(quint32 fileId, const QString &name, quint64 done,
                                          quint64 total)
 {
@@ -493,7 +485,7 @@ void NearbyTransferService::postResults(const QVector<NearbyFileResult> &results
                 okBytes += result.size;
             }
         }
-        if (!errorText.isEmpty() && results.isEmpty()) {
+        if (!errorText.isEmpty()) {
             for (int i = 0; i < list.size(); ++i) {
                 QVariantMap map = list[i].toMap();
                 const QString status = map.value(QStringLiteral("status")).toString();
@@ -748,6 +740,30 @@ void NearbyTransferService::cancelCurrent()
         stopSend();
 }
 
+void NearbyTransferService::retry()
+{
+    if (!m_settings || !m_settings->nearbyEnabled() || isLocked() || m_active.load())
+        return;
+    if (m_role == QStringLiteral("send") && !m_pendingSendFiles.isEmpty()) {
+        startSendQueue();
+        return;
+    }
+    if (m_role == QStringLiteral("send") && m_pendingSendFiles.isEmpty()) {
+        // Started via startSend(files) outside the queue; keep the last transfer list as the retry set.
+        QStringList files;
+        for (const QVariant &value : m_transfers) {
+            const QString path = value.toMap().value(QStringLiteral("path")).toString();
+            if (!path.isEmpty())
+                files.append(path);
+        }
+        if (!files.isEmpty()) {
+            startSend(files);
+            return;
+        }
+    }
+    startReceive(QString());
+}
+
 void NearbyTransferService::shutdown()
 {
     m_cancel.store(true);
@@ -973,6 +989,7 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
             break;
         }
         lastError = sessionError;
+        postResults(QVector<NearbyFileResult>(), false, sessionError);
         if (m_cancel.load())
             break;
         const bool stopNow = sessionError.contains(QStringLiteral("拒绝"))
@@ -1208,12 +1225,16 @@ NearbyTransferService::CliResult NearbyTransferService::runHostCli(const QString
 {
     CliResult result;
     ApartmentScope apartment;
+    Settings settings;
     NearbyStore store;
     QString warning;
     store.load(&warning);
     QJsonObject root;
     root.insert(QStringLiteral("deviceId"), store.deviceId());
-    root.insert(QStringLiteral("name"), store.name());
+    {
+        const QString configured = settings.nearbyDeviceName().trimmed();
+        root.insert(QStringLiteral("name"), configured.isEmpty() ? store.name() : configured);
+    }
     root.insert(QStringLiteral("sas"), QString());
     QJsonArray errors;
     if (!warning.isEmpty())
@@ -1312,7 +1333,6 @@ NearbyTransferService::CliResult NearbyTransferService::runHostCli(const QString
     }
     root.insert(QStringLiteral("state"), QStringLiteral("listening"));
 
-    Settings settings;
     if (settings.nearbyBleRendezvous()) {
         QJsonObject payload;
         payload.insert(QStringLiteral("v"), NearbyProtocol::kVersion);
@@ -1437,12 +1457,16 @@ NearbyTransferService::CliResult NearbyTransferService::runSendCli(const QString
     CliResult result;
     ApartmentScope apartment;
     Q_UNUSED(autoConfirm);
+    Settings settings;
     NearbyStore store;
     QString warning;
     store.load(&warning);
     QJsonObject root;
     root.insert(QStringLiteral("deviceId"), store.deviceId());
-    root.insert(QStringLiteral("name"), store.name());
+    {
+        const QString configured = settings.nearbyDeviceName().trimmed();
+        root.insert(QStringLiteral("name"), configured.isEmpty() ? store.name() : configured);
+    }
     QJsonArray errors;
     if (!warning.isEmpty())
         errors.append(warning);

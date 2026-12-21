@@ -195,7 +195,7 @@ Rectangle {
                     id: errorCol
                     x: 16
                     y: 12
-                    width: parent.width - 120
+                    width: parent.width - 210
                     spacing: 2
                     Text {
                         width: parent.width
@@ -206,13 +206,26 @@ Rectangle {
                         font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
-                Button {
+                Row {
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "知道了"
-                    buttonRole: 3
-                    onClicked: Nearby.clearError()
+                    spacing: 4
+                    Button {
+                        visible: !Nearby.busy && (Nearby.role === "receive"
+                                                  || (Nearby.role === "send" && (Nearby.sendFiles.length > 0 || Nearby.transfers.length > 0)))
+                        text: "重试"
+                        buttonRole: 2
+                        onClicked: {
+                            Nearby.clearError()
+                            Nearby.retry()
+                        }
+                    }
+                    Button {
+                        text: "知道了"
+                        buttonRole: 3
+                        onClicked: Nearby.clearError()
+                    }
                 }
             }
 

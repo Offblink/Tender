@@ -118,6 +118,14 @@ Nearby Transfer M0–M4 已实现并单机验收通过，**commit `b9539a9802`**
 - scratch 运行：拷贝 `dist` → `C:\tmp\scratch\<task>\app\`，覆盖 `build\release\Release\Tender.exe`；`TENDER_CONFIG_DIR=C:/tmp/scratch/<task>/cfg`；GUI 看 QML 错加 `QT_FORCE_STDERR_LOGGING=1`。
 - 隔离 `config.ini` 键是点字面量：`nearby.enabled=true`（不是 `[nearby]` section）。
 
+## 5.1 单机增量（Round 2.1，已做）
+- `NearbyTransferService::retry()`（Q_INVOKABLE）：发送端重跑队列 / 接收端重新监听；`NearbyPage` 错误横幅新增「重试」按钮。
+- 失败/断线状态收口：`postResults` 在 errorText 非空时把所有 `waiting/transferring/verifying` 条目标为错误；接收 session 网络中断（继续监听重连前）也会标记中断条目。
+- CLI JSON `name` 改为取 `Settings::nearbyDeviceName()`（host/send 与 probe/UI 一致）。
+- 新增单测 `nearbyTransportRejectConflictAndMultiFile`：同名冲突 keep-both（`send (2).bin`）、多文件含 0 字节与中文名、拒收 offer、拒绝 SAS、trusted 设备公钥变化被拒；`nearbyCryptoPrimitives`/`Protocol`/`Store`/`HandshakeLoopback` 同跑 5 项全绿（约 1s）。
+- CLI loopback 64 MiB：`ok=true`、约 **51 MB/s**（仅本机 TCP+加密开销基线，不代表 Wi‑Fi 吞吐）。
+- `tests/test_core.cpp` 新增 1 个用例后 ctest：**106 passed / 1 failed**（仍只有既有日期过期失败）。
+
 ## 6. 红线复述
 1. 大文件必须能传；BLE 只做发现/控制，不传文件内容。
 2. 自动发现：不要二维码/扫码/输 IP。

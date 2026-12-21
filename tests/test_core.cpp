@@ -51,8 +51,15 @@
 #include <shobjidl.h>
 #include <cstring>
 #include <QTemporaryDir>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QUrl>
 #include <QVariantMap>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
 
 namespace {
 
@@ -269,6 +276,7 @@ private slots:
     void nearbyProtocolFramesAndNames();
     void nearbyStoreIdentityTrustAndPersistence();
     void nearbyTransportHandshakeAndLoopback();
+    void nearbyTransportRejectConflictAndMultiFile();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -7167,6 +7175,201 @@ void TestCore::nearbyTransportHandshakeAndLoopback()
     const NearbyLoopbackResult empty = NearbyTransport::runLoopbackTest(emptyDir, 0, false);
     QVERIFY2(empty.ok, qPrintable(empty.error));
     QCOMPARE(quint64(QFileInfo(empty.destPath).size()), quint64(0));
+}
+
+void TestCore::nearbyTransportRejectConflictAndMultiFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    auto makeData = [](quint64 size, quint32 seed) {
+        QByteArray data(int(size), Qt::Uninitialized);
+        quint32 state = seed;
+        for (int i = 0; i < data.size(); ++i) {
+            state = state * 1664525u + 1013904223u;
+            data[i] = char(state >> 24);
+        }
+        return data;
+    };
+    const QByteArray content1 = makeData(1536 * 1024 + 33, 0x1111u);
+    const QString file1 = QDir(dir.path()).filePath(QStringLiteral("f1.bin"));
+    const QString file2 = QDir(dir.path()).filePath(QStringLiteral("f2-empty.bin"));
+    const QString file3 = QDir(dir.path()).filePath(QStringLiteral("f3-中文.bin"));
+    QVERIFY(writeTestFile(file1, content1));
+    QVERIFY(writeTestFile(file2, QByteArray()));
+    QVERIFY(writeTestFile(file3, makeData(4096, 0x2222u)));
+
+    NearbyStore storeA(QDir(dir.path()).filePath(QStringLiteral("cfg-a")));
+    NearbyStore storeB(QDir(dir.path()).filePath(QStringLiteral("cfg-b")));
+    QVERIFY(storeA.load());
+    QVERIFY(storeB.load());
+
+    using PeerCb = std::function<bool(const QString &, const QString &, const QByteArray &, bool,
+                                      const QString &)>;
+    using OfferCb = std::function<bool(const NearbyOffer &)>;
+    auto runScenario = [&](NearbyStore &senderStore, NearbyStore &receiverStore,
+                           const QStringList &senderFiles, const QString &outDir,
+                           const PeerCb &receiverPeer, const OfferCb &receiverOffer,
+                           QVector<NearbyFileResult> *receiverResults,
+                           QVector<NearbyFileResult> *senderResults,
+                           QString *senderError) -> bool {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool ready = false;
+        QString serverError;
+        quint16 port = 0;
+        bool receiverOk = false;
+        QString receiverError;
+        QVector<NearbyFileResult> recResults;
+        std::thread receiverThread([&]() {
+            QTcpServer server;
+            if (!server.listen(QHostAddress::LocalHost, 0)) {
+                std::lock_guard<std::mutex> lock(mutex);
+                serverError = QStringLiteral("listen failed");
+                ready = true;
+                cv.notify_all();
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                port = server.serverPort();
+                ready = true;
+            }
+            cv.notify_all();
+            if (!server.waitForNewConnection(10000))
+                return;
+            QTcpSocket *socket = server.nextPendingConnection();
+            if (!socket)
+                return;
+            NearbyReceiverOptions options;
+            options.directory = outDir;
+            options.autoAccept = false;
+            NearbyCallbacks callbacks;
+            callbacks.onPeer = [&](const QString &a, const QString &b, const QByteArray &c,
+                                   bool d, const QString &e) {
+                return receiverPeer ? receiverPeer(a, b, c, d, e) : true;
+            };
+            callbacks.onOffer = [&](const NearbyOffer &offer) {
+                return receiverOffer ? receiverOffer(offer) : true;
+            };
+            receiverOk = NearbyTransport::receiveSession(receiverStore, socket, options, callbacks,
+                                                         &recResults, &receiverError, nullptr);
+            socket->disconnectFromHost();
+            socket->close();
+        });
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            cv.wait(lock, [&]() { return ready; });
+        }
+        if (!serverError.isEmpty()) {
+            receiverThread.join();
+            if (senderError)
+                *senderError = serverError;
+            return false;
+        }
+        NearbySenderOptions options;
+        options.host = QStringLiteral("127.0.0.1");
+        options.port = port;
+        options.files = senderFiles;
+        options.autoConfirm = true;
+        options.reconnectAttempts = 0;
+        options.reconnectDelayMs = 50;
+        NearbyCallbacks senderCallbacks;
+        senderCallbacks.onPeer = [](const QString &, const QString &, const QByteArray &, bool,
+                                    const QString &) { return true; };
+        QVector<NearbyFileResult> sres;
+        QString serr;
+        const bool senderOk =
+            NearbyTransport::sendFiles(senderStore, options, senderCallbacks, &sres, &serr, nullptr);
+        receiverThread.join();
+        if (receiverResults)
+            *receiverResults = recResults;
+        if (senderResults)
+            *senderResults = sres;
+        if (senderError)
+            *senderError = serr;
+        return senderOk && receiverOk;
+    };
+
+    // 1. Existing destination name -> keep-both naming like FileTransferService.
+    {
+        const QString outDir = QDir(dir.path()).filePath(QStringLiteral("out-conflict"));
+        QVERIFY(QDir().mkpath(outDir));
+        const QString existing = QDir(outDir).filePath(QStringLiteral("f1.bin"));
+        QVERIFY(writeTestFile(existing, QByteArrayLiteral("existing content")));
+        QVector<NearbyFileResult> recResults;
+        QString senderError;
+        const bool ok = runScenario(storeA, storeB, {file1}, outDir, nullptr, nullptr,
+                                    &recResults, nullptr, &senderError);
+        QVERIFY2(ok, qPrintable(senderError));
+        QVERIFY(recResults.size() == 1);
+        const QString received = recResults.first().path;
+        QCOMPARE(QFileInfo(received).fileName(), QStringLiteral("f1 (2).bin"));
+        QFile existingFile(existing);
+        QVERIFY(existingFile.open(QIODevice::ReadOnly));
+        QCOMPARE(existingFile.readAll(), QByteArrayLiteral("existing content"));
+        existingFile.close();
+        QFile receivedFile(received);
+        QVERIFY(receivedFile.open(QIODevice::ReadOnly));
+        QCOMPARE(receivedFile.readAll(), content1);
+    }
+
+    // 2. Multiple files including a zero-byte file and a Unicode name.
+    {
+        const QString outDir = QDir(dir.path()).filePath(QStringLiteral("out-multi"));
+        QVector<NearbyFileResult> recResults;
+        QVector<NearbyFileResult> sendResults;
+        QString senderError;
+        const bool ok = runScenario(storeA, storeB, {file1, file2, file3}, outDir, nullptr,
+                                    nullptr, &recResults, &sendResults, &senderError);
+        QVERIFY2(ok, qPrintable(senderError));
+        QCOMPARE(recResults.size(), 3);
+        QCOMPARE(sendResults.size(), 3);
+        QCOMPARE(quint64(QFileInfo(QDir(outDir).filePath(QStringLiteral("f2-empty.bin"))).size()),
+                 quint64(0));
+        QVERIFY(QFileInfo::exists(QDir(outDir).filePath(QStringLiteral("f3-中文.bin"))));
+        for (const NearbyFileResult &r : recResults)
+            QVERIFY(r.ok);
+    }
+
+    // 3. Receiver rejects the offer -> sender fails, nothing written.
+    {
+        const QString outDir = QDir(dir.path()).filePath(QStringLiteral("out-reject"));
+        QVector<NearbyFileResult> recResults;
+        QString senderError;
+        OfferCb rejectOffer = [](const NearbyOffer &) { return false; };
+        const bool ok = runScenario(storeA, storeB, {file1}, outDir, nullptr, rejectOffer,
+                                    &recResults, nullptr, &senderError);
+        QVERIFY(!ok);
+        QVERIFY(senderError.contains(QStringLiteral("拒绝")));
+        QVERIFY(QDir(outDir).entryList(QDir::Files | QDir::Hidden).isEmpty());
+    }
+
+    // 4. Receiver rejects the SAS confirmation -> handshake never proceeds.
+    {
+        const QString outDir = QDir(dir.path()).filePath(QStringLiteral("out-sas-reject"));
+        QString senderError;
+        PeerCb rejectPeer = [](const QString &, const QString &, const QByteArray &, bool,
+                               const QString &) { return false; };
+        const bool ok = runScenario(storeA, storeB, {file1}, outDir, rejectPeer, nullptr,
+                                    nullptr, nullptr, &senderError);
+        QVERIFY(!ok);
+        QVERIFY(QDir(outDir).entryList(QDir::Files | QDir::Hidden).isEmpty());
+    }
+
+    // 5. Known device id with a changed public key -> rejected before SAS.
+    {
+        NearbyStore storeC(QDir(dir.path()).filePath(QStringLiteral("cfg-c")));
+        QVERIFY(storeC.load());
+        const QByteArray otherKey(72, '\x5A');
+        QVERIFY(storeC.trustPeer(storeA.deviceId(), QStringLiteral("A"), otherKey));
+        const QString outDir = QDir(dir.path()).filePath(QStringLiteral("out-key-mismatch"));
+        QString senderError;
+        const bool ok = runScenario(storeA, storeC, {file1}, outDir, nullptr, nullptr, nullptr,
+                                    nullptr, &senderError);
+        QVERIFY(!ok);
+        QVERIFY(QDir(outDir).entryList(QDir::Files | QDir::Hidden).isEmpty());
+    }
 }
 
 QTEST_MAIN(TestCore)

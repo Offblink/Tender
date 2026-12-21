@@ -1274,9 +1274,8 @@ bool NearbyTransport::receiveSession(NearbyStore &store, QTcpSocket *socket,
         clock.start();
         qint64 lastProgress = -1000;
         bool fileDone = false;
-        bool aborted = false;
 
-        while (!fileDone && !aborted) {
+        while (!fileDone) {
             NearbyProtocol::Frame frame;
             st = recvMessage(io, codec, &frame, options.idleTimeoutMs, &errorText);
             if (st == RecvStatus::Timeout) {
