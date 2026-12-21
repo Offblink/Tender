@@ -93,6 +93,7 @@ bool onCurrentVirtualDesktop(HWND hwnd)
 struct EnumContext {
     QVector<CaptureWindowInfo> list;
     DWORD ownPid = GetCurrentProcessId();
+    const QSet<quintptr> *excludedOwn = nullptr;
     int zorder = 0;
 };
 
@@ -110,6 +111,12 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lParam)
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     const bool own = pid == ctx->ownPid;
+    // Own-process windows are skipped unless the caller supplied an explicit
+    // exclusion set that leaves them out (Tender's real app windows stay
+    // capturable while shell surfaces are excluded).
+    const bool ownSkip = own
+        && (!ctx->excludedOwn
+            || ctx->excludedOwn->contains(reinterpret_cast<quintptr>(hwnd)));
     const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     const bool tool = (exStyle & WS_EX_TOOLWINDOW) != 0;
     const bool hasOwner = GetWindow(hwnd, GW_OWNER) != nullptr;
@@ -119,7 +126,7 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lParam)
     GetWindowRect(hwnd, &wr);
     const int width = wr.right - wr.left;
     const int height = wr.bottom - wr.top;
-    if (!CaptureWindowList::isCandidate(visible, cloaked, minimized, own, tool, width, height,
+    if (!CaptureWindowList::isCandidate(visible, cloaked, minimized, ownSkip, tool, width, height,
                                         className, title, hasOwner))
         return TRUE;
     if (!onCurrentVirtualDesktop(hwnd))
@@ -160,9 +167,10 @@ bool CaptureWindowList::isCandidate(bool isVisible, bool cloaked, bool minimized
     return true;
 }
 
-QVector<CaptureWindowInfo> CaptureWindowList::enumerate()
+QVector<CaptureWindowInfo> CaptureWindowList::enumerate(const QSet<quintptr> &excludedOwnHwnds)
 {
     EnumContext ctx;
+    ctx.excludedOwn = excludedOwnHwnds.isEmpty() ? nullptr : &excludedOwnHwnds;
     EnumWindows(enumProc, reinterpret_cast<LPARAM>(&ctx));
     return ctx.list;
 }

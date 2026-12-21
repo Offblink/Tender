@@ -788,3 +788,9 @@ runp() { # 例：抓编辑态+字号弹层
 - R23 端到端：预览编辑态点「另存」→ `pickerWindow` 1380×960 打开，底部「文件名」显示 `Screenshot_yyyyMMdd_HHmmss.png`（主干选中）→ 键盘输入 `myshot1` + Enter → 写出 `shots4/myshot1.png` 640×300、toast 文案「截图已保存」、`toastFileName=myshot1.png`。
 - R24：窗口模式点「窗口列表」→ `windowDropdownOpen=true`；点「矩形」→ `selectMode=rect` 且列表关闭；再 W→window→开列表→W→rect 且列表关闭。
 - R25/R26 真桌面（双 tkinter 窗口 target+blocker 重叠）：点击 target → selection=(341,195,1142,828) 与 target 窗口一致；recBar `{x:528.5,y:20,w:436,h:50,visible:true}`（屏幕顶居中，中心 746.5 vs 屏中心 746.67）；z-order target(3) 在 blocker(4) 之上（置顶生效）；录屏中抓遮罩截图确认控制条在屏幕顶部居中、target 压在 blocker 上方；矩形录屏 recBar 同样 `y=20` 居中；Esc 放弃回 idle。
+
+### 21.3 补充：窗口列表包含 Tender 自身应用窗口（2026-12-21 夜）
+
+- 问题：`CaptureWindowList::enumerate()` 原先以 `pid == GetCurrentProcessId()` 过滤掉全部自身窗口，窗口选择模式/窗口列表里找不到 Tender 的窗口（设置页、文件窗口等）。
+- 修法：`CaptureWindowList::enumerate(const QSet<quintptr> &excludedOwnHwnds = {})`——传入排除集时只跳过集合内的自身窗口（仍跳过外来进程不可选等原有规则）；`CaptureService::setExcludedWindowHwnds()` 保存集合，`refreshWindows()` 传入。`ShellController::captureExcludedWindowHwnds()` 在 `requestCapture()` 前构建：允许列表 = `m_pageWindow`、`m_unlockWindow`、`m_pickerWindow`、`m_transferWindow`、全部 `m_fileWindows[].window`；其余 `m_engine->rootObjects()` 的 QQuickWindow（任务栏、桌面层、遮罩、Flyout/TrayMenu/NotificationToast/NotificationCenter/RunWindow/Charms/Switcher/SnapAssist/SnapPreview/DragOverlay/VoiceHud/LockOverlay/StartScreen）全进排除集。`--capture-window-list` CLI 不传排除集，保持旧行为（跨进程列出所有）。
+- 验证：scratch `--show-page settings --capture-rebegin-ms 2500 --capture-probe-file`，`windowTitles` 中新增自身的 `Tender.exe|Tender`（设置页），任务栏/桌面层/遮罩未入列；窗口模式点击屏幕中心选中设置页（selection 2240×1400）→ 进入 editing → S 保存得到 2240×1400 PNG，内容为 Tender 设置页（无遮罩/黑图）。

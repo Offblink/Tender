@@ -2,6 +2,7 @@
 
 #include <QPoint>
 #include <QRect>
+#include <QSet>
 #include <QString>
 #include <QVariantList>
 #include <QVector>
@@ -27,7 +28,11 @@ public:
     static bool isCandidate(bool isVisible, bool cloaked, bool minimized, bool ownProcess,
                             bool toolWindow, int width, int height, const QString &className,
                             const QString &title, bool hasOwner);
-    static QVector<CaptureWindowInfo> enumerate();
+    /// Enumerates capturable top-level windows. Own-process windows whose
+    /// HWND is in `excludedOwnHwnds` are skipped; own windows not listed there
+    /// (Tender's real app windows: file window, settings page, picker, ...)
+    /// stay capturable. With no set supplied every own window is excluded.
+    static QVector<CaptureWindowInfo> enumerate(const QSet<quintptr> &excludedOwnHwnds = {});
     static QVariantList toVariantList(const QVector<CaptureWindowInfo> &list);
     static int indexAt(const QVector<CaptureWindowInfo> &list, const QPoint &physicalPoint);
     static int indexOfHwnd(const QVector<CaptureWindowInfo> &list, quintptr hwnd);

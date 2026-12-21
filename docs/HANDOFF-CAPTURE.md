@@ -9,9 +9,9 @@
 ## 0. 一句话现状
 
 - 第一轮 M1–M5 + 第二轮 §17（R1–R16）+ 第三轮 §17.18（R17–R21）+ **第四轮 §21（R22–R26）已实现并部署**。
-- `dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `240a10ad4727f061fab11e6689c80e478206b8f321c17b66ad30195a0cb48435`，pid `1764` Responding。
+- `dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `a3b2b5ef863aec3120c7f06f24bd16044ae829fa85685a6ea153494be0bc9a1a`（含 R27 自身窗口可截），pid `22620` Responding。
 - ctest：**118 passed / 1 failed**；唯一失败仍是既有日期写死用例 `routineServiceRecurrenceCompletionAndSnooze`（2026-12-20）。新增 saveFile 单测。
-- 工作区仍有并发 Voice 未提交改动（`VoiceService/VoicePunctuation/VoiceHud.qml/fetch-voice-models.ps1` 及共享文件里的 Voice hunk）；capture 改动只动 capture 文件与共享文件里的 capture hunk。Away 已提交（HEAD `6f39856`）。
+- Voice 模块已随第四轮一起提交（`8cad0e73eb`）；Away 已提交（`6f39856`）；R27 自身窗口修复随后提交。
 
 ## 1. 第四轮实现（R22–R26，详见 spec §21）
 
@@ -22,7 +22,8 @@
 - **R24 切矩形自动关闭窗口列表**：`CaptureOverlay` `onSelectModeChanged` 非 window → `windowDropdownOpen=false` + `clearHoverWindow()`；矩形水滴先关列表；W 在列表打开时也能直接切换。
 - **R25 录屏顶栏（用户澄清：在屏幕顶部）**：`recBar`（`captureRecBar`）固定屏幕顶部居中：`visible: isRecording && isPrimary`、`x` 居中 clamp、`y: 20`；删除旧的选区锚定 helper 与 `selectionHeaderHere`。
 - **R26 选择窗口后置顶再截**：`selectWindowIndex()` 先 `raiseWindowForCapture()`（SW_RESTORE / SetForegroundWindow+BringWindowToTop / AttachThreadInput 兜底 / DwmFlush）→ 重取窗口框 → 重新冻结桌面（清 crops、`++sessionToken`、emit `screensChanged`）→ 更新窗口列表与 `m_windowImage` → `confirmSelection()` + `overlayFocusRequested`（ShellController 把焦点还给遮罩）。窗口点击改为按压时按坐标 hit-test，松开 `Capture.selectWindowAt(x,y)` 重命中；拖动阈值 4px。
-- **探针**：`--capture-probe-file` 增 `toastWindowVisible / recording / windowDropdownOpen / recBar{x,y,w,h,visible}`；新增 `--capture-rebegin-ms <ms>`、`--picker-name <name>`。
+- **探针**：`--capture-probe-file` 增 `toastWindowVisible / recording / windowDropdownOpen / recBar{x,y,w,h,visible}`、`windowTitles`；新增 `--capture-rebegin-ms <ms>`、`--picker-name <name>`。
+- **R27 窗口列表包含 Tender 自身应用窗口**：`CaptureWindowList::enumerate(excludedOwnHwnds)` 只排除集合内自身窗口；`ShellController::captureExcludedWindowHwnds()` 允许 `m_pageWindow / m_unlockWindow / m_pickerWindow / m_transferWindow / m_fileWindows`，其余 QML 窗口（任务栏、桌面层、遮罩、通知、Flyout 等）全排除，`requestCapture()` 前 `setExcludedWindowHwnds()`。scratch 实测：`--show-page settings --capture-rebegin-ms 2500` 的 `windowTitles` 含自身设置页、窗口模式点中 → selection 2240×1400 → 保存 PNG 为设置页内容。详见 spec §21.3。
 
 ## 2. 第四轮验证（2240×1400@150% scratch `C:/tmp/scratch/capture4`）
 

@@ -1715,6 +1715,15 @@ int main(int argc, char **argv)
                 root.insert(QStringLiteral("toastFolder"), cap->toastFolder());
                 root.insert(QStringLiteral("toastFileName"), cap->toastFileName());
                 root.insert(QStringLiteral("toastError"), cap->toastError());
+                QJsonArray winTitles;
+                const QVariantList capWindows = cap->windowList();
+                for (const QVariant &value : capWindows) {
+                    const QVariantMap m = value.toMap();
+                    winTitles.append(m.value(QStringLiteral("process")).toString()
+                                     + QStringLiteral("|")
+                                     + m.value(QStringLiteral("title")).toString());
+                }
+                root.insert(QStringLiteral("windowTitles"), winTitles);
                 if (QQuickWindow *toastWin = controller.findQmlWindow(QStringLiteral("notificationToastWindow")))
                     root.insert(QStringLiteral("toastWindowVisible"), toastWin->isVisible());
                 if (QQuickWindow *ov = controller.findQmlWindow(QStringLiteral("captureOverlayWindow"))) {

@@ -129,6 +129,11 @@ public:
     QString lastError() const { return m_lastError; }
     QString defaultSavePath() const;
 
+    /// Own-process windows to hide from the window picker (shell surfaces).
+    /// Own windows absent from this set (file window, settings page, picker…)
+    /// remain selectable.
+    void setExcludedWindowHwnds(const QSet<quintptr> &hwnds) { m_excludedWindowHwnds = hwnds; }
+
     // Image provider helpers
     QImage screenImage(int screenIndex);
     QImage selectionImage() const; // cropped to selection size (window image or desktop crop)
@@ -282,6 +287,7 @@ private:
     int m_sessionToken = 0;
     QVector<CaptureWindowInfo> m_windows;
     QVariantList m_windowVariants;
+    QSet<quintptr> m_excludedWindowHwnds;
     int m_hoverIndex = -1;
     quintptr m_selectedHwnd = 0;
     bool m_windowSelection = false;

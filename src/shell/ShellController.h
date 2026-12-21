@@ -183,6 +183,7 @@ public:
     void beginCapturePreview(const QString &mode, const QImage &image);
     void showCaptureOverlays();
     void hideCaptureOverlays();
+    QSet<quintptr> captureExcludedWindowHwnds() const;
     Q_INVOKABLE void pickCaptureDir(const QString &kind);
     Q_INVOKABLE void pickCaptureSaveDir();
     bool capturePrtscEnabled() const;

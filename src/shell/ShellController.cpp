@@ -1085,7 +1085,34 @@ void ShellController::requestCapture(bool windowMode)
     }
     if (state != QStringLiteral("idle"))
         return;
+    m_capture->setExcludedWindowHwnds(captureExcludedWindowHwnds());
     m_capture->begin(windowMode);
+}
+
+QSet<quintptr> ShellController::captureExcludedWindowHwnds() const
+{
+    QSet<quintptr> excluded;
+    if (!m_engine)
+        return excluded;
+    QSet<quintptr> allowed;
+    auto allow = [&allowed](QQuickWindow *win) {
+        if (win)
+            allowed.insert(static_cast<quintptr>(win->winId()));
+    };
+    allow(m_pageWindow);
+    allow(m_unlockWindow);
+    allow(m_pickerWindow);
+    allow(m_transferWindow);
+    for (const FileWindowEntry &entry : m_fileWindows)
+        allow(entry.window);
+    for (QObject *obj : m_engine->rootObjects()) {
+        if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+            const quintptr hwnd = static_cast<quintptr>(win->winId());
+            if (!allowed.contains(hwnd))
+                excluded.insert(hwnd);
+        }
+    }
+    return excluded;
 }
 
 void ShellController::beginCapturePreview(const QString &mode, const QImage &image)

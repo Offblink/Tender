@@ -303,7 +303,7 @@ void CaptureService::buildScreenList()
 
 void CaptureService::refreshWindows()
 {
-    m_windows = CaptureWindowList::enumerate();
+    m_windows = CaptureWindowList::enumerate(m_excludedWindowHwnds);
     m_windowVariants = CaptureWindowList::toVariantList(m_windows);
     m_hoverIndex = -1;
     emit windowsChanged();
