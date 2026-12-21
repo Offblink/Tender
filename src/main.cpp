@@ -1,5 +1,12 @@
 #include "core/AppRegistry.h"
+#include "core/CaptureModel.h"
+#include "core/CaptureService.h"
+#include "core/CaptureWindowList.h"
 #include "core/ContextMenuHost.h"
+#include "core/OcrService.h"
+#include "core/ScreenRecorder.h"
+#include "core/ScreenSnapshot.h"
+#include "core/SelectionGeometry.h"
 #include "core/DesktopIconService.h"
 #include "core/DesktopShellHost.h"
 #include "core/EverythingSearch.h"
@@ -15,6 +22,7 @@
 #include "core/AwayService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/VoiceService.h"
 #include "core/WallpaperService.h"
 #include "core/NotificationService.h"
 #include "core/RunService.h"
@@ -35,8 +43,11 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QPainter>
+#include <QLinearGradient>
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QFile>
@@ -50,8 +61,11 @@
 #include <QQmlApplicationEngine>
 #include <QSessionManager>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QThread>
 #include <QTimer>
+
+#include <thread>
 
 namespace {
 
@@ -62,6 +76,45 @@ bool writeJsonFile(const QString &path, const QJsonObject &object)
         return false;
     return out.write(QJsonDocument(object).toJson(QJsonDocument::Indented)) >= 0;
 }
+
+class CaptureImageProvider : public QQuickImageProvider
+{
+public:
+    explicit CaptureImageProvider(CaptureService *service)
+        : QQuickImageProvider(QQuickImageProvider::Image)
+        , m_service(service)
+    {
+    }
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override
+    {
+        Q_UNUSED(requestedSize);
+        if (!m_service)
+            return QImage();
+        const QString clean = id.section(QLatin1Char('?'), 0, 0);
+        const QString query = id.section(QLatin1Char('?'), 1);
+        if (!clean.startsWith(QStringLiteral("screen/")))
+            return QImage();
+        if (m_service->sessionToken() <= 0)
+            return QImage();
+        if (query.startsWith(QStringLiteral("t="))) {
+            const int token = query.mid(2).section(QLatin1Char('&'), 0, 0).toInt();
+            if (token != m_service->sessionToken())
+                return QImage();
+        }
+        bool ok = false;
+        const int index = clean.mid(7).toInt(&ok);
+        if (!ok)
+            return QImage();
+        const QImage img = m_service->screenImage(index);
+        if (size)
+            *size = img.size();
+        return img;
+    }
+
+private:
+    CaptureService *m_service = nullptr;
+};
 
 } // namespace
 
@@ -307,6 +360,78 @@ int main(int argc, char **argv)
     QCommandLineOption launchProbeOpt(QStringLiteral("launch-probe"),
                                       QStringLiteral("Launch --file-path via launchAndRaise, wait, write foreground JSON and exit"),
                                       QStringLiteral("file"));
+    QCommandLineOption captureWindowListOpt(QStringLiteral("capture-window-list"),
+                                            QStringLiteral("Write capturable window list JSON to a file and exit"),
+                                            QStringLiteral("file"));
+    QCommandLineOption capturePreviewOpt(QStringLiteral("capture-preview"),
+                                         QStringLiteral("Show the capture overlay preview on launch (screenshot|record|ocr)"),
+                                         QStringLiteral("mode"));
+    QCommandLineOption capturePreviewFileOpt(QStringLiteral("capture-preview-file"),
+                                             QStringLiteral("Synthetic background image for --capture-preview"),
+                                             QStringLiteral("png"));
+    QCommandLineOption capturePreviewStateOpt(QStringLiteral("capture-preview-state"),
+                                              QStringLiteral("Preview overlay state: selecting|editing"),
+                                              QStringLiteral("state"));
+    QCommandLineOption capturePreviewSelectionOpt(QStringLiteral("capture-preview-selection"),
+                                                  QStringLiteral("Preview selection x,y,w,h (physical)"),
+                                                  QStringLiteral("rect"));
+    QCommandLineOption capturePreviewToolOpt(QStringLiteral("capture-preview-tool"),
+                                             QStringLiteral("Preview active tool (text|pen|arrow|rect|ellipse|eraser)"),
+                                             QStringLiteral("tool"));
+    QCommandLineOption capturePreviewPopoverOpt(QStringLiteral("capture-preview-popover"),
+                                                QStringLiteral("Preview open popover (color|width|size|more)"),
+                                                QStringLiteral("kind"));
+    QCommandLineOption capturePreviewPopoverDelayOpt(QStringLiteral("capture-preview-popover-delay"),
+                                                     QStringLiteral("Delay preview popover opening by N ms"),
+                                                     QStringLiteral("ms"));
+    QCommandLineOption captureRenderProbeOpt(QStringLiteral("capture-render-probe"),
+                                             QStringLiteral("Render annotation test canvas to PNG and exit"),
+                                             QStringLiteral("out.png"));
+    QCommandLineOption captureSelectionProbeOpt(QStringLiteral("capture-selection-probe"),
+                                                QStringLiteral("Run selection geometry probe JSON and exit"),
+                                                QStringLiteral("out.json"));
+    QCommandLineOption ocrProbeOpt(QStringLiteral("ocr-probe"),
+                                   QStringLiteral("Run local OCR on an image; positional: <out.json>"),
+                                   QStringLiteral("image"));
+    QCommandLineOption ocrLanguageOpt(QStringLiteral("ocr-language"),
+                                      QStringLiteral("OCR language preference for --ocr-probe (auto|zh-Hans-CN|en-US|en-GB)"),
+                                      QStringLiteral("lang"));
+    QCommandLineOption recordProbeOpt(QStringLiteral("record-probe"),
+                                      QStringLiteral("Record N seconds with ScreenRecorder; positional: <out.mp4>"),
+                                      QStringLiteral("seconds"));
+    QCommandLineOption recordRectOpt(QStringLiteral("record-rect"),
+                                     QStringLiteral("Capture rect x,y,w,h (physical) for --record-probe"),
+                                     QStringLiteral("rect"));
+    QCommandLineOption recordWindowOpt(QStringLiteral("record-window"),
+                                       QStringLiteral("Capture window hwnd (decimal) for --record-probe"),
+                                       QStringLiteral("hwnd"));
+    QCommandLineOption recordMicOpt(QStringLiteral("record-mic"),
+                                    QStringLiteral("Enable microphone for --record-probe"));
+    QCommandLineOption recordSystemAudioOpt(QStringLiteral("record-system-audio"),
+                                            QStringLiteral("Enable system audio for --record-probe"));
+    QCommandLineOption recordPauseMsOpt(QStringLiteral("record-pause-ms"),
+                                        QStringLiteral("Pause recording for N ms during --record-probe"),
+                                        QStringLiteral("ms"));
+    QCommandLineOption recordCountdownMsOpt(QStringLiteral("record-countdown-ms"),
+                                            QStringLiteral("Wait N ms before recording starts (countdown simulation)"),
+                                            QStringLiteral("ms"));
+    QCommandLineOption captureCountdownMsOpt(QStringLiteral("capture-countdown-ms"),
+                                             QStringLiteral("Countdown duration for capture preview"),
+                                             QStringLiteral("ms"));
+    QCommandLineOption recordProbeOutOpt(QStringLiteral("record-probe-out"),
+                                         QStringLiteral("Write recording stats JSON to a file"),
+                                         QStringLiteral("file"));
+    QCommandLineOption captureProbeFileOpt(QStringLiteral("capture-probe-file"),
+                                           QStringLiteral("Write last PrtSc capture record JSON to a file"),
+                                           QStringLiteral("file"));
+    QCommandLineOption captureNowOpt(QStringLiteral("capture-now"),
+                                     QStringLiteral("Open the capture overlay immediately on launch (real desktop)"));
+    QCommandLineOption captureRebeginOpt(QStringLiteral("capture-rebegin-ms"),
+                                         QStringLiteral("Trigger a fresh capture request N ms after launch (probe)"),
+                                         QStringLiteral("ms"));
+    QCommandLineOption pickerNameOpt(QStringLiteral("picker-name"),
+                                     QStringLiteral("Suggested file name for --show-picker saveFile"),
+                                     QStringLiteral("name"));
     QCommandLineOption nearbyHostOpt(QStringLiteral("nearby-host"),
                                      QStringLiteral("Run headless nearby-transfer receiver host (hotspot + TCP)"));
     QCommandLineOption nearbyDirOpt(QStringLiteral("nearby-dir"),
@@ -369,6 +494,26 @@ int main(int argc, char **argv)
     QCommandLineOption awaySendOpt(QStringLiteral("away-send"),
                                    QStringLiteral("File to send to the executor before --away-request (repeatable)"),
                                    QStringLiteral("file"));
+    QCommandLineOption voiceTranscribeOpt(QStringLiteral("voice-transcribe"),
+                                          QStringLiteral("Run local voice VAD+ASR+punctuation on a WAV file"),
+                                          QStringLiteral("wav"));
+    QCommandLineOption voiceProbeOutOpt(QStringLiteral("voice-probe-out"),
+                                        QStringLiteral("Write voice transcribe probe JSON to a file"),
+                                        QStringLiteral("file"));
+    QCommandLineOption voiceInjectFileOpt(QStringLiteral("voice-inject-file"),
+                                          QStringLiteral("Inject UTF-8 text from a file into the foreground window"),
+                                          QStringLiteral("file"));
+    QCommandLineOption voiceInjectDelayOpt(QStringLiteral("voice-inject-delay"),
+                                           QStringLiteral("Delay before --voice-inject-file (ms)"),
+                                           QStringLiteral("ms"));
+    QCommandLineOption voiceInjectOutOpt(QStringLiteral("voice-inject-out"),
+                                         QStringLiteral("Write voice inject probe result JSON to a file"),
+                                         QStringLiteral("file"));
+    QCommandLineOption voiceStartOpt(QStringLiteral("voice-start"),
+                                     QStringLiteral("Start Win+H voice dictation on launch (probe)"));
+    QCommandLineOption voiceStartWavOpt(QStringLiteral("voice-start-wav"),
+                                        QStringLiteral("Run a voice session from a WAV file and inject text (probe)"),
+                                        QStringLiteral("wav"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
@@ -394,11 +539,22 @@ int main(int argc, char **argv)
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
-                       dragOverlayProbeOpt, launchProbeOpt});
+                       dragOverlayProbeOpt, launchProbeOpt,
+                       captureWindowListOpt, capturePreviewOpt, capturePreviewFileOpt,
+                       capturePreviewStateOpt, capturePreviewSelectionOpt, capturePreviewToolOpt,
+                       capturePreviewPopoverOpt, capturePreviewPopoverDelayOpt,
+                       captureRenderProbeOpt, captureSelectionProbeOpt,
+                       ocrProbeOpt, ocrLanguageOpt,
+                       recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
+                       recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
+                       captureCountdownMsOpt, recordProbeOutOpt, captureProbeFileOpt, captureNowOpt,
+                       captureRebeginOpt, pickerNameOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
                        nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
-                       nearbyLoopbackInterruptOpt});
+                       nearbyLoopbackInterruptOpt,
+                       voiceTranscribeOpt, voiceProbeOutOpt, voiceInjectFileOpt,
+                       voiceInjectDelayOpt, voiceInjectOutOpt, voiceStartOpt, voiceStartWavOpt});
     parser.addOptions({awayProbeOpt, awayListenOpt, awayRequestOpt, awayTextOpt, awayHostOpt,
                        awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt});
     parser.process(app);
@@ -706,6 +862,214 @@ int main(int argc, char **argv)
                     && (launchedPid == 0 || fgPid == launchedPid
                         || !winutil::isWindowOurs(afterFg)));
         writeJsonFile(parser.value(launchProbeOpt), root);
+        return ok ? 0 : 1;
+    }
+
+    if (parser.isSet(captureWindowListOpt)) {
+        const QVector<CaptureWindowInfo> list = CaptureWindowList::enumerate();
+        QJsonObject root;
+        root.insert(QStringLiteral("ok"), true);
+        root.insert(QStringLiteral("count"), list.size());
+        root.insert(QStringLiteral("windows"),
+                    QJsonArray::fromVariantList(CaptureWindowList::toVariantList(list)));
+        return writeJsonFile(parser.value(captureWindowListOpt), root) ? 0 : 1;
+    }
+
+    if (parser.isSet(captureRenderProbeOpt)) {
+        CaptureModel model;
+        model.addText(QPointF(40, 40), QStringLiteral("Tender 标注测试"), QColor("#FF5A5F"), 36);
+        model.addPenStroke({QPointF(60, 180), QPointF(160, 240), QPointF(260, 190)},
+                           QColor("#30D158"), 6);
+        model.addArrow(QPointF(320, 180), QPointF(520, 240), QColor("#4C8DF6"), 6);
+        model.addShape(false, QPointF(560, 120), QPointF(740, 240), QColor("#FFD60A"), 4);
+        model.addShape(true, QPointF(320, 320), QPointF(520, 460), QColor("#BF5AF2"), 4);
+        const int erased = model.eraseAt(QPointF(420, 210));
+        const bool undoOk = model.undo();
+        const bool redoOk = model.redo();
+        // Round 2: multiline text, update (text/color/size) + move, selection clip.
+        model.addText(QPointF(120, 300), QStringLiteral("第一行\nSecond line"), QColor("#FFFFFF"), 24);
+        const int textIdx = model.count() - 1;
+        const QRectF boundsBefore = CaptureModel::textBounds(model.itemAt(textIdx));
+        const bool multiLine = boundsBefore.height() > 24.0 * 1.5;
+        const bool updated = model.updateText(textIdx, QStringLiteral("改色\n改字号"), QColor("#FF9F0A"), 36);
+        const bool moved = model.moveItem(textIdx, QPointF(140, 310));
+        model.addShape(false, QPointF(-40, -40), QPointF(40, 40), QColor("#30D158"), 4);
+        QImage base(800, 600, QImage::Format_ARGB32_Premultiplied);
+        base.fill(QColor("#202124"));
+        const QImage out = model.render(QRect(0, 0, 800, 600), base);
+        const bool saved = !out.isNull() && out.save(parser.value(captureRenderProbeOpt), "PNG");
+        const QImage cropped = model.render(QRect(100, 100, 400, 300));
+        QJsonObject root;
+        root.insert(QStringLiteral("ok"), saved && multiLine && updated && moved);
+        root.insert(QStringLiteral("erased"), erased);
+        root.insert(QStringLiteral("undo"), undoOk);
+        root.insert(QStringLiteral("redo"), redoOk);
+        root.insert(QStringLiteral("width"), out.width());
+        root.insert(QStringLiteral("height"), out.height());
+        root.insert(QStringLiteral("items"), model.count());
+        root.insert(QStringLiteral("multiLine"), multiLine);
+        root.insert(QStringLiteral("textHeight"), boundsBefore.height());
+        root.insert(QStringLiteral("updated"), updated);
+        root.insert(QStringLiteral("moved"), moved);
+        root.insert(QStringLiteral("cropWidth"), cropped.width());
+        root.insert(QStringLiteral("cropHeight"), cropped.height());
+        writeJsonFile(parser.value(captureRenderProbeOpt) + QStringLiteral(".json"), root);
+        return saved ? 0 : 1;
+    }
+
+    if (parser.isSet(captureSelectionProbeOpt)) {
+        using namespace SelectionGeometry;
+        const QRect bounds(0, 0, 1000, 800);
+        const QRect base(100, 100, 200, 150);
+        const QRect movedClamped = moveBy(base, QPointF(-500, -500), bounds);
+        const QRect movedFree = moveBy(base, QPointF(50, 25), bounds);
+        const QRect resizedRight = resize(base, Right, QPointF(400, 175), false, bounds);
+        const QRect resizedMin = resize(base, Right, QPointF(110, 175), false, bounds);
+        const QRect resizedFlip = resize(base, Left, QPointF(320, 175), false, bounds);
+        const QRect resizedAspect = resize(QRect(0, 0, 200, 100), BottomRight,
+                                           QPointF(400, 150), true, bounds);
+        const QRect dragged = rectFromPoints(QPointF(300, 250), QPointF(120, 90));
+        const bool hitCorner = hitTest(base, QPointF(102, 101)) == TopLeft;
+        const bool hitCenter = hitTest(base, QPointF(200, 175)) == Move;
+        const bool hitOutside = hitTest(base, QPointF(500, 500)) == None;
+        const QPointF clampedPoint = clampPoint(base, QPointF(-10, 400));
+        QJsonObject checks;
+        checks.insert(QStringLiteral("moveClamped"), movedClamped == QRect(0, 0, 200, 150));
+        checks.insert(QStringLiteral("moveFree"), movedFree == QRect(150, 125, 200, 150));
+        checks.insert(QStringLiteral("resizeRight"), resizedRight == QRect(100, 100, 300, 150));
+        checks.insert(QStringLiteral("resizeMin"), resizedMin.width() == MinSize);
+        checks.insert(QStringLiteral("resizeFlip"), resizedFlip.left() == 300 && resizedFlip.width() >= MinSize);
+        checks.insert(QStringLiteral("resizeAspect"), resizedAspect.width() == 400 && resizedAspect.height() == 200);
+        checks.insert(QStringLiteral("dragNormalized"), dragged == QRect(120, 90, 180, 160));
+        checks.insert(QStringLiteral("hitCorner"), hitCorner);
+        checks.insert(QStringLiteral("hitCenter"), hitCenter);
+        checks.insert(QStringLiteral("hitOutside"), hitOutside);
+        checks.insert(QStringLiteral("clampedPoint"), clampedPoint == QPointF(100, 250));
+        bool allOk = true;
+        for (auto it = checks.constBegin(); it != checks.constEnd(); ++it)
+            allOk = allOk && it.value().toBool();
+        QJsonObject root;
+        root.insert(QStringLiteral("ok"), allOk);
+        root.insert(QStringLiteral("checks"), checks);
+        return writeJsonFile(parser.value(captureSelectionProbeOpt), root) ? 0 : 1;
+    }
+
+    if (parser.isSet(ocrProbeOpt)) {
+        const QString imagePath = parser.value(ocrProbeOpt);
+        const QString lang = parser.isSet(ocrLanguageOpt) ? parser.value(ocrLanguageOpt)
+                                                          : QStringLiteral("auto");
+        QVariantMap result;
+        std::thread worker([&result, imagePath, lang]() {
+            result = OcrService::recognizeFile(imagePath, lang);
+        });
+        worker.join();
+        QJsonObject root = QJsonObject::fromVariantMap(result);
+        const QStringList pos = parser.positionalArguments();
+        if (!pos.isEmpty())
+            return writeJsonFile(pos.first(), root) ? 0 : 1;
+        fputs(QJsonDocument(root).toJson(QJsonDocument::Indented).constData(), stdout);
+        return result.value(QStringLiteral("ok")).toBool() ? 0 : 1;
+    }
+
+    if (parser.isSet(recordProbeOpt)) {
+        const double seconds = parser.value(recordProbeOpt).toDouble();
+        const QStringList pos = parser.positionalArguments();
+        const QString outPath = !pos.isEmpty() ? pos.first() : QString();
+        const QString jsonPath = parser.isSet(recordProbeOutOpt)
+            ? parser.value(recordProbeOutOpt) : (outPath + QStringLiteral(".json"));
+        QJsonObject root;
+        if (outPath.isEmpty() || seconds <= 0.0) {
+            root.insert(QStringLiteral("ok"), false);
+            root.insert(QStringLiteral("error"), QStringLiteral("usage: --record-probe <seconds> <out.mp4>"));
+            writeJsonFile(jsonPath, root);
+            return 1;
+        }
+        QRect rect;
+        if (parser.isSet(recordRectOpt)) {
+            const QStringList parts = parser.value(recordRectOpt).split(QLatin1Char(','));
+            if (parts.size() == 4) {
+                rect = QRect(parts.at(0).toInt(), parts.at(1).toInt(),
+                             parts.at(2).toInt(), parts.at(3).toInt());
+            }
+        }
+        quintptr hwnd = 0;
+        if (parser.isSet(recordWindowOpt))
+            hwnd = parser.value(recordWindowOpt).toULongLong();
+        if (!rect.isValid() && hwnd == 0) {
+            const QVector<ScreenInfo> screens = ScreenSnapshot::screens();
+            if (!screens.isEmpty())
+                rect = screens.first().physicalRect;
+        }
+        const int countdownMs = parser.isSet(recordCountdownMsOpt)
+            ? parser.value(recordCountdownMsOpt).toInt() : 0;
+        qint64 countdownWallMs = 0;
+        if (countdownMs > 0) {
+            QElapsedTimer cd;
+            cd.start();
+            QEventLoop loop;
+            QTimer::singleShot(countdownMs, &loop, &QEventLoop::quit);
+            loop.exec();
+            countdownWallMs = cd.elapsed();
+        }
+        ScreenRecorder recorder;
+        RecordingRequest req;
+        req.rect = hwnd ? QRect() : rect;
+        req.hwnd = hwnd;
+        req.fps = 30;
+        req.mic = parser.isSet(recordMicOpt);
+        req.systemAudio = parser.isSet(recordSystemAudioOpt);
+        req.outputPath = outPath;
+        req.useTemp = false;
+        QString beginError;
+        QElapsedTimer wall;
+        wall.start();
+        if (!recorder.begin(req, &beginError)) {
+            root.insert(QStringLiteral("ok"), false);
+            root.insert(QStringLiteral("error"), beginError);
+            root.insert(QStringLiteral("countdownWallMs"), static_cast<double>(countdownWallMs));
+            writeJsonFile(jsonPath, root);
+            return 1;
+        }
+        const int pauseMs = parser.isSet(recordPauseMsOpt)
+            ? parser.value(recordPauseMsOpt).toInt() : 0;
+        QEventLoop loop;
+        bool finished = false;
+        bool ok = false;
+        QString finishedPath;
+        QObject::connect(&recorder, &ScreenRecorder::finished, &loop,
+                         [&](bool success, const QString &path) {
+                             finished = true;
+                             ok = success;
+                             finishedPath = path;
+                             loop.quit();
+                         });
+        const qint64 totalWall = qRound64(seconds * 1000.0) + pauseMs;
+        if (pauseMs > 0) {
+            QTimer::singleShot(250, &recorder, [&recorder]() { recorder.pause(); });
+            QTimer::singleShot(250 + pauseMs, &recorder, [&recorder]() { recorder.resume(); });
+        }
+        QTimer::singleShot(qMax<qint64>(100, totalWall), &loop, [&]() {
+            if (!finished)
+                recorder.stop();
+        });
+        QTimer::singleShot(totalWall + 4000, &loop, [&]() {
+            if (!finished) {
+                if (recorder.recording())
+                    recorder.discard();
+                loop.quit();
+            }
+        });
+        loop.exec();
+        const QVariantMap stats = recorder.stats();
+        root = QJsonObject::fromVariantMap(stats);
+        root.insert(QStringLiteral("ok"), ok && finished);
+        root.insert(QStringLiteral("path"), finishedPath);
+        root.insert(QStringLiteral("error"), recorder.lastError());
+        root.insert(QStringLiteral("wallMs"), static_cast<double>(wall.elapsed()));
+        root.insert(QStringLiteral("countdownWallMs"), static_cast<double>(countdownWallMs));
+        root.insert(QStringLiteral("countdownRequestedMs"), countdownMs);
+        root.insert(QStringLiteral("pauseMs"), pauseMs);
+        writeJsonFile(jsonPath, root);
         return ok ? 0 : 1;
     }
 
@@ -1047,6 +1411,36 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    if (parser.isSet(voiceTranscribeOpt)) {
+        QString error;
+        const QVariantMap result = VoiceService::transcribeWavForProbe(
+            parser.value(voiceTranscribeOpt), true, &error);
+        const QString out = parser.value(voiceProbeOutOpt);
+        if (!out.isEmpty())
+            writeJsonFile(out, QJsonObject::fromVariantMap(result));
+        return error.isEmpty() ? 0 : 1;
+    }
+
+    if (parser.isSet(voiceInjectFileOpt)) {
+        QFile file(parser.value(voiceInjectFileOpt));
+        if (!file.open(QIODevice::ReadOnly))
+            return 2;
+        const QString text = QString::fromUtf8(file.readAll());
+        if (parser.isSet(voiceInjectDelayOpt))
+            QThread::msleep(parser.value(voiceInjectDelayOpt).toUInt());
+        QString error;
+        const bool ok = VoiceService::injectTextProbe(text, &error);
+        const QString out = parser.value(voiceInjectOutOpt);
+        if (!out.isEmpty()) {
+            QJsonObject root;
+            root.insert(QStringLiteral("ok"), ok);
+            root.insert(QStringLiteral("error"), error);
+            root.insert(QStringLiteral("chars"), text.size());
+            writeJsonFile(out, root);
+        }
+        return ok ? 0 : 1;
+    }
+
     const bool galleryOnly = parser.isSet(galleryOpt);
     const bool allowMultiple = parser.isSet(allowMultiOpt);
 
@@ -1099,6 +1493,21 @@ int main(int argc, char **argv)
     ShellController controller(&settings, &registry, &tracker, &hook, icons);
     SystemStatus systemStatus;
     WeatherService weatherService(&settings);
+    VoiceService voice(&settings);
+    QObject::connect(&hook, &HotkeyHook::voiceTapped, &voice, [&voice, &controller]() {
+        if (controller.lockService() && controller.lockService()->overlayVisible())
+            return;
+        voice.toggle();
+    });
+    QObject::connect(&hook, &HotkeyHook::voiceCancelTapped, &voice, &VoiceService::cancel);
+    QObject::connect(&voice, &VoiceService::stateChanged, &hook, [&voice, &hook]() {
+        hook.setVoiceActive(voice.state() == QStringLiteral("listening"));
+    });
+    QObject::connect(controller.lockService(), &LockService::overlayVisibleChanged, &voice,
+                     [&voice, &controller]() {
+                         if (controller.lockService() && controller.lockService()->overlayVisible())
+                             voice.cancel();
+                     });
 
     // Hardware volume keys: the low-level hook swallows the native key before
     // Windows handles it (no native OSD, no endpoint change), then Tender
@@ -1115,11 +1524,14 @@ int main(int argc, char **argv)
             controller.showQuickFlyout(QStringLiteral("volume"));
     });
     QObject::connect(&hook, &HotkeyHook::muteTapped, &systemStatus, &SystemStatus::toggleMute);
+    QObject::connect(&hook, &HotkeyHook::captureTapped, &controller, &ShellController::requestCapture);
 
     // Declared after the controller so QML windows are destroyed first.
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.addImageProvider(QStringLiteral("capture"),
+                            new CaptureImageProvider(controller.captureService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &systemStatus);
     engine.rootContext()->setContextProperty(QStringLiteral("Weather"), &weatherService);
@@ -1131,6 +1543,8 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Picker"), controller.filePickerService());
     engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), controller.transferService());
     engine.rootContext()->setContextProperty(QStringLiteral("Desktop"), controller.desktopIconService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Capture"), controller.captureService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Voice"), &voice);
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
@@ -1162,13 +1576,19 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
             return 1;
         }
         controller.initWindows(false);
+        for (QObject *obj : engine.rootObjects()) {
+            if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+                if (win->objectName() == QStringLiteral("voiceHudWindow"))
+                    voice.setHudWindow(win);
+            }
+        }
         controller.setNoFolderRedirect(parser.isSet(noFolderRedirectOpt)
                                        || parser.isSet(redirectProbeOpt));
         controller.setNoDesktopLayer(parser.isSet(noDesktopLayerOpt));
@@ -1224,7 +1644,9 @@ int main(int argc, char **argv)
                                   parser.isSet(pickerPathOpt) ? parser.value(pickerPathOpt)
                                                               : QString(),
                                   parser.isSet(pickerRequesterOpt)
-                                      ? parser.value(pickerRequesterOpt) : QString());
+                                      ? parser.value(pickerRequesterOpt) : QString(),
+                                  parser.isSet(pickerNameOpt) ? parser.value(pickerNameOpt)
+                                                              : QString());
         if (parser.isSet(showTransferOpt))
             controller.seedDemoTransfer();
         if (openFolderRequested)
@@ -1254,6 +1676,10 @@ int main(int argc, char **argv)
             controller.showNotificationCenter();
         if (parser.isSet(showRunOpt))
             controller.showRun(parser.value(runQueryOpt));
+        if (parser.isSet(voiceStartWavOpt))
+            voice.startWithWavForProbe(parser.value(voiceStartWavOpt));
+        else if (parser.isSet(voiceStartOpt))
+            voice.start();
         if (parser.isSet(lockTestOpt)) {
             const QString pidText = parser.value(lockTestPidOpt);
             bool pidOk = false;
@@ -1265,6 +1691,145 @@ int main(int argc, char **argv)
         if (parser.isSet(unlockContextOpt))
             controller.openUnlockForPath(parser.value(unlockContextOpt),
                                          parser.value(unlockContextActionOpt));
+
+        if (parser.isSet(captureCountdownMsOpt) && controller.captureService())
+            controller.captureService()->setCountdownMs(parser.value(captureCountdownMsOpt).toInt());
+
+        if (parser.isSet(captureProbeFileOpt) && controller.captureService()) {
+            const QString probeFile = parser.value(captureProbeFileOpt);
+            CaptureService *cap = controller.captureService();
+            auto writeProbe = [cap, probeFile, &controller]() {
+                QJsonObject root;
+                root.insert(QStringLiteral("state"), cap->state());
+                root.insert(QStringLiteral("mode"), cap->mode());
+                root.insert(QStringLiteral("selectMode"), cap->selectMode());
+                const QRect sel = cap->selection();
+                QJsonObject selObj;
+                selObj.insert(QStringLiteral("x"), sel.x());
+                selObj.insert(QStringLiteral("y"), sel.y());
+                selObj.insert(QStringLiteral("w"), sel.width());
+                selObj.insert(QStringLiteral("h"), sel.height());
+                root.insert(QStringLiteral("selection"), selObj);
+                root.insert(QStringLiteral("toastVisible"), cap->toastVisible());
+                root.insert(QStringLiteral("toastText"), cap->toastText());
+                root.insert(QStringLiteral("toastFolder"), cap->toastFolder());
+                root.insert(QStringLiteral("toastFileName"), cap->toastFileName());
+                root.insert(QStringLiteral("toastError"), cap->toastError());
+                if (QQuickWindow *toastWin = controller.findQmlWindow(QStringLiteral("notificationToastWindow")))
+                    root.insert(QStringLiteral("toastWindowVisible"), toastWin->isVisible());
+                if (QQuickWindow *ov = controller.findQmlWindow(QStringLiteral("captureOverlayWindow"))) {
+                    root.insert(QStringLiteral("popover"), ov->property("popover").toString());
+                    root.insert(QStringLiteral("textEditing"), ov->property("textEditing").toBool());
+                    root.insert(QStringLiteral("recording"), ov->property("isRecording").toBool());
+                    root.insert(QStringLiteral("windowDropdownOpen"),
+                                ov->property("windowDropdownOpen").toBool());
+                    QObject *focusObj = QGuiApplication::focusObject();
+                    root.insert(QStringLiteral("focusObject"),
+                                focusObj ? focusObj->objectName() : QString());
+                    if (QObject *bar = ov->findChild<QObject *>(QStringLiteral("captureEditorBar"))) {
+                        QJsonObject barObj;
+                        barObj.insert(QStringLiteral("x"), bar->property("x").toDouble());
+                        barObj.insert(QStringLiteral("y"), bar->property("y").toDouble());
+                        barObj.insert(QStringLiteral("w"), bar->property("width").toDouble());
+                        barObj.insert(QStringLiteral("h"), bar->property("height").toDouble());
+                        barObj.insert(QStringLiteral("visible"), bar->property("visible").toBool());
+                        root.insert(QStringLiteral("editorBar"), barObj);
+                    }
+                    if (QObject *rec = ov->findChild<QObject *>(QStringLiteral("captureRecBar"))) {
+                        QJsonObject recObj;
+                        recObj.insert(QStringLiteral("x"), rec->property("x").toDouble());
+                        recObj.insert(QStringLiteral("y"), rec->property("y").toDouble());
+                        recObj.insert(QStringLiteral("w"), rec->property("width").toDouble());
+                        recObj.insert(QStringLiteral("h"), rec->property("height").toDouble());
+                        recObj.insert(QStringLiteral("visible"), rec->property("visible").toBool());
+                        root.insert(QStringLiteral("recBar"), recObj);
+                    }
+                }
+                root.insert(QStringLiteral("timestamp"),
+                            QDateTime::currentDateTime().toString(Qt::ISODateWithMs));
+                writeJsonFile(probeFile, root);
+            };
+            QObject::connect(cap, &CaptureService::stateChanged, &controller, writeProbe);
+            QObject::connect(cap, &CaptureService::selectionChanged, &controller, writeProbe);
+            QObject::connect(cap, &CaptureService::toastChanged, &controller, writeProbe);
+            auto *probeTimer = new QTimer(&controller);
+            probeTimer->setInterval(150);
+            QObject::connect(probeTimer, &QTimer::timeout, &controller, writeProbe);
+            probeTimer->start();
+            writeProbe();
+        }
+
+        if (parser.isSet(captureNowOpt))
+            controller.requestCapture(false);
+
+        if (parser.isSet(captureRebeginOpt)) {
+            const int rebeginMs = qMax(50, parser.value(captureRebeginOpt).toInt());
+            QTimer::singleShot(rebeginMs, &controller,
+                               [&controller]() { controller.requestCapture(false); });
+        }
+
+        if (parser.isSet(capturePreviewOpt)) {
+            const QString mode = parser.value(capturePreviewOpt);
+            QImage bg;
+            if (parser.isSet(capturePreviewFileOpt))
+                bg = QImage(parser.value(capturePreviewFileOpt));
+            if (bg.isNull()) {
+                bg = QImage(1280, 800, QImage::Format_RGB32);
+                QPainter painter(&bg);
+                QLinearGradient grad(0, 0, bg.width(), bg.height());
+                grad.setColorAt(0.0, QColor("#1E3A5F"));
+                grad.setColorAt(0.5, QColor("#3A2B5F"));
+                grad.setColorAt(1.0, QColor("#5F2B4A"));
+                painter.fillRect(bg.rect(), grad);
+                painter.setPen(QColor("#FFFFFF"));
+                QFont font = painter.font();
+                font.setPixelSize(44);
+                font.setWeight(QFont::DemiBold);
+                painter.setFont(font);
+                painter.drawText(QRect(0, 220, bg.width(), 80), Qt::AlignCenter,
+                                 QStringLiteral("Tender Capture Preview"));
+                font.setPixelSize(22);
+                font.setWeight(QFont::Normal);
+                painter.setFont(font);
+                painter.drawText(QRect(0, 310, bg.width(), 60), Qt::AlignCenter,
+                                 QStringLiteral("合成测试背景 · 截屏 / 录屏 / OCR"));
+                painter.end();
+            }
+            controller.beginCapturePreview(mode, bg);
+            CaptureService *cap = controller.captureService();
+            if (cap) {
+                const QString previewState = parser.isSet(capturePreviewStateOpt)
+                    ? parser.value(capturePreviewStateOpt) : QStringLiteral("selecting");
+                double sx = 0, sy = 0, sw = 0, sh = 0;
+                if (parser.isSet(capturePreviewSelectionOpt)) {
+                    const QStringList parts = parser.value(capturePreviewSelectionOpt)
+                                                  .split(QLatin1Char(','));
+                    if (parts.size() == 4) {
+                        sx = parts.at(0).toDouble();
+                        sy = parts.at(1).toDouble();
+                        sw = parts.at(2).toDouble();
+                        sh = parts.at(3).toDouble();
+                    }
+                } else if (previewState == QStringLiteral("editing")) {
+                    sx = 320;
+                    sy = 160;
+                    sw = 640;
+                    sh = 360;
+                }
+                const QString tool = parser.isSet(capturePreviewToolOpt)
+                    ? parser.value(capturePreviewToolOpt) : QString();
+                const QString popover = parser.isSet(capturePreviewPopoverOpt)
+                    ? parser.value(capturePreviewPopoverOpt) : QString();
+                const int popoverDelay = parser.isSet(capturePreviewPopoverDelayOpt)
+                    ? parser.value(capturePreviewPopoverDelayOpt).toInt() : 0;
+                cap->debugPreviewSetup(previewState, sx, sy, sw, sh, tool,
+                                       popoverDelay > 0 ? QString() : popover);
+                if (!popover.isEmpty() && popoverDelay > 0) {
+                    QTimer::singleShot(popoverDelay, &controller,
+                                       [cap, popover]() { cap->setPreviewPopover(popover); });
+                }
+            }
+        }
     }
 
     if (parser.isSet(grabWindowOpt) && parser.isSet(grabFileOpt)) {

@@ -21,6 +21,7 @@
 #include <memory>
 
 class QQuickWindow;
+class QImage;
 class QQuickCloseEvent;
 class QQmlContext;
 class QAbstractNativeEventFilter;
@@ -44,6 +45,7 @@ class LockService;
 class WallpaperService;
 class UnlockService;
 class UsageService;
+class CaptureService;
 class NearbyTransferService;
 class AwayService;
 class FileManagerService;
@@ -155,6 +157,11 @@ class ShellController : public QObject
     Q_PROPERTY(QString dragOverlayText READ dragOverlayText NOTIFY dragOverlayChanged)
     Q_PROPERTY(QString dragOverlayAction READ dragOverlayAction NOTIFY dragOverlayChanged)
     Q_PROPERTY(bool dragOverlayTrash READ dragOverlayTrash NOTIFY dragOverlayChanged)
+    Q_PROPERTY(bool capturePrtscEnabled READ capturePrtscEnabled WRITE setCapturePrtscEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(QString captureScreenshotDir READ captureScreenshotDir NOTIFY settingsChanged)
+    Q_PROPERTY(QString captureRecordDir READ captureRecordDir NOTIFY settingsChanged)
+    Q_PROPERTY(int captureRecordFps READ captureRecordFps WRITE setCaptureRecordFps NOTIFY settingsChanged)
+    Q_PROPERTY(QString captureOcrLanguage READ captureOcrLanguage WRITE setCaptureOcrLanguage NOTIFY settingsChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -169,8 +176,23 @@ public:
     WallpaperService *wallpaperService() const { return m_wallpaper; }
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
+    CaptureService *captureService() const { return m_capture; }
     NearbyTransferService *nearbyService() const { return m_nearby; }
     AwayService *awayService() const { return m_away; }
+    void requestCapture(bool windowMode);
+    void beginCapturePreview(const QString &mode, const QImage &image);
+    void showCaptureOverlays();
+    void hideCaptureOverlays();
+    Q_INVOKABLE void pickCaptureDir(const QString &kind);
+    Q_INVOKABLE void pickCaptureSaveDir();
+    bool capturePrtscEnabled() const;
+    void setCapturePrtscEnabled(bool enabled);
+    QString captureScreenshotDir() const;
+    QString captureRecordDir() const;
+    int captureRecordFps() const;
+    void setCaptureRecordFps(int fps);
+    QString captureOcrLanguage() const;
+    void setCaptureOcrLanguage(const QString &language);
     FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
     bool desktopIconsEnabled() const;
@@ -223,7 +245,8 @@ public:
     FileTransferService *transferService() const { return m_transfer; }
     Q_INVOKABLE void openPicker(const QString &mode, const QString &filter = QString(),
                                 const QString &startDir = QString(),
-                                const QString &requester = QString());
+                                const QString &requester = QString(),
+                                const QString &suggestedName = QString());
     Q_INVOKABLE void showTransferWindow();
     Q_INVOKABLE void closeTransferWindow();
     Q_INVOKABLE void minimizeTransferWindow();
@@ -396,6 +419,8 @@ public:
     Q_INVOKABLE void activateNotification(uint id);
     Q_INVOKABLE void dismissNotification(uint id);
     Q_INVOKABLE void hideNotification(uint id);
+    Q_INVOKABLE void activateCaptureNotification();
+    Q_INVOKABLE void dismissCaptureToast();
     Q_INVOKABLE void showTestNotification();
     Q_INVOKABLE void setHotkeyRunEnabled(bool enabled);
     Q_INVOKABLE void setHotkeyTaskMgrEnabled(bool enabled);
@@ -491,6 +516,7 @@ signals:
     void fileSearchStateChanged();
     void notifyStateChanged();
     void notificationsChanged();
+    void captureToastDismissRequested();
     void runStateChanged();
     void taskManagerChanged();
     void taskManagerErrorChanged();
@@ -593,7 +619,8 @@ private:
     QAbstractNativeEventFilter *m_nativeFilter = nullptr;
     QSet<quintptr> m_fileWindowHwnds;
     void openPickerInternal(const QString &mode, const QString &filter, const QString &startDir,
-                            const QString &requester, const QString &context);
+                            const QString &requester, const QString &context,
+                            const QString &suggestedName = QString());
     void handlePickerResult(bool accepted, const QString &path);
     void updateShellWatcher();
     void updateDialogWatcher();
@@ -635,8 +662,11 @@ private:
     WallpaperService *m_wallpaper = nullptr;
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
+    CaptureService *m_capture = nullptr;
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
+    QList<QQuickWindow *> m_captureOverlays;
+    int m_captureToastSerial = 0;
     FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
     FileManagerService *m_desktopUndo = nullptr; // desktop-initiated task undo stack (Ctrl+Z on desktop)
     QPointer<FileManagerService> m_activeFile; // service of the active/last active file window

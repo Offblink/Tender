@@ -71,6 +71,8 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::switcherWinTabChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::mediaKeysEnabledChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyExplorerChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::captureChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::voiceChanged, this, &HotkeyHook::updateEnabled);
 }
 
 HotkeyHook::~HotkeyHook()
@@ -100,7 +102,9 @@ void HotkeyHook::updateEnabled()
                            m_settings->hotkeySettings() == QStringLiteral("win+s"),
                            m_settings->hotkeyNotifications() == QStringLiteral("win+n"),
                            m_settings->mediaKeysEnabled(),
-                           m_settings->hotkeyExplorer() == QStringLiteral("win+e"));
+                           m_settings->hotkeyExplorer() == QStringLiteral("win+e"),
+                           m_settings->capturePrtsc(),
+                           m_settings->voiceWinH());
     }
     applyInjections(releases);
 }
@@ -437,6 +441,12 @@ void HotkeyHook::setDesktopActive(bool active)
     m_state.setDesktopActive(active);
 }
 
+void HotkeyHook::setVoiceActive(bool active)
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    m_state.setVoiceActive(active);
+}
+
 bool HotkeyHook::winDown() const
 {
     std::lock_guard<std::mutex> lock(g_stateMutex);
@@ -477,6 +487,14 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit explorerTapped();
     else if (action == QStringLiteral("showDesktop"))
         emit showDesktopTapped();
+    else if (action == QStringLiteral("capture"))
+        emit captureTapped(false);
+    else if (action == QStringLiteral("captureWindow"))
+        emit captureTapped(true);
+    else if (action == QStringLiteral("voice"))
+        emit voiceTapped();
+    else if (action == QStringLiteral("voiceCancel"))
+        emit voiceCancelTapped();
     else if (action == QStringLiteral("winSnapLeft"))
         emit windowSnapRequested(QStringLiteral("left"));
     else if (action == QStringLiteral("winSnapRight"))

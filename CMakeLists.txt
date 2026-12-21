@@ -15,6 +15,12 @@ if(NOT EXISTS "${TENDER_OPENCV_ROOT}/include/opencv2/core.hpp")
     message(FATAL_ERROR "OpenCV not found at TENDER_OPENCV_ROOT=${TENDER_OPENCV_ROOT}")
 endif()
 
+set(TENDER_SHERPA_ROOT "C:/Users/37549/Tools/sherpa-onnx-2.0.4" CACHE PATH
+    "sherpa-onnx prebuilt directory (include/, lib/sherpa-onnx-c-api.lib, lib/*.dll)")
+if(NOT EXISTS "${TENDER_SHERPA_ROOT}/include/sherpa-onnx/c-api/c-api.h")
+    message(FATAL_ERROR "sherpa-onnx not found at TENDER_SHERPA_ROOT=${TENDER_SHERPA_ROOT}")
+endif()
+
 set(APP_SOURCES
     src/core/Settings.h
     src/core/Settings.cpp
@@ -89,6 +95,22 @@ set(APP_SOURCES
     src/core/UnlockService.cpp
     src/core/UsageService.h
     src/core/UsageService.cpp
+    src/core/CaptureModel.h
+    src/core/CaptureModel.cpp
+    src/core/CaptureWindowList.h
+    src/core/CaptureWindowList.cpp
+    src/core/ScreenSnapshot.h
+    src/core/ScreenSnapshot.cpp
+    src/core/OcrService.h
+    src/core/OcrService.cpp
+    src/core/ScreenRecorder.h
+    src/core/ScreenRecorder.cpp
+    src/core/CaptureService.h
+    src/core/CaptureService.cpp
+    src/core/VoicePunctuation.h
+    src/core/VoicePunctuation.cpp
+    src/core/VoiceService.h
+    src/core/VoiceService.cpp
     src/core/HotspotController.h
     src/core/HotspotController.cpp
     src/core/NearbyCrypto.h
@@ -153,6 +175,8 @@ set(QML_FILES
     qml/NotificationCenter.qml
     qml/RunWindow.qml
     qml/UnlockWindow.qml
+    qml/CaptureOverlay.qml
+    qml/VoiceHud.qml
     qml/FileWindow.qml
     qml/DesktopLayer.qml
     qml/FilePickerWindow.qml
@@ -233,14 +257,23 @@ if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
     endif()
 endif()
 target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
-target_include_directories(Tender PRIVATE src "${TENDER_OPENCV_ROOT}/include")
+target_include_directories(Tender PRIVATE src "${TENDER_OPENCV_ROOT}/include" "${TENDER_SHERPA_ROOT}/include")
 target_link_libraries(Tender PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network
     "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
+    "${TENDER_SHERPA_ROOT}/lib/sherpa-onnx-c-api.lib"
+    "${TENDER_SHERPA_ROOT}/lib/onnxruntime.lib"
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
     runtimeobject windowsapp wlanapi iphlpapi bthprops uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
+    mfreadwrite avrt mmdevapi
 )
+foreach(_sherpa_dll sherpa-onnx-c-api.dll onnxruntime.dll onnxruntime_providers_shared.dll)
+    add_custom_command(TARGET Tender POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${TENDER_SHERPA_ROOT}/lib/${_sherpa_dll}"
+            "$<TARGET_FILE_DIR:Tender>/${_sherpa_dll}")
+endforeach()
 
 # ---- tests ----
 option(BUILD_TESTING "Build tests" ON)
@@ -250,6 +283,7 @@ if(BUILD_TESTING)
     qt_add_executable(TenderTests
         tests/test_core.cpp
         src/core/Settings.h src/core/Settings.cpp
+        src/core/VoicePunctuation.h src/core/VoicePunctuation.cpp
         src/core/Win32Util.h src/core/Win32Util.cpp
         src/core/SearchService.h src/core/SearchService.cpp
         src/core/Pinyin.h src/core/Pinyin.cpp src/core/PinyinData.inc
@@ -282,6 +316,10 @@ if(BUILD_TESTING)
         src/core/IconProvider.h src/core/IconProvider.cpp
         src/core/AppRegistry.h src/core/AppRegistry.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
+        src/core/CaptureModel.h src/core/CaptureModel.cpp
+        src/core/CaptureWindowList.h src/core/CaptureWindowList.cpp
+        src/core/ScreenSnapshot.h src/core/ScreenSnapshot.cpp
+        src/core/OcrService.h src/core/OcrService.cpp
         src/core/NearbyCrypto.h src/core/NearbyCrypto.cpp
         src/core/NearbyProtocol.h src/core/NearbyProtocol.cpp
         src/core/NearbyStore.h src/core/NearbyStore.cpp
@@ -295,11 +333,17 @@ if(BUILD_TESTING)
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")
+    if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+        set(_cppwinrt_inc_tests "${_winsdk_inc}/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
+        if(EXISTS "${_cppwinrt_inc_tests}")
+            target_include_directories(TenderTests PRIVATE "${_cppwinrt_inc_tests}")
+        endif()
+    endif()
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
-        bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys uuid uiautomationcore
-        crypt32 mfplat mf mfuuid)
+        bcrypt rstrtmgr ntdll shell32 user32 gdi32 dwmapi ole32 advapi32 propsys uuid uiautomationcore
+        windowsapp crypt32 mfplat mf mfuuid)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin;PATH=path_list_prepend:${TENDER_OPENCV_ROOT}/x64/vc16/bin")

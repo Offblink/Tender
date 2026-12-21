@@ -27,6 +27,8 @@ public:
     static constexpr int KeyR = 0x52;
     static constexpr int KeyT = 0x54;
     static constexpr int KeyN = 0x4E;
+    static constexpr int KeyH = 0x48;
+    static constexpr int KeySnapshot = 0x2C;
     static constexpr int KeyVolumeMute = 0xAD;
     static constexpr int KeyVolumeDown = 0xAE;
     static constexpr int KeyVolumeUp = 0xAF;
@@ -56,7 +58,10 @@ public:
     void setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled = false,
                     bool taskMgrEnabled = false, bool settingsEnabled = false,
                     bool notificationsEnabled = false, bool mediaKeysEnabled = true,
-                    bool explorerEnabled = false);
+                    bool explorerEnabled = false, bool captureEnabled = true,
+                    bool voiceEnabled = false);
+    /// True while Tender's voice HUD is listening: Esc cancels dictation.
+    void setVoiceActive(bool active) { m_voiceActive = active; }
     /// When true, Win+Arrow is handled as Tender file-window snap actions
     /// (left/right half, maximize, restore/minimize) instead of being
     /// forwarded to the OS.
@@ -99,6 +104,9 @@ private:
     bool m_notificationsEnabled = false;
     bool m_mediaKeysEnabled = true;
     bool m_explorerEnabled = false;
+    bool m_captureEnabled = true;
+    bool m_voiceEnabled = false;
+    bool m_voiceActive = false;
     bool m_windowSnapEnabled = false;
     bool m_desktopPagingEnabled = false;
     bool m_desktopActive = false;
@@ -113,6 +121,8 @@ private:
     bool m_runKeyDown = false;
     bool m_notificationsKeyDown = false;
     bool m_showDesktopKeyDown = false;
+    bool m_snapshotKeyDown = false;
+    bool m_voiceKeyDown = false;
 
     bool m_altDown = false;
     bool m_altCombo = false;

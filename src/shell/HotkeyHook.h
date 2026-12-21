@@ -35,6 +35,8 @@ public:
     /// Thread-safe: enables Win+PgUp/PgDn and Win+1..9 desktop-page actions.
     void setDesktopPagingEnabled(bool enabled);
     void setDesktopActive(bool active);
+    /// Thread-safe: true while dictation is active so Esc cancels it.
+    void setVoiceActive(bool active);
     /// Thread-safe: true while the hook holds Win down (for Win+wheel).
     bool winDown() const;
     /// Thread-safe: mark the current Win hold as a consumed combo.
@@ -56,6 +58,9 @@ signals:
     void muteTapped();
     void explorerTapped();
     void showDesktopTapped();
+    void captureTapped(bool windowMode);
+    void voiceTapped();
+    void voiceCancelTapped();
     void windowSnapRequested(const QString &direction);
     void desktopPageRequested(const QString &command);
     void winTabShow();

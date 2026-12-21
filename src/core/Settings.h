@@ -167,6 +167,34 @@ public:
     bool usageEnabled() const;
     void setUsageEnabled(bool value);
 
+    // Voice input (Win+H dictation)
+    bool voiceWinH() const;
+    void setVoiceWinH(bool value);
+    bool voiceAutoPunctuation() const;
+    void setVoiceAutoPunctuation(bool value);
+
+    // Capture (PrtSc screenshot / recording / OCR)
+    bool capturePrtsc() const;
+    void setCapturePrtsc(bool value);
+    QString captureLastMode() const;
+    void setCaptureLastMode(const QString &value);
+    QString captureLastSelect() const;
+    void setCaptureLastSelect(const QString &value);
+    QString captureScreenshotDir() const;
+    void setCaptureScreenshotDir(const QString &value);
+    QString captureRecordDir() const;
+    void setCaptureRecordDir(const QString &value);
+    int captureRecordFps() const;
+    void setCaptureRecordFps(int value);
+    bool captureRecordSystemAudio() const;
+    void setCaptureRecordSystemAudio(bool value);
+    bool captureRecordMic() const;
+    void setCaptureRecordMic(bool value);
+    QString captureOcrLanguage() const;
+    void setCaptureOcrLanguage(const QString &value);
+    QString captureColor(const QString &tool) const;
+    void setCaptureColor(const QString &tool, const QString &hex);
+
     // Nearby transfer
     bool nearbyEnabled() const;
     void setNearbyEnabled(bool value);
@@ -180,6 +208,8 @@ public:
     void setNearbyLastDir(const QString &value);
 
 signals:
+    void voiceChanged();
+    void captureChanged();
     void nearbyChanged();
     void accentChanged();
     void themeModeChanged();

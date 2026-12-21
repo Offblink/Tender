@@ -901,6 +901,180 @@ void Settings::setUsageEnabled(bool value)
     emit usageEnabledChanged();
 }
 
+bool Settings::voiceWinH() const
+{
+    return m_settings.value(QStringLiteral("voice.winH"), true).toBool();
+}
+
+void Settings::setVoiceWinH(bool value)
+{
+    if (voiceWinH() == value)
+        return;
+    m_settings.setValue(QStringLiteral("voice.winH"), value);
+    m_settings.sync();
+    emit voiceChanged();
+}
+
+bool Settings::voiceAutoPunctuation() const
+{
+    return m_settings.value(QStringLiteral("voice.autoPunctuation"), true).toBool();
+}
+
+void Settings::setVoiceAutoPunctuation(bool value)
+{
+    if (voiceAutoPunctuation() == value)
+        return;
+    m_settings.setValue(QStringLiteral("voice.autoPunctuation"), value);
+    m_settings.sync();
+    emit voiceChanged();
+}
+
+bool Settings::capturePrtsc() const
+{
+    return m_settings.value(QStringLiteral("capture.prtsc"), true).toBool();
+}
+
+void Settings::setCapturePrtsc(bool value)
+{
+    if (capturePrtsc() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.prtsc"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+QString Settings::captureLastMode() const
+{
+    return m_settings.value(QStringLiteral("capture.lastMode"), QStringLiteral("screenshot")).toString();
+}
+
+void Settings::setCaptureLastMode(const QString &value)
+{
+    if (captureLastMode() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.lastMode"), value);
+    emit captureChanged();
+}
+
+QString Settings::captureLastSelect() const
+{
+    return m_settings.value(QStringLiteral("capture.lastSelect"), QStringLiteral("rect")).toString();
+}
+
+void Settings::setCaptureLastSelect(const QString &value)
+{
+    if (captureLastSelect() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.lastSelect"), value);
+    emit captureChanged();
+}
+
+QString Settings::captureScreenshotDir() const
+{
+    return m_settings.value(QStringLiteral("capture.screenshotDir"), QString()).toString();
+}
+
+void Settings::setCaptureScreenshotDir(const QString &value)
+{
+    if (captureScreenshotDir() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.screenshotDir"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+QString Settings::captureRecordDir() const
+{
+    return m_settings.value(QStringLiteral("capture.recordDir"), QString()).toString();
+}
+
+void Settings::setCaptureRecordDir(const QString &value)
+{
+    if (captureRecordDir() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.recordDir"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+int Settings::captureRecordFps() const
+{
+    const int fps = m_settings.value(QStringLiteral("capture.recordFps"), 30).toInt();
+    return fps == 60 ? 60 : 30;
+}
+
+void Settings::setCaptureRecordFps(int value)
+{
+    const int normalized = value == 60 ? 60 : 30;
+    if (captureRecordFps() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("capture.recordFps"), normalized);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+bool Settings::captureRecordSystemAudio() const
+{
+    return m_settings.value(QStringLiteral("capture.recordSystemAudio"), true).toBool();
+}
+
+void Settings::setCaptureRecordSystemAudio(bool value)
+{
+    if (captureRecordSystemAudio() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.recordSystemAudio"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+bool Settings::captureRecordMic() const
+{
+    return m_settings.value(QStringLiteral("capture.recordMic"), false).toBool();
+}
+
+void Settings::setCaptureRecordMic(bool value)
+{
+    if (captureRecordMic() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.recordMic"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+QString Settings::captureOcrLanguage() const
+{
+    return m_settings.value(QStringLiteral("capture.ocrLanguage"), QStringLiteral("auto")).toString();
+}
+
+void Settings::setCaptureOcrLanguage(const QString &value)
+{
+    if (captureOcrLanguage() == value)
+        return;
+    m_settings.setValue(QStringLiteral("capture.ocrLanguage"), value);
+    m_settings.sync();
+    emit captureChanged();
+}
+
+QString Settings::captureColor(const QString &tool) const
+{
+    const QString key = QStringLiteral("capture.color.") + tool;
+    const QString fallback = tool == QStringLiteral("pen") ? QString()
+                         : (tool == QStringLiteral("text") || tool == QStringLiteral("arrow")
+                                ? QStringLiteral("#FFFFFF") : QString());
+    return m_settings.value(key, fallback).toString();
+}
+
+void Settings::setCaptureColor(const QString &tool, const QString &hex)
+{
+    if (tool.isEmpty())
+        return;
+    const QString key = QStringLiteral("capture.color.") + tool;
+    if (captureColor(tool) == hex)
+        return;
+    m_settings.setValue(key, hex);
+    emit captureChanged();
+}
+
 bool Settings::nearbyEnabled() const
 {
     return m_settings.value(QStringLiteral("nearby.enabled"), false).toBool();

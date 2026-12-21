@@ -36,6 +36,13 @@
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/VoicePunctuation.h"
+#include "core/CaptureModel.h"
+#include "core/CaptureWindowList.h"
+#include "core/CaptureEscape.h"
+#include "core/OcrService.h"
+#include "core/ScreenSnapshot.h"
+#include "core/SelectionGeometry.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
 #include "core/Win32Util.h"
@@ -277,6 +284,18 @@ private slots:
     void usageStoreQueriesAndLegacyImport();
     void connectivityGlyph();
     void attentionTrackerShellMessages();
+    void hotkeyCapturePrtsc();
+    void settingsCaptureDefaultsAndPersistence();
+    void hotkeyVoiceWinH();
+    void voicePunctuationRules();
+    void settingsVoiceDefaultsAndPersistence();
+    void captureModelUndoEraseAndRender();
+    void captureWindowFilterPredicate();
+    void screenSnapshotMapping();
+    void ocrJoinLines();
+    void selectionGeometryMoveResize();
+    void captureModelTextEditMoveAndBatch();
+    void captureEscapeLayering();
     void nearbyCryptoPrimitives();
     void nearbyProtocolFramesAndNames();
     void nearbyStoreIdentityTrustAndPersistence();
@@ -3839,6 +3858,21 @@ void TestCore::filePickerFiltersAndProbe()
              QStringLiteral("选择此文件夹"));
     QCOMPARE(FilePickerService::primaryTextForMode(QStringLiteral("pickIcon")),
              QStringLiteral("使用此图标"));
+    QCOMPARE(FilePickerService::primaryTextForMode(QStringLiteral("saveFile")),
+             QStringLiteral("保存"));
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("")).size() > 0);
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("a<b.png")).size() > 0);
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("CON.txt")).size() > 0);
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("note.txt")).size() > 0);
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("bad.")).size() > 0);
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("shot.png")).isEmpty());
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("shot.JPG")).isEmpty());
+    QVERIFY(FilePickerService::validateSaveFileName(QStringLiteral("shot")).isEmpty());
+    QCOMPARE(FilePickerService::completeSaveFileName(QStringLiteral("shot")),
+             QStringLiteral("shot.png"));
+    QCOMPARE(FilePickerService::completeSaveFileName(QStringLiteral("shot.jpg")),
+             QStringLiteral("shot.jpg"));
+    QVERIFY(FilePickerService::completeSaveFileName(QStringLiteral("shot.txt")).isEmpty());
 
     const QStringList parsed = FilePickerService::parseFilter(QStringLiteral("*.EXE; lnk|txt"));
     QCOMPARE(parsed, QStringList({QStringLiteral("exe"), QStringLiteral("lnk"),
@@ -4063,6 +4097,46 @@ void TestCore::filePickerServiceSelectionAndAccept()
         QVERIFY(picker.canBack());
         picker.back();
         QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+
+        // saveFile mode: suggested name, validation, extension completion,
+        // overwrite warning and picking an existing file as the file name.
+        picker.open(QStringLiteral("saveFile"), QStringLiteral("png;jpg;jpeg"), dir,
+                    QStringLiteral("Screenshot_1.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(picker.fileName(), QStringLiteral("Screenshot_1.png"));
+        QVERIFY(picker.confirmEnabled());
+        QCOMPARE(picker.saveFilePath(),
+                 QDir(dir).filePath(QStringLiteral("Screenshot_1.png")));
+        picker.setFileName(QStringLiteral("custom"));
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("custom.png")));
+        picker.setFileName(QStringLiteral("bad|name.png"));
+        QVERIFY(!picker.confirmEnabled());
+        QVERIFY(!picker.statusText().isEmpty());
+        picker.setFileName(QStringLiteral("custom.jpg"));
+        QVERIFY(picker.confirmEnabled());
+        writeFile(QStringLiteral("custom.jpg"));
+        QVERIFY(picker.statusText().contains(QStringLiteral("覆盖")));
+        picker.setFileName(QStringLiteral("fresh"));
+        const int beforeSave = pickedSpy.count();
+        picker.accept();
+        QCOMPARE(pickedSpy.count(), beforeSave + 1);
+        QCOMPARE(pickedSpy.last().at(0).toString(),
+                 QDir(dir).filePath(QStringLiteral("fresh.png")));
+
+        picker.open(QStringLiteral("saveFile"), QStringLiteral("png;jpg;jpeg"), dir,
+                    QStringLiteral("x.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir
+                                     && model->count() >= 1,
+                                 5000);
+        int rowJpg = -1;
+        for (int r = 0; r < model->count(); ++r) {
+            if (model->index(r, 0).data(FileListModel::NameRole).toString()
+                == QStringLiteral("custom.jpg"))
+                rowJpg = r;
+        }
+        QVERIFY(rowJpg >= 0);
+        picker.selectRow(rowJpg, false, false);
+        QCOMPARE(picker.fileName(), QStringLiteral("custom.jpg"));
         picker.cancel();
     }
     if (SUCCEEDED(comHr))
@@ -6742,6 +6816,402 @@ void TestCore::transferPromptSerializationAndCancelAll()
         CoUninitialize();
 }
 
+void TestCore::hotkeyCapturePrtsc()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true);
+
+    auto r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("capture"));
+    QVERIFY(r.inject.isEmpty());
+    // Auto-repeat while held: swallow but do not re-fire.
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeySnapshot, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Alt+PrtSc -> window capture mode.
+    st.onKey(HotkeyState::KeyLMenu, true, false);
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("captureWindow"));
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+    st.onKey(HotkeyState::KeyLMenu, false, false);
+
+    // Shift/Ctrl combos pass through untouched.
+    st.onKey(HotkeyState::KeyLShift, true, false);
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+    st.onKey(HotkeyState::KeyLShift, false, false);
+
+    st.onKey(HotkeyState::KeyLControl, true, false);
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+    st.onKey(HotkeyState::KeyLControl, false, false);
+
+    // Win+PrtSc is forwarded, not turned into a Tender capture action.
+    st.onKey(HotkeyState::KeyLWin, true, false);
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.swallow);
+    QVERIFY(!r.inject.isEmpty());
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Disabled capture lets the key reach Windows.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false, true, false, false);
+    r = off.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Injected events never trigger.
+    r = st.onKey(HotkeyState::KeySnapshot, true, true);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // reset() clears the latch so the next press fires again.
+    st.onKey(HotkeyState::KeySnapshot, true, false);
+    st.reset();
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QCOMPARE(r.action, QStringLiteral("capture"));
+}
+
+void TestCore::settingsCaptureDefaultsAndPersistence()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.capturePrtsc(), true);
+        QCOMPARE(s.captureLastMode(), QStringLiteral("screenshot"));
+        QCOMPARE(s.captureLastSelect(), QStringLiteral("rect"));
+        QCOMPARE(s.captureScreenshotDir(), QString());
+        QCOMPARE(s.captureRecordDir(), QString());
+        QCOMPARE(s.captureRecordFps(), 30);
+        QCOMPARE(s.captureRecordSystemAudio(), true);
+        QCOMPARE(s.captureRecordMic(), false);
+        QCOMPARE(s.captureOcrLanguage(), QStringLiteral("auto"));
+        QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#FFFFFF"));
+        QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#FFFFFF"));
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+
+        s.setCapturePrtsc(false);
+        s.setCaptureLastMode(QStringLiteral("record"));
+        s.setCaptureLastSelect(QStringLiteral("window"));
+        s.setCaptureScreenshotDir(QStringLiteral("C:/Shots"));
+        s.setCaptureRecordDir(QStringLiteral("C:/Vids"));
+        s.setCaptureRecordFps(60);
+        s.setCaptureRecordFps(45); // normalized to 30/60
+        s.setCaptureRecordFps(60);
+        s.setCaptureRecordSystemAudio(false);
+        s.setCaptureRecordMic(true);
+        s.setCaptureOcrLanguage(QStringLiteral("zh-Hans-CN"));
+        s.setCaptureColor(QStringLiteral("text"), QStringLiteral("#123456"));
+    }
+    {
+        Settings s;
+        QCOMPARE(s.capturePrtsc(), false);
+        QCOMPARE(s.captureLastMode(), QStringLiteral("record"));
+        QCOMPARE(s.captureLastSelect(), QStringLiteral("window"));
+        QCOMPARE(s.captureScreenshotDir(), QStringLiteral("C:/Shots"));
+        QCOMPARE(s.captureRecordDir(), QStringLiteral("C:/Vids"));
+        QCOMPARE(s.captureRecordFps(), 60);
+        QCOMPARE(s.captureRecordSystemAudio(), false);
+        QCOMPARE(s.captureRecordMic(), true);
+        QCOMPARE(s.captureOcrLanguage(), QStringLiteral("zh-Hans-CN"));
+        QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#123456"));
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::captureModelUndoEraseAndRender()
+{
+    CaptureModel model;
+    QVERIFY(!model.canUndo());
+    QVERIFY(!model.undo());
+    QVERIFY(!model.redo());
+
+    model.addText(QPointF(20, 20), QStringLiteral("Hi"), QColor("#FF0000"), 24);
+    model.addPenStroke({QPointF(10, 60), QPointF(60, 60)}, QColor("#00FF00"), 6);
+    model.addArrow(QPointF(100, 100), QPointF(200, 100), QColor("#0000FF"), 6);
+    model.addShape(false, QPointF(250, 40), QPointF(330, 120), QColor("#FFFF00"), 4);
+    model.addShape(true, QPointF(350, 40), QPointF(430, 120), QColor("#FF00FF"), 4);
+    QCOMPARE(model.count(), 5);
+    QVERIFY(model.canUndo());
+    QVERIFY(!model.canRedo());
+
+    // Object eraser removes the topmost hit item (arrow shaft).
+    QCOMPARE(model.eraseAt(QPointF(150, 100)), 1);
+    QCOMPARE(model.count(), 4);
+    QVERIFY(model.undo());
+    QCOMPARE(model.count(), 5);
+    QVERIFY(model.redo());
+    QCOMPARE(model.count(), 4);
+
+    // A new annotation clears the redo stack.
+    model.addText(QPointF(10, 200), QStringLiteral("new"), QColor("#FFFFFF"), 18);
+    QVERIFY(!model.canRedo());
+    QCOMPARE(model.count(), 5);
+
+    // Segment eraser sweeps multiple intersecting objects.
+    const int swept = model.eraseAlong(QPointF(0, 60), QPointF(320, 60));
+    QVERIFY(swept >= 2);
+
+    while (model.undo()) {}
+    QCOMPARE(model.count(), 0);
+    QVERIFY(!model.canUndo());
+
+    // Render output size matches selection and paints item colors.
+    model.addPenStroke({QPointF(10, 10), QPointF(120, 10)}, QColor("#FF0000"), 8);
+    model.addText(QPointF(20, 60), QStringLiteral("AB"), QColor("#00FF00"), 30);
+    QImage base(400, 300, QImage::Format_ARGB32_Premultiplied);
+    base.fill(Qt::black);
+    const QImage img = model.render(QRect(0, 0, 400, 300), base);
+    QCOMPARE(img.size(), QSize(400, 300));
+    QVERIFY(qRed(img.pixel(60, 10)) > 180);
+    bool sawGreen = false;
+    for (int y = 60; y < 100 && !sawGreen; ++y) {
+        for (int x = 20; x < 80; ++x) {
+            const QRgb c = img.pixel(x, y);
+            if (qGreen(c) > 150 && qRed(c) < 100) {
+                sawGreen = true;
+                break;
+            }
+        }
+    }
+    QVERIFY(sawGreen);
+
+    // Cropped selection offset translates items.
+    const QImage crop = model.render(QRect(0, 0, 80, 80));
+    QCOMPARE(crop.size(), QSize(80, 80));
+
+    // History cap keeps at most 200 undo steps.
+    CaptureModel capped;
+    for (int i = 0; i < 230; ++i)
+        capped.addText(QPointF(i % 100, i % 100), QStringLiteral("x"), Qt::white, 12);
+    int undos = 0;
+    while (capped.undo()) {
+        if (++undos > 250)
+            break;
+    }
+    QVERIFY(undos >= 199 && undos <= 200);
+}
+
+void TestCore::captureWindowFilterPredicate()
+{
+    using W = CaptureWindowList;
+    // Normal visible app window.
+    QVERIFY(W::isCandidate(true, false, false, false, false, 800, 600,
+                           QStringLiteral("Notepad"), QStringLiteral("note.txt"), false));
+    // Hidden, cloaked, minimized, own process, zero size.
+    QVERIFY(!W::isCandidate(false, false, false, false, false, 800, 600,
+                            QStringLiteral("Notepad"), QStringLiteral("x"), false));
+    QVERIFY(!W::isCandidate(true, true, false, false, false, 800, 600,
+                            QStringLiteral("Notepad"), QStringLiteral("x"), false));
+    QVERIFY(!W::isCandidate(true, false, true, false, false, 800, 600,
+                            QStringLiteral("Notepad"), QStringLiteral("x"), false));
+    QVERIFY(!W::isCandidate(true, false, false, true, false, 800, 600,
+                            QStringLiteral("Notepad"), QStringLiteral("x"), false));
+    QVERIFY(!W::isCandidate(true, false, false, false, false, 0, 600,
+                            QStringLiteral("Notepad"), QStringLiteral("x"), false));
+    // Shell desktop classes are never capturable.
+    QVERIFY(!W::isCandidate(true, false, false, false, false, 1920, 1080,
+                            QStringLiteral("Progman"), QString(), false));
+    QVERIFY(!W::isCandidate(true, false, false, false, false, 1920, 40,
+                            QStringLiteral("Shell_TrayWnd"), QString(), false));
+    // Untitled tool windows are skipped; owned dialogs are allowed.
+    QVERIFY(!W::isCandidate(true, false, false, false, true, 300, 200,
+                            QStringLiteral("ToolClass"), QString(), false));
+    QVERIFY(W::isCandidate(true, false, false, false, false, 420, 240,
+                           QStringLiteral("#32770"), QStringLiteral("另存为"), true));
+    // Untitled non-tool window allowed (title falls back to process name).
+    QVERIFY(W::isCandidate(true, false, false, false, false, 640, 480,
+                           QStringLiteral("CustomClass"), QString(), false));
+}
+
+void TestCore::screenSnapshotMapping()
+{
+    const QVector<ScreenInfo> screens = ScreenSnapshot::screens();
+    QVERIFY(!screens.isEmpty());
+    const QRect virt = ScreenSnapshot::virtualPhysicalRect();
+    QVERIFY(virt.width() > 0 && virt.height() > 0);
+    for (const ScreenInfo &info : screens) {
+        QVERIFY(info.dpr > 0.0);
+        QVERIFY(info.logicalRect.width() > 0 && info.logicalRect.height() > 0);
+        QVERIFY(info.physicalRect.width() > 0 && info.physicalRect.height() > 0);
+        // The logical->physical mapping of the screen's logical rect equals
+        // its native monitor rect (within a pixel for rounding).
+        const QRect mapped = ScreenSnapshot::physicalRectFromLogical(info.logicalRect);
+        QVERIFY(qAbs(mapped.x() - info.physicalRect.x()) <= 1);
+        QVERIFY(qAbs(mapped.y() - info.physicalRect.y()) <= 1);
+        const QPoint center = ScreenSnapshot::physicalFromLogical(
+            info.logicalRect.x() + info.logicalRect.width() / 2.0,
+            info.logicalRect.y() + info.logicalRect.height() / 2.0);
+        QVERIFY(info.physicalRect.contains(center));
+    }
+    const QPoint p = ScreenSnapshot::physicalFromLogical(screens.first().logicalRect.x() + 10,
+                                                         screens.first().logicalRect.y() + 10);
+    QVERIFY(screens.first().physicalRect.contains(p));
+}
+
+void TestCore::ocrJoinLines()
+{
+    QCOMPARE(OcrService::joinLines({QStringLiteral("Hello"), QStringLiteral("World")}),
+             QStringLiteral("Hello\nWorld"));
+    QCOMPARE(OcrService::joinLines({QStringLiteral("a"), QStringLiteral("  "),
+                                    QStringLiteral("b")}),
+             QStringLiteral("a\nb"));
+    QCOMPARE(OcrService::joinLines({}), QString());
+}
+
+void TestCore::selectionGeometryMoveResize()
+{
+    using namespace SelectionGeometry;
+    const QRect bounds(0, 0, 1000, 800);
+    const QRect base(100, 100, 200, 150);
+
+    // Move clamps to desktop bounds, free move keeps size.
+    QCOMPARE(moveBy(base, QPointF(-500, -500), bounds), QRect(0, 0, 200, 150));
+    QCOMPARE(moveBy(base, QPointF(50, 25), bounds), QRect(150, 125, 200, 150));
+    QCOMPARE(moveBy(QRect(900, 750, 200, 150), QPointF(500, 500), bounds),
+             QRect(800, 650, 200, 150));
+
+    // Edge / corner handles.
+    QCOMPARE(hitTest(base, QPointF(102, 101)), int(TopLeft));
+    QCOMPARE(hitTest(base, QPointF(299, 249)), int(BottomRight));
+    QCOMPARE(hitTest(base, QPointF(200, 100)), int(Top));
+    QCOMPARE(hitTest(base, QPointF(100, 175)), int(Left));
+    QCOMPARE(hitTest(base, QPointF(200, 175)), int(Move));
+    QCOMPARE(hitTest(base, QPointF(500, 500)), int(None));
+
+    // Resize right edge, min size, flip past the opposite edge.
+    QCOMPARE(resize(base, Right, QPointF(400, 175), false, bounds), QRect(100, 100, 300, 150));
+    QCOMPARE(resize(base, Right, QPointF(110, 175), false, bounds).width(), MinSize);
+    const QRect flipped = resize(base, Left, QPointF(320, 175), false, bounds);
+    QCOMPARE(flipped.left(), 300);
+    QVERIFY(flipped.width() >= MinSize);
+
+    // Aspect lock on a corner handle.
+    const QRect aspect = resize(QRect(0, 0, 200, 100), BottomRight, QPointF(400, 150),
+                                true, bounds);
+    QCOMPARE(aspect.size(), QSize(400, 200));
+
+    // New-drag normalization + reverse drag.
+    QCOMPARE(rectFromPoints(QPointF(300, 250), QPointF(120, 90)), QRect(120, 90, 180, 160));
+    const QRect square = rectFromPoints(QPointF(100, 100), QPointF(300, 180), true);
+    QCOMPARE(square.width(), square.height());
+
+    // Point clamp.
+    QCOMPARE(clampPoint(base, QPointF(-10, 400)), QPointF(100, 250));
+    QVERIFY(contains(base, QPointF(100, 100)));
+    QVERIFY(!contains(base, QPointF(99, 100)));
+    QCOMPARE(handleFromName(handleName(TopRight)), int(TopRight));
+    QCOMPARE(handleFromName(QStringLiteral("move")), int(Move));
+}
+
+void TestCore::captureModelTextEditMoveAndBatch()
+{
+    CaptureModel model;
+    model.addText(QPointF(20, 20), QStringLiteral("Single"), QColor("#FFFFFF"), 24);
+    const int first = 0;
+    const QRectF oneLine = CaptureModel::textBounds(model.itemAt(first));
+    model.addText(QPointF(20, 20), QStringLiteral("第一行\n第二行"), QColor("#FF0000"), 24);
+    const int second = 1;
+    const QRectF twoLines = CaptureModel::textBounds(model.itemAt(second));
+    QVERIFY(oneLine.height() > 24.0);
+    QVERIFY(twoLines.height() > oneLine.height() * 1.5);
+    QVERIFY(twoLines.width() > 0.0);
+
+    // Multi-line text hit test, top-most wins.
+    QCOMPARE(model.hitTestTextIndex(QPointF(30, 30)), second);
+    QCOMPARE(model.hitTestIndex(QPointF(30, 30)), second);
+
+    // updateText / moveItem are undoable.
+    QVERIFY(model.updateText(second, QStringLiteral("改色\n改字号"), QColor("#FF9F0A"), 36));
+    QCOMPARE(model.itemAt(second).text, QStringLiteral("改色\n改字号"));
+    QCOMPARE(model.itemAt(second).fontSize, 36.0);
+    QCOMPARE(model.itemAt(second).color, QColor("#FF9F0A"));
+    QVERIFY(model.moveItem(second, QPointF(80, 90)));
+    QCOMPARE(model.itemAt(second).points.at(0), QPointF(80, 90));
+    QVERIFY(model.undo()); // undo move
+    QCOMPARE(model.itemAt(second).points.at(0), QPointF(20, 20));
+    QVERIFY(model.undo()); // undo update
+    QCOMPARE(model.itemAt(second).text, QStringLiteral("第一行\n第二行"));
+    QVERIFY(model.redo());
+    QVERIFY(model.redo());
+    QCOMPARE(model.itemAt(second).points.at(0), QPointF(80, 90));
+    QVERIFY(model.hitTestTextIndex(QPointF(30, 30)) != second); // moved text no longer there
+
+    // Batch erase -> a single undo restores every removed object.
+    CaptureModel batch;
+    batch.addPenStroke({QPointF(10, 20), QPointF(100, 20)}, QColor("#FFFFFF"), 6);
+    batch.addPenStroke({QPointF(10, 40), QPointF(100, 40)}, QColor("#FFFFFF"), 6);
+    batch.addPenStroke({QPointF(10, 60), QPointF(100, 60)}, QColor("#FFFFFF"), 6);
+    QCOMPARE(batch.count(), 3);
+    batch.beginBatch();
+    QCOMPARE(batch.eraseAt(QPointF(50, 20)), 1);
+    QCOMPARE(batch.eraseAlong(QPointF(50, 35), QPointF(50, 65)), 2);
+    QCOMPARE(batch.count(), 0);
+    batch.endBatch();
+    QVERIFY(batch.canUndo());
+    QVERIFY(batch.undo());
+    QCOMPARE(batch.count(), 3);
+
+    // cancelBatch restores items without altering history.
+    CaptureModel cancel;
+    cancel.addText(QPointF(10, 10), QStringLiteral("keep"), QColor("#FFFFFF"), 20);
+    cancel.beginBatch();
+    QCOMPARE(cancel.eraseAt(QPointF(15, 15)), 1);
+    QCOMPARE(cancel.count(), 0);
+    cancel.cancelBatch();
+    QCOMPARE(cancel.count(), 1);
+    QCOMPARE(cancel.itemAt(0).text, QStringLiteral("keep"));
+}
+
+void TestCore::captureEscapeLayering()
+{
+    using namespace CaptureEscape;
+    LayerState s;
+    QCOMPARE(resolve(s), Action::None);
+
+    s.textEditing = true;
+    QCOMPARE(resolve(s), Action::CancelTextEdit);
+    s.textEditing = false;
+    s.dragging = true;
+    QCOMPARE(resolve(s), Action::CancelDrag);
+    s.dragging = false;
+    s.popoverOpen = true;
+    QCOMPARE(resolve(s), Action::ClosePopover);
+    s.popoverOpen = false;
+
+    s.state = QStringLiteral("selecting");
+    s.hasSelection = true;
+    QCOMPARE(resolve(s), Action::CloseOverlay);
+    s.hasSelection = false;
+    QCOMPARE(resolve(s), Action::CloseOverlay);
+
+    s.state = QStringLiteral("recording");
+    QCOMPARE(resolve(s), Action::DiscardRecording);
+    s.state = QStringLiteral("countdown");
+    QCOMPARE(resolve(s), Action::CancelCountdown);
+    s.state = QStringLiteral("ocrRunning");
+    QCOMPARE(resolve(s), Action::CancelOcr);
+    s.state = QStringLiteral("ocrResult");
+    QCOMPARE(resolve(s), Action::CloseOcrResult);
+    s.state = QStringLiteral("editing");
+    QCOMPARE(resolve(s), Action::DiscardEditing);
+}
+
 void TestCore::nearbyCryptoPrimitives()
 {
     using C = NearbyCrypto;
@@ -7381,6 +7851,127 @@ void TestCore::nearbyTransportRejectConflictAndMultiFile()
         QVERIFY(!ok);
         QVERIFY(QDir(outDir).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
+}
+
+void TestCore::hotkeyVoiceWinH()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, false, true, false, true, true);
+
+    st.onKey(HotkeyState::KeyLWin, true, false);
+    auto r = st.onKey(HotkeyState::KeyH, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("voice"));
+    QVERIFY(r.inject.isEmpty());
+    // Auto-repeat while held must not fire twice.
+    r = st.onKey(HotkeyState::KeyH, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyH, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    // Win release after a handled combo must not open the start screen.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Second press fires again after the key-up latch cleared.
+    st.onKey(HotkeyState::KeyLWin, true, false);
+    r = st.onKey(HotkeyState::KeyH, true, false);
+    QCOMPARE(r.action, QStringLiteral("voice"));
+    r = st.onKey(HotkeyState::KeyH, false, false);
+    QVERIFY(r.swallow);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Shift+Win+H is not claimed.
+    st.onKey(HotkeyState::KeyLShift, true, false);
+    st.onKey(HotkeyState::KeyLWin, true, false);
+    r = st.onKey(HotkeyState::KeyH, true, false);
+    QVERIFY(r.action.isEmpty());
+    // It is still swallowed/forwarded through the generic Win combo path.
+    QVERIFY(r.swallow);
+    QVERIFY(!r.inject.isEmpty());
+    st.onKey(HotkeyState::KeyH, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+    st.onKey(HotkeyState::KeyLShift, false, false);
+
+    // Disabled voice lets native Win+H through.
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false, true, false, true, false);
+    off.onKey(HotkeyState::KeyLWin, true, false);
+    r = off.onKey(HotkeyState::KeyH, true, false);
+    QVERIFY(r.swallow); // generic Win combo forwarding to the shell
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+    off.onKey(HotkeyState::KeyH, false, false);
+    off.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Esc cancels only while dictation is active.
+    st.setVoiceActive(true);
+    r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("voiceCancel"));
+    st.setVoiceActive(false);
+    r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Injected events never trigger.
+    r = st.onKey(HotkeyState::KeyH, true, true);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+}
+
+void TestCore::voicePunctuationRules()
+{
+    using namespace VoicePunctuation;
+    QVERIFY(hasCjk(QStringLiteral("你好")));
+    QVERIFY(!hasCjk(QStringLiteral("hello")));
+
+    QCOMPARE(finalize(QStringLiteral("你好"), true), QStringLiteral("你好。"));
+    QCOMPARE(finalize(QStringLiteral("你好吗"), true), QStringLiteral("你好吗？"));
+    QCOMPARE(finalize(QStringLiteral("你好吗。"), true), QStringLiteral("你好吗？"));
+    QCOMPARE(finalize(QStringLiteral("我们今天去公园"), true),
+             QStringLiteral("我们今天去公园。"));
+    QCOMPARE(finalize(QStringLiteral("hello world"), true), QStringLiteral("hello world."));
+    QCOMPARE(finalize(QStringLiteral("hello world。"), true), QStringLiteral("hello world."));
+    QCOMPARE(finalize(QStringLiteral("hello，world"), true), QStringLiteral("hello,world."));
+    QCOMPARE(finalize(QStringLiteral("really?"), true), QStringLiteral("really?"));
+    QCOMPARE(finalize(QStringLiteral("你好,世界"), true), QStringLiteral("你好，世界。"));
+    QCOMPARE(finalize(QStringLiteral("你好 , 世界"), true), QStringLiteral("你好，世界。"));
+    QCOMPARE(finalize(QStringLiteral("我们，,走吧"), true), QStringLiteral("我们，走吧。"));
+    QCOMPARE(finalize(QStringLiteral("好"), false), QStringLiteral("好"));
+    QCOMPARE(finalize(QStringLiteral(" 你好  世界 "), true), QStringLiteral("你好世界。"));
+    QCOMPARE(finalize(QStringLiteral("，。"), true), QString());
+    QCOMPARE(clean(QStringLiteral("Hello   world")), QStringLiteral("Hello world"));
+    QCOMPARE(clean(QStringLiteral("你好.世界")), QStringLiteral("你好。世界"));
+    QCOMPARE(finalize(QStringLiteral("他说“你好”"), true), QStringLiteral("他说“你好。”"));
+    QCOMPARE(finalize(QStringLiteral("我们去公园，"), true), QStringLiteral("我们去公园。"));
+    QCOMPARE(finalize(QStringLiteral("真的吗？？"), true), QStringLiteral("真的吗？"));
+}
+
+void TestCore::settingsVoiceDefaultsAndPersistence()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.voiceWinH(), true);
+        QCOMPARE(s.voiceAutoPunctuation(), true);
+        s.setVoiceWinH(false);
+        s.setVoiceAutoPunctuation(false);
+        QCOMPARE(s.voiceWinH(), false);
+        QCOMPARE(s.voiceAutoPunctuation(), false);
+    }
+    {
+        Settings s;
+        QCOMPARE(s.voiceWinH(), false);
+        QCOMPARE(s.voiceAutoPunctuation(), false);
+        s.setVoiceWinH(true);
+        QCOMPARE(s.voiceWinH(), true);
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 void TestCore::awayProtocolEnvelopeAndAntiPingPong()

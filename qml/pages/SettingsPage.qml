@@ -60,6 +60,56 @@ Rectangle {
         }
     }
 
+    component DirRow: Rectangle {
+        id: dirRow
+        property string label: ""
+        property string value: ""
+        property string placeholder: ""
+        signal browse()
+
+        width: parent ? parent.width : 0
+        height: 64
+        radius: Expressive.shapeLg
+        color: Expressive.surfaceContainerLowLight
+        border.width: 1
+        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+        Column {
+            anchors.left: parent.left
+            anchors.leftMargin: 16
+            anchors.right: browseButton.left
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 3
+            Text {
+                text: dirRow.label
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+                font.weight: Expressive.type.bodyMedium.weight
+            }
+            Text {
+                width: parent.width
+                text: dirRow.value.length > 0 ? dirRow.value : dirRow.placeholder
+                color: dirRow.value.length > 0 ? Expressive.contentVariantLight
+                                                : Expressive.withAlpha(Expressive.contentVariantLight, 0.7)
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+                elide: Text.ElideMiddle
+            }
+        }
+
+        Button {
+            id: browseButton
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            text: "选择…"
+            buttonRole: 2
+            onClicked: dirRow.browse()
+        }
+    }
+
     property real savedScrollY: App.settingsScrollY
     property bool scrollRestored: false
     property bool leavingSettings: false
@@ -372,6 +422,167 @@ Rectangle {
                 label: "切换器显示实时缩略图"
                 checked: App.switcherThumbnailsEnabled
                 onToggled: (c) => App.setSwitcherThumbnails(c)
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "语音输入"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "接管 Win+H 语音输入（本地离线识别，停顿自动上屏）"
+                checked: Voice.winHijackEnabled
+                onToggled: (c) => Voice.setWinHijackEnabled(c)
+            }
+
+            ToggleRow {
+                label: "自动添加逗号和句号"
+                checked: Voice.autoPunctuationEnabled
+                onToggled: (c) => Voice.setAutoPunctuationEnabled(c)
+            }
+
+            Rectangle {
+                width: parent ? parent.width : 0
+                height: 56
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    text: Voice.modelStatusText
+                    color: Voice.modelReady
+                        ? Expressive.contentVariantLight
+                        : Expressive.error
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "截屏与录屏"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "接管 PrtSc 截屏（Alt+PrtSc 截取窗口）"
+                checked: App.capturePrtscEnabled
+                onToggled: (c) => App.setCapturePrtscEnabled(c)
+            }
+
+            DirRow {
+                label: "默认截图目录"
+                value: App.captureScreenshotDir
+                placeholder: "图片\\Screenshots"
+                onBrowse: App.pickCaptureDir("screenshot")
+            }
+
+            DirRow {
+                label: "默认录屏目录"
+                value: App.captureRecordDir
+                placeholder: "视频\\Captures"
+                onBrowse: App.pickCaptureDir("record")
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "录制帧率"
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                    font.weight: Expressive.type.bodyMedium.weight
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+                    Button {
+                        text: "30 fps"
+                        buttonRole: App.captureRecordFps === 30 ? 1 : 2
+                        onClicked: App.setCaptureRecordFps(30)
+                    }
+                    Button {
+                        text: "60 fps"
+                        buttonRole: App.captureRecordFps === 60 ? 1 : 2
+                        onClicked: App.setCaptureRecordFps(60)
+                    }
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "OCR 语言"
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                    font.weight: Expressive.type.bodyMedium.weight
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Repeater {
+                        model: [
+                            { label: "自动", value: "auto" },
+                            { label: "中文", value: "zh-Hans-CN" },
+                            { label: "EN-US", value: "en-US" },
+                            { label: "EN-GB", value: "en-GB" }
+                        ]
+                        Button {
+                            text: modelData.label
+                            buttonRole: App.captureOcrLanguage === modelData.value ? 1 : 2
+                            onClicked: App.setCaptureOcrLanguage(modelData.value)
+                        }
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "PrtSc 打开截屏/录屏/OCR 遮罩；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。部分 OEM 键盘将 PrtSc 映射到厂商程序时无法拦截。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }

@@ -30,6 +30,7 @@ class FilePickerService : public QObject
     Q_PROPERTY(QString filterHint READ filterHint NOTIFY modeChanged)
     Q_PROPERTY(QString title READ title NOTIFY modeChanged)
     Q_PROPERTY(QString primaryText READ primaryText NOTIFY modeChanged)
+    Q_PROPERTY(QString fileName READ fileName WRITE setFileName NOTIFY fileNameChanged)
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
     Q_PROPERTY(bool recycleView READ recycleView NOTIFY pathChanged)
     Q_PROPERTY(QVariantList breadcrumb READ breadcrumb NOTIFY pathChanged)
@@ -67,6 +68,12 @@ public:
                                 const QString &name, bool isDir);
     static bool canSelect(const QString &mode, const QString &filter,
                           const QString &name, bool isDir);
+    /// Returns an empty string when `name` is a valid save-file name, otherwise
+    /// a short user-facing reason (illegal chars, reserved device name, or an
+    /// extension other than png/jpg/jpeg). A missing extension is allowed and
+    /// completed with ".png" by saveFilePath().
+    static QString validateSaveFileName(const QString &name);
+    static QString completeSaveFileName(const QString &name);
     static QVariantMap buildPreview(const QString &mode, const QString &path);
     static bool probeToFile(const QString &mode, const QString &filter, const QString &dir,
                             const QString &outFile);
@@ -82,6 +89,9 @@ public:
     QString filterHint() const;
     QString title() const { return m_historyFirst ? QStringLiteral("打开方式") : titleForMode(m_mode); }
     QString primaryText() const { return primaryTextForMode(m_mode); }
+    QString fileName() const { return m_fileName; }
+    Q_INVOKABLE void setFileName(const QString &name);
+    QString saveFilePath() const;
     QString path() const { return m_path; }
     bool recycleView() const;
     QVariantList breadcrumb() const;
@@ -103,7 +113,8 @@ public:
     bool sortDescending() const { return m_sortDescending; }
 
     Q_INVOKABLE void open(const QString &mode, const QString &filter = QString(),
-                          const QString &startDir = QString());
+                          const QString &startDir = QString(),
+                          const QString &suggestedName = QString());
     Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void showBrowser();
     Q_INVOKABLE void showHistory();
@@ -136,6 +147,7 @@ signals:
     void viewChanged();
     void modeChanged();
     void filterChanged();
+    void fileNameChanged();
     void pathChanged();
     void locationsChanged();
     void loadingChanged();
@@ -169,6 +181,7 @@ private:
     QVariantList m_frequent;
     QString m_mode = QStringLiteral("openFile");
     QString m_filter;
+    QString m_fileName;
     QString m_path;
     QString m_error;
     QString m_selectedPath;

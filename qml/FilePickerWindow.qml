@@ -32,6 +32,7 @@ Window {
                                  || historyMenu.open || historyMenu.closing
                                  || filterMenu.open || filterMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen
+                                             || saveNameInput.activeFocus
     readonly property bool previewPanel: Picker.mode === "pickImage" || Picker.mode === "pickIcon"
 
     function playOpen() {
@@ -64,13 +65,31 @@ Window {
         closeAnim.start()
     }
 
+    function selectSaveStem() {
+        var name = saveNameInput.text
+        var dot = name.lastIndexOf(".")
+        if (dot > 0)
+            saveNameInput.select(0, dot)
+        else
+            saveNameInput.selectAll()
+    }
+
     onVisibleChanged: {
         if (visible) {
             win.pendingAction = ""
             win.historyIndex = -1
             win.historyMenuIndex = -1
             filterInput.text = Picker.filter
+            saveNameInput.text = Picker.fileName
             win.playOpen()
+            if (Picker.mode === "saveFile") {
+                Qt.callLater(function() {
+                    if (win.visible && Picker.mode === "saveFile") {
+                        saveNameInput.forceActiveFocus()
+                        win.selectSaveStem()
+                    }
+                })
+            }
         }
     }
 
@@ -78,10 +97,15 @@ Window {
         target: Picker
         function onModeChanged() {
             filterInput.text = Picker.filter
+            saveNameInput.text = Picker.fileName
         }
         function onFilterChanged() {
             if (!filterInput.activeFocus)
                 filterInput.text = Picker.filter
+        }
+        function onFileNameChanged() {
+            if (!saveNameInput.activeFocus)
+                saveNameInput.text = Picker.fileName
         }
     }
 
@@ -808,6 +832,8 @@ Window {
                                 showDeleted: false
                                 deletedText: cardSlot.deletedText
                                 onClicked: (ctrl, shift) => {
+                                    if (Picker.mode === "saveFile" && saveNameInput.activeFocus)
+                                        saveNameInput.focus = false
                                     Picker.selectRow(cardSlot.index, ctrl, shift)
                                     grid.currentIndex = cardSlot.index
                                     grid.forceActiveFocus()
@@ -1020,7 +1046,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
-                anchors.right: filterBox.visible ? filterBox.left : buttonsRow.left
+                anchors.right: filterBox.visible ? filterBox.left
+                    : (saveNameBox.visible ? saveNameBox.left : buttonsRow.left)
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: win.historyView ? "最近使用的应用" : Picker.statusText
@@ -1031,8 +1058,70 @@ Window {
             }
 
             Item {
+                id: saveNameBox
+                visible: !win.historyView && Picker.mode === "saveFile"
+                anchors.right: buttonsRow.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 360
+                height: 34
+
+                Text {
+                    id: saveNameLabel
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "文件名"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+
+                Rectangle {
+                    id: saveNameField
+                    anchors.left: saveNameLabel.right
+                    anchors.leftMargin: 6
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 34
+                    radius: Expressive.shapeFull
+                    color: Expressive.surfaceContainerLow
+                    border.width: saveNameInput.activeFocus ? 1.5 : 0
+                    border.color: App.accentColor
+
+                    Behavior on border.width {
+                        NumberAnimation { duration: App.reducedMotion ? 1 : 120 }
+                    }
+
+                    TextInput {
+                        id: saveNameInput
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        verticalAlignment: TextInput.AlignVCenter
+                        color: Expressive.content
+                        selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                        selectedTextColor: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                        selectByMouse: true
+                        clip: true
+                        onTextEdited: Picker.setFileName(text)
+                        onAccepted: {
+                            if (Picker.confirmEnabled)
+                                Picker.accept()
+                        }
+                        Keys.onEscapePressed: function(event) {
+                            Picker.cancel()
+                            event.accepted = true
+                        }
+                    }
+                }
+            }
+
+            Item {
                 id: filterBox
                 visible: !win.historyView && Picker.mode !== "pickFolder"
+                    && Picker.mode !== "saveFile"
                 anchors.right: buttonsRow.left
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -1361,6 +1450,7 @@ Window {
     Shortcut {
         sequence: "Return"
         enabled: !win.shortcutsBlocked && !filterInput.activeFocus
+            && !saveNameInput.activeFocus
             && (win.historyView ? win.historyIndex >= 0 : Picker.confirmEnabled)
         onActivated: {
             if (win.historyView) {

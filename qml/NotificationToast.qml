@@ -25,6 +25,8 @@ Window {
             return "routine:" + (r.routineId || "")
         if (r.kind === "transfer")
             return "transfer:" + (r.transferState || "")
+        if (r.kind === "capture")
+            return r.captureKey || ("capture:" + (r.body || ""))
         return "sys:" + (r.id !== undefined ? r.id : "")
     }
 
@@ -57,7 +59,11 @@ Window {
                 body: src.body || "",
                 timeText: src.timeText || "",
                 iconKey: src.iconKey || "",
-                repeat: src.repeat || ""
+                repeat: src.repeat || "",
+                captureKey: src.captureKey || "",
+                captureFolder: src.captureFolder || "",
+                captureFileName: src.captureFileName || "",
+                captureError: src.captureError === true
             }
             var found = -1
             for (var m = 0; m < toastModel.count; ++m) {
@@ -78,12 +84,26 @@ Window {
         }
     }
 
+    function fadeOutCapture() {
+        for (var i = 0; i < toastList.count; ++i) {
+            var item = toastList.itemAtIndex(i)
+            if (item && item.isCapture) {
+                item.fadeOut(function() { App.dismissCaptureToast() })
+                return
+            }
+        }
+        App.dismissCaptureToast()
+    }
+
     Component.onCompleted: syncItems()
 
     Connections {
         target: App
         function onNotificationsChanged() {
             win.syncItems()
+        }
+        function onCaptureToastDismissRequested() {
+            win.fadeOutCapture()
         }
     }
 
@@ -116,6 +136,7 @@ Window {
                 id: card
                 readonly property bool isRoutine: kind === "routine"
                 readonly property bool isTransfer: kind === "transfer"
+                readonly property bool isCapture: kind === "capture"
                 readonly property bool transferRunning: isTransfer && transferState === "running"
                 property int snoozeMinutes: 10
                 property bool dismissing: false
@@ -137,9 +158,11 @@ Window {
                 radius: Expressive.shapeLgInc
                 color: Expressive.glassRegularBg
                 border.width: 1
-                border.color: cardMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.75)
-                    : Expressive.glassBorder
+                border.color: card.isCapture && captureError
+                    ? Expressive.withAlpha(Expressive.error, 0.75)
+                    : (cardMouse.containsMouse
+                       ? Expressive.withAlpha(App.accentColor, 0.75)
+                       : Expressive.glassBorder)
 
                 opacity: 0
                 Component.onCompleted: appearAnim.start()
@@ -171,10 +194,12 @@ Window {
                 // System and transfer cards auto-hide after 5s. Reminder cards
                 // stay until the user picks 延后 / 下次别叫我 / Get It.
                 // Hiding a transfer toast never removes its pinned notice.
+                // Capture cards are timed by CaptureService (2.5s / 4.5s error),
+                // which asks fadeOutCapture() to fade the card out first.
                 Timer {
                     id: autoHideTimer
                     interval: 5000
-                    running: !card.isRoutine
+                    running: !card.isRoutine && !card.isCapture
                     onTriggered: card.fadeOut(function() {
                         if (card.isTransfer)
                             App.hideTransferToast()
@@ -203,7 +228,9 @@ Window {
                     onClicked: {
                         if (card.isRoutine || card.dismissing)
                             return
-                        if (card.isTransfer)
+                        if (card.isCapture)
+                            card.fadeOut(function() { App.activateCaptureNotification() })
+                        else if (card.isTransfer)
                             App.openTransferFromNotification()
                         else
                             App.activateNotification(notifId)
@@ -222,13 +249,13 @@ Window {
                     FileGlyph {
                         anchors.fill: parent
                         anchors.margins: 10
-                        visible: card.isTransfer
+                        visible: card.isTransfer || card.isCapture
                         kind: "tender"
                     }
                     Image {
                         anchors.fill: parent
                         anchors.margins: 4
-                        visible: !card.isTransfer && iconKey.length > 0
+                        visible: !card.isTransfer && !card.isCapture && iconKey.length > 0
                         source: iconKey.length > 0 ? "image://icon/" + iconKey : ""
                         sourceSize.width: 96
                         sourceSize.height: 96
@@ -237,7 +264,7 @@ Window {
                     }
                     Text {
                         anchors.centerIn: parent
-                        visible: !card.isTransfer && iconKey.length === 0
+                        visible: !card.isTransfer && !card.isCapture && iconKey.length === 0
                         text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                         color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                         font.family: "Segoe MDL2 Assets"
@@ -256,12 +283,12 @@ Window {
                         width: parent.width
                         text: appName
                         elide: Text.ElideRight
-                        color: (card.isRoutine || card.isTransfer)
-                            ? App.accentColor
+                        color: (card.isRoutine || card.isTransfer || card.isCapture)
+                            ? (card.isCapture && captureError ? Expressive.error : App.accentColor)
                             : Expressive.contentVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
-                        font.weight: (card.isRoutine || card.isTransfer) ? 600 : Expressive.type.caption.weight
+                        font.weight: (card.isRoutine || card.isTransfer || card.isCapture) ? 600 : Expressive.type.caption.weight
                     }
                     Text {
                         width: parent.width
@@ -280,7 +307,8 @@ Window {
                         maximumLineCount: 2
                         elide: Text.ElideRight
                         wrapMode: Text.Wrap
-                        color: Expressive.contentVariant
+                        color: card.isCapture && captureError
+                            ? Expressive.error : Expressive.contentVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.bodyMedium.size
                     }
@@ -447,7 +475,7 @@ Window {
                     anchors.rightMargin: 14
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 14
-                    width: 92
+                    width: card.isCapture ? (captureFolder.length > 0 ? 118 : 72) : 92
                     height: 32
                     radius: Expressive.shapeFull
                     color: getItMouse.containsMouse
@@ -460,7 +488,9 @@ Window {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "Get It"
+                        text: card.isCapture
+                            ? (captureFolder.length > 0 ? "打开所在位置" : "关闭")
+                            : "Get It"
                         color: App.onAccentColor
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelLarge.size
@@ -472,12 +502,18 @@ Window {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: card.fadeOut(function() {
-                            if (card.isTransfer)
-                                App.hideTransferToast()
-                            else
-                                App.dismissNotification(notifId)
-                        })
+                        onClicked: {
+                            if (card.isCapture) {
+                                card.fadeOut(function() { App.activateCaptureNotification() })
+                                return
+                            }
+                            card.fadeOut(function() {
+                                if (card.isTransfer)
+                                    App.hideTransferToast()
+                                else
+                                    App.dismissNotification(notifId)
+                            })
+                        }
                     }
                 }
             }

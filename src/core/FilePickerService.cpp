@@ -164,6 +164,8 @@ QString FilePickerService::primaryTextForMode(const QString &mode)
         return QStringLiteral("使用此图标");
     if (mode == QStringLiteral("openExecutable"))
         return QStringLiteral("选择");
+    if (mode == QStringLiteral("saveFile"))
+        return QStringLiteral("保存");
     return QStringLiteral("打开");
 }
 
@@ -177,7 +179,56 @@ QStringList FilePickerService::extensionsForMode(const QString &mode)
                 QStringLiteral("tiff")};
     if (mode == QStringLiteral("pickIcon"))
         return {QStringLiteral("ico")};
+    if (mode == QStringLiteral("saveFile"))
+        return {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg")};
     return {};
+}
+
+QString FilePickerService::validateSaveFileName(const QString &raw)
+{
+    const QString name = raw.trimmed();
+    if (name.isEmpty())
+        return QStringLiteral("请输入文件名");
+    if (name == QStringLiteral(".") || name == QStringLiteral(".."))
+        return QStringLiteral("文件名无效");
+    if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        return QStringLiteral("文件名不能以点或空格结尾");
+    static const QString invalid = QStringLiteral("<>:\"/\\|?*");
+    for (const QChar ch : name) {
+        if (ch.unicode() < 32 || invalid.contains(ch))
+            return QStringLiteral("文件名包含非法字符");
+    }
+    // Windows reserved device names (CON, NUL, COM1..9, LPT1..9), with or
+    // without an extension, cannot be used as a file name.
+    const int dot = name.indexOf(QLatin1Char('.'));
+    const QString stem = (dot >= 0 ? name.left(dot) : name).toUpper();
+    static const QSet<QString> reserved = {
+        QStringLiteral("CON"), QStringLiteral("PRN"), QStringLiteral("AUX"),
+        QStringLiteral("NUL"), QStringLiteral("COM1"), QStringLiteral("COM2"),
+        QStringLiteral("COM3"), QStringLiteral("COM4"), QStringLiteral("COM5"),
+        QStringLiteral("COM6"), QStringLiteral("COM7"), QStringLiteral("COM8"),
+        QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
+        QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
+        QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
+        QStringLiteral("LPT9")
+    };
+    if (reserved.contains(stem))
+        return QStringLiteral("文件名与系统保留名冲突");
+    const QString ext = QFileInfo(name).suffix().toLower();
+    if (!ext.isEmpty() && ext != QStringLiteral("png") && ext != QStringLiteral("jpg")
+        && ext != QStringLiteral("jpeg"))
+        return QStringLiteral("仅支持 PNG / JPG 扩展名");
+    return QString();
+}
+
+QString FilePickerService::completeSaveFileName(const QString &raw)
+{
+    const QString name = raw.trimmed();
+    if (validateSaveFileName(name).size() > 0)
+        return QString();
+    if (QFileInfo(name).suffix().isEmpty())
+        return name + QStringLiteral(".png");
+    return name;
 }
 
 QStringList FilePickerService::parseFilter(const QString &filter)
@@ -548,10 +599,32 @@ QString FilePickerService::selectedPath() const
     return *selected.constBegin();
 }
 
+void FilePickerService::setFileName(const QString &name)
+{
+    if (m_fileName == name)
+        return;
+    m_fileName = name;
+    emit fileNameChanged();
+    if (m_mode == QStringLiteral("saveFile"))
+        emit selectionChanged();
+}
+
+QString FilePickerService::saveFilePath() const
+{
+    if (m_mode != QStringLiteral("saveFile") || m_path.isEmpty() || recycleView())
+        return {};
+    const QString completed = completeSaveFileName(m_fileName);
+    if (completed.isEmpty())
+        return {};
+    return QDir(m_path).filePath(completed);
+}
+
 QString FilePickerService::confirmPath() const
 {
     if (!m_active || recycleView())
         return {};
+    if (m_mode == QStringLiteral("saveFile"))
+        return saveFilePath();
     if (m_mode == QStringLiteral("pickFolder")) {
         const QString sel = selectedPath();
         if (!sel.isEmpty() && pickerIsDir(pickerPathAttributes(sel)))
@@ -582,6 +655,15 @@ QString FilePickerService::statusText() const
 {
     if (m_loading)
         return QStringLiteral("正在加载…");
+    if (m_mode == QStringLiteral("saveFile")) {
+        const QString invalid = validateSaveFileName(m_fileName);
+        if (!invalid.isEmpty())
+            return invalid;
+        const QString target = saveFilePath();
+        if (!target.isEmpty() && QFileInfo::exists(target))
+            return QStringLiteral("文件已存在，保存将覆盖");
+        return QStringLiteral("保存到当前文件夹");
+    }
     QString text = QStringLiteral("%1 项").arg(m_model.count());
     if (m_model.selectedCount() > 0)
         text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
@@ -787,11 +869,13 @@ void FilePickerService::recordHistory(const QString &path)
     rebuildHistory();
 }
 
-void FilePickerService::open(const QString &mode, const QString &filter, const QString &startDir)
+void FilePickerService::open(const QString &mode, const QString &filter, const QString &startDir,
+                             const QString &suggestedName)
 {
     const QStringList modes = validModes();
     m_mode = modes.contains(mode) ? mode : QStringLiteral("openFile");
     m_filter = filter.trimmed();
+    m_fileName = m_mode == QStringLiteral("saveFile") ? suggestedName.trimmed() : QString();
     m_back.clear();
     m_forward.clear();
     m_model.clear();
@@ -802,6 +886,7 @@ void FilePickerService::open(const QString &mode, const QString &filter, const Q
     m_requestId.fetch_add(1);
     emit modeChanged();
     emit filterChanged();
+    emit fileNameChanged();
     emit previewChanged();
     emit selectionChanged();
     buildLocations();
@@ -1067,6 +1152,8 @@ void FilePickerService::selectRow(int row, bool ctrl, bool shift)
         return;
     m_model.selectOnly(row);
     m_selectedPath = selectedPath();
+    if (m_mode == QStringLiteral("saveFile") && !entry->isDir)
+        setFileName(QFileInfo(entry->path).fileName());
     emit selectionChanged();
 }
 
@@ -1083,6 +1170,8 @@ void FilePickerService::activateRow(int row)
         return;
     m_model.selectOnly(row);
     m_selectedPath = selectedPath();
+    if (m_mode == QStringLiteral("saveFile"))
+        setFileName(QFileInfo(entry->path).fileName());
     emit selectionChanged();
     accept();
 }

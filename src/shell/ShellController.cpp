@@ -12,6 +12,7 @@
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/CaptureService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
 #include "core/FileManagerService.h"
@@ -330,10 +331,54 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_wallpaper = new WallpaperService(m_settings, this);
     m_unlock = new UnlockService(this);
     m_usage = new UsageService(m_settings, icons, this);
+    m_capture = new CaptureService(m_settings, this);
+    m_capture->setAccentColor(accentColor());
     m_nearby = new NearbyTransferService(m_settings, this);
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    connect(m_capture, &CaptureService::overlayShowRequested, this,
+            &ShellController::showCaptureOverlays);
+    connect(m_capture, &CaptureService::overlayHideRequested, this,
+            &ShellController::hideCaptureOverlays);
+    connect(m_capture, &CaptureService::overlayFocusRequested, this, [this]() {
+        if (!m_capture)
+            return;
+        const int idx = m_capture->primaryScreenIndex();
+        if (QQuickWindow *ov = m_captureOverlays.value(idx))
+            forceForeground(ov);
+    });
+    connect(m_capture, &CaptureService::toastRevealRequested, this,
+            [this](const QString &folder, const QString &fileName) {
+                if (!m_engine || lockActive() || folder.isEmpty()) {
+                    if (folder.isEmpty())
+                        return;
+                    const QString target = QDir::toNativeSeparators(
+                        QDir(folder).filePath(fileName));
+                    const std::wstring params =
+                        (QStringLiteral("/select,\"") + target + QStringLiteral("\""))
+                            .toStdWString();
+                    ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr,
+                                  SW_SHOWNORMAL);
+                    return;
+                }
+                openFileWindow(folder, fileName);
+            });
+    connect(m_capture, &CaptureService::toastChanged, this, [this]() {
+        if (m_capture && m_capture->toastVisible()) {
+            ++m_captureToastSerial;
+            MessageBeep(m_capture->toastError() ? MB_ICONHAND : MB_ICONASTERISK);
+        }
+        emit notificationsChanged();
+        updateNotificationWindow();
+    });
+    connect(m_capture, &CaptureService::toastDismissRequested, this,
+            &ShellController::captureToastDismissRequested);
+    connect(m_settings, &Settings::captureChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::accentChanged, this, [this]() {
+        if (m_capture)
+            m_capture->setAccentColor(accentColor());
+    });
 
     m_file = new FileManagerService(icons, m_settings, this);
     m_desktopUndo = new FileManagerService(icons, m_settings, this);
@@ -946,6 +991,16 @@ void ShellController::initWindows(bool galleryOnly)
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     m_runWindow = findWindow(QStringLiteral("runWindow"));
+    m_captureOverlays.clear();
+    if (m_engine) {
+        for (QObject *obj : m_engine->rootObjects()) {
+            if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+                if (win->objectName() == QStringLiteral("captureOverlayWindow")
+                    && !m_captureOverlays.contains(win))
+                    m_captureOverlays.append(win);
+            }
+        }
+    }
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
     if (m_unlockWindow) {
         auto saveUnlockPos = [this]() {
@@ -1017,6 +1072,148 @@ QRect ShellController::primaryGeometry() const
     if (QScreen *screen = QGuiApplication::primaryScreen())
         return screen->geometry();
     return QRect(0, 0, 1920, 1080);
+}
+
+void ShellController::requestCapture(bool windowMode)
+{
+    if (lockActive() || !m_capture)
+        return;
+    const QString state = m_capture->state();
+    if (state == QStringLiteral("countdown")) {
+        m_capture->cancelCountdown();
+        return;
+    }
+    if (state != QStringLiteral("idle"))
+        return;
+    m_capture->begin(windowMode);
+}
+
+void ShellController::beginCapturePreview(const QString &mode, const QImage &image)
+{
+    if (!m_capture || lockActive())
+        return;
+    m_capture->beginPreview(mode, image);
+}
+
+void ShellController::showCaptureOverlays()
+{
+    if (!m_capture)
+        return;
+    const QVariantList screens = m_capture->screens();
+    if (screens.isEmpty())
+        return;
+    int guard = 0;
+    while (m_captureOverlays.size() < screens.size() && m_engine && guard < 8) {
+        const int before = m_engine->rootObjects().size();
+        m_engine->loadFromModule(QStringLiteral("Tender"), QStringLiteral("CaptureOverlay"));
+        const QList<QObject *> roots = m_engine->rootObjects();
+        for (int i = before; i < roots.size(); ++i) {
+            if (auto *win = qobject_cast<QQuickWindow *>(roots.at(i))) {
+                if (win->objectName() == QStringLiteral("captureOverlayWindow")
+                    && !m_captureOverlays.contains(win))
+                    m_captureOverlays.append(win);
+            }
+        }
+        if (m_engine->rootObjects().size() == before)
+            break;
+        ++guard;
+    }
+    const int activeIndex = m_capture->primaryScreenIndex();
+    for (int i = 0; i < m_captureOverlays.size(); ++i) {
+        QQuickWindow *win = m_captureOverlays.at(i);
+        if (!win)
+            continue;
+        if (i >= screens.size()) {
+            if (win->isVisible())
+                win->hide();
+            continue;
+        }
+        const QVariantMap sc = screens.at(i).toMap();
+        win->setProperty("overlayScreenIndex", i);
+        win->setProperty("physX", sc.value(QStringLiteral("physX")).toInt());
+        win->setProperty("physY", sc.value(QStringLiteral("physY")).toInt());
+        win->setProperty("physW", sc.value(QStringLiteral("physW")).toInt());
+        win->setProperty("physH", sc.value(QStringLiteral("physH")).toInt());
+        win->setProperty("overlayDpr", sc.value(QStringLiteral("dpr")).toDouble());
+        win->setGeometry(sc.value(QStringLiteral("logicalX")).toInt(),
+                         sc.value(QStringLiteral("logicalY")).toInt(),
+                         sc.value(QStringLiteral("logicalW")).toInt(),
+                         sc.value(QStringLiteral("logicalH")).toInt());
+        win->show();
+        win->raise();
+        const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+        if (hwnd)
+            SetWindowDisplayAffinity(hwnd, 0x11); // WDA_EXCLUDEFROMCAPTURE
+    }
+    if (QQuickWindow *active = m_captureOverlays.value(activeIndex))
+        forceForeground(active);
+}
+
+void ShellController::hideCaptureOverlays()
+{
+    for (QQuickWindow *win : m_captureOverlays) {
+        if (win && win->isVisible())
+            win->hide();
+    }
+}
+
+void ShellController::pickCaptureDir(const QString &kind)
+{
+    if (!m_settings)
+        return;
+    const QString current = kind == QStringLiteral("record")
+        ? m_settings->captureRecordDir() : m_settings->captureScreenshotDir();
+    openPickerInternal(QStringLiteral("pickFolder"), QString(), current,
+                       QStringLiteral("capture.dir:") + kind, QString());
+}
+
+void ShellController::pickCaptureSaveDir()
+{
+    if (!m_capture)
+        return;
+    openPickerInternal(QStringLiteral("saveFile"), QStringLiteral("png;jpg;jpeg"),
+                       m_capture->defaultDirectory(), QStringLiteral("capture.saveAs"), QString(),
+                       m_capture->defaultFileName());
+}
+
+bool ShellController::capturePrtscEnabled() const
+{
+    return m_settings->capturePrtsc();
+}
+
+void ShellController::setCapturePrtscEnabled(bool enabled)
+{
+    m_settings->setCapturePrtsc(enabled);
+}
+
+QString ShellController::captureScreenshotDir() const
+{
+    return m_settings->captureScreenshotDir();
+}
+
+QString ShellController::captureRecordDir() const
+{
+    return m_settings->captureRecordDir();
+}
+
+int ShellController::captureRecordFps() const
+{
+    return m_settings->captureRecordFps();
+}
+
+void ShellController::setCaptureRecordFps(int fps)
+{
+    m_settings->setCaptureRecordFps(fps);
+}
+
+QString ShellController::captureOcrLanguage() const
+{
+    return m_settings->captureOcrLanguage();
+}
+
+void ShellController::setCaptureOcrLanguage(const QString &language)
+{
+    m_settings->setCaptureOcrLanguage(language);
 }
 
 int ShellController::desktopSafeBottom() const
@@ -1545,7 +1742,7 @@ void ShellController::closeUnlockWindow(bool ok)
 
 void ShellController::openPickerInternal(const QString &mode, const QString &filter,
                                          const QString &startDir, const QString &requester,
-                                         const QString &context)
+                                         const QString &context, const QString &suggestedName)
 {
     if (!m_picker || !m_pickerWindow || lockActive())
         return;
@@ -1556,7 +1753,7 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
     m_pickerRequester = requester;
     m_pickerContext = context;
     m_picker->setHistoryFirst(requester == QStringLiteral("file.openWith"));
-    m_picker->open(mode, filter, startDir);
+    m_picker->open(mode, filter, startDir, suggestedName);
     const QRect avail = primaryGeometry();
     const int w = qMin(920, qMax(720, avail.width() - 80));
     const int h = qMin(640, qMax(480, avail.height() - 80));
@@ -1582,9 +1779,10 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
 }
 
 void ShellController::openPicker(const QString &mode, const QString &filter,
-                                 const QString &startDir, const QString &requester)
+                                 const QString &startDir, const QString &requester,
+                                 const QString &suggestedName)
 {
-    openPickerInternal(mode, filter, startDir, requester, QString());
+    openPickerInternal(mode, filter, startDir, requester, QString(), suggestedName);
 }
 
 void ShellController::handlePickerResult(bool accepted, const QString &path)
@@ -1603,6 +1801,27 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     }
     if (requester == QStringLiteral("external.dialog")) {
         finishExternalDialog(accepted, path);
+        return;
+    }
+    if (requester.startsWith(QStringLiteral("capture.dir:"))) {
+        if (accepted && !path.isEmpty() && m_settings) {
+            const QString native = QDir::toNativeSeparators(path);
+            if (requester.endsWith(QStringLiteral(":record")))
+                m_settings->setCaptureRecordDir(native);
+            else
+                m_settings->setCaptureScreenshotDir(native);
+            emit settingsChanged();
+        }
+        return;
+    }
+    if (requester == QStringLiteral("capture.saveAs")) {
+        if (accepted && !path.isEmpty() && m_capture)
+            m_capture->saveToPath(path);
+        if (m_capture && m_capture->hasActiveOverlay()) {
+            const int idx = m_capture->primaryScreenIndex();
+            if (QQuickWindow *ov = m_captureOverlays.value(idx))
+                forceForeground(ov);
+        }
         return;
     }
     if (requester == QStringLiteral("nearby.send")) {
@@ -4237,6 +4456,32 @@ QVariantList ShellController::notifications() const
     }
     if (m_notifyService)
         out.append(m_notifyService->notifications());
+    if (m_capture && m_capture->toastVisible()) {
+        const QString key = QStringLiteral("capture:%1").arg(m_captureToastSerial);
+        const bool captureError = m_capture->toastError();
+        const QString captureBody = m_capture->toastText();
+        const bool recordError = captureError && captureBody.startsWith(QStringLiteral("录屏"));
+        QVariantMap map;
+        map.insert(QStringLiteral("key"), key);
+        map.insert(QStringLiteral("kind"), QStringLiteral("capture"));
+        map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+        map.insert(QStringLiteral("appId"), QString());
+        map.insert(QStringLiteral("appName"), captureError
+                   ? QStringLiteral("截屏与录屏 · 失败") : QStringLiteral("截屏与录屏"));
+        map.insert(QStringLiteral("title"), captureError
+                   ? (recordError ? QStringLiteral("录屏失败") : QStringLiteral("保存失败"))
+                   : QStringLiteral("Tender 截屏"));
+        map.insert(QStringLiteral("body"), captureBody);
+        map.insert(QStringLiteral("timeText"),
+                   QDateTime::currentDateTime().toString(QStringLiteral("HH:mm")));
+        map.insert(QStringLiteral("iconKey"), QString());
+        map.insert(QStringLiteral("captureKey"), key);
+        map.insert(QStringLiteral("captureFolder"), m_capture->toastFolder());
+        map.insert(QStringLiteral("captureFileName"), m_capture->toastFileName());
+        map.insert(QStringLiteral("captureError"), m_capture->toastError());
+        map.insert(QStringLiteral("timestamp"), QDateTime::currentSecsSinceEpoch());
+        out.push_back(map);
+    }
     return out;
 }
 
@@ -4293,6 +4538,18 @@ void ShellController::hideNotification(uint id)
 {
     if (m_notifyService)
         m_notifyService->hide(id);
+}
+
+void ShellController::activateCaptureNotification()
+{
+    if (m_capture)
+        m_capture->revealToastFile();
+}
+
+void ShellController::dismissCaptureToast()
+{
+    if (m_capture)
+        m_capture->dismissToast();
 }
 
 void ShellController::showTestNotification()
@@ -6157,6 +6414,8 @@ void ShellController::updateLockWindowState()
     if (!m_lock)
         return;
     if (m_lock->overlayVisible()) {
+        if (m_capture)
+            m_capture->abortCapture();
         if (m_startWindow && m_startWindow->isVisible())
             m_startWindow->hide();
         if (m_pageWindow && m_pageWindow->isVisible()) {
@@ -6227,6 +6486,8 @@ void ShellController::shutdown()
         m_nearby->shutdown();
     if (m_away)
         m_away->shutdown();
+    if (m_capture)
+        m_capture->shutdown();
     uninstallClickAwayHook();
     m_guardTimer.stop();
     m_assocTimer.stop();

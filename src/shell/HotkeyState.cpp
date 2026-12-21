@@ -72,6 +72,8 @@ HotkeyState::Result HotkeyState::reset()
     m_runKeyDown = false;
     m_notificationsKeyDown = false;
     m_showDesktopKeyDown = false;
+    m_snapshotKeyDown = false;
+    m_voiceKeyDown = false;
     m_altDown = false;
     m_altCombo = false;
     m_altInjected = false;
@@ -85,7 +87,8 @@ HotkeyState::Result HotkeyState::reset()
 
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
-                             bool mediaKeysEnabled, bool explorerEnabled)
+                             bool mediaKeysEnabled, bool explorerEnabled, bool captureEnabled,
+                             bool voiceEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -97,6 +100,8 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_notificationsEnabled = notificationsEnabled;
     m_mediaKeysEnabled = mediaKeysEnabled;
     m_explorerEnabled = explorerEnabled;
+    m_captureEnabled = captureEnabled;
+    m_voiceEnabled = voiceEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -104,6 +109,13 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     Result r;
     if (injected)
         return r;
+
+    // Esc cancels an active dictation session before overlays see it.
+    if (vk == KeyEscape && down && m_voiceActive) {
+        r.swallow = true;
+        r.action = QStringLiteral("voiceCancel");
+        return r;
+    }
 
     // Hardware volume / mute keys: swallow so the shell never shows its own
     // OSD or changes the endpoint behind our back; the controller applies the
@@ -124,7 +136,23 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     }
 
     const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled
-        || m_notificationsEnabled || m_explorerEnabled;
+        || m_notificationsEnabled || m_explorerEnabled || m_voiceEnabled;
+
+    // PrtSc / Alt+PrtSc -> Tender Capture overlay. Win+Shift+S and Win+PrtSc
+    // keep the native Windows behavior; Win/Ctrl/Shift combos fall through.
+    if (vk == KeySnapshot && m_captureEnabled && !m_winDown && !m_ctrlDown && !m_shiftDown) {
+        r.swallow = true;
+        if (down) {
+            if (!m_snapshotKeyDown) {
+                m_snapshotKeyDown = true;
+                r.action = m_altDown ? QStringLiteral("captureWindow")
+                                     : QStringLiteral("capture");
+            }
+        } else {
+            m_snapshotKeyDown = false;
+        }
+        return r;
+    }
 
     // Shift and Ctrl are passed through untouched; only tracked for modifiers.
     if (isShiftKey(vk)) {
@@ -157,6 +185,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
             m_showDesktopKeyDown = false;
+            m_snapshotKeyDown = false;
+            m_voiceKeyDown = false;
             m_forwardedKeys.clear();
             m_swallowUps.clear();
         } else {
@@ -180,6 +210,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_runKeyDown = false;
             m_notificationsKeyDown = false;
             m_showDesktopKeyDown = false;
+            m_snapshotKeyDown = false;
+            m_voiceKeyDown = false;
         }
         return r;
     }
@@ -232,6 +264,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_runKeyDown = false;
         else if (vk == KeyN)
             m_notificationsKeyDown = false;
+        else if (vk == KeyH)
+            m_voiceKeyDown = false;
         r.swallow = true;
         return r;
     }
@@ -365,6 +399,23 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
                 else
                     r.action = QStringLiteral("winSnapDown");
             }
+        }
+        return r;
+    }
+
+    // Win+H -> Tender offline voice typing (handled, not forwarded).
+    if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk == KeyH
+        && m_voiceEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyH);
+            if (!m_voiceKeyDown) {
+                m_voiceKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("voice");
+            }
+        } else {
+            m_voiceKeyDown = false;
         }
         return r;
     }
