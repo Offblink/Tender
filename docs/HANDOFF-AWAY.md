@@ -1,11 +1,11 @@
-# Handoff：Tender「离开一下」（Away）Agent — M1/M2/M3 已落地，下一步 M4
+# Handoff：Tender「离开一下」（Away）Agent — M0–M4 已落地，下一步 M5
 
 - 日期：2026-12-22
 - 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
-- HEAD：`3ebf0f4355 feat(away): M3 file tools with backups, recycle bin, audit and tests`（已推 `origin/main`）
-- 上一提交：`0bdbe34 fix(capture): include Tender's own app windows in the window picker`；更早 Away M2 `6d73bf762e`
+- 当前 M4 提交：`fc3078d895 feat(away): M4 AwayAgent LLM tool loop, summary and requester agent`
+- 之前 Away 提交：`3ebf0f4355`（M3）、`6d73bf762e`（M2）、`7bf6996`（M1）；M3 后 handoff `015ceba`
+- 并行 capture 提交（不属于 Away，别 revert/合并进 Away 提交）：`16690b2`、`9ce8f8f`、`b317380`
 - 权威规格：`docs/SPEC-AWAY.md`（行为/协议/字段/限制仍以此为准）
-- 原始交接（仅历史）：`git show 2a99e87:docs/HANDOFF-AWAY.md`
 - 本文件副本：`C:\Users\37549\Tools\handoffs\handoff-tender-away.md`
 - 相关：`docs/HANDOFF-NEARBY-TRANSFER.md`（附近传输已落地，Away 复用其身份/信任/热点底座）
 - 必读技能：`tender-away-m3-file-tools`、`tender-away-m2-session-cli`、`tender-away-agent`、`tender-nearby-transfer-dev`、`tender-shell-integration`、`tender-file-manager-takeover`、`interag`、`agent-scratch-discipline`
@@ -14,13 +14,13 @@
 
 ## 0. 一句话现状
 
-Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计 + 测试）已完成、单测全绿、已提交并推送**。
-**下一步 M4（`AwayAgent` 真 LLM + 工具循环）**；UI 卡片/AwayPage/设置页是 M5；生命周期/热点/双机验收/部署是 M6。
+Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）已完成、单测全绿、已提交**。
+**下一步 M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）**；生命周期/热点/双机验收/部署是 M6。
 
-**工作区现状（2026-12-22 实测）**：capture/voice 改动已由 `8cad0e7`、`0bdbe34` 提交，M3 提交后树干净。
-- 改共享文件仍只增量加 Away 自己的行；提交用 eval `commit.draft({ repo: "C:/Users/37549/Desktop/Vibe Coding/useful/Tender" })`，只选 Away 文件/行。
-- `src/main.cpp` 里 Away 的 CLI 选项注册放在单独的 `parser.addOptions({...})`（紧跟大块 addOptions 之后、`parser.process` 之前），避免依赖 capture 对原大块的逗号改写；别挪回大块里。
-- `tests/test_core.cpp` 里 capture 测试和 Away 测试同文件；draft 里若 Away 新测试落到 `unrecorded`，用 `await d.take("tests/test_core.cpp", grep="away...")` 选中；提交后核对 `git show HEAD:tests/test_core.cpp | grep -c <新测试名>`，并确认 capture 测试仍是 0 条（`captureModelUndoEraseAndRender` 等）。
+**工作区现状（2026-12-22）**：M4 代码已提交（`fc3078d895`）；本 handoff 文档提交在其后。并行 agent 的 capture 改动已由 `b317380`/`9ce8f8f`/`16690b2` 提交，不要混入 Away 提交。
+- 改共享文件仍只增量加 Away 自己的行；提交用 eval `commit.draft({ repo: "C:/Users/37549/Desktop/Vibe Coding/useful/Tender" })` + `d.only(...)` 只选 Away 文件/行。
+- `src/main.cpp` 里 Away 的 CLI 选项注册放在单独的 `parser.addOptions({...})`（紧跟大块 addOptions 之后、`parser.process` 之前），别挪回大块里。
+- `tests/test_core.cpp` 里 capture 测试和 Away 测试同文件；提交后核对 `git show HEAD:tests/test_core.cpp | grep -c <新测试名>`，并确认 capture 测试仍存在。
 
 ---
 
@@ -56,46 +56,38 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
   - Q_PROPERTY：`enabled/state/statusText/error/apiUrl/model/apiConfigured/backupBeforeWrite/receiveDir/lastPeerId/trustedPeers/exchanges/lastSummary/activePeer/listening/busy`。
   - Q_INVOKABLE：`saveApiKey/clearApiKey/clearHistory/sendRequest/clearError`；`shutdown()` 停 worker。
   - M2 阶段 `away.*` 配置直接读 `QSettings(Settings::configFile())` 的 `away.enabled/apiUrl/model/backupBeforeWrite/receiveDir/lastPeerId`；**M5 应搬进 `Settings` 并同步卡片归一化白名单**。
-  - `setEnabled(true)` 检查锁、`trustedPeers()`、`apiConfigured()`；worker 常驻监听 47656 + 启动 UDP Responder，每个连接建 `AwaySession`，handler 目前是 M2 占位回执（`已收到请求：<text>`），交换记录写入 `away.json`；**M4 替换成 AwayAgent**。
+  - `setEnabled(true)` 检查锁、`trustedPeers()`、`apiConfigured()`；worker 常驻监听 47656 + 启动 UDP Responder，每个连接建 `AwaySession`，交换记录写入 `away.json`；**M4 已把 GUI worker handler 与 CLI 都接到 `AwayAgent`**。
   - `probeJson(Settings&)`：输出 enabled/listening/activePeer/apiUrl/model/apiConfigured/receiveDir/backupBeforeWrite/trustedPeers/exchangeCount/lastSummary/backupDir/auditPath/storePath，**不含 API Key**。
   - 静态 CLI：`runListenCli(dir, seconds, fakeLlm, outFile, port)`、`runRequestCli(target, text, host, seconds, fakeLlm, outFile, sendFiles, port)`。
     - `--away-listen` 是**一次性**：处理第一个成功 exchange 即退出 0（无请求到 `seconds` 超时退出 1）；GUI worker 才常驻。
-    - fake LLM 脚本：数组 `[{content, tool_calls}]`（按顺序回放；`tool_calls` M3 起为通用 dispatcher，支持全部 AwayTools 工具）或 `{alwaysReply:true, replies:[...]}`。M2 未实现真 LLM/工具循环（M4）。
     - `--away-request` 的接收目录取 `config.ini` 的 `away.receiveDir`，空则 `%USERPROFILE%/Downloads/TenderAway`；`--away-dir` 主要用于 `--away-listen`。
     - `--away-send <file>`（可重复）是额外加的 M2 测试入口：在 request 前把文件 offer 给 executor。
 - `src/main.cpp`：新增 10 个 `--away-*` 选项与分支、`--away-probe` 单独模式、`Away` context property = `controller.awayService()`。
 - `src/shell/ShellController.{h,cpp}`：持有 `m_away = new AwayService(m_settings, this)`（`setLockChecker(lockActive)`），`awayService()` getter，`shutdown()` 调 `m_away->shutdown()`。
-- `CMakeLists.txt`：`NearbySecureChannel`、`AwayDiscovery`、`AwaySession` 同时进 Tender 与 TenderTests；`AwayService` 只进 Tender（TenderTests 不需要 QSettings/QObject facade）；M3 起 `AwayTools` 同时进两者。
+- `CMakeLists.txt`：`NearbySecureChannel`、`AwayDiscovery`、`AwaySession` 同时进 Tender 与 TenderTests；`AwayService` 只进 Tender；M3 起 `AwayTools` 同时进两者；M4 起 `AwayAgent` 同时进两者。
 
 ### 2.2 实测踩坑（必须记住）
 
-1. **系统代理会拦非 loopback 的 QTcpSocket**：本机 Clash 系统代理开着时，`QTcpSocket::connectToHost("10.1.2.184"/"192.168.91.1", 47656)` 直接失败并报 `The proxy type is invalid for this operation`；`127.0.0.1` 因系统代理绕过而正常。修法：连接前 `socket.setProxy(QNetworkProxy::NoProxy);`（已加在 `AwayService` 的 requestWorker/runRequestCli）。NearbyTransport 未改，后续若同报错同样加。
+1. **系统代理会拦非 loopback 的 QTcpSocket**：本机 Clash 系统代理开着时，`QTcpSocket::connectToHost("10.1.2.184"/"192.168.91.1", 47656)` 直接失败并报 `The proxy type is invalid for this operation`；`127.0.0.1` 因系统代理绕过而正常。修法：连接前 `socket.setProxy(QNetworkProxy::NoProxy);`（已加在 `AwayService` 的 requestWorker/runRequestCli）。后续若同报错同样加。
 2. **UDP 广播需要 SO_BROADCAST**：Qt 公共 `QAbstractSocket::SocketOption` 没有 Broadcast 项；`AwayDiscovery.cpp` 用 `#if defined(_WIN32)` + `<winsock2.h>/<ws2tcpip.h>` 对 `socket.socketDescriptor()` 调 `::setsockopt(SOL_SOCKET, SO_BROADCAST)`。注意预处理守卫用 `_WIN32`（在 Qt 头前 `Q_OS_WIN` 尚未定义，曾因此编不过）。
 3. **同机多网卡发现会返回虚拟网卡地址**：本机 scratch 单机 listen+request 通过 UDP 发现得到 `host=192.168.91.1`（VMnet8），加 NoProxy 后能连通；真实双机 LAN 上应答源地址应为 A 的 LAN 地址。本机 CLI 快速测试推荐直接 `--away-host 127.0.0.1`。不要把这个地址写死进逻辑。
 4. **`emit` 是 Qt 宏**：测试里 lambda 取名 `emit` 会编译报错；改名（如 `sendWire`）。
 5. **`AwaySession::beginExchange` 前 executor 没有 exchangeId**：executor 用第一个合法信封（可能是 pre-request `offer`）初始化 `m_exchangeId` 与 `ExchangeGuard`；guard 仍要求 final 之前必须先有 request。
 6. **文件传输消息同样要过本地 guard**：发送/接收两侧都对每个 JSON 信封调 `admit`；DATA 帧不过 guard。chunkAck 不能算 64 条 Agent 控制预算（见 §1）。
-7. **构建时间**：改 `CMakeLists.txt` 会触发 Qt QML 全量重编译，曾耗时约 10 分钟；只改 `src/core/*.cpp` 时增量约 40 秒。`TenderTests` 链接无需 WinRT hotspot 模块；`AwayService.cpp`（用了 `NearbyDiscovery`? 没有）目前不依赖 WinRT，M6 若加热点需把相关源/链接加进 Tender 或拆分 helper。
+7. **构建时间**：改 `CMakeLists.txt` 或 QML 会触发 Qt QML 全量重编译，曾耗时约 10–15 分钟；并行 agent 同时 build 共享 build 目录时更慢。只改 `src/core/*.cpp` 时增量约 40–140 秒。
 8. **`--show-page away` 未加**：`qml/pages/AwayPage.qml` 属 M5，当前强行传 `--show-page away` 不会打开页面（`PageWindow.qml` 尚无 `away` 路由）；M5 同时补 `--show-page` 说明/合法列表、`QML_FILES` 与上下文属性已有 `Away`。
 
-### 2.3 验证记录（2026-12-21 实测）
+### 2.3 M2 验证记录（2026-12-21 实测）
 
-- 构建：`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8` 通过。
-- `ctest --preset windows-msvc-release --output-on-failure`：**118 passed / 1 failed**；唯一失败仍是既有日期敏感用例 `routineServiceRecurrenceCompletionAndSnooze`（写死 2026-12-20，不是回归，别顺手改）；`tokens` 通过。
-- 新增 M2 单测全绿（`tests/test_core.cpp`）：
-  - `awayDiscoveryProtocolAndUdpLoopback`：find/here 编解码、UDP Responder + findPeers 回环、同端口冲突失败、stop 后不再应答。
-  - `awaySessionLoopbackTransfer`：trusted 自动认证；request+progress+result；B→A pre-request 多文件；A→B 反向多文件（0 字节、中文名、同名 keep-both 保留旧文件）；SHA-256；`transfers` 方向/状态；无 `.tender-part` 残留。
-  - `awaySessionUntrustedAndResume`：未信任双向拒绝 `untrusted` 且 handler 不执行；已知 deviceId 但公钥变化在握手被拒；9 MiB+321 文件断线后保留 `.tender-part`（约 8 MiB），第二次同名续传 `resumedFrom=partSize`、`bytesOnWire<fileSize`、最终 SHA 一致、无残留。
-- CLI scratch 冒烟（scratch 已删）：`C:/tmp/scratch/away-m2` 复制 dist + 新 exe，两份 `TENDER_CONFIG_DIR`（cfgA executor / cfgB requester）经 `--away-probe` 生成 nearby.json 后手写互相 trustedPeers；fake LLM 用 `send_files` 工具调用。
-  - `--away-listen --away-dir recvA --away-seconds 15 --away-fake-llm fake-send.json --away-probe listen.json` + `--away-request <A deviceId> --away-text ... --away-send req-payload.txt --away-probe request.json`：
-    - 走 UDP 自动发现（host=192.168.91.1）成功，或 `--away-host 127.0.0.1` 成功；双向文件落盘、SHA 正确、`request.json` 含 actions/files/transfers/reply，`away.json` 两侧落 exchange 与 summary，`--away-probe` 无 API Key。
-- **未验**：真实双机（PC-B 未启动、未起 interAG relay）；热点兜底/生命周期；真 LLM（M4）；UI（M5）。
+- 新增 M2 单测全绿（`tests/test_core.cpp`）：`awayDiscoveryProtocolAndUdpLoopback`、`awaySessionLoopbackTransfer`、`awaySessionUntrustedAndResume`。
+- CLI scratch 冒烟：UDP 自动发现与 `--away-host 127.0.0.1` 均成功；双向文件落盘、SHA-256、`away.json` 交换记录与 summary、probe 不含 Key。
+- **未验**：真实双机（PC-B 不在线）；热点兜底/生命周期；M2 时未验真/假 LLM（M4 已补）；UI（M5）。
 
 ---
 
 ## 3. M3 已完成（commit `3ebf0f4355`）
 
-新增 `src/core/AwayTools.{h,cpp}`：`AwayTools::execute(name, args, ctx, &action)` 统一 dispatcher，供 CLI fake LLM 与 M4 `AwayAgent` 共用；`AwayTools::resolvePath` 支持绝对路径、`%ENV%`（`ExpandEnvironmentStringsW`）、`~`/相对路径按用户主目录、保留 `\\?\` 长路径。所有工具在 worker 线程同步执行，无目录白名单、不提权。
+新增 `src/core/AwayTools.{h,cpp}`：`AwayTools::execute(name, args, ctx, &action)` 统一 dispatcher，供 CLI fake LLM、M4 `AwayAgent` 共用；`AwayTools::resolvePath` 支持绝对路径、`%ENV%`（`ExpandEnvironmentStringsW`）、`~`/相对路径按用户主目录、保留 `\\?\` 长路径。所有工具在 worker 线程同步执行，无目录白名单、不提权。
 
 ### 3.1 工具与行为
 
@@ -110,47 +102,102 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
 - `rename_path(path, newName)`：同目录改名，拒绝空、`.`/`..`、尾点尾空格、`/\:*?"<>|` 与控制字符；目标存在报 `exists`；同目录大小写改名允许。
 - `delete_path(path, permanent)`：默认回收站——worker 内同步 `IFileOperation`（STA：`CoInitializeEx` 仅在首次 S_OK 时 `CoUninitialize`）+ `FOF_ALLOWUNDO|FOFX_RECYCLEONDELETE|FOF_SILENT|FOF_NOERRORUI|FOF_NOCONFIRMATION|FOF_NOCONFIRMMKDIR`，执行后验证路径消失，仍存在报 `busy`；`permanent=true` 先写前备份（失败中止 `backup_failed`）再递归删除（文件先清只读，目录/reparse point 不跟随，junction 只删链接）；不存在报 `not_found`。
 - `send_files(paths)`：解析并校验（不存在 `not_found`、目录 `is_directory`），无 session 报 `no_session`，否则调 `AwaySession::sendFiles`（走 §4.4），失败 `send_failed`；返回 `{count, files:[{fileId,name,size,resumedFrom,bytesOnWire,sha256,path,ok,error}]}`。
-- `ask_peer`：M3 在 executor 侧明确返回 `forbidden`（M4 requester 再实现）。
+- `ask_peer(peer, text)`：M3 在 executor 侧返回 `forbidden`；**M4 已实现请求方回调**：`AwayToolContext.askPeer` 为空时仍 `forbidden`，非空时校验 `text` 非空并调用回调，审计记 `op=ask_peer`、`path=peer`（不写请求正文）。
 - 未知工具 → `unknown_tool`；所有错误统一 `{ok:false, code, message}`。常见 code：`invalid_argument/invalid_path/not_found/is_directory/not_a_directory/exists/parent_missing/access_denied/busy/backup_failed/disk_full/io_error`。
 
 ### 3.2 写前备份、审计、接线
 
 - 写前备份复用 `AwayBackup`：`op` 取 `write_file:overwrite`、`write_file:append`、`move_path:overwrite`、`copy_path:overwrite`、`delete_path:permanent`；manifest 六字段照旧。备份成功后调 `cleanup(now, 7 天, 2 GiB)`，有删除时写一条 `backup_cleanup` 审计；备份失败（含 configDir 下 `away-backup` 被文件占位）→ `backup_failed`，被保护操作不执行。
 - 每次 `execute` 都追加 `AwayStore::appendAudit(peer, exchangeId, op, path, ok, bytes, error)` 到 `<configDir>/away-audit.jsonl`；`path` 对 move/copy 记 `src -> dst`，send_files 记分号拼接；**不写文件正文与 API Key**。
-- `AwayService.cpp`：`makeFakeHandler(script, configDir)` 改为通用 dispatcher——解析 `tool_calls`（兼容 `{function:{name,arguments}}` 与 `{name,arguments}`，arguments 可为对象或 JSON 字符串），逐条调 `AwayTools::execute`，action 进 `reply.actions`；`content` 为空时回复为 tool 结果 JSON（单条输出对象、多条输出数组）。`ctx.session=&session`，`exchangeId/peer` 取自 session，`backupBeforeWrite` 读 `config.ini` 的 `away.backupBeforeWrite`（默认 true）。
-- `CMakeLists.txt`：`AwayTools.{h,cpp}` 同时加入 Tender 与 TenderTests。
-- GUI `listenWorker` 的 M2 占位回执未改（M4 换 `AwayAgent`）。
+- `CMakeLists.txt`：`AwayTools.{h,cpp}` 同时加入 Tender 与 TenderTests（M4 起 `AwayAgent` 也同时加入）。
 
-### 3.3 测试与实测（2026-12-22）
+### 3.3 M3 测试与实测（2026-12-22）
 
-- 新增 3 个单测（`tests/test_core.cpp`）：
-  - `awayToolsPathAndReadWrite`：路径解析（`%USERPROFILE%`、`~`、相对路径）、write create/overwrite/append + 备份内容与 manifest、base64 二进制、offset/截断/EOF、只读拒绝与备份失败中止、list/stat/create_directory、`\\?\` 长路径、审计不含正文。
-  - `awayToolsMoveCopyRenameDelete`：copy/move 文件与目录、冲突与 overwrite 备份、rename 冲突/非法名、permanent 删除（文件/目录）+ 备份失败中止、默认回收站 + `FileTransferService::enqueueRestore` 还原、审计。
-  - `awayToolsSearchAndErrors`：fallback 搜索、limit/truncated、中文查询、深度/访问上限、Everything 可用或回退、System32 权限拒绝、锁定文件（读 `busy` / 覆盖 `access_denied`）、send_files 校验、`ask_peer` forbidden、loopback 经 dispatcher `send_files` 真实落盘。
-- 构建：`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8` 通过。
-- `ctest --preset windows-msvc-release --output-on-failure`：**121 passed / 1 failed**；唯一失败仍是既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`（写死 2026-12-20，不是回归）。
-- CLI scratch（`C:/tmp/scratch/away-m3` 已删）：cfgA `--away-listen --away-fake-llm`（一条脚本 11 个 tool_calls：write/read/stat/overwrite/list/search/copy/rename/move/delete permanent/send_files）+ cfgB `--away-request --away-host 127.0.0.1`：
-  - 11 个 action 全 `ok:true`；overwrite 与 permanent 删除各生成 backup 目录 + manifest（`write_file:overwrite`、`delete_path:permanent`）；`away-audit.jsonl` 11 行；`request.json`/`listen.json` 均输出；`recvB/hello.txt` 落盘、sha256 与源一致；listener/requester 均 exit 0。
-- **未验**：真实双机 AW-04/05/06（PC-B 不在线）；真 LLM（M4）；UI（M5）。
+- 新增 3 个单测（`tests/test_core.cpp`）：`awayToolsPathAndReadWrite`、`awayToolsMoveCopyRenameDelete`、`awayToolsSearchAndErrors`。
+- M3 时基线 121 passed / 1 failed（既有日期用例 `routineServiceRecurrenceCompletionAndSnooze`，写死 2026-12-20，不是回归）。
+- CLI scratch：11 个 action 全 ok；备份/manifest/audit/文件落盘校验通过。
 
-### 3.4 下一步：M4（AwayAgent）
+---
 
-- `AwayAgent`（OpenAI 兼容 chat completions）：worker 线程 `QNetworkAccessManager`，60s 超时、失败重试 1 次（≤2s 退避），工具循环上限 8 轮 / 16 调用 / 重复参数 2 次停（`ToolLoopGuard`）；工具 dispatcher 直接复用 `AwayTools::execute`；系统提示词固定（executor 只通过工具行动、不执行 shell）。
-- summary 优先轻量 LLM（无工具、≤120 字、20s、1 次），失败回退 `AwayProtocol::fallbackSummary`。
-- 接入 `AwayService` worker handler（替换 GUI 占位回执）；`--away-fake-llm` 接真工具循环 + `alwaysReply` 坏 Agent 压测；错误文案（未配置/401/超时/离线/磁盘满/ACL）。
-- M5：`Settings` 接管 `away.*` + 卡片归一化白名单 + `StartScreen` away 卡片 + `AwayPage.qml` + `--show-page away` + SettingsPage API 区 + 截图验收。
+## 4. M4 已完成（commit `fc3078d895`）
+
+### 4.1 新文件与接口
+
+`src/core/AwayAgent.{h,cpp}`（同时进入 Tender 与 TenderTests）：
+
+- `AwayAgentConfig`：`configDir/apiUrl/model/apiKey/timeoutMs(60s)/summaryTimeoutMs(20s)/maxRetries(1)/retryBackoffMs(500)/backupBeforeWrite/transport`。
+  - `AwayAgent::loadConfig(configDir)` 读 `<configDir>/config.ini` 的 `away.apiUrl`、`away.model`、`away.backupBeforeWrite`；`AwayStore(configDir).apiKey()` 经 DPAPI 解密取 Key（只在内存；不写日志/探针/请求体）。
+  - `isConfigured()`：`transport` 非空（测试注入）或 apiUrl/model/apiKey 全齐；缺失返回中文「未配置 API：缺少 …」。
+- `AwayAgent::callLlm(config, body)`：OpenAI 兼容 `POST <apiUrl>`，body 为 `{model, messages, tools?, stream:false}`（summary/follow-up 不带 `tools`）；header `Authorization: Bearer <key>`、`Content-Type: application/json`、`User-Agent: Tender-Away/1.0`。
+  - 真实 HTTP 在调用线程用局部 `QNetworkAccessManager` + `QEventLoop` + `QTimer` 实现；**localhost/127.0.0.1/::1 强制 `NoProxy`，其它地址读取注册表系统代理**（与 WeatherService 相同口径）。
+  - 60s 超时（`timeoutMs`），失败重试最多 1 次（`maxRetries` 默认 1），指数退避 base 500ms、封顶 2s；只对 timeout/offline/429/5xx/408 重试；401/403 不重试。
+  - 错误码：`not_configured`、`auth_failed`(401/403，文案含「HTTP 401」与「认证」)、`rate_limited`(429)、`server_error`(5xx)、`http_error`、`timeout`、`offline`（连接失败/连接中断/无有效状态，文案「无法连接模型端点：…」）、`invalid_response`。
+  - 响应解析：`choices[0].message.content`（字符串或 parts 数组）与 `tool_calls`（归一化为 `{id,type:"function",function:{name,arguments:string}}`，缺 id 自动生成）。
+  - **实测坑**：Qt HTTP 后端发出的 header 名在 wire 上是**小写**（`authorization: Bearer …`），测试断言需大小写不敏感；HTTP 错误状态也带 `QNetworkReply::error()`，所以先判 `status` 再判 `netError`，只把 `status<400` 且 netError 非空归为 offline；服务端在完整响应前断开会触发 `RemoteHostClosedError`，需走 offline 文案。
+- 工具定义：
+  - `executorToolDefinitions()`：11 个工具（`search_files/list_directory/stat_path/read_file/write_file/create_directory/move_path/copy_path/rename_path/delete_path/send_files`），**不含 `ask_peer`**。
+  - `requesterToolDefinitions()`：只有 `ask_peer(peer,text)`。
+  - 系统提示词固定中文：executor 只能通过工具行动、无 shell/进程/注册表/桌控、默认回收站与写前备份、不反问只汇报；requester 把意图转成 request.text、一次用户发言最多一次 `ask_peer`、收到结果后解释且不自动追问。
+- `handleRequest(requestText, ops, context, config, session)`：
+  - 构造 system + user 消息（ops 非空附 JSON 提示）→ `ToolLoopGuard`（8 轮 / 16 次 / 同工具同参数第 3 次停）→ 每轮调用 LLM；无 tool_calls 时返回最终答复（截断 8000 字）；有 tool_calls 时追加 assistant 消息、逐个解析参数、经 `AwayTools::execute` 执行、把结果作为 `role:"tool"` 消息回灌，继续循环。
+  - 每次工具轮后在 exchange 内 `session->sendProgress("已执行工具：…")`（≤8 条，不泄漏正文）。
+  - 参数不是合法 JSON 对象时不崩：`{ok:false,code:"invalid_arguments",...}` 回灌模型并记 action 失败。
+  - 预算/墙钟超限：返回 `reply.ok=false, errorCode="budget_exhausted"`（session 会发唯一终局 error）。
+  - LLM 调用失败：`errorCode="not_configured"` 或 `"llm_failed"`（`errorMessage` 带具体原因，如 401/超时/离线/429/5xx；`retryable` 透传）。
+- `summarize(exchange, config, usedLlm)`：优先一次**无工具** LLM 调用（system 要求 ≤120 字一句话；`timeoutMs=summaryTimeoutMs=20s`，`maxRetries=0`），清洗引号/「摘要：」/空白后截 120 字（超长 `…` 结尾）；未配置或失败/空响应回退 `AwayProtocol::fallbackSummary`；请求体不含 `tools`、不含 API Key。
+- `runRequesterTurn(userText, peer, config, askPeer)`：
+  - 第一次 LLM 带 `tools=[ask_peer]`；模型若直接文字回复（澄清）则不发起远端请求（`askedPeer=false`，`ok=true`）。
+  - 若有 `ask_peer`：只允许执行第一个（同一响应第二个返回 `budget_exhausted` 工具错误），通过 `AwayTools::execute("ask_peer", args, ctx)`（ctx.askPeer 回调）触发网络请求并写审计；随后追加 tool 消息，再发一次**无工具** LLM 调用生成给用户的解释（不会再次追问）。
+  - 返回 `AwayRequesterResult{ok,error,errorCode,askedPeer,requestText,reply,outcome}`；最终解释失败时回退用 A 的 `replyText`/`error`。
+- `AwayTools` 接线：`AwayToolContext` 增加 `std::function<QJsonObject(const QString&, const QString&)> askPeer`；`toolAskPeer` 校验 `text` 非空，`ctx.askPeer` 为空仍返回 `forbidden`（executor 行为不变）；`path` 记 peer。
+
+### 4.2 `AwayService` 接线
+
+- `makeExchangeRecord(outcome, role, summaryConfig)` 改为在关闭 exchange 时调用 `AwayAgent::summarize(exchange, summaryConfig)`（无 API/失败自动回退模板）；所有调用点（GUI listenWorker、GUI requestWorker、runListenCli、runRequestCli）都传入对应配置。
+- `makeAgentHandler(agentConfig, configDir)`：构造 `AwayToolContext`（configDir/exchangeId/peer/session/backupBeforeWrite）并调用 `AwayAgent::handleRequest`。
+- GUI `listenWorker()`：每个连接重新 `AwayAgent::loadConfig(configDir)`，用 `makeAgentHandler` 替换 M2 占位回执；exchange 记录用该 config 生成 summary。
+- GUI `requestWorker(peer, text)`：
+  - `performRequest` lambda 封装信任匹配→UDP 发现→TCP 连接→`AwaySession::runRequester`→保存 requester exchange（summary 用 agentConfig）。
+  - 若 `AwayAgent::isConfigured(agentConfig)`：走 `runRequesterTurn`，`ask_peer` 回调调用 `performRequest`（peer 参数为空则用请求方选择的 peer）；`askedPeer=false` 时把 agent 文字作为状态返回；成功后 `finish(ok, error, summary)`。
+  - 未配置 API 时保持 M2 直发行为（把用户文本作为 `request.text`）。
+- 无头 CLI：
+  - `runListenCli`：有 `--away-fake-llm` 时把 `makeFakeTransport(script)` 装入 `agentConfig.transport`，summary 强制走确定性模板；无 fake 时读真实配置（无 API 时每个请求返回终局 `not_configured`）。
+  - `runRequestCli`：`--away-fake-llm` 非空时走 requester 最小 Agent（fake transport；fake 脚本需给出 `ask_peer` tool_call，callback 复用 `performRequest` 并保存 requester exchange）；无 fake 时保持 M2 直发。fake 分支输出 JSON 额外含 `agentReply`、`agentRequestText`。
+  - `FakeScript` 改为 OpenAI 风格 transport（`alwaysReply` / entries 回放 / 脚本耗尽后用最新 tool 结果合成最终 content，兼容 M3 单 entry 多 tool_calls 写法）；`alwaysReply=true`：executor 每次回「收到，请继续回复。」；requester（Tools 含 ask_peer）每次回一次 `ask_peer` 调用，随后无工具 follow-up 结束 → 用于坏 Agent 压测且仍被单轮/单 ask_peer 硬限制收口。
+  - `FakeScript` 的 mutex 用 `std::shared_ptr<std::mutex>`（值拷贝 `FakeScript` 需要可复制，直接成员 mutex 会删赋值运算符）。
+  - 结果 JSON：listener 的 `code/error` 在 `outcomeToJson` 外层也有顶层字段（`requestD` 实测 `code:"not_configured"`）；requester 未配置/401/超时返回 exit 1 + 明确 `error`。
+
+### 4.3 M4 测试与实测（2026-12-22）
+
+- `tests/test_core.cpp` 新增 4 个用例：
+  - `awayAgentToolLoopAndLimits`：执行器工具定义（11 个、无 ask_peer）与 requester（仅 ask_peer）；write+read 真实工具循环（messages 顺序、文件落盘、审计 2 行）；非法参数不崩；重复工具+同参数第 3 次停；8 轮上限；16 次调用上限；未配置 → `not_configured`；transport 401 → `llm_failed` 且文案带 401。
+  - `awayAgentHttpClientAndErrors`：真实 `QTcpServer` 本地 HTTP + worker 线程 `QNetworkAccessManager`：成功响应（请求行、Bearer header 小写实测、body model、content+tool_calls 解析）、401 不重试 + 认证文案、500 重试一次成功、150ms 超时、响应中断 → offline、200 非 JSON → invalid_response。
+  - `awayAgentSummaryAndRequester`：summary 清洗/120 字截断/无 tools/不含 Key/失败与未配置回退；requester 单 ask_peer + 无工具 follow-up、第二个 ask_peer 被拒且回调只跑一次、无 tool call 只澄清、LLM 失败、未配置。
+  - `awayAgentBadAgentLoopback`：真实 `AwaySession` 本机回环，executor 假 LLM 永远返回同一 `stat_path` 调用 → 3 次 LLM 后发终局 `budget_exhausted`，requester 收到 error 且错误文案含「重复」，executor actions 2 条，无后续消息。
+- 完整 `ctest --preset windows-msvc-release --output-on-failure`：**125 passed / 1 failed**；唯一失败仍是既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`（不是回归）。tokens 通过。
+- CLI scratch（`C:/tmp/scratch/away-m4` 已删）用 `app/Tender.exe`（新 exe + dist DLL）与两份 `TENDER_CONFIG_DIR` 互加 trustedPeers，`--away-port 47766..47769` 避开默认端口：
+  - A：listener `--away-fake-llm fakeA.json`（entry1 两个 tool_calls write+read，entry2 content） + requester 直发 → 真工具循环执行 2 action，`workA/hello.txt` 内容正确，`away-audit.jsonl` 2 行，`listen`/`request` 均 exit 0，summary 为模板。
+  - B：两端 `--away-fake-llm {"alwaysReply":true}` → requester 走最小 Agent（`agentRequestText` = 用户文本，`agentReply`/回复均为「收到，请继续回复。」），双方 exit 0、各 1 个新 exchange，无自动续发。
+  - C：listener fakeA + requester `fakeReq.json`（ask_peer 工具调用）→ `agentRequestText="执行文件操作"`、`agentReply="已请对方处理并收到结果。"`、`reply="已创建并读取 hello.txt"`、2 actions、文件落盘正确。
+  - D：listener 无 fake 且 cfgA 无 API 配置 → requester exit 1，`code:"not_configured"`、`error:"未配置 API：缺少 API 地址（…）"`；listener 仍把该终局 error 记为 handled、exit 0。
+- **未验**：真实外部模型端点（本机无可用 API Key；HTTP 请求/响应/重试/错误形状已用本地服务器单测覆盖）；真实双机 AW-01..10；UI（M5）；热点/生命周期（M6）。
+
+### 4.4 下一步 M5 / M6
+
+- M5：`Settings` 接管 `away.*` + 卡片归一化白名单 + `StartScreen` away 卡片 + `AwayPage.qml` + `--show-page away` + SettingsPage API 区（API 地址/模型/Key 保存清除/测试连接/写前备份/接收目录/清空对话）+ 截图验收；`Away` Q_PROPERTY/Q_INVOKABLE 已具备。
 - M6：生命周期（`away.enabled` 恢复、锁屏不停、`SetThreadExecutionState` 防空闲睡眠、退出清理）+ 热点兜底与 `nearby-hotspot-backup.json` 单一所有权 + 双机 AW-01..10 + 部署 dist + 更新 handoff/技能。
 
 ---
 
-## 4. 复用地图（不要重造）
+## 5. 复用地图（不要重造）
 
 | 需求 | 现有落点 |
 |---|---|
 | 身份/信任/DPAPI | `NearbyCrypto.{h,cpp}`（含新增 `protectData(plain, description, error)`）、`NearbyStore.{h,cpp}` |
 | 握手/帧/分块/续传/命名 | `NearbySecureChannel.{h,cpp}`（Away 与 Nearby 共用）、`NearbyProtocol.{h,cpp}` |
 | Away 会话/文件互传 | `AwaySession.{h,cpp}`（M2，已可用 `sendFiles/receiveOffer`） |
-| Away 文件工具/备份/回收站/审计 | `AwayTools.{h,cpp}`（M3 dispatcher；`AwayBackup`/`AwayStore`） |
+| Away 文件工具/备份/回收站/审计 | `AwayTools.{h,cpp}`（M3 dispatcher；M4 加 `askPeer` 回调） |
+| Away Agent / LLM / 工具循环 / 总结 / 请求方 | `AwayAgent.{h,cpp}`（M4） |
 | Away 协议/预算/摘要 | `AwayProtocol.{h,cpp}` |
 | Away 持久化/审计/备份 | `AwayStore.{h,cpp}`、`AwayBackup.{h,cpp}` |
 | Away 发现/facade/CLI | `AwayDiscovery.{h,cpp}`、`AwayService.{h,cpp}`、`src/main.cpp` `--away-*` |
@@ -158,55 +205,58 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
 | 目录/文件操作语义 | `FileManagerService.{h,cpp}`、`FileTransferService.{h,cpp}`（参考 COM/长路径/回收站，不走其 GUI 队列） |
 | 热点/发现/BLE | `HotspotController.{h,cpp}`、`NearbyDiscovery.{h,cpp}`、`SystemStatus::setHotspotExternalBusy` |
 | GUI worker 模式 | `NearbyTransferService.{h,cpp}`、`AwayService`（已搭好同类 facade） |
-| 测试 | `tests/test_core.cpp`（Away M1/M2/M3 在文件末尾附近，约 7977-10250 行）；`CMakeLists.txt` 源列表与 TenderTests |
+| 测试 | `tests/test_core.cpp`（Away M1/M2/M3/M4 在文件末尾附近，约 7977–11000 行）；`CMakeLists.txt` 源列表与 TenderTests |
 
 ---
 
-## 5. 验收命令（scratch）
+## 6. 验收命令（scratch）
 
 ```bash
-# 构建与测试（当前基线 121 passed / 1 failed=既有 routine 日期用例）
+# 构建与测试（当前基线 125 passed / 1 failed=既有 routine 日期用例）
 cd "C:/Users/37549/Desktop/Vibe Coding/useful/Tender"
-cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8
+cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 4
 ctest --preset windows-msvc-release --output-on-failure
 
 # scratch 运行：拷 dist 目录（带 Qt DLL）+ 覆盖 build 新 exe
-mkdir -p C:/tmp/scratch/away-m4
-cp -r dist C:/tmp/scratch/away-m4/app
-cp build/release/Release/Tender.exe C:/tmp/scratch/away-m4/app/Tender.exe
+mkdir -p C:/tmp/scratch/away-m5
+cp -r dist/* C:/tmp/scratch/away-m5/app/
+cp build/release/Release/Tender.exe C:/tmp/scratch/away-m5/app/Tender.exe
 # 两份 TENDER_CONFIG_DIR（cfgA/cfgB）：先 --away-probe 生成 nearby.json，再互相加 trustedPeers
-TENDER_CONFIG_DIR=.../cfgA ./app/Tender.exe --away-probe probeA.json
-# 注意：config.ini 里 away.receiveDir=... 是点字面量（QSettings INI）
-TENDER_CONFIG_DIR=.../cfgB ./app/Tender.exe --away-probe probeB.json
+TENDER_CONFIG_DIR=.../cfgA ./app/Tender.exe --away-probe C:/.../probeA.json
+# cfgB/config.ini 写 [General] 下 away.receiveDir=C:/...
+# 用 jq 互写 trustedPeers=[{deviceId,name,publicKey:邻.identity.publicKey}]
+TENDER_CONFIG_DIR=.../cfgB ./app/Tender.exe --away-probe C:/.../probeB.json
 
-# 单机 CLI 闭环（listener 一次性；fake LLM 通用 tool_calls 驱动 AwayTools）
+# 单机 CLI 闭环（listener 一次性；fake LLM 驱动真工具循环）
 TENDER_CONFIG_DIR=.../cfgA ./app/Tender.exe --allow-multiple --no-hook \
-  --away-listen --away-dir .../recvA --away-seconds 25 \
-  --away-fake-llm fake-tools.json --away-probe listen.json &
+  --away-listen --away-dir .../workA --away-seconds 25 --away-port 47766 \
+  --away-fake-llm fake.json --away-probe listen.json &
 sleep 2
 TENDER_CONFIG_DIR=.../cfgB ./app/Tender.exe --allow-multiple --no-hook \
   --away-request <cfgA deviceId> --away-text "执行文件操作" \
-  --away-host 127.0.0.1 --away-seconds 20 --away-probe request.json
+  --away-host 127.0.0.1 --away-port 47766 --away-seconds 20 --away-probe request.json
 ```
 
-- 隔离配置手写 `config.ini` 键是 `away.enabled=true`、`away.receiveDir=C:/...`、`away.backupBeforeWrite=true` 这类点字面量；不要写 `[away]` 节。
+- 隔离配置手写 `config.ini` 键是 `away.enabled=true`、`away.apiUrl=...`、`away.model=...`、`away.receiveDir=C:/...`、`away.backupBeforeWrite=true` 这类点字面量；不要写 `[away]` 节。
 - `QSettings` 值带逗号会被读成 QStringList（与 Tender 其它配置同理）。
-- fake LLM 的 `tool_calls` 写法：`{"name":"write_file","arguments":{...}}` 或 `{"function":{"name":...,"arguments":"<json string>"}}`；`arguments` 可为对象或 JSON 字符串。
+- fake LLM 脚本：数组项 `{content, tool_calls}` 按调用顺序回放（tool_calls 兼容 `{name,arguments}` 与 `{function:{name,arguments}}`，arguments 可为对象或 JSON 字符串）；脚本耗尽后若有尾部 tool 消息则以其 JSON 作为最终 content；`{"alwaysReply":true}` 用于坏 Agent 压测。
 - 临时件只写 `C:/tmp/scratch/<task>/`，收尾删；常驻探针才放 `C:/Users/37549/Tools/`。
-- 提交：eval `commit.draft(repo=...)` 只选 Away 行；推送：
+- 提交：eval `commit.draft(repo=...)` + `d.only(...)` 只选 Away 文件；推送：
   `git push ssh://git@ssh.github.com:443/Offblink/Tender.git main:main`
   `git fetch ssh://git@ssh.github.com:443/Offblink/Tender.git main:refs/remotes/origin/main`
   `git ls-remote ... refs/heads/main` 核对与 `HEAD` 相等。
 
 ---
 
-## 6. 已知未决/风险
+## 7. 已知未决/风险
 
-- **双机未验**：PC-B 本轮不在线，AW-01/02/04/05/06 真实跨机与 interAG 协调留待 PC-B 在线；M2/M3 已做本机 TCP 回环和 CLI 单机双配置实测。
+- **并行 agent**：capture 改动可能同时改 `src/main.cpp`、`src/shell/ShellController.*`、`qml/Capture*`、`CMakeLists.txt` 与 `tests/test_core.cpp`；提交前重跑 `git diff --name-only`，只选 Away 文件/行，不要 `git add -A`，不要 revert 别人的改动。
+- **真实外部模型端点未验**：本机无 API Key；真实 HTTP 客户端用本地 `QTcpServer` 单测覆盖（成功/401/500 重试/超时/offline/invalid_response），接真模型只需在隔离 config.ini 填 `away.apiUrl/away.model` 并经设置页/DPAPI 存 Key。API URL 按 spec 直接 `POST <apiUrl>`，不自动补 `/chat/completions`（设置页文案/示例应写完整端点）。
+- **双机未验**：PC-B 本轮不在线，AW-01/02/04/05/06 真实跨机与 interAG 协调留待 PC-B 在线；M2/M3/M4 已做本机 TCP 回环、本地 HTTP 服务器与 CLI 双配置实测。
 - **热点兜底未做**：按 `docs/SPEC-AWAY.md §10` 归 M6；当前 `AwayDiscovery` 只有同局域网 UDP 发现 + `--away-host` 兜底，没有切热点/恢复 Wi-Fi。
 - **`--show-page away`/AwayPage/卡片/设置页**归 M5；QML 已可访问 `Away` 属性但目前没有页面绑定。
-- **dist 未部署**：`build/release/Release/Tender.exe` 是最新（含 M3），`dist/Tender.exe` 仍是 M2 前构建且用户真实实例在跑；按用户硬规矩部署放在 M6/UI 收尾，部署前注意停旧进程/恢复 `Shell_TrayWnd`/clean env/核对 SHA（见 `skill://tender-shell-integration`）。
+- **dist 未部署**：`build/release/Release/Tender.exe` 是最新（含 M4），`dist/Tender.exe` 仍可能是旧构建且用户真实实例在跑；按用户硬规矩部署放在 M6/UI 收尾，部署前注意停旧进程/恢复 `Shell_TrayWnd`/clean env/核对 SHA（见 `skill://tender-shell-integration`）。
 - **AwayService 未接 SystemStatus 热点协调**；M6 接 `setHotspotExternalBusy` 时注意 Nearby 已有连接。
-- **API Key 目前仅有 DPAPI 存取/probe 脱敏**；真实 LLM 与「测试连接」在 M4/M5。探针/日志/transcript 始终不能出现 Key 明文。
-- `AwayTools::search_files` 的 Everything 路径未拉起 Everything（与 EverythingSearch 的自动拉起不同），没有客户端时才走 fallback；M4/M5 若需「未安装 Everything」提示可在 UI 层补。
+- **`AwayAgent` 的 QNAM 在 std::thread 中运行**：已用单测验证（worker 线程 QNAM + QEventLoop 成功），超时 abort 后不要从其它线程销毁 QTimer/Reply；此前 `QTimer::singleShot(300, &loop, ...)` 的兜底会产生跨线程 killTimer 告警，已移除，依赖 `QNetworkReply::abort()` 发 finished。
+- **`AwayTools::search_files` 的 Everything 路径未拉起 Everything**（无客户端回退 BFS）；M4/M5 若需「未安装 Everything」提示可在 UI 层补。
 - 不要改 `routineServiceRecurrenceCompletionAndSnooze` 既有日期敏感失败（不属于 Away）。
