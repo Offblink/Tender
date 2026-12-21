@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 class AwaySession;
 
 /// Execution context for Away file tools (worker thread; see SPEC-AWAY §5.2).
@@ -15,6 +17,9 @@ struct AwayToolContext {
     QString peer;
     bool backupBeforeWrite = true;
     AwaySession *session = nullptr; // required for send_files
+    /// Requester-only ask_peer bridge: sends one request to a trusted peer and
+    /// returns the result JSON (empty on executor where ask_peer is forbidden).
+    std::function<QJsonObject(const QString &peer, const QString &text)> askPeer;
 
     // Test / seam overrides.
     QStringList searchRoots;          // fallback traversal roots (default: home + fixed drives)

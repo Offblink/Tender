@@ -1658,6 +1658,24 @@ ToolOutcome toolSendFiles(const QJsonObject &args, const AwayToolContext &ctx)
     return out;
 }
 
+ToolOutcome toolAskPeer(const QJsonObject &args, const AwayToolContext &ctx)
+{
+    if (!ctx.askPeer)
+        return errorOutcome(QStringLiteral("forbidden"),
+                            QStringLiteral("ask_peer 仅请求方可用"));
+    const QString text = args.value(QStringLiteral("text")).toString().trimmed();
+    if (text.isEmpty())
+        return errorOutcome(QStringLiteral("invalid_argument"),
+                            QStringLiteral("text 不能为空"));
+    const QString peer = args.value(QStringLiteral("peer")).toString().trimmed();
+    ToolOutcome out;
+    out.path = peer;
+    out.json = ctx.askPeer(peer, text);
+    if (!out.json.contains(QStringLiteral("ok")))
+        out.json.insert(QStringLiteral("ok"), false);
+    return out;
+}
+
 } // namespace
 
 QString AwayTools::resolvePath(const QString &raw, QString *error)
@@ -1756,8 +1774,7 @@ QJsonObject AwayTools::execute(const QString &name, const QJsonObject &arguments
     else if (tool == QLatin1String("send_files"))
         out = toolSendFiles(arguments, context);
     else if (tool == QLatin1String("ask_peer"))
-        out = errorOutcome(QStringLiteral("forbidden"),
-                           QStringLiteral("ask_peer 仅请求方可用"));
+        out = toolAskPeer(arguments, context);
     else
         out = errorOutcome(QStringLiteral("unknown_tool"),
                            QStringLiteral("未知工具：%1").arg(tool));

@@ -34,6 +34,7 @@
 #include "core/AwayDiscovery.h"
 #include "core/AwaySession.h"
 #include "core/AwayTools.h"
+#include "core/AwayAgent.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -67,6 +68,7 @@
 #include <QHostAddress>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QThread>
 #include <QUrl>
 #include <QVariantMap>
 #include <condition_variable>
@@ -311,6 +313,10 @@ private slots:
     void awayToolsPathAndReadWrite();
     void awayToolsMoveCopyRenameDelete();
     void awayToolsSearchAndErrors();
+    void awayAgentToolLoopAndLimits();
+    void awayAgentHttpClientAndErrors();
+    void awayAgentSummaryAndRequester();
+    void awayAgentBadAgentLoopback();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -10246,6 +10252,780 @@ void TestCore::awayToolsSearchAndErrors()
         QVERIFY(rf.open(QIODevice::ReadOnly));
         QCOMPARE(rf.readAll(), payloadBytes);
     }
+}
+
+void TestCore::awayAgentToolLoopAndLimits()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString configDir = QDir(dir.path()).filePath(QStringLiteral("cfg"));
+    QVERIFY(QDir().mkpath(configDir));
+    const QString target = QDir(dir.path()).filePath(QStringLiteral("away-agent.txt"));
+
+    // Tool definitions: executor exposes file tools (no ask_peer), requester only ask_peer.
+    QSet<QString> execNames;
+    const QJsonArray execDefs = AwayAgent::executorToolDefinitions();
+    QVERIFY(execDefs.size() >= 10);
+    for (const QJsonValue &value : execDefs) {
+        const QString name = value.toObject()
+                                 .value(QStringLiteral("function"))
+                                 .toObject()
+                                 .value(QStringLiteral("name"))
+                                 .toString();
+        QVERIFY(name != QLatin1String("ask_peer"));
+        execNames.insert(name);
+    }
+    for (const QString &name : {QStringLiteral("search_files"), QStringLiteral("list_directory"),
+                                QStringLiteral("stat_path"), QStringLiteral("read_file"),
+                                QStringLiteral("write_file"), QStringLiteral("create_directory"),
+                                QStringLiteral("move_path"), QStringLiteral("copy_path"),
+                                QStringLiteral("rename_path"), QStringLiteral("delete_path"),
+                                QStringLiteral("send_files")})
+        QVERIFY2(execNames.contains(name), qPrintable(name));
+    const QJsonArray reqDefs = AwayAgent::requesterToolDefinitions();
+    QCOMPARE(reqDefs.size(), 1);
+    QCOMPARE(reqDefs.first().toObject()
+                 .value(QStringLiteral("function"))
+                 .toObject()
+                 .value(QStringLiteral("name"))
+                 .toString(),
+             QStringLiteral("ask_peer"));
+
+    AwayAgentConfig config;
+    config.configDir = configDir;
+    config.model = QStringLiteral("test-model");
+    int callCount = 0;
+    QJsonArray secondCallMessages;
+    QJsonArray firstCallTools;
+    QJsonArray firstCallMessages;
+    config.transport = [&](const QJsonObject &body) -> AwayLlmResponse {
+        ++callCount;
+        AwayLlmResponse response;
+        response.ok = true;
+        response.httpStatus = 200;
+        if (callCount == 1) {
+            firstCallTools = body.value(QStringLiteral("tools")).toArray();
+            firstCallMessages = body.value(QStringLiteral("messages")).toArray();
+
+            QJsonObject writeArgs;
+            writeArgs.insert(QStringLiteral("path"), target);
+            writeArgs.insert(QStringLiteral("content"), QStringLiteral("你好 away"));
+            writeArgs.insert(QStringLiteral("mode"), QStringLiteral("create"));
+            QJsonObject writeFn;
+            writeFn.insert(QStringLiteral("name"), QStringLiteral("write_file"));
+            writeFn.insert(QStringLiteral("arguments"),
+                           QString::fromUtf8(
+                               QJsonDocument(writeArgs).toJson(QJsonDocument::Compact)));
+            QJsonObject writeCall;
+            writeCall.insert(QStringLiteral("id"), QStringLiteral("call_1"));
+            writeCall.insert(QStringLiteral("type"), QStringLiteral("function"));
+            writeCall.insert(QStringLiteral("function"), writeFn);
+
+            QJsonObject readArgs;
+            readArgs.insert(QStringLiteral("path"), target);
+            QJsonObject readFn;
+            readFn.insert(QStringLiteral("name"), QStringLiteral("read_file"));
+            readFn.insert(QStringLiteral("arguments"),
+                          QString::fromUtf8(
+                              QJsonDocument(readArgs).toJson(QJsonDocument::Compact)));
+            QJsonObject readCall;
+            readCall.insert(QStringLiteral("id"), QStringLiteral("call_2"));
+            readCall.insert(QStringLiteral("type"), QStringLiteral("function"));
+            readCall.insert(QStringLiteral("function"), readFn);
+            response.toolCalls = QJsonArray{writeCall, readCall};
+            return response;
+        }
+        secondCallMessages = body.value(QStringLiteral("messages")).toArray();
+        response.content = QStringLiteral("已创建并读取文件");
+        return response;
+    };
+
+    AwayToolContext ctx;
+    ctx.configDir = configDir;
+    ctx.exchangeId = QStringLiteral("0123456789abcdef");
+    ctx.peer = QStringLiteral("PC-B");
+    ctx.backupBeforeWrite = true;
+    AwayHandlerReply reply = AwayAgent::handleRequest(QStringLiteral("创建并读取 away-agent.txt"),
+                                                       QJsonArray(), ctx, config);
+    QVERIFY(reply.ok);
+    QCOMPARE(reply.reply, QStringLiteral("已创建并读取文件"));
+    QVERIFY(!firstCallTools.isEmpty());
+    QVERIFY(firstCallMessages.size() >= 2);
+    QCOMPARE(firstCallMessages.first().toObject().value(QStringLiteral("role")).toString(),
+             QStringLiteral("system"));
+    QVERIFY(firstCallMessages.first().toObject().value(QStringLiteral("content")).toString()
+                .contains(QStringLiteral("shell")));
+    QVERIFY(firstCallMessages.at(1).toObject().value(QStringLiteral("content")).toString()
+                .contains(QStringLiteral("创建并读取")));
+    QCOMPARE(callCount, 2);
+    QCOMPARE(reply.actions.size(), 2);
+    QCOMPARE(reply.actions.at(0).op, QStringLiteral("write_file"));
+    QVERIFY(reply.actions.at(0).ok);
+    QCOMPARE(reply.actions.at(1).op, QStringLiteral("read_file"));
+    QVERIFY(reply.actions.at(1).ok);
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QStringLiteral("你好 away").toUtf8());
+    }
+    QCOMPARE(secondCallMessages.size(), 5);
+    QCOMPARE(secondCallMessages.at(2).toObject().value(QStringLiteral("role")).toString(),
+             QStringLiteral("assistant"));
+    QCOMPARE(secondCallMessages.at(3).toObject().value(QStringLiteral("role")).toString(),
+             QStringLiteral("tool"));
+    QCOMPARE(secondCallMessages.at(3).toObject().value(QStringLiteral("tool_call_id")).toString(),
+             QStringLiteral("call_1"));
+    QVERIFY(secondCallMessages.at(4).toObject().value(QStringLiteral("content")).toString()
+                .contains(QStringLiteral("你好 away")));
+    {
+        QFile audit(QDir(configDir).filePath(QStringLiteral("away-audit.jsonl")));
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        int lines = 0;
+        for (const QByteArray &line : audit.readAll().split('\n')) {
+            if (!line.trimmed().isEmpty())
+                ++lines;
+        }
+        QCOMPARE(lines, 2);
+    }
+
+    // Invalid tool arguments do not crash the loop; the model sees the error.
+    int invalidCalls = 0;
+    AwayAgentConfig badArgs = config;
+    badArgs.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++invalidCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        if (invalidCalls == 1) {
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("stat_path"));
+            fn.insert(QStringLiteral("arguments"), QStringLiteral("not json"));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"), QStringLiteral("bad_1"));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            response.toolCalls = QJsonArray{call};
+        } else {
+            response.content = QStringLiteral("已忽略错误参数");
+        }
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("参数错误"), QJsonArray(), ctx, badArgs);
+    QVERIFY(reply.ok);
+    QCOMPARE(reply.reply, QStringLiteral("已忽略错误参数"));
+    QCOMPARE(reply.actions.size(), 1);
+    QVERIFY(!reply.actions.first().ok);
+    QCOMPARE(reply.actions.first().error, QStringLiteral("invalid_arguments"));
+    QCOMPARE(invalidCalls, 2);
+
+    // Duplicate tool + identical args terminates on the third occurrence.
+    int dupCalls = 0;
+    AwayAgentConfig dup = config;
+    dup.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++dupCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        QJsonObject args;
+        args.insert(QStringLiteral("path"), QDir(dir.path()).filePath(QStringLiteral("missing-away")));
+        QJsonObject fn;
+        fn.insert(QStringLiteral("name"), QStringLiteral("stat_path"));
+        fn.insert(QStringLiteral("arguments"),
+                  QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+        QJsonObject call;
+        call.insert(QStringLiteral("id"), QStringLiteral("dup_%1").arg(dupCalls));
+        call.insert(QStringLiteral("type"), QStringLiteral("function"));
+        call.insert(QStringLiteral("function"), fn);
+        response.toolCalls = QJsonArray{call};
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("重复调用"), QJsonArray(), ctx, dup);
+    QVERIFY(!reply.ok);
+    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("重复")));
+    QCOMPARE(dupCalls, 3);
+    QCOMPARE(reply.actions.size(), 2);
+
+    // Round cap: exactly 8 LLM tool rounds, then budget_exhausted.
+    int roundCounter = 0;
+    AwayAgentConfig rounds = config;
+    rounds.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        const int n = ++roundCounter;
+        AwayLlmResponse response;
+        response.ok = true;
+        QJsonObject args;
+        args.insert(QStringLiteral("path"),
+                    QDir(dir.path()).filePath(QStringLiteral("missing-%1").arg(n)));
+        QJsonObject fn;
+        fn.insert(QStringLiteral("name"), QStringLiteral("stat_path"));
+        fn.insert(QStringLiteral("arguments"),
+                  QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+        QJsonObject call;
+        call.insert(QStringLiteral("id"), QStringLiteral("round_%1").arg(n));
+        call.insert(QStringLiteral("type"), QStringLiteral("function"));
+        call.insert(QStringLiteral("function"), fn);
+        response.toolCalls = QJsonArray{call};
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("轮数上限"), QJsonArray(), ctx, rounds);
+    QVERIFY(!reply.ok);
+    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
+    QCOMPARE(roundCounter, 8);
+    QCOMPARE(reply.actions.size(), 8);
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("8")));
+
+    // Call cap: 16 tool calls allowed, the 17th triggers budget_exhausted.
+    int manyCalls = 0;
+    AwayAgentConfig many = config;
+    many.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++manyCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        QJsonArray calls;
+        for (int i = 0; i < 17; ++i) {
+            QJsonObject args;
+            args.insert(QStringLiteral("path"),
+                        QDir(dir.path()).filePath(QStringLiteral("nope-%1").arg(i)));
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("stat_path"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"), QStringLiteral("many_%1").arg(i));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            calls.append(call);
+        }
+        response.toolCalls = calls;
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("次数上限"), QJsonArray(), ctx, many);
+    QVERIFY(!reply.ok);
+    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
+    QCOMPARE(manyCalls, 1);
+    QCOMPARE(reply.actions.size(), 16);
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("16")));
+
+    // Unconfigured API and LLM failure mapping.
+    AwayAgentConfig empty;
+    reply = AwayAgent::handleRequest(QStringLiteral("未配置"), QJsonArray(), ctx, empty);
+    QVERIFY(!reply.ok);
+    QCOMPARE(reply.errorCode, QStringLiteral("not_configured"));
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("未配置 API")));
+
+    AwayAgentConfig failing = config;
+    failing.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = false;
+        response.errorCode = QStringLiteral("auth_failed");
+        response.errorMessage = QStringLiteral("模型端点认证失败（HTTP 401），请检查 API Key");
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("401"), QJsonArray(), ctx, failing);
+    QVERIFY(!reply.ok);
+    QCOMPARE(reply.errorCode, QStringLiteral("llm_failed"));
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("401")));
+    QVERIFY(reply.errorMessage.contains(QStringLiteral("LLM 调用失败")));
+}
+
+void TestCore::awayAgentHttpClientAndErrors()
+{
+    const QJsonObject body{
+        {QStringLiteral("model"), QStringLiteral("test-model")},
+        {QStringLiteral("messages"),
+         QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                {QStringLiteral("content"), QStringLiteral("hi")}}}},
+        {QStringLiteral("stream"), false}};
+
+    auto httpResponse = [](int status, const QByteArray &reason, const QByteArray &payload) {
+        QByteArray out = "HTTP/1.1 " + QByteArray::number(status) + " " + reason + "\r\n";
+        out += "Content-Type: application/json\r\n";
+        out += "Content-Length: " + QByteArray::number(payload.size()) + "\r\n";
+        out += "Connection: close\r\n\r\n";
+        out += payload;
+        return out;
+    };
+
+    auto runHttp = [&](const QVector<QByteArray> &responses, int holdMs,
+                       const AwayAgentConfig &baseConfig,
+                       QVector<QByteArray> *captured) -> AwayLlmResponse {
+        QTcpServer server;
+        if (!server.listen(QHostAddress::LocalHost, 0))
+            return AwayLlmResponse{};
+        AwayAgentConfig config = baseConfig;
+        config.apiUrl = QStringLiteral("http://127.0.0.1:%1/v1/chat/completions")
+                            .arg(server.serverPort());
+        AwayLlmResponse response;
+        std::thread client([&]() { response = AwayAgent::callLlm(config, body); });
+        for (int i = 0; i < responses.size(); ++i) {
+            if (!server.waitForNewConnection(5000))
+                break;
+            QTcpSocket *sock = server.nextPendingConnection();
+            if (!sock)
+                break;
+            QByteArray data;
+            const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 3000;
+            while (!data.contains("\r\n\r\n")
+                   && QDateTime::currentMSecsSinceEpoch() < deadline) {
+                if (sock->waitForReadyRead(100))
+                    data += sock->readAll();
+            }
+            const int headerEnd = data.indexOf("\r\n\r\n");
+            int contentLength = 0;
+            if (headerEnd >= 0) {
+                for (const QByteArray &line : data.left(headerEnd).split('\n')) {
+                    if (line.toLower().startsWith("content-length:"))
+                        contentLength = line.mid(15).trimmed().toInt();
+                }
+            }
+            const int total = headerEnd >= 0 ? headerEnd + 4 + contentLength : -1;
+            while (total > 0 && data.size() < total
+                   && QDateTime::currentMSecsSinceEpoch() < deadline) {
+                if (sock->waitForReadyRead(100))
+                    data += sock->readAll();
+            }
+            if (captured)
+                captured->push_back(data);
+            const QByteArray reply = responses.at(i);
+            if (reply.isEmpty()) {
+                QThread::msleep(static_cast<unsigned long>(qMax(0, holdMs)));
+            } else if (sock->state() == QAbstractSocket::ConnectedState) {
+                sock->write(reply);
+                sock->flush();
+                sock->waitForBytesWritten(1000);
+            }
+            sock->disconnectFromHost();
+            if (sock->state() != QAbstractSocket::UnconnectedState)
+                sock->waitForDisconnected(500);
+            delete sock;
+        }
+        client.join();
+        server.close();
+        return response;
+    };
+
+    AwayAgentConfig base;
+    base.model = QStringLiteral("test-model");
+    base.apiKey = QStringLiteral("sk-away-secret-http-123");
+    base.timeoutMs = 3000;
+    base.maxRetries = 1;
+    base.retryBackoffMs = 10;
+
+    // Success: request shape, bearer header, content and tool_calls parsing.
+    {
+        const QByteArray okBody = R"({"choices":[{"message":{"role":"assistant","content":"你好","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"C:/x.txt\"}"}}]}}]})";
+        QVector<QByteArray> captured;
+        const AwayLlmResponse response =
+            runHttp({httpResponse(200, "OK", okBody)}, 0, base, &captured);
+        QVERIFY(response.ok);
+        QCOMPARE(response.httpStatus, 200);
+        QCOMPARE(response.content, QStringLiteral("你好"));
+        QCOMPARE(response.toolCalls.size(), 1);
+        const QJsonObject fn = response.toolCalls.first()
+                                   .toObject()
+                                   .value(QStringLiteral("function"))
+                                   .toObject();
+        QCOMPARE(fn.value(QStringLiteral("name")).toString(), QStringLiteral("read_file"));
+        const QJsonDocument argsDoc =
+            QJsonDocument::fromJson(fn.value(QStringLiteral("arguments")).toString().toUtf8());
+        QVERIFY(argsDoc.isObject());
+        QCOMPARE(argsDoc.object().value(QStringLiteral("path")).toString(),
+                 QStringLiteral("C:/x.txt"));
+        QCOMPARE(captured.size(), 1);
+        QVERIFY(captured.first().startsWith(
+            "POST /v1/chat/completions HTTP/1.1"));
+        // Qt's HTTP backend lowercases request header names on the wire.
+        QVERIFY(captured.first().toLower().contains(
+            "authorization: bearer sk-away-secret-http-123"));
+        QVERIFY(captured.first().contains("\"model\":\"test-model\""));
+    }
+
+    // 401 is not retried and reports an auth error.
+    {
+        QVector<QByteArray> captured;
+        const QByteArray unauthorized =
+            httpResponse(401, "Unauthorized", R"({"error":{"message":"bad key"}})");
+        const AwayLlmResponse response = runHttp({unauthorized}, 0, base, &captured);
+        QVERIFY(!response.ok);
+        QCOMPARE(response.errorCode, QStringLiteral("auth_failed"));
+        QVERIFY(response.errorMessage.contains(QStringLiteral("401")));
+        QVERIFY(response.errorMessage.contains(QStringLiteral("认证")));
+        QCOMPARE(captured.size(), 1);
+    }
+
+    // 500 is retried once and succeeds on the second attempt.
+    {
+        QVector<QByteArray> captured;
+        const QByteArray serverError =
+            httpResponse(500, "Internal Server Error", R"({"error":{"message":"boom"}})");
+        const QByteArray recovered =
+            httpResponse(200, "OK", R"({"choices":[{"message":{"content":"恢复"}}]})");
+        const AwayLlmResponse response =
+            runHttp({serverError, recovered}, 0, base, &captured);
+        QVERIFY(response.ok);
+        QCOMPARE(response.content, QStringLiteral("恢复"));
+        QCOMPARE(captured.size(), 2);
+    }
+
+    // Timeout aborts and maps to errorCode timeout.
+    {
+        AwayAgentConfig timeoutConfig = base;
+        timeoutConfig.timeoutMs = 150;
+        timeoutConfig.maxRetries = 0;
+        QVector<QByteArray> captured;
+        const AwayLlmResponse response =
+            runHttp({QByteArray()}, 500, timeoutConfig, &captured);
+        QVERIFY(!response.ok);
+        QCOMPARE(response.errorCode, QStringLiteral("timeout"));
+        QCOMPARE(captured.size(), 1);
+    }
+
+    // Malformed HTTP response (connection error / no valid status) maps to offline.
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        AwayAgentConfig offlineConfig = base;
+        offlineConfig.apiUrl = QStringLiteral("http://127.0.0.1:%1/v1/chat/completions")
+                                   .arg(server.serverPort());
+        offlineConfig.timeoutMs = 1000;
+        offlineConfig.maxRetries = 0;
+        AwayLlmResponse response;
+        std::thread client([&]() { response = AwayAgent::callLlm(offlineConfig, body); });
+        QVERIFY(server.waitForNewConnection(3000));
+        QTcpSocket *sock = server.nextPendingConnection();
+        QVERIFY(sock != nullptr);
+        {
+            QByteArray data;
+            const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 3000;
+            while (!data.contains("\r\n\r\n")
+                   && QDateTime::currentMSecsSinceEpoch() < deadline) {
+                if (sock->waitForReadyRead(100))
+                    data += sock->readAll();
+            }
+        }
+        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    "Content-Length: 1000\r\n\r\n{\"choices\":");
+        sock->flush();
+        sock->waitForBytesWritten(500);
+        sock->disconnectFromHost();
+        if (sock->state() != QAbstractSocket::UnconnectedState)
+            sock->waitForDisconnected(500);
+        delete sock;
+        client.join();
+        server.close();
+        QVERIFY(!response.ok);
+        QCOMPARE(response.errorCode, QStringLiteral("offline"));
+        QVERIFY(response.errorMessage.contains(QStringLiteral("无法连接模型端点")));
+    }
+
+    // Invalid JSON in a 200 response maps to invalid_response.
+    {
+        QVector<QByteArray> captured;
+        const AwayLlmResponse response = runHttp(
+            {httpResponse(200, "OK", QByteArrayLiteral("not-json"))}, 0, base, &captured);
+        QVERIFY(!response.ok);
+        QCOMPARE(response.errorCode, QStringLiteral("invalid_response"));
+    }
+}
+
+void TestCore::awayAgentSummaryAndRequester()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString configDir = QDir(dir.path()).filePath(QStringLiteral("cfg"));
+    QVERIFY(QDir().mkpath(configDir));
+
+    AwayProtocol::AwayExchange exchange;
+    exchange.id = QStringLiteral("0123456789abcdef");
+    exchange.peerDeviceId = QStringLiteral("peer000000000001");
+    exchange.peerName = QStringLiteral("电脑 A");
+    exchange.role = QStringLiteral("executor");
+    exchange.status = QStringLiteral("closed");
+    exchange.requestText = QStringLiteral("把报告发给 B");
+    exchange.replyText = QStringLiteral("已发送 report.txt");
+    AwayProtocol::AwayAction action;
+    action.op = QStringLiteral("send_files");
+    action.path = QStringLiteral("C:/tmp/report.txt");
+    action.ok = true;
+    exchange.actions.push_back(action);
+    AwayProtocol::AwayTransfer transfer;
+    transfer.direction = QStringLiteral("out");
+    transfer.name = QStringLiteral("report.txt");
+    transfer.size = 12;
+    transfer.status = QStringLiteral("done");
+    transfer.sha256 = QStringLiteral("abc");
+    exchange.transfers.push_back(transfer);
+
+    AwayAgentConfig config;
+    config.configDir = configDir;
+    config.model = QStringLiteral("summary-model");
+    config.apiKey = QStringLiteral("sk-away-secret-summary");
+    QJsonObject capturedSummaryBody;
+    config.transport = [&](const QJsonObject &body) -> AwayLlmResponse {
+        capturedSummaryBody = body;
+        AwayLlmResponse response;
+        response.ok = true;
+        response.content = QStringLiteral("  \"摘要：已把报告发送给 B。\"  ");
+        return response;
+    };
+    bool usedLlm = false;
+    QString summary = AwayAgent::summarize(exchange, config, &usedLlm);
+    QVERIFY(usedLlm);
+    QCOMPARE(summary, QStringLiteral("已把报告发送给 B。"));
+    QVERIFY(!capturedSummaryBody.contains(QStringLiteral("tools")));
+    QVERIFY(!QJsonDocument(capturedSummaryBody).toJson().contains("sk-away-secret-summary"));
+    QCOMPARE(capturedSummaryBody.value(QStringLiteral("model")).toString(),
+             QStringLiteral("summary-model"));
+
+    AwayAgentConfig failing = config;
+    failing.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = false;
+        response.errorCode = QStringLiteral("timeout");
+        response.errorMessage = QStringLiteral("模型请求超时");
+        return response;
+    };
+    usedLlm = true;
+    summary = AwayAgent::summarize(exchange, failing, &usedLlm);
+    QVERIFY(!usedLlm);
+    QCOMPARE(summary, AwayProtocol::fallbackSummary(exchange));
+    QVERIFY(summary.contains(QStringLiteral("电脑 A")));
+    QVERIFY(summary.contains(QStringLiteral("执行 1 项操作")));
+
+    usedLlm = true;
+    summary = AwayAgent::summarize(exchange, AwayAgentConfig(), &usedLlm);
+    QVERIFY(!usedLlm);
+    QCOMPARE(summary, AwayProtocol::fallbackSummary(exchange));
+
+    AwayAgentConfig longConfig = config;
+    longConfig.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = true;
+        response.content = QString(200, QChar(0x5B57));
+        return response;
+    };
+    usedLlm = false;
+    summary = AwayAgent::summarize(exchange, longConfig, &usedLlm);
+    QVERIFY(usedLlm);
+    QCOMPARE(summary.size(), 120);
+    QCOMPARE(summary.at(119), QChar(0x2026));
+
+    // Requester: one ask_peer call, then a tool-less explanation call.
+    int llmCalls = 0;
+    QVector<QJsonObject> requestBodies;
+    int callbackCount = 0;
+    QString callbackPeer;
+    QString callbackText;
+    AwayAgentConfig reqConfig;
+    reqConfig.configDir = configDir;
+    reqConfig.model = QStringLiteral("req-model");
+    reqConfig.apiKey = QStringLiteral("sk-away-secret-req");
+    reqConfig.transport = [&](const QJsonObject &body) -> AwayLlmResponse {
+        requestBodies.push_back(body);
+        ++llmCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        response.httpStatus = 200;
+        if (llmCalls == 1) {
+            QJsonObject args;
+            args.insert(QStringLiteral("peer"), QStringLiteral("电脑 A"));
+            args.insert(QStringLiteral("text"), QStringLiteral("把报告发给我"));
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("ask_peer"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"), QStringLiteral("req_1"));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            response.toolCalls = QJsonArray{call};
+        } else {
+            response.content = QStringLiteral("已请对方发送报告。");
+        }
+        return response;
+    };
+    AwayRequestOutcome fakeOutcome;
+    fakeOutcome.ok = true;
+    fakeOutcome.replyText = QStringLiteral("已发送");
+    fakeOutcome.exchangeId = QStringLiteral("aaaaaaaaaaaaaaaa");
+    fakeOutcome.summary = QStringLiteral("对方已完成");
+    const AwayRequesterResult turn = AwayAgent::runRequesterTurn(
+        QStringLiteral("把报告要过来"), QStringLiteral("电脑 A"), reqConfig,
+        [&](const QString &peerArg, const QString &textArg) -> AwayRequestOutcome {
+            ++callbackCount;
+            callbackPeer = peerArg;
+            callbackText = textArg;
+            return fakeOutcome;
+        });
+    QVERIFY(turn.ok);
+    QVERIFY(turn.askedPeer);
+    QCOMPARE(callbackCount, 1);
+    QCOMPARE(callbackPeer, QStringLiteral("电脑 A"));
+    QCOMPARE(callbackText, QStringLiteral("把报告发给我"));
+    QCOMPARE(turn.requestText, QStringLiteral("把报告发给我"));
+    QCOMPARE(turn.reply, QStringLiteral("已请对方发送报告。"));
+    QCOMPARE(requestBodies.size(), 2);
+    QVERIFY(requestBodies.at(0).contains(QStringLiteral("tools")));
+    QVERIFY(!requestBodies.at(1).contains(QStringLiteral("tools")));
+    {
+        QFile audit(QDir(configDir).filePath(QStringLiteral("away-audit.jsonl")));
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        QVERIFY(audit.readAll().contains("ask_peer"));
+    }
+
+    // A second ask_peer in the same user turn is rejected (callback runs once).
+    int dupCallbacks = 0;
+    int dupCalls = 0;
+    AwayAgentConfig dupConfig = reqConfig;
+    dupConfig.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++dupCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        if (dupCalls == 1) {
+            QJsonObject args;
+            args.insert(QStringLiteral("peer"), QStringLiteral("电脑 A"));
+            args.insert(QStringLiteral("text"), QStringLiteral("x"));
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("ask_peer"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call1;
+            call1.insert(QStringLiteral("id"), QStringLiteral("a"));
+            call1.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call1.insert(QStringLiteral("function"), fn);
+            QJsonObject call2 = call1;
+            call2.insert(QStringLiteral("id"), QStringLiteral("b"));
+            response.toolCalls = QJsonArray{call1, call2};
+        } else {
+            response.content = QStringLiteral("完成");
+        }
+        return response;
+    };
+    const AwayRequesterResult dupTurn = AwayAgent::runRequesterTurn(
+        QStringLiteral("做事"), QStringLiteral("电脑 A"), dupConfig,
+        [&](const QString &, const QString &) -> AwayRequestOutcome {
+            ++dupCallbacks;
+            AwayRequestOutcome outcome;
+            outcome.ok = true;
+            outcome.replyText = QStringLiteral("ok");
+            outcome.exchangeId = QStringLiteral("bbbbbbbbbbbbbbbb");
+            return outcome;
+        });
+    QCOMPARE(dupCallbacks, 1);
+    QVERIFY(dupTurn.askedPeer);
+    QCOMPARE(dupTurn.reply, QStringLiteral("完成"));
+    QCOMPARE(dupCalls, 2);
+
+    // No tool call -> clarification only, no remote call.
+    int noToolCalls = 0;
+    int noToolCallbacks = 0;
+    AwayAgentConfig clarifyConfig = reqConfig;
+    clarifyConfig.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++noToolCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        response.content = QStringLiteral("请告诉我文件完整路径");
+        return response;
+    };
+    const AwayRequesterResult clarify = AwayAgent::runRequesterTurn(
+        QStringLiteral("找一下"), QStringLiteral("电脑 A"), clarifyConfig,
+        [&](const QString &, const QString &) -> AwayRequestOutcome {
+            ++noToolCallbacks;
+            return AwayRequestOutcome{};
+        });
+    QVERIFY(clarify.ok);
+    QVERIFY(!clarify.askedPeer);
+    QCOMPARE(clarify.reply, QStringLiteral("请告诉我文件完整路径"));
+    QCOMPARE(noToolCalls, 1);
+    QCOMPARE(noToolCallbacks, 0);
+
+    // LLM failure and unconfigured API.
+    AwayAgentConfig failReq = reqConfig;
+    failReq.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = false;
+        response.errorCode = QStringLiteral("timeout");
+        response.errorMessage = QStringLiteral("模型请求超时");
+        return response;
+    };
+    const AwayRequesterResult failed = AwayAgent::runRequesterTurn(
+        QStringLiteral("x"), QStringLiteral("电脑 A"), failReq,
+        [&](const QString &, const QString &) -> AwayRequestOutcome { return AwayRequestOutcome{}; });
+    QVERIFY(!failed.ok);
+    QCOMPARE(failed.errorCode, QStringLiteral("llm_failed"));
+    QVERIFY(failed.error.contains(QStringLiteral("超时")));
+
+    const AwayRequesterResult unconfigured = AwayAgent::runRequesterTurn(
+        QStringLiteral("x"), QStringLiteral("电脑 A"), AwayAgentConfig(),
+        [&](const QString &, const QString &) -> AwayRequestOutcome { return AwayRequestOutcome{}; });
+    QVERIFY(!unconfigured.ok);
+    QCOMPARE(unconfigured.errorCode, QStringLiteral("not_configured"));
+}
+
+void TestCore::awayAgentBadAgentLoopback()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.path();
+    const QString cfgExecutor = QDir(base).filePath(QStringLiteral("cfg-executor"));
+    const QString cfgRequester = QDir(base).filePath(QStringLiteral("cfg-requester"));
+    NearbyStore storeExecutor(cfgExecutor);
+    NearbyStore storeRequester(cfgRequester);
+    QVERIFY(storeExecutor.load());
+    QVERIFY(storeRequester.load());
+    QVERIFY(storeExecutor.trustPeer(storeRequester.deviceId(), QStringLiteral("PC-B"),
+                                    storeRequester.publicKeyBlob()));
+    QVERIFY(storeRequester.trustPeer(storeExecutor.deviceId(), QStringLiteral("PC-A"),
+                                     storeExecutor.publicKeyBlob()));
+    const QString executorDir = QDir(base).filePath(QStringLiteral("recv-executor"));
+    const QString requesterDir = QDir(base).filePath(QStringLiteral("recv-requester"));
+    QVERIFY(QDir().mkpath(executorDir));
+    QVERIFY(QDir().mkpath(requesterDir));
+
+    AwayAgentConfig config;
+    config.configDir = cfgExecutor;
+    config.model = QStringLiteral("bad-agent");
+    int llmCalls = 0;
+    config.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++llmCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        QJsonObject args;
+        args.insert(QStringLiteral("path"),
+                    QDir(base).filePath(QStringLiteral("missing-loop")));
+        QJsonObject fn;
+        fn.insert(QStringLiteral("name"), QStringLiteral("stat_path"));
+        fn.insert(QStringLiteral("arguments"),
+                  QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+        QJsonObject call;
+        call.insert(QStringLiteral("id"), QStringLiteral("loop_%1").arg(llmCalls));
+        call.insert(QStringLiteral("type"), QStringLiteral("function"));
+        call.insert(QStringLiteral("function"), fn);
+        response.toolCalls = QJsonArray{call};
+        return response;
+    };
+    const AwayRequestHandler handler =
+        [&](const AwayProtocol::Envelope &request, AwaySession &session) -> AwayHandlerReply {
+        AwayToolContext ctx;
+        ctx.configDir = cfgExecutor;
+        ctx.exchangeId = session.exchangeId();
+        ctx.peer = session.peerDeviceId();
+        ctx.session = &session;
+        ctx.backupBeforeWrite = true;
+        return AwayAgent::handleRequest(request.body.value(QStringLiteral("text")).toString(),
+                                        request.body.value(QStringLiteral("ops")).toArray(),
+                                        ctx, config, &session);
+    };
+    const AwayLoopbackRun run =
+        runAwayLoopback(storeExecutor, storeRequester, executorDir, requesterDir,
+                        QStringLiteral("循环请求"), QStringList(), handler);
+    QVERIFY2(run.executorRan, qPrintable(run.executor.error));
+    QVERIFY2(run.requesterRan, qPrintable(run.requester.error));
+    QVERIFY(!run.requester.ok);
+    QCOMPARE(run.requester.errorCode, QStringLiteral("budget_exhausted"));
+    QVERIFY(run.requester.error.contains(QStringLiteral("重复")));
+    QCOMPARE(llmCalls, 3);
+    QVERIFY(run.executor.ok);
+    QCOMPARE(run.executor.handledCount, 1);
+    QCOMPARE(run.executor.request.actions.size(), 2);
 }
 
 QTEST_MAIN(TestCore)

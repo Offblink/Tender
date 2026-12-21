@@ -139,6 +139,8 @@ set(APP_SOURCES
     src/core/AwaySession.cpp
     src/core/AwayTools.h
     src/core/AwayTools.cpp
+    src/core/AwayAgent.h
+    src/core/AwayAgent.cpp
     src/core/AwayService.h
     src/core/AwayService.cpp
     src/core/WindowFilter.h
@@ -334,6 +336,7 @@ if(BUILD_TESTING)
         src/core/AwayDiscovery.h src/core/AwayDiscovery.cpp
         src/core/AwaySession.h src/core/AwaySession.cpp
         src/core/AwayTools.h src/core/AwayTools.cpp
+        src/core/AwayAgent.h src/core/AwayAgent.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")

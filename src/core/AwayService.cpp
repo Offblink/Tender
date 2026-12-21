@@ -1,5 +1,6 @@
 #include "core/AwayService.h"
 
+#include "core/AwayAgent.h"
 #include "core/AwayDiscovery.h"
 #include "core/AwaySession.h"
 #include "core/AwayTools.h"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
 
 namespace {
 
@@ -127,7 +129,8 @@ QJsonObject outcomeToJson(const AwayRequestOutcome &outcome)
     return object;
 }
 
-AwayExchange makeExchangeRecord(const AwayRequestOutcome &outcome, const QString &role)
+AwayExchange makeExchangeRecord(const AwayRequestOutcome &outcome, const QString &role,
+                                const AwayAgentConfig &summaryConfig = AwayAgentConfig())
 {
     AwayExchange exchange;
     exchange.id = outcome.exchangeId.isEmpty() ? AwayProtocol::generateId() : outcome.exchangeId;
@@ -173,8 +176,7 @@ AwayExchange makeExchangeRecord(const AwayRequestOutcome &outcome, const QString
                                    : (outcome.error.isEmpty() ? outcome.replyText : outcome.error);
     finalMessage.final = true;
     exchange.messages.push_back(finalMessage);
-    if (exchange.summary.isEmpty())
-        exchange.summary = AwayProtocol::fallbackSummary(exchange);
+    exchange.summary = AwayAgent::summarize(exchange, summaryConfig, nullptr);
     return exchange;
 }
 
@@ -196,6 +198,8 @@ struct FakeScript {
     bool alwaysReply = false;
     QVector<FakeEntry> entries;
     int nextIndex = 0;
+    int nextCallId = 0;
+    std::shared_ptr<std::mutex> mutex = std::make_shared<std::mutex>();
 };
 
 bool loadFakeScript(const QString &path, FakeScript *out, QString *error)
@@ -255,76 +259,166 @@ bool loadFakeScript(const QString &path, FakeScript *out, QString *error)
     return true;
 }
 
-AwayRequestHandler makeFakeHandler(const std::shared_ptr<FakeScript> &script,
-                                   const QString &configDir)
+QJsonArray normalizeFakeToolCalls(const QJsonArray &rawCalls, int *callCounter)
 {
-    return [script, configDir](const AwayProtocol::Envelope &request, AwaySession &session) {
-        AwayHandlerReply reply;
-        FakeEntry entry;
-        if (script && !script->entries.isEmpty()) {
-            const int index = qMin(script->nextIndex, script->entries.size() - 1);
-            entry = script->entries.at(index);
-            ++script->nextIndex;
+    QJsonArray out;
+    for (const QJsonValue &value : rawCalls) {
+        const QJsonObject toolCall = value.toObject();
+        QString name;
+        QJsonValue rawArgs;
+        if (toolCall.contains(QStringLiteral("function"))) {
+            const QJsonObject fn = toolCall.value(QStringLiteral("function")).toObject();
+            name = fn.value(QStringLiteral("name")).toString();
+            rawArgs = fn.value(QStringLiteral("arguments"));
+        } else {
+            name = toolCall.value(QStringLiteral("name")).toString();
+            rawArgs = toolCall.value(QStringLiteral("arguments"));
         }
-        const QString requestText = request.body.value(QStringLiteral("text")).toString();
+        name = name.trimmed();
+        if (name.isEmpty())
+            continue;
+        QString argString;
+        if (rawArgs.isString()) {
+            argString = rawArgs.toString();
+        } else if (rawArgs.isObject()) {
+            argString = QString::fromUtf8(
+                QJsonDocument(rawArgs.toObject()).toJson(QJsonDocument::Compact));
+        } else if (rawArgs.isArray()) {
+            argString = QString::fromUtf8(
+                QJsonDocument(rawArgs.toArray()).toJson(QJsonDocument::Compact));
+        } else {
+            argString = QStringLiteral("{}");
+        }
+        QString id = toolCall.value(QStringLiteral("id")).toString().trimmed();
+        if (id.isEmpty() && callCounter)
+            id = QStringLiteral("fake_call_%1").arg(++(*callCounter));
+        QJsonObject normalizedFn;
+        normalizedFn.insert(QStringLiteral("name"), name);
+        normalizedFn.insert(QStringLiteral("arguments"), argString);
+        QJsonObject normalized;
+        normalized.insert(QStringLiteral("id"), id);
+        normalized.insert(QStringLiteral("type"), QStringLiteral("function"));
+        normalized.insert(QStringLiteral("function"), normalizedFn);
+        out.append(normalized);
+    }
+    return out;
+}
+
+bool bodyToolsAskPeer(const QJsonObject &body)
+{
+    const QJsonArray tools = body.value(QStringLiteral("tools")).toArray();
+    for (const QJsonValue &value : tools) {
+        const QJsonObject fn = value.toObject().value(QStringLiteral("function")).toObject();
+        if (fn.value(QStringLiteral("name")).toString() == QLatin1String("ask_peer"))
+            return true;
+    }
+    return false;
+}
+
+QString fakeAlwaysReplyText(const QJsonObject &body)
+{
+    const QJsonArray messages = body.value(QStringLiteral("messages")).toArray();
+    for (int i = messages.size() - 1; i >= 0; --i) {
+        const QJsonObject message = messages.at(i).toObject();
+        if (message.value(QStringLiteral("role")).toString() != QLatin1String("user"))
+            continue;
+        QString content = message.value(QStringLiteral("content")).toString();
+        const int marker = content.indexOf(QStringLiteral("用户消息："));
+        if (marker >= 0)
+            content = content.mid(marker + 5);
+        content = content.trimmed();
+        if (!content.isEmpty())
+            return content;
+    }
+    return QStringLiteral("请回复我。");
+}
+
+AwayLlmTransport makeFakeTransport(const std::shared_ptr<FakeScript> &script)
+{
+    return [script](const QJsonObject &body) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = true;
+        response.httpStatus = 200;
+        if (!script) {
+            response.content = QStringLiteral("已收到请求");
+            return response;
+        }
+        std::lock_guard<std::mutex> lock(*script->mutex);
+        if (script->alwaysReply) {
+            if (bodyToolsAskPeer(body)) {
+                const QString text = fakeAlwaysReplyText(body);
+                QJsonObject args;
+                args.insert(QStringLiteral("peer"), QString());
+                args.insert(QStringLiteral("text"), text);
+                QJsonObject fn;
+                fn.insert(QStringLiteral("name"), QStringLiteral("ask_peer"));
+                fn.insert(QStringLiteral("arguments"),
+                          QString::fromUtf8(
+                              QJsonDocument(args).toJson(QJsonDocument::Compact)));
+                QJsonObject call;
+                call.insert(QStringLiteral("id"),
+                            QStringLiteral("fake_call_%1").arg(++script->nextCallId));
+                call.insert(QStringLiteral("type"), QStringLiteral("function"));
+                call.insert(QStringLiteral("function"), fn);
+                response.toolCalls.append(call);
+                return response;
+            }
+            response.content = QStringLiteral("收到，请继续回复。");
+            return response;
+        }
+        if (!script->entries.isEmpty() && script->nextIndex < script->entries.size()) {
+            const FakeEntry &entry = script->entries.at(script->nextIndex++);
+            response.content = entry.content;
+            response.toolCalls = normalizeFakeToolCalls(entry.toolCalls, &script->nextCallId);
+            return response;
+        }
+        // Script exhausted after tool_calls: behave like the previous fake
+        // handler by returning the latest tool result(s) as the final content.
+        QJsonArray trailing;
+        const QJsonArray messages = body.value(QStringLiteral("messages")).toArray();
+        for (int i = messages.size() - 1; i >= 0; --i) {
+            const QJsonObject message = messages.at(i).toObject();
+            if (message.value(QStringLiteral("role")).toString() != QLatin1String("tool"))
+                break;
+            trailing.prepend(message.value(QStringLiteral("content")).toString());
+        }
+        if (!trailing.isEmpty()) {
+            if (trailing.size() == 1) {
+                response.content = trailing.first().toString();
+            } else {
+                QJsonArray results;
+                for (const QJsonValue &value : trailing) {
+                    const QJsonDocument parsed =
+                        QJsonDocument::fromJson(value.toString().toUtf8());
+                    results.append(parsed.isObject() ? QJsonValue(parsed.object())
+                                                     : QJsonValue(value.toString()));
+                }
+                response.content = QString::fromUtf8(
+                    QJsonDocument(results).toJson(QJsonDocument::Compact));
+            }
+            return response;
+        }
+        if (!script->entries.isEmpty())
+            response.content = script->entries.last().content;
+        if (response.content.trimmed().isEmpty())
+            response.content = QStringLiteral("已收到请求");
+        return response;
+    };
+}
+
+AwayRequestHandler makeAgentHandler(const AwayAgentConfig &config, const QString &configDir)
+{
+    return [config, configDir](const AwayProtocol::Envelope &request,
+                               AwaySession &session) -> AwayHandlerReply {
         AwayToolContext ctx;
         ctx.configDir = configDir;
         ctx.exchangeId = session.exchangeId();
         ctx.peer = session.peerName().isEmpty() ? session.peerDeviceId() : session.peerName();
         ctx.session = &session;
-        {
-            const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-            ctx.backupBeforeWrite =
-                ini.value(QStringLiteral("away.backupBeforeWrite"), true).toBool();
-        }
-        QJsonArray toolResults;
-        for (const QJsonValue &value : entry.toolCalls) {
-            const QJsonObject toolCall = value.toObject();
-            QString name;
-            QJsonObject arguments;
-            if (toolCall.contains(QStringLiteral("function"))) {
-                const QJsonObject fn = toolCall.value(QStringLiteral("function")).toObject();
-                name = fn.value(QStringLiteral("name")).toString();
-                const QJsonValue rawArgs = fn.value(QStringLiteral("arguments"));
-                if (rawArgs.isString()) {
-                    const QJsonDocument doc = QJsonDocument::fromJson(rawArgs.toString().toUtf8());
-                    if (doc.isObject())
-                        arguments = doc.object();
-                } else if (rawArgs.isObject()) {
-                    arguments = rawArgs.toObject();
-                }
-            } else {
-                name = toolCall.value(QStringLiteral("name")).toString();
-                const QJsonValue rawArgs = toolCall.value(QStringLiteral("arguments"));
-                if (rawArgs.isString()) {
-                    const QJsonDocument doc = QJsonDocument::fromJson(rawArgs.toString().toUtf8());
-                    if (doc.isObject())
-                        arguments = doc.object();
-                } else if (rawArgs.isObject()) {
-                    arguments = rawArgs.toObject();
-                }
-            }
-            if (name.trimmed().isEmpty())
-                continue;
-            AwayProtocol::AwayAction action;
-            const QJsonObject result = AwayTools::execute(name, arguments, ctx, &action);
-            reply.actions.push_back(action);
-            toolResults.append(result);
-        }
-        QString content = entry.content;
-        if (content.isEmpty()) {
-            if (!toolResults.isEmpty()) {
-                const QJsonDocument doc = toolResults.size() == 1
-                                              ? QJsonDocument(toolResults.first().toObject())
-                                              : QJsonDocument(toolResults);
-                content = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
-            } else {
-                content = QStringLiteral("已收到请求：%1").arg(requestText);
-            }
-        }
-        reply.ok = true;
-        reply.reply = content;
-        return reply;
+        ctx.backupBeforeWrite = config.backupBeforeWrite;
+        const QString requestText = request.body.value(QStringLiteral("text")).toString();
+        const QJsonArray ops = request.body.value(QStringLiteral("ops")).toArray();
+        return AwayAgent::handleRequest(requestText, ops, ctx, config, &session);
     };
 }
 
@@ -696,19 +790,13 @@ void AwayService::listenWorker()
         options.autoAcceptFiles = true;
         AwaySession session(nearby, options);
         AwayListenOutcome outcome;
+        const AwayAgentConfig agentConfig = AwayAgent::loadConfig(configDir);
         const bool ok = session.runExecutor(
-            socket,
-            [](const AwayProtocol::Envelope &request, AwaySession &) {
-                AwayHandlerReply reply;
-                reply.ok = true;
-                reply.reply = QStringLiteral("已收到请求：%1")
-                                  .arg(request.body.value(QStringLiteral("text")).toString());
-                return reply;
-            },
-            &outcome);
+            socket, makeAgentHandler(agentConfig, configDir), &outcome);
         delete socket;
         if (ok && outcome.handledCount > 0) {
-            const AwayExchange exchange = makeExchangeRecord(outcome.request, QStringLiteral("executor"));
+            const AwayExchange exchange =
+                makeExchangeRecord(outcome.request, QStringLiteral("executor"), agentConfig);
             saveExchangeRecord(store, exchange);
             const QString summary = exchange.summary;
             const QString peer = exchange.peerName.isEmpty() ? exchange.peerDeviceId : exchange.peerName;
@@ -774,54 +862,143 @@ void AwayService::requestWorker(QString peer, QString text)
     nearby.load(&warning);
     AwayStore store(configDir);
     store.load(&warning);
+    const AwayAgentConfig agentConfig = AwayAgent::loadConfig(configDir);
 
-    QString targetDeviceId;
-    for (const NearbyPeer &item : nearby.trustedPeers()) {
-        if (item.deviceId == peer || item.name.compare(peer, Qt::CaseInsensitive) == 0) {
-            targetDeviceId = item.deviceId;
-            break;
+    auto performRequest = [&](const QString &peerSpec, const QString &requestText,
+                              AwayRequestOutcome *outcome, bool *ranOut, QString *errorOut,
+                              QString *errorCodeOut) {
+        if (ranOut)
+            *ranOut = false;
+        if (outcome)
+            *outcome = AwayRequestOutcome();
+        if (errorOut)
+            errorOut->clear();
+        if (errorCodeOut)
+            errorCodeOut->clear();
+        const QString requested = peerSpec.trimmed().isEmpty() ? peer : peerSpec.trimmed();
+        QString targetDeviceId;
+        for (const NearbyPeer &item : nearby.trustedPeers()) {
+            if (item.deviceId == requested
+                || item.name.compare(requested, Qt::CaseInsensitive) == 0) {
+                targetDeviceId = item.deviceId;
+                break;
+            }
         }
-    }
-    if (targetDeviceId.isEmpty()) {
-        finish(false, QStringLiteral("目标设备不在信任列表中"), QString());
-        return;
-    }
-    const QVector<AwayDiscoveredPeer> peers =
-        AwayDiscovery::findPeers(nearby.deviceId(), 1500, 2, nullptr, AwayProtocol::kUdpPort, true);
-    QString host;
-    quint16 port = AwayProtocol::kTcpPort;
-    for (const AwayDiscoveredPeer &candidate : peers) {
-        if (candidate.deviceId == targetDeviceId) {
-            host = candidate.host;
-            port = candidate.tcpPort;
-            break;
+        if (targetDeviceId.isEmpty()) {
+            if (errorOut)
+                *errorOut = QStringLiteral("目标设备不在信任列表中");
+            if (errorCodeOut)
+                *errorCodeOut = QStringLiteral("target_not_trusted");
+            return;
         }
-    }
-    if (host.isEmpty()) {
-        finish(false, QStringLiteral("未在局域网发现目标设备"), QString());
+        const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
+            nearby.deviceId(), 1500, 2, nullptr, AwayProtocol::kUdpPort, true);
+        QString host;
+        quint16 port = AwayProtocol::kTcpPort;
+        for (const AwayDiscoveredPeer &candidate : peers) {
+            if (candidate.deviceId == targetDeviceId) {
+                host = candidate.host;
+                port = candidate.tcpPort;
+                break;
+            }
+        }
+        if (host.isEmpty()) {
+            if (errorOut)
+                *errorOut = QStringLiteral("未在局域网发现目标设备");
+            if (errorCodeOut)
+                *errorCodeOut = QStringLiteral("peer_not_found");
+            return;
+        }
+
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        socket.connectToHost(host, port);
+        if (!socket.waitForConnected(8000)) {
+            if (errorOut)
+                *errorOut = QStringLiteral("连接对端失败：%1").arg(socket.errorString());
+            if (errorCodeOut)
+                *errorCodeOut = QStringLiteral("connect_failed");
+            return;
+        }
+        AwaySessionOptions options;
+        options.receiveDir = receiveDir();
+        QDir().mkpath(options.receiveDir);
+        options.autoAcceptFiles = true;
+        options.connectTimeoutMs = 8000;
+        AwaySession session(nearby, options);
+        AwayRequestOutcome localOutcome;
+        const bool ran =
+            session.runRequester(&socket, requestText, QJsonArray(), QStringList(), &localOutcome);
+        if (ran) {
+            const AwayExchange exchange =
+                makeExchangeRecord(localOutcome, QStringLiteral("requester"), agentConfig);
+            saveExchangeRecord(store, exchange);
+        } else {
+            localOutcome.error = localOutcome.error.isEmpty()
+                                     ? QStringLiteral("请求失败")
+                                     : localOutcome.error;
+            if (errorOut)
+                *errorOut = localOutcome.error;
+            if (errorCodeOut)
+                *errorCodeOut = localOutcome.errorCode;
+        }
+        if (outcome)
+            *outcome = localOutcome;
+        if (ranOut)
+            *ranOut = ran;
+    };
+
+    if (AwayAgent::isConfigured(agentConfig, nullptr)) {
+        const AwayAgent::AskPeerCallback askPeer =
+            [&](const QString &peerArg, const QString &requestText) -> AwayRequestOutcome {
+            AwayRequestOutcome outcome;
+            bool ran = false;
+            QString error;
+            QString code;
+            performRequest(peerArg, requestText, &outcome, &ran, &error, &code);
+            if (!ran) {
+                outcome.ok = false;
+                outcome.error = error;
+                outcome.errorCode = code;
+            }
+            return outcome;
+        };
+        const AwayRequesterResult turn =
+            AwayAgent::runRequesterTurn(text, peer, agentConfig, askPeer);
+        if (!turn.askedPeer) {
+            if (!turn.ok)
+                finish(false,
+                       turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error,
+                       QString());
+            else
+                finish(true, QString(), turn.reply);
+            return;
+        }
+        const bool ok = turn.ok && turn.outcome.ok;
+        QString error;
+        if (!ok) {
+            if (!turn.outcome.ok) {
+                error = turn.outcome.error.isEmpty() ? turn.error : turn.outcome.error;
+                if (error.isEmpty())
+                    error = QStringLiteral("请求失败");
+            } else {
+                error = turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error;
+            }
+        }
+        finish(ok, error, turn.outcome.summary);
         return;
     }
 
-    QTcpSocket socket;
-    socket.setProxy(QNetworkProxy::NoProxy);
-    socket.connectToHost(host, port);
-    if (!socket.waitForConnected(8000)) {
-        finish(false, QStringLiteral("连接对端失败：%1").arg(socket.errorString()), QString());
-        return;
-    }
-    AwaySessionOptions options;
-    options.receiveDir = receiveDir();
-    QDir().mkpath(options.receiveDir);
-    options.autoAcceptFiles = true;
-    options.connectTimeoutMs = 8000;
-    AwaySession session(nearby, options);
     AwayRequestOutcome outcome;
-    const bool ran = session.runRequester(&socket, text, QJsonArray(), QStringList(), &outcome);
-    if (ran) {
-        const AwayExchange exchange = makeExchangeRecord(outcome, QStringLiteral("requester"));
-        saveExchangeRecord(store, exchange);
+    bool ran = false;
+    QString error;
+    QString code;
+    performRequest(peer, text, &outcome, &ran, &error, &code);
+    if (!ran) {
+        finish(false, error.isEmpty() ? QStringLiteral("请求失败") : error, QString());
+        return;
     }
-    const bool ok = ran && outcome.ok;
+    const bool ok = outcome.ok;
     finish(ok, ok ? QString() : (outcome.error.isEmpty() ? QStringLiteral("请求失败") : outcome.error),
            outcome.summary);
 }
@@ -906,7 +1083,13 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
         writeJsonOut(outFile, result.json, nullptr);
         return result;
     }
-    AwayRequestHandler handler = makeFakeHandler(script, configDir);
+    AwayAgentConfig agentConfig = AwayAgent::loadConfig(configDir);
+    AwayAgentConfig summaryConfig = agentConfig;
+    if (!fakeLlmPath.trimmed().isEmpty()) {
+        agentConfig.transport = makeFakeTransport(script);
+        summaryConfig = AwayAgentConfig(); // deterministic fallback summary for fake runs
+    }
+    AwayRequestHandler handler = makeAgentHandler(agentConfig, configDir);
 
     QTcpServer server;
     if (!server.listen(QHostAddress::AnyIPv4, port)) {
@@ -950,7 +1133,7 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
         delete socket;
         if (outcome.ok && outcome.handledCount > 0) {
             const AwayExchange exchange =
-                makeExchangeRecord(outcome.request, QStringLiteral("executor"));
+                makeExchangeRecord(outcome.request, QStringLiteral("executor"), summaryConfig);
             saveExchangeRecord(store, exchange);
             result.ok = true;
             result.json = outcomeToJson(outcome.request);
@@ -1043,102 +1226,217 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
 
     const int safeSeconds = seconds <= 0 ? 60 : seconds;
     const qint64 deadlineMs = QDateTime::currentMSecsSinceEpoch() + qint64(safeSeconds) * 1000;
-    QString connectHost = host.trimmed();
-    quint16 connectPort = port;
-    QString targetDeviceId;
+    const AwayAgentConfig realConfig = AwayAgent::loadConfig(configDir);
+    const bool fakeMode = !fakeLlmPath.trimmed().isEmpty();
+    const AwayAgentConfig summaryConfig = fakeMode ? AwayAgentConfig() : realConfig;
 
-    if (connectHost.isEmpty()) {
-        bool foundTrusted = false;
-        for (const NearbyPeer &peer : nearby.trustedPeers()) {
-            if (target.trimmed().isEmpty() || peer.deviceId == target
-                || peer.name.compare(target, Qt::CaseInsensitive) == 0) {
-                targetDeviceId = peer.deviceId;
-                foundTrusted = true;
-                break;
-            }
-        }
-        if (!foundTrusted) {
-            result.error = target.trimmed().isEmpty()
-                               ? QStringLiteral("没有已信任设备")
-                               : QStringLiteral("目标设备不在信任列表中");
-            result.json.insert(QStringLiteral("ok"), false);
-            result.json.insert(QStringLiteral("error"), result.error);
-            result.json.insert(QStringLiteral("code"), QStringLiteral("target_not_trusted"));
-            writeJsonOut(outFile, result.json, nullptr);
-            return result;
-        }
-        const std::atomic<bool> noCancel{false};
-        const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
-            nearby.deviceId(), 1500, 2, &noCancel, AwayProtocol::kUdpPort, true);
-        for (const AwayDiscoveredPeer &peer : peers) {
-            if (peer.deviceId == targetDeviceId) {
-                connectHost = peer.host;
-                connectPort = peer.tcpPort;
-                break;
-            }
-        }
+    auto performRequest = [&](const QString &peerSpec, const QString &reqText,
+                              const QStringList &filesToSend,
+                              AwayRequestOutcome *outcomeOut, QString *errorOut,
+                              QString *codeOut, QString *hostOut,
+                              quint16 *portOut) -> bool {
+        if (outcomeOut)
+            *outcomeOut = AwayRequestOutcome();
+        if (errorOut)
+            errorOut->clear();
+        if (codeOut)
+            codeOut->clear();
+        QString connectHost = host.trimmed();
+        quint16 connectPort = port;
+        QString targetDeviceId;
+        const QString wanted =
+            peerSpec.trimmed().isEmpty() ? target.trimmed() : peerSpec.trimmed();
         if (connectHost.isEmpty()) {
-            result.error = QStringLiteral("未在局域网发现目标设备（可先用 --away-host 指定 IP）");
+            bool foundTrusted = false;
+            for (const NearbyPeer &peer : nearby.trustedPeers()) {
+                if (wanted.isEmpty() || peer.deviceId == wanted
+                    || peer.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+                    targetDeviceId = peer.deviceId;
+                    foundTrusted = true;
+                    break;
+                }
+            }
+            if (!foundTrusted) {
+                if (errorOut)
+                    *errorOut = wanted.isEmpty() ? QStringLiteral("没有已信任设备")
+                                                 : QStringLiteral("目标设备不在信任列表中");
+                if (codeOut)
+                    *codeOut = QStringLiteral("target_not_trusted");
+                return false;
+            }
+            const std::atomic<bool> noCancel{false};
+            const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
+                nearby.deviceId(), 1500, 2, &noCancel, AwayProtocol::kUdpPort, true);
+            for (const AwayDiscoveredPeer &peer : peers) {
+                if (peer.deviceId == targetDeviceId) {
+                    connectHost = peer.host;
+                    connectPort = peer.tcpPort;
+                    break;
+                }
+            }
+            if (connectHost.isEmpty()) {
+                if (errorOut)
+                    *errorOut =
+                        QStringLiteral("未在局域网发现目标设备（可先用 --away-host 指定 IP）");
+                if (codeOut)
+                    *codeOut = QStringLiteral("peer_not_found");
+                return false;
+            }
+        }
+        if (hostOut)
+            *hostOut = connectHost;
+        if (portOut)
+            *portOut = connectPort;
+
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        bool connected = false;
+        for (int attempt = 0; attempt < 2 && !connected; ++attempt) {
+            const qint64 remaining = deadlineMs - QDateTime::currentMSecsSinceEpoch();
+            if (remaining <= 0)
+                break;
+            socket.connectToHost(connectHost, connectPort);
+            const int waitMs = int(qMin<qint64>(remaining, 8000));
+            connected = socket.waitForConnected(waitMs);
+            if (!connected && attempt == 0)
+                QThread::msleep(300);
+        }
+        if (!connected) {
+            if (errorOut) {
+                *errorOut = QStringLiteral("连接对端 %1:%2 失败：%3")
+                                .arg(connectHost)
+                                .arg(connectPort)
+                                .arg(socket.errorString());
+            }
+            if (codeOut)
+                *codeOut = QStringLiteral("connect_failed");
+            return false;
+        }
+
+        const QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        const QString configuredDir =
+            ini.value(QStringLiteral("away.receiveDir")).toString().trimmed();
+        const QString recvDir = configuredDir.isEmpty() ? defaultReceiveDir() : configuredDir;
+        QDir().mkpath(recvDir);
+        AwaySessionOptions options;
+        options.receiveDir = recvDir;
+        options.autoAcceptFiles = true;
+        options.overallDeadlineMs = deadlineMs;
+        AwaySessionCallbacks callbacks;
+        AwaySession session(nearby, options, callbacks);
+        AwayRequestOutcome localOutcome;
+        const bool ran =
+            session.runRequester(&socket, reqText, QJsonArray(), filesToSend, &localOutcome);
+        if (ran) {
+            const AwayExchange exchange =
+                makeExchangeRecord(localOutcome, QStringLiteral("requester"), summaryConfig);
+            saveExchangeRecord(store, exchange);
+        }
+        if (outcomeOut)
+            *outcomeOut = localOutcome;
+        if (!ran) {
+            if (errorOut)
+                *errorOut = localOutcome.error.isEmpty() ? QStringLiteral("请求失败")
+                                                         : localOutcome.error;
+            if (codeOut)
+                *codeOut = localOutcome.errorCode;
+            return false;
+        }
+        if (!localOutcome.ok) {
+            if (errorOut)
+                *errorOut = localOutcome.error.isEmpty() ? QStringLiteral("请求未成功")
+                                                         : localOutcome.error;
+            if (codeOut)
+                *codeOut = localOutcome.errorCode;
+        }
+        return true;
+    };
+
+    if (fakeMode) {
+        AwayAgentConfig agentConfig;
+        agentConfig.configDir = configDir;
+        agentConfig.model = QStringLiteral("fake");
+        agentConfig.transport = makeFakeTransport(script);
+        QString agentHost;
+        quint16 agentPort = port;
+        const AwayAgent::AskPeerCallback askPeer =
+            [&](const QString &peerArg, const QString &reqText) -> AwayRequestOutcome {
+            AwayRequestOutcome outcome;
+            QString error;
+            QString code;
+            QString usedHost;
+            quint16 usedPort = port;
+            const bool ran = performRequest(peerArg, reqText, sendFiles, &outcome, &error,
+                                            &code, &usedHost, &usedPort);
+            if (ran) {
+                if (!usedHost.isEmpty())
+                    agentHost = usedHost;
+                agentPort = usedPort;
+            } else {
+                outcome.ok = false;
+                outcome.error = error;
+                outcome.errorCode = code;
+            }
+            return outcome;
+        };
+        const AwayRequesterResult turn =
+            AwayAgent::runRequesterTurn(text, target, agentConfig, askPeer);
+        if (!turn.askedPeer) {
+            result.ok = false;
+            result.error = turn.ok
+                               ? QStringLiteral("Agent 未发起请求：%1").arg(turn.reply)
+                               : (turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error);
             result.json.insert(QStringLiteral("ok"), false);
             result.json.insert(QStringLiteral("error"), result.error);
-            result.json.insert(QStringLiteral("code"), QStringLiteral("peer_not_found"));
-            result.json.insert(QStringLiteral("targetDeviceId"), targetDeviceId);
+            result.json.insert(QStringLiteral("code"),
+                               turn.errorCode.isEmpty() ? QStringLiteral("agent_no_request")
+                                                        : turn.errorCode);
+            result.json.insert(QStringLiteral("agentReply"), turn.reply);
+            result.json.insert(QStringLiteral("elapsedMs"), double(timer.elapsed()));
             writeJsonOut(outFile, result.json, nullptr);
             return result;
         }
-    } else if (!targetDeviceId.isEmpty()) {
-        targetDeviceId.clear();
-    }
-
-    QTcpSocket socket;
-    socket.setProxy(QNetworkProxy::NoProxy);
-    bool connected = false;
-    for (int attempt = 0; attempt < 2 && !connected; ++attempt) {
-        const qint64 remaining = deadlineMs - QDateTime::currentMSecsSinceEpoch();
-        if (remaining <= 0)
-            break;
-        socket.connectToHost(connectHost, connectPort);
-        const int waitMs = int(qMin<qint64>(remaining, 8000));
-        connected = socket.waitForConnected(waitMs);
-        if (!connected && attempt == 0)
-            QThread::msleep(300);
-    }
-    if (!connected) {
-        result.error = QStringLiteral("连接对端 %1:%2 失败：%3")
-                           .arg(connectHost)
-                           .arg(connectPort)
-                           .arg(socket.errorString());
-        result.json.insert(QStringLiteral("ok"), false);
-        result.json.insert(QStringLiteral("error"), result.error);
-        result.json.insert(QStringLiteral("code"), QStringLiteral("connect_failed"));
-        result.json.insert(QStringLiteral("host"), connectHost);
-        result.json.insert(QStringLiteral("port"), int(connectPort));
-        writeJsonOut(outFile, result.json, nullptr);
+        const bool ok = turn.ok && turn.outcome.ok;
+        result.ok = ok;
+        if (!ok) {
+            result.error = !turn.outcome.error.isEmpty()
+                               ? turn.outcome.error
+                               : (turn.error.isEmpty() ? QStringLiteral("请求未成功")
+                                                       : turn.error);
+        }
+        QJsonObject json = outcomeToJson(turn.outcome);
+        json.insert(QStringLiteral("ok"), ok);
+        json.insert(QStringLiteral("error"), result.error);
+        json.insert(QStringLiteral("code"), turn.outcome.errorCode.isEmpty()
+                                                ? (ok ? QString() : QStringLiteral("request_failed"))
+                                                : turn.outcome.errorCode);
+        json.insert(QStringLiteral("agentReply"), turn.reply);
+        json.insert(QStringLiteral("agentRequestText"), turn.requestText);
+        json.insert(QStringLiteral("host"), agentHost.isEmpty() ? host.trimmed() : agentHost);
+        json.insert(QStringLiteral("port"), int(agentPort));
+        json.insert(QStringLiteral("elapsedMs"), double(timer.elapsed()));
+        result.json = json;
+        QString outError;
+        if (!writeJsonOut(outFile, result.json, &outError)) {
+            result.ok = false;
+            result.error = outError;
+        }
         return result;
     }
 
-    const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    const QString configuredDir = ini.value(QStringLiteral("away.receiveDir")).toString().trimmed();
-    const QString recvDir = configuredDir.isEmpty() ? defaultReceiveDir() : configuredDir;
-    QDir().mkpath(recvDir);
-    AwaySessionOptions options;
-    options.receiveDir = recvDir;
-    options.autoAcceptFiles = true;
-    options.overallDeadlineMs = deadlineMs;
-    AwaySessionCallbacks callbacks;
-    AwaySession session(nearby, options, callbacks);
+    QString connectHost;
+    quint16 connectPort = port;
     AwayRequestOutcome outcome;
-    const bool ran = session.runRequester(&socket, requestText, QJsonArray(), sendFiles, &outcome);
-    if (ran) {
-        const AwayExchange exchange = makeExchangeRecord(outcome, QStringLiteral("requester"));
-        saveExchangeRecord(store, exchange);
-    }
+    QString error;
+    QString code;
+    const bool ran = performRequest(target, requestText, sendFiles, &outcome, &error, &code,
+                                    &connectHost, &connectPort);
     const bool ok = ran && outcome.ok;
     result.ok = ok;
     if (!ok)
-        result.error = outcome.error.isEmpty()
-                           ? (ran ? QStringLiteral("请求未成功") : QStringLiteral("请求失败"))
-                           : outcome.error;
+        result.error = !error.isEmpty() ? error
+                                        : (ran ? QStringLiteral("请求未成功")
+                                               : QStringLiteral("请求失败"));
     QJsonObject json = outcomeToJson(outcome);
     json.insert(QStringLiteral("ok"), ok);
     json.insert(QStringLiteral("error"), result.error);
