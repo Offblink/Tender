@@ -64,6 +64,13 @@ Window {
     property int menuRequestId: 0
     property int cardMinWidth: 124
     property int cardHeight: 142
+    // Card hover tooltip: created + modified time, follows the pointer.
+    property string hoverCardPath: ""
+    property string hoverCardCreated: ""
+    property string hoverCardModified: ""
+    property real hoverCardX: 0
+    property real hoverCardY: 0
+    property bool hoverCardActive: false
 
     readonly property bool recycleView: File.recycleView
     readonly property bool menuOpen: contextMenu.open || contextMenu.closing
@@ -71,8 +78,50 @@ Window {
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
                                  || sideMenu.open || sideMenu.closing
                                  || renamePath.length > 0 || marqueePressed || marqueeActive
+    readonly property string hoverCardCreatedLabel: "创建时间："
+        + (hoverCardCreated.length > 0 ? hoverCardCreated : "—")
+    readonly property string hoverCardModifiedLabel: "修改时间："
+        + (hoverCardModified.length > 0 ? hoverCardModified : "—")
+
+    function hideCardTooltip() {
+        cardHoverTimer.stop()
+        hoverCardPath = ""
+        hoverCardActive = false
+    }
+
+    function cardHoverEntered(path, created, modified, gx, gy) {
+        if (win.renamePath.length > 0 || win.menuOpen || win.marqueePressed
+                || win.marqueeActive || win.draggingCard !== null)
+            return
+        if (hoverCardPath === path) {
+            hoverCardX = gx
+            hoverCardY = gy
+            return
+        }
+        hoverCardPath = path
+        hoverCardCreated = created ? created : ""
+        hoverCardModified = modified ? modified : ""
+        hoverCardX = gx
+        hoverCardY = gy
+        hoverCardActive = false
+        cardHoverTimer.restart()
+    }
+
+    function cardHoverMoved(path, gx, gy) {
+        if (path !== hoverCardPath)
+            return
+        hoverCardX = gx
+        hoverCardY = gy
+    }
+
+    function cardHoverExited(path) {
+        if (path !== hoverCardPath)
+            return
+        hideCardTooltip()
+    }
 
     function startRename(path) {
+        hideCardTooltip()
         if (win.recycleView || path.length === 0)
             return
         var fname = path.replace(/[\\/]+$/, "")
@@ -791,6 +840,7 @@ Window {
 
     function showContextMenu(path, backdrop, x, y) {
         sortMenu.close()
+        hideCardTooltip()
         menuPath = path
         menuBackdrop = backdrop
         var base = []
@@ -1958,6 +2008,7 @@ Window {
                         boundsBehavior: Flickable.StopAtBounds
                         cacheBuffer: 300
                         onCountChanged: {
+                            win.hideCardTooltip()
                             if (win.pendingRevealRow >= 0) {
                                 var r = win.pendingRevealRow
                                 Qt.callLater(function() {
@@ -1966,6 +2017,7 @@ Window {
                                 })
                             }
                         }
+                        onContentYChanged: win.hideCardTooltip()
 
                         delegate: Item {
                             id: cardSlot
@@ -1976,6 +2028,8 @@ Window {
                             required property string iconFile
                             required property string iconKey
                             required property string extension
+                            required property string createdText
+                            required property string modifiedText
                             required property bool selected
                             required property bool hidden
                             required property bool cut
@@ -2007,7 +2061,12 @@ Window {
                                 dragEnabled: win.renamePath.length === 0 && !win.marqueeActive
                                              && !win.marqueePressed
                                 dragPaths: cardSlot.selected ? File.selectedPaths() : [cardSlot.path]
+                                onHoverEntered: (gx, gy) => win.cardHoverEntered(cardSlot.path,
+                                    cardSlot.createdText, cardSlot.modifiedText, gx, gy)
+                                onHoverMoved: (gx, gy) => win.cardHoverMoved(cardSlot.path, gx, gy)
+                                onHoverExited: win.cardHoverExited(cardSlot.path)
                                 onDragStarting: {
+                                    win.hideCardTooltip()
                                     win.draggingCard = card
                                     win.dragTargetLabel = ""
                                 }
@@ -2032,6 +2091,7 @@ Window {
                                     }
                                 }
                                 onClicked: (ctrl, shift, onName) => {
+                                    win.hideCardTooltip()
                                     // §23.6: clicking the non-name area of an
                                     // already selected card deselects it; the
                                     // name area keeps slow-double-click rename.
@@ -2048,6 +2108,7 @@ Window {
                                     win.handleNameClick(cardSlot.path)
                                 }
                                 onDoubleClicked: (ctrl, shift) => {
+                                    win.hideCardTooltip()
                                     win.lastClickPath = ""
                                     // Ctrl+Shift+双击：仅本次以管理员身份运行（不改持久属性）。
                                     if (ctrl && shift && File.runAsAdminOnce(cardSlot.path))
@@ -2154,6 +2215,7 @@ Window {
                         hoverEnabled: false
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onPressed: (mouse) => {
+                            win.hideCardTooltip()
                             var idx = win.rowIndexAt(mouse.x, mouse.y)
                             if (mouse.button === Qt.LeftButton) {
                                 if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
@@ -2287,6 +2349,87 @@ Window {
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
+            }
+        }
+
+        // ---------------- card hover tooltip: created / modified time ----------------
+        Timer {
+            id: cardHoverTimer
+            interval: 300
+            repeat: false
+            onTriggered: {
+                if (win.hoverCardPath.length === 0 || win.renamePath.length > 0
+                        || win.menuOpen || win.marqueePressed || win.marqueeActive
+                        || win.draggingCard !== null)
+                    return
+                win.hoverCardActive = true
+            }
+        }
+
+        TextMetrics {
+            id: fileTipCreatedMetrics
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.caption.size
+            font.weight: 500
+            text: win.hoverCardCreatedLabel
+        }
+        TextMetrics {
+            id: fileTipModifiedMetrics
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.caption.size
+            font.weight: 400
+            text: win.hoverCardModifiedLabel
+        }
+
+        Rectangle {
+            id: fileHoverTip
+            visible: win.hoverCardActive && win.hoverCardPath.length > 0
+                     && win.renamePath.length === 0 && !win.menuOpen
+                     && !win.marqueePressed && !win.marqueeActive
+                     && win.draggingCard === null
+            z: 950
+            width: Math.ceil(Math.min(300, Math.max(112,
+                       Math.max(fileTipCreatedMetrics.advanceWidth,
+                                fileTipModifiedMetrics.advanceWidth) + 24)))
+            height: fileTipCol.implicitHeight + 20
+            radius: Expressive.shapeMd
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+            x: (win.hoverCardX + 16 + width > surface.width - 8)
+                ? Math.max(8, win.hoverCardX - width - 16)
+                : Math.max(8, Math.min(win.hoverCardX + 16, surface.width - width - 8))
+            y: (win.hoverCardY + 20 + height > surface.height - 8)
+                ? Math.max(8, win.hoverCardY - height - 20)
+                : Math.max(8, Math.min(win.hoverCardY + 20, surface.height - height - 8))
+
+            Column {
+                id: fileTipCol
+                x: 12
+                y: 10
+                width: fileHoverTip.width - 24
+                spacing: 4
+
+                Text {
+                    width: parent.width
+                    text: win.hoverCardCreatedLabel
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideRight
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                    font.weight: 500
+                }
+
+                Text {
+                    width: parent.width
+                    text: win.hoverCardModifiedLabel
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideRight
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
             }
         }
 
@@ -2472,6 +2615,7 @@ Window {
     Connections {
         target: File
         function onPathChanged() {
+            win.hideCardTooltip()
             win.lastClickPath = ""
             win.pendingNewFolderRename = false
             win.pendingRevealRow = -1
@@ -2482,6 +2626,9 @@ Window {
         }
         function onRevealRequested(row) {
             win.applyRevealRow(row)
+        }
+        function onSortChanged() {
+            win.hideCardTooltip()
         }
         function onSelectionChanged() {
             if (win.pendingNewFolderRename && File.selectedCount === 1

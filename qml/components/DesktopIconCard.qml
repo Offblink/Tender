@@ -56,20 +56,6 @@ Item {
 
     HoverHandler {
         id: hover
-        onHoveredChanged: {
-            if (hovered) {
-                var p = hover.point.scenePosition
-                root.hoverEntered(p.x, p.y)
-            } else {
-                root.hoverExited()
-            }
-        }
-        onPointChanged: {
-            if (hovered) {
-                var p = hover.point.scenePosition
-                root.hoverMoved(p.x, p.y)
-            }
-        }
     }
 
     Behavior on scale {
@@ -259,9 +245,17 @@ Item {
             }
             root.pressedAt(g.x, g.y, event.modifiers)
         }
+        onEntered: {
+            var h = mapToItem(null, mouseX, mouseY)
+            root.hoverEntered(h.x, h.y)
+        }
+        onExited: root.hoverExited()
         onPositionChanged: (event) => {
-            if (!pressed)
+            if (!pressed) {
+                var h = mapToItem(null, event.x, event.y)
+                root.hoverMoved(h.x, h.y)
                 return
+            }
             var g = mapToItem(null, event.x, event.y)
             if (!root.dragged && (Math.abs(g.x - root.pressGx) > 5 || Math.abs(g.y - root.pressGy) > 5))
                 root.dragged = true

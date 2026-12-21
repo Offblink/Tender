@@ -713,6 +713,7 @@ Window {
         if (!pagingEnabled || dragMoved || !pageSettled || menuOpen
                 || renamePath.length > 0)
             return
+        hideTooltip()
         var before = currentPage
         if (dir > 0)
             Desktop.nextPage()
@@ -737,6 +738,7 @@ Window {
     function jumpToPage(index) {
         if (!pagingEnabled || dragMoved || !pageSettled)
             return
+        hideTooltip()
         Desktop.setCurrentPage(index)
         showPageIndicator()
     }

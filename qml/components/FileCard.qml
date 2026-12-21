@@ -31,6 +31,9 @@ Item {
     signal nameClicked(bool ctrl, bool shift)
     signal doubleClicked(bool ctrl, bool shift)
     signal rightClicked(real localX, real localY)
+    signal hoverEntered(real gx, real gy)
+    signal hoverMoved(real gx, real gy)
+    signal hoverExited()
 
     readonly property bool hovered: hover.hovered
 
@@ -196,9 +199,14 @@ Item {
     MouseArea {
         id: mouse
         anchors.fill: parent
-        hoverEnabled: false
+        hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
+        onEntered: {
+            var h = mapToItem(null, mouseX, mouseY)
+            root.hoverEntered(h.x, h.y)
+        }
+        onExited: root.hoverExited()
         onPressed: (event) => {
             root.dragged = false
             root.pressX = event.x
@@ -206,7 +214,12 @@ Item {
             root.ctrlPressed = (event.modifiers & Qt.ControlModifier) !== 0
         }
         onPositionChanged: (event) => {
-            if (!pressed || !root.dragEnabled || root.dragging || root.ctrlPressed)
+            if (!pressed) {
+                var h = mapToItem(null, event.x, event.y)
+                root.hoverMoved(h.x, h.y)
+                return
+            }
+            if (!root.dragEnabled || root.dragging || root.ctrlPressed)
                 return
             if (Math.abs(event.x - root.pressX) > 6 || Math.abs(event.y - root.pressY) > 6) {
                 root.dragged = true
