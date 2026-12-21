@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
+#include <QSysInfo>
 
 namespace {
 const QString kAccent = QStringLiteral("cobalt");
@@ -17,8 +18,8 @@ QStringList normalizeStartCardOrder(const QStringList &input)
 {
     static const QStringList defaults = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("weather"), QStringLiteral("state"), QStringLiteral("lock"),
-        QStringLiteral("usage"), QStringLiteral("help")
+        QStringLiteral("nearby"), QStringLiteral("weather"), QStringLiteral("state"),
+        QStringLiteral("lock"), QStringLiteral("usage"), QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -54,7 +55,7 @@ QStringList normalizeStartCardLayout(const QStringList &input)
 {
     static const QStringList allowed = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("weather"), QStringLiteral("state"),
+        QStringLiteral("nearby"), QStringLiteral("weather"), QStringLiteral("state"),
         QStringLiteral("lock"), QStringLiteral("usage"), QStringLiteral("help")
     };
     QStringList out;
@@ -898,6 +899,81 @@ void Settings::setUsageEnabled(bool value)
     m_settings.setValue(QStringLiteral("usage.enabled"), value);
     m_settings.sync();
     emit usageEnabledChanged();
+}
+
+bool Settings::nearbyEnabled() const
+{
+    return m_settings.value(QStringLiteral("nearby.enabled"), false).toBool();
+}
+
+void Settings::setNearbyEnabled(bool value)
+{
+    if (nearbyEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("nearby.enabled"), value);
+    m_settings.sync();
+    emit nearbyChanged();
+}
+
+QString Settings::nearbyDeviceName() const
+{
+    const QString configured = m_settings.value(QStringLiteral("nearby.deviceName"), QString()).toString().trimmed();
+    if (!configured.isEmpty())
+        return configured;
+    const QString host = QSysInfo::machineHostName().trimmed();
+    return host.isEmpty() ? QStringLiteral("Tender PC") : host;
+}
+
+void Settings::setNearbyDeviceName(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (trimmed.isEmpty() || nearbyDeviceName() == trimmed)
+        return;
+    m_settings.setValue(QStringLiteral("nearby.deviceName"), trimmed);
+    m_settings.sync();
+    emit nearbyChanged();
+}
+
+bool Settings::nearbyAutoAcceptTrusted() const
+{
+    return m_settings.value(QStringLiteral("nearby.autoAcceptTrusted"), false).toBool();
+}
+
+void Settings::setNearbyAutoAcceptTrusted(bool value)
+{
+    if (nearbyAutoAcceptTrusted() == value)
+        return;
+    m_settings.setValue(QStringLiteral("nearby.autoAcceptTrusted"), value);
+    m_settings.sync();
+    emit nearbyChanged();
+}
+
+bool Settings::nearbyBleRendezvous() const
+{
+    return m_settings.value(QStringLiteral("nearby.bleRendezvous"), true).toBool();
+}
+
+void Settings::setNearbyBleRendezvous(bool value)
+{
+    if (nearbyBleRendezvous() == value)
+        return;
+    m_settings.setValue(QStringLiteral("nearby.bleRendezvous"), value);
+    m_settings.sync();
+    emit nearbyChanged();
+}
+
+QString Settings::nearbyLastDir() const
+{
+    return m_settings.value(QStringLiteral("nearby.lastDir"), QString()).toString();
+}
+
+void Settings::setNearbyLastDir(const QString &value)
+{
+    if (nearbyLastDir() == value)
+        return;
+    m_settings.setValue(QStringLiteral("nearby.lastDir"), value);
+    m_settings.sync();
+    emit nearbyChanged();
 }
 
 void Settings::writeAutostartRegistry(bool enabled)

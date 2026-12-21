@@ -760,6 +760,44 @@ Rectangle {
                 }
             }
 
+            // Nearby transfer switches (communication UI lives on the start-screen card / nearby page).
+            Text {
+                text: "附近传输"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "启用附近传输"
+                checked: Nearby.enabled
+                onToggled: (c) => Nearby.enabled = c
+            }
+
+            ToggleRow {
+                label: "蓝牙辅助发现（不可用时自动降级为 Wi-Fi 扫描）"
+                checked: Nearby.bleRendezvous
+                onToggled: (c) => Nearby.bleRendezvous = c
+            }
+
+            ToggleRow {
+                label: "已信任设备自动接受"
+                checked: Nearby.autoAcceptTrusted
+                onToggled: (c) => Nearby.autoAcceptTrusted = c
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "设置页只放开关；接收 / 发送 / 进度与信任设备管理在开始页顶部的「附近传输」卡片里。接收端会临时开启 Tender-XXXXXX 移动热点，结束后自动恢复原热点与 Wi-Fi。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Item { width: 1; height: 12 }
+
             // Sub-options: TongQue app lock.
             Rectangle {
                 width: parent.width

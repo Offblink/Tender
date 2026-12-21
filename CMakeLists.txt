@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Sql)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Sql Network)
 qt_standard_project_setup(REQUIRES 6.5)
 
 set(TENDER_OPENCV_ROOT "C:/Users/37549/Tools/opencv-4.10.0/opencv/build" CACHE PATH
@@ -89,6 +89,20 @@ set(APP_SOURCES
     src/core/UnlockService.cpp
     src/core/UsageService.h
     src/core/UsageService.cpp
+    src/core/HotspotController.h
+    src/core/HotspotController.cpp
+    src/core/NearbyCrypto.h
+    src/core/NearbyCrypto.cpp
+    src/core/NearbyProtocol.h
+    src/core/NearbyProtocol.cpp
+    src/core/NearbyStore.h
+    src/core/NearbyStore.cpp
+    src/core/NearbyDiscovery.h
+    src/core/NearbyDiscovery.cpp
+    src/core/NearbyTransport.h
+    src/core/NearbyTransport.cpp
+    src/core/NearbyTransferService.h
+    src/core/NearbyTransferService.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -167,6 +181,7 @@ set(QML_FILES
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
     qml/pages/HelpPage.qml
+    qml/pages/NearbyPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -206,10 +221,10 @@ endif()
 target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
 target_include_directories(Tender PRIVATE src "${TENDER_OPENCV_ROOT}/include")
 target_link_libraries(Tender PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network
     "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp wlanapi bthprops uiautomationcore wbemuuid psapi
+    runtimeobject windowsapp wlanapi iphlpapi bthprops uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
 )
 
@@ -253,11 +268,15 @@ if(BUILD_TESTING)
         src/core/IconProvider.h src/core/IconProvider.cpp
         src/core/AppRegistry.h src/core/AppRegistry.cpp
         src/core/RunMatcher.h src/core/RunMatcher.cpp
+        src/core/NearbyCrypto.h src/core/NearbyCrypto.cpp
+        src/core/NearbyProtocol.h src/core/NearbyProtocol.cpp
+        src/core/NearbyStore.h src/core/NearbyStore.cpp
+        src/core/NearbyTransport.h src/core/NearbyTransport.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
-    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Test
+    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
         bcrypt rstrtmgr ntdll shell32 user32 ole32 advapi32 propsys uuid uiautomationcore
         crypt32 mfplat mf mfuuid)

@@ -106,6 +106,7 @@ public:
     Q_INVOKABLE void setHotspotEnabled(bool enabled);
     Q_INVOKABLE void toggleHotspot();
     Q_INVOKABLE void openHotspotSettings();
+    void setHotspotExternalBusy(bool busy);
 
     QString dumpJson() const;
 
@@ -151,6 +152,7 @@ private:
     bool m_hotspotAvailable = false;
     bool m_hotspotEnabled = false;
     bool m_hotspotBusy = false;
+    bool m_hotspotExternalBusy = false;
     int m_hotspotClients = 0;
     QString m_hotspotSsid;
     QString m_hotspotPassphrase;

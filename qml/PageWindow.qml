@@ -33,6 +33,8 @@ Window {
             return "pages/UsagePage.qml"
         if (name === "help")
             return "pages/HelpPage.qml"
+        if (name === "nearby")
+            return "pages/NearbyPage.qml"
         return ""
     }
 

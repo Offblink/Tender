@@ -11,6 +11,7 @@
 #include "core/FolderAssociation.h"
 #include "core/IconProvider.h"
 #include "core/LockService.h"
+#include "core/NearbyTransferService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/WallpaperService.h"
@@ -136,7 +137,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help)"),
+                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby)"),
                                QStringLiteral("page"));
     QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
                                      QStringLiteral("Open a folder in the Tender file window"),
@@ -305,6 +306,39 @@ int main(int argc, char **argv)
     QCommandLineOption launchProbeOpt(QStringLiteral("launch-probe"),
                                       QStringLiteral("Launch --file-path via launchAndRaise, wait, write foreground JSON and exit"),
                                       QStringLiteral("file"));
+    QCommandLineOption nearbyHostOpt(QStringLiteral("nearby-host"),
+                                     QStringLiteral("Run headless nearby-transfer receiver host (hotspot + TCP)"));
+    QCommandLineOption nearbyDirOpt(QStringLiteral("nearby-dir"),
+                                    QStringLiteral("Receive directory for --nearby-host"),
+                                    QStringLiteral("dir"));
+    QCommandLineOption nearbySecondsOpt(QStringLiteral("nearby-seconds"),
+                                        QStringLiteral("Timeout seconds for --nearby-host / --nearby-send"),
+                                        QStringLiteral("seconds"));
+    QCommandLineOption nearbyAutoAcceptOpt(QStringLiteral("nearby-auto-accept"),
+                                           QStringLiteral("Accept nearby offers automatically (automation only)"));
+    QCommandLineOption nearbySendOpt(QStringLiteral("nearby-send"),
+                                     QStringLiteral("Socket sender: first file to send (extra files are positional)"),
+                                     QStringLiteral("file"));
+    QCommandLineOption nearbyDeviceOpt(QStringLiteral("nearby-device"),
+                                       QStringLiteral("Target receiver SSID/token for --nearby-send (auto|SSID|token)"),
+                                       QStringLiteral("device"));
+    QCommandLineOption nearbyAutoConfirmOpt(QStringLiteral("nearby-auto-confirm"),
+                                            QStringLiteral("Automatically confirm the SAS code (automation only)"));
+    QCommandLineOption nearbyProbeOpt(QStringLiteral("nearby-probe"),
+                                      QStringLiteral("Write nearby identity/settings JSON (or JSON output for host/send)"),
+                                      QStringLiteral("file"));
+    QCommandLineOption nearbyFailAtOpt(QStringLiteral("nearby-fail-at"),
+                                       QStringLiteral("Test hook: drop --nearby-send after N data bytes once"),
+                                       QStringLiteral("bytes"));
+    QCommandLineOption nearbyLoopbackOpt(QStringLiteral("nearby-loopback"),
+                                         QStringLiteral("Run in-process loopback transfer test and write JSON"),
+                                         QStringLiteral("file"));
+    QCommandLineOption nearbyLoopbackMbOpt(QStringLiteral("nearby-loopback-size-mb"),
+                                           QStringLiteral("Size in MiB for --nearby-loopback"),
+                                           QStringLiteral("mb"));
+    QCommandLineOption nearbyLoopbackInterruptOpt(
+        QStringLiteral("nearby-loopback-interrupt"),
+        QStringLiteral("Abort once during --nearby-loopback to verify resume"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
@@ -331,6 +365,10 @@ int main(int argc, char **argv)
                        unlockContextOpt, unlockContextActionOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
                        dragOverlayProbeOpt, launchProbeOpt});
+                       nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
+                       nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
+                       nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
+                       nearbyLoopbackInterruptOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -782,6 +820,49 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (parser.isSet(nearbyHostOpt) || parser.isSet(nearbySendOpt)) {
+        const QString probeOut = parser.isSet(nearbyProbeOpt) ? parser.value(nearbyProbeOpt) : QString();
+        if (parser.isSet(nearbyHostOpt)) {
+            const QString dir = parser.isSet(nearbyDirOpt) ? parser.value(nearbyDirOpt) : QString();
+            const int seconds = parser.isSet(nearbySecondsOpt) ? parser.value(nearbySecondsOpt).toInt() : 0;
+            const NearbyTransferService::CliResult result =
+                NearbyTransferService::runHostCli(dir, seconds, parser.isSet(nearbyAutoAcceptOpt), probeOut);
+            if (probeOut.isEmpty())
+                fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
+            else if (!result.ok)
+                qWarning("Tender nearby-host: %s", qPrintable(result.error));
+            return result.ok ? 0 : 1;
+        }
+        QStringList files;
+        files.append(parser.value(nearbySendOpt));
+        files.append(parser.positionalArguments());
+        const QString device = parser.isSet(nearbyDeviceOpt) ? parser.value(nearbyDeviceOpt)
+                                                             : QStringLiteral("auto");
+        const int seconds = parser.isSet(nearbySecondsOpt) ? parser.value(nearbySecondsOpt).toInt() : 0;
+        const quint64 failAt = parser.isSet(nearbyFailAtOpt)
+            ? parser.value(nearbyFailAtOpt).toULongLong() : 0;
+        const NearbyTransferService::CliResult result = NearbyTransferService::runSendCli(
+            files, device, seconds, parser.isSet(nearbyAutoConfirmOpt), probeOut, failAt);
+        if (probeOut.isEmpty())
+            fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
+        else if (!result.ok)
+            qWarning("Tender nearby-send: %s", qPrintable(result.error));
+        return result.ok ? 0 : 1;
+    }
+
+    if (parser.isSet(nearbyLoopbackOpt)) {
+        const int mb = parser.isSet(nearbyLoopbackMbOpt)
+            ? parser.value(nearbyLoopbackMbOpt).toInt() : 2;
+        return NearbyTransferService::runLoopbackCli(parser.value(nearbyLoopbackOpt), mb,
+                                                     parser.isSet(nearbyLoopbackInterruptOpt));
+    }
+
+    if (parser.isSet(nearbyProbeOpt)) {
+        Settings settings;
+        const QJsonObject root = NearbyTransferService::probeJson(settings);
+        return writeJsonFile(parser.value(nearbyProbeOpt), root) ? 0 : 1;
+    }
+
     if (parser.isSet(usageProbeOpt))
         return UsageService::probeToFile(parser.value(usageProbeOpt)) ? 0 : 1;
     if (parser.isSet(faceProbeImageOpt)) {
@@ -964,6 +1045,21 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Picker"), controller.filePickerService());
     engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), controller.transferService());
     engine.rootContext()->setContextProperty(QStringLiteral("Desktop"), controller.desktopIconService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
+    if (NearbyTransferService *nearby = controller.nearbyService()) {
+        QObject::connect(nearby, &NearbyTransferService::activeChanged, &systemStatus,
+                         [nearby, &systemStatus]() {
+                             systemStatus.setHotspotExternalBusy(
+                                 nearby->busy() && nearby->role() == QStringLiteral("receive"));
+                         });
+        QObject::connect(nearby, &NearbyTransferService::stateChanged, &systemStatus,
+                         [nearby, &systemStatus]() {
+                             if (nearby->state() == QStringLiteral("done")
+                                 || nearby->state() == QStringLiteral("error")
+                                 || nearby->state() == QStringLiteral("idle"))
+                                 systemStatus.refreshHotspot();
+                         });
+    }
 
     if (!parser.isSet(noHookOpt))
         hook.install();

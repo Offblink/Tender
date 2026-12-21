@@ -167,7 +167,20 @@ public:
     bool usageEnabled() const;
     void setUsageEnabled(bool value);
 
+    // Nearby transfer
+    bool nearbyEnabled() const;
+    void setNearbyEnabled(bool value);
+    QString nearbyDeviceName() const;
+    void setNearbyDeviceName(const QString &value);
+    bool nearbyAutoAcceptTrusted() const;
+    void setNearbyAutoAcceptTrusted(bool value);
+    bool nearbyBleRendezvous() const;
+    void setNearbyBleRendezvous(bool value);
+    QString nearbyLastDir() const;
+    void setNearbyLastDir(const QString &value);
+
 signals:
+    void nearbyChanged();
     void accentChanged();
     void themeModeChanged();
     void reducedMotionChanged();

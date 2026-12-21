@@ -1162,7 +1162,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "weather", "state", "lock", "usage", "help"]
+                        var defaults = ["clock", "reminder", "nearby", "weather", "state", "lock", "usage", "help"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -1196,6 +1196,8 @@ Window {
                             return Expressive.grid.tileLarge
                         if (id === "reminder")
                             return Expressive.grid.tileWide
+                        if (id === "nearby")
+                            return nearbyCard.naturalWidth
                         if (id === "weather")
                             return weatherCard.naturalWidth
                         if (id === "state")
@@ -2871,6 +2873,174 @@ Window {
                                 id: usageFooter
                                 anchors.bottom: parent.bottom
                                 text: "查看统计"
+                                color: Expressive.withAlpha(Expressive.content, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
+                    // Nearby transfer card: opens the nearby transfer page.
+                    Rectangle {
+                        id: nearbyCard
+                        readonly property bool hovered: nearbyCardMouse.containsMouse
+                            && startCards.dragId === ""
+                        readonly property real naturalWidth: Math.max(252, Math.min(320,
+                            Math.max(nearbyTitle.implicitWidth, nearbySubtitle.implicitWidth,
+                                     nearbyState.implicitWidth, nearbyFooter.implicitWidth) + 40))
+                        x: startCards.dragId === "nearby"
+                            ? startCards.dragX("nearby")
+                            : startCards.visualSlotX("nearby")
+                        y: startCards.dragId === "nearby"
+                            ? startCards.dragY("nearby")
+                            : startCards.visualSlotY("nearby")
+                        width: startCards.fittedWidth("nearby")
+                        visible: width >= 200
+                        height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "nearby" ? 20 : (hovered ? 5 : 0)
+                        radius: Expressive.shapeXl
+                        color: Expressive.surfaceContainerHigh
+                        clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: nearbyCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "nearby" && (startCards.shiftAnim || startCards.settleId === "nearby")
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
+                            enabled: startCards.dragId !== "nearby" && (startCards.shiftAnim || startCards.settleId === "nearby")
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        MouseArea {
+                            id: nearbyCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            preventStealing: true
+                            property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragged = false
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.beginDrag("nearby", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("nearby", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (startCards.didDrag)
+                                    dragged = true
+                                startCards.endDrag("nearby")
+                                if (!dragged) {
+                                    var origin = nearbyCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCover("nearby", win.x + origin.x, win.y + origin.y,
+                                                          nearbyCard.width, nearbyCard.height,
+                                                          nearbyCard.radius, nearbyCard.color, "附近传输")
+                                }
+                                dragged = false
+                            }
+                            onCanceled: {
+                                startCards.endDrag("nearby")
+                                dragged = false
+                            }
+                        }
+
+                        CardHoverTint { hovered: nearbyCard.hovered }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Text {
+                                id: nearbyTitle
+                                text: "附近传输"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.titleMedium.size
+                                font.weight: Expressive.type.titleMedium.weight
+                            }
+
+                            Text {
+                                id: nearbyCardIcon
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                text: "\uE701"
+                                color: Expressive.withAlpha(Expressive.content, nearbyCard.hovered ? 1.0 : 0.7)
+                                font.family: "Segoe MDL2 Assets"
+                                font.pixelSize: 14
+                                Behavior on color {
+                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                }
+                            }
+
+                            Text {
+                                id: nearbySubtitle
+                                anchors.top: nearbyTitle.bottom
+                                anchors.topMargin: 2
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: !Nearby.enabled
+                                      ? "无需同一网络 · 未启用"
+                                      : (Nearby.busy ? (Nearby.role === "send" ? "发送中 · " : "接收中 · ") + Nearby.statusText
+                                                     : "无需同一网络 · 已启用")
+                                color: Expressive.withAlpha(Expressive.content, 0.78)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            Text {
+                                id: nearbyState
+                                anchors.top: nearbyTitle.bottom
+                                anchors.topMargin: 26
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: !Nearby.enabled
+                                      ? "点击开启"
+                                      : (Nearby.busy
+                                         ? (Nearby.peerName.length > 0 ? Nearby.peerName : "连接中…")
+                                         : "靠近即可传输大文件")
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 24
+                                font.weight: 500
+                            }
+
+                            Text {
+                                id: nearbyFooter
+                                anchors.bottom: parent.bottom
+                                text: !Nearby.enabled
+                                      ? "启用附近传输"
+                                      : (Nearby.busy ? "查看进度" : "接收 / 发送")
                                 color: Expressive.withAlpha(Expressive.content, 0.72)
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size

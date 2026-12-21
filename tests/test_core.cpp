@@ -24,6 +24,10 @@
 #include "core/Settings.h"
 #include "core/TrayProbe.h"
 #include "core/LockService.h"
+#include "core/NearbyCrypto.h"
+#include "core/NearbyProtocol.h"
+#include "core/NearbyStore.h"
+#include "core/NearbyTransport.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -261,6 +265,10 @@ private slots:
     void usageStoreQueriesAndLegacyImport();
     void connectivityGlyph();
     void attentionTrackerShellMessages();
+    void nearbyCryptoPrimitives();
+    void nearbyProtocolFramesAndNames();
+    void nearbyStoreIdentityTrustAndPersistence();
+    void nearbyTransportHandshakeAndLoopback();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -504,6 +512,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.startAppOrder(), QStringList());
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
+                                                  QStringLiteral("nearby"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
@@ -555,6 +564,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
+                                                  QStringLiteral("nearby"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
                                                   QStringLiteral("help")}));
@@ -594,6 +604,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),
                                                    QStringLiteral("reminder"),
+                                                   QStringLiteral("nearby"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
                                                    QStringLiteral("help")}));
@@ -6710,6 +6721,452 @@ void TestCore::transferPromptSerializationAndCancelAll()
     CloseHandle(hD);
     if (SUCCEEDED(comHr))
         CoUninitialize();
+}
+
+void TestCore::nearbyCryptoPrimitives()
+{
+    using C = NearbyCrypto;
+    // SHA-256 known vector ("abc").
+    QCOMPARE(C::sha256(QByteArrayLiteral("abc")).toHex(),
+             QByteArrayLiteral("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    // Streaming hash matches one-shot.
+    C::Sha256 stream;
+    QVERIFY(stream.isValid());
+    stream.update(QByteArrayLiteral("a"));
+    stream.update(QByteArrayLiteral("bc"));
+    QCOMPARE(stream.finish().toHex(), C::sha256(QByteArrayLiteral("abc")).toHex());
+    // RFC 5869 HKDF-SHA256 test case 1.
+    const QByteArray ikm(22, '\x0b');
+    const QByteArray salt = QByteArray::fromHex("000102030405060708090a0b0c");
+    const QByteArray info = QByteArray::fromHex("f0f1f2f3f4f5f6f7f8f9");
+    const QByteArray okm = C::hkdfSha256(ikm, salt, info, 42);
+    QCOMPARE(okm.toHex(), QByteArrayLiteral("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"));
+    // HMAC-SHA256 RFC 4231 case 2.
+    QCOMPARE(C::hmacSha256(QByteArrayLiteral("Jefe"), QByteArrayLiteral("what do ya want for nothing?")).toHex(),
+             QByteArrayLiteral("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+    // Random + tokens.
+    const QByteArray r1 = C::randomBytes(32);
+    const QByteArray r2 = C::randomBytes(32);
+    QCOMPARE(r1.size(), 32);
+    QVERIFY(r1 != r2);
+    const QString token = C::generateToken(6);
+    QCOMPARE(token.size(), 6);
+    QVERIFY(NearbyProtocol::isValidToken(token));
+    QVERIFY(token != C::generateToken(6));
+    // Crockford Base32 round trip and aliases.
+    const QByteArray data = C::randomBytes(20);
+    const QString encoded = C::base32Encode(data);
+    bool ok = false;
+    QCOMPARE(C::base32Decode(encoded, &ok), data);
+    QVERIFY(ok);
+    QCOMPARE(C::base32Decode(QStringLiteral("I1LlOo"), &ok), QByteArray::fromHex("084210"));
+    QVERIFY(ok);
+    C::base32Decode(QStringLiteral("UUUU"), &ok);
+    QVERIFY(!ok);
+    // ECDSA P-256 sign/verify.
+    C::KeyPair identity;
+    QString error;
+    QVERIFY(C::generateEcdsaP256(&identity, &error));
+    QVERIFY(identity.isValid());
+    const QByteArray message = QByteArrayLiteral("hello nearby");
+    const QByteArray signature = C::ecdsaSign(identity.privateBlob, message, &error);
+    QVERIFY(!signature.isEmpty());
+    QVERIFY(C::ecdsaVerify(identity.publicBlob, message, signature));
+    QVERIFY(!C::ecdsaVerify(identity.publicBlob, message + "x", signature));
+    QByteArray tampered = signature;
+    tampered[0] = char(tampered[0] ^ 0x55);
+    QVERIFY(!C::ecdsaVerify(identity.publicBlob, message, tampered));
+    // ECDH P-256 both sides derive the same secret.
+    C::KeyPair a;
+    C::KeyPair b;
+    QVERIFY(C::generateEcdhP256(&a, &error));
+    QVERIFY(C::generateEcdhP256(&b, &error));
+    const QByteArray sharedAb = C::ecdhDerive(a.privateBlob, b.publicBlob, &error);
+    const QByteArray sharedBa = C::ecdhDerive(b.privateBlob, a.publicBlob, &error);
+    QVERIFY(!sharedAb.isEmpty());
+    QCOMPARE(sharedAb, sharedBa);
+    // AES-256-GCM round trip and tamper rejection.
+    const QByteArray key = C::randomBytes(32);
+    const QByteArray nonce = C::randomBytes(12);
+    const QByteArray plain = QByteArrayLiteral("secret payload 0123456789");
+    const QByteArray aad = QByteArrayLiteral("aad");
+    bool encOk = false;
+    const QByteArray cipher = C::aesGcmEncrypt(key, nonce, plain, aad, &encOk, &error);
+    QVERIFY(encOk);
+    QCOMPARE(cipher.size(), plain.size() + 16);
+    bool decOk = false;
+    QCOMPARE(C::aesGcmDecrypt(key, nonce, cipher, aad, &decOk, &error), plain);
+    QVERIFY(decOk);
+    QByteArray badCipher = cipher;
+    badCipher[0] = char(badCipher[0] ^ 0x01);
+    C::aesGcmDecrypt(key, nonce, badCipher, aad, &decOk, &error);
+    QVERIFY(!decOk);
+    C::aesGcmDecrypt(key, C::randomBytes(12), cipher, aad, &decOk, &error);
+    QVERIFY(!decOk);
+    C::aesGcmDecrypt(key, nonce, cipher, QByteArrayLiteral("other"), &decOk, &error);
+    QVERIFY(!decOk);
+    C::aesGcmDecrypt(C::randomBytes(32), nonce, cipher, aad, &decOk, &error);
+    QVERIFY(!decOk);
+    // Empty plaintext still authenticates.
+    const QByteArray emptyCipher = C::aesGcmEncrypt(key, nonce, QByteArray(), QByteArray(), &encOk, &error);
+    QVERIFY(encOk);
+    QCOMPARE(emptyCipher.size(), 16);
+    QVERIFY(C::aesGcmDecrypt(key, nonce, emptyCipher, QByteArray(), &decOk, &error).isEmpty());
+    QVERIFY(decOk);
+    // DPAPI round trip.
+    const QByteArray protectedBlob = C::protectData(identity.privateBlob, &error);
+    QVERIFY(!protectedBlob.isEmpty());
+    QCOMPARE(C::unprotectData(protectedBlob, &error), identity.privateBlob);
+    QByteArray badProtected = protectedBlob;
+    badProtected[badProtected.size() / 2] = char(badProtected[badProtected.size() / 2] ^ 0x7F);
+    QVERIFY(C::unprotectData(badProtected, &error).isEmpty());
+}
+
+void TestCore::nearbyProtocolFramesAndNames()
+{
+    using namespace NearbyProtocol;
+    // SSID / passphrase derivation.
+    const QString token = NearbyCrypto::generateToken();
+    const QString ssid = makeSsid(token);
+    QVERIFY(ssid.startsWith(QStringLiteral("Tender-")));
+    QCOMPARE(tokenFromSsid(ssid), token);
+    QVERIFY(tokenFromSsid(QStringLiteral("Other-123456")).isEmpty());
+    QVERIFY(tokenFromSsid(QStringLiteral("Tender-12345O")).isEmpty()); // O not in Crockford
+    const QString pass = deriveHotspotPassphrase(token);
+    QCOMPARE(pass.size(), 16);
+    QVERIFY(pass.startsWith(QLatin1Char('T')));
+    QCOMPARE(deriveHotspotPassphrase(token), pass);
+    QVERIFY(deriveHotspotPassphrase(NearbyCrypto::generateToken()) != pass);
+    for (const QChar ch : pass)
+        QVERIFY(ch.unicode() >= 0x21 && ch.unicode() <= 0x7E);
+    // Plain frame round trip + rejects.
+    QJsonObject hello;
+    hello.insert(QStringLiteral("v"), 1);
+    hello.insert(QStringLiteral("name"), QStringLiteral("测试"));
+    const QByteArray plainFrame = encodePlainFrame(hello);
+    QJsonObject decoded;
+    QString error;
+    QVERIFY(decodePlainFrame(plainFrame, &decoded, &error));
+    QCOMPARE(decoded.value(QStringLiteral("name")).toString(), QStringLiteral("测试"));
+    QVERIFY(!decodePlainFrame(plainFrame.left(plainFrame.size() - 1), &decoded, &error));
+    QVERIFY(!decodePlainFrame(QByteArrayLiteral("\xFF\xFF\xFF\xFF"), &decoded, &error));
+    // Inner JSON + DATA frames.
+    const QByteArray jsonInner = encodeJsonInner(hello);
+    QVERIFY(jsonInner.startsWith(char(MessageType::Json)));
+    Frame frame;
+    QVERIFY(decodeInner(jsonInner, &frame, &error));
+    QCOMPARE(frame.type, MessageType::Json);
+    QJsonObject parsed;
+    QVERIFY(decodeJsonInner(frame.body, &parsed, &error));
+    QCOMPARE(parsed.value(QStringLiteral("v")).toInt(), 1);
+    const QByteArray payload = NearbyCrypto::randomBytes(1024 * 64);
+    const quint64 bigOffset = 4ULL * 1024 * 1024 * 1024 + 12345;
+    const QByteArray dataInner = encodeDataInner(7, bigOffset, payload);
+    QVERIFY(decodeInner(dataInner, &frame, &error));
+    QCOMPARE(frame.type, MessageType::Data);
+    QCOMPARE(frame.fileId, quint64(7));
+    QCOMPARE(frame.offset, bigOffset);
+    QCOMPARE(frame.body, payload);
+    QVERIFY(!decodeInner(dataInner.left(dataInner.size() - 1), &frame, &error));
+    QVERIFY(!decodeInner(QByteArrayLiteral("\x7F"), &frame, &error));
+    QVERIFY(!decodeInner(QByteArray(), &frame, &error));
+    QByteArray truncated = dataInner.left(10);
+    QVERIFY(!decodeInner(truncated, &frame, &error));
+    QVERIFY(encodeDataInner(1, 0, QByteArray(int(kMaxChunkBytes) + 1, 'x')).isEmpty());
+    QVERIFY(encodeJsonInner(QJsonObject{{QStringLiteral("big"), QString(70000, 'a')}}).isEmpty());
+    // Nonce / AAD helpers.
+    QCOMPARE(nonceForCounter(0).size(), 12);
+    QVERIFY(nonceForCounter(0) != nonceForCounter(1));
+    QVERIFY(frameAad(true) != frameAad(false));
+    // Filename sanitize.
+    QCOMPARE(sanitizeFileName(QStringLiteral("报告 v2.docx")), QStringLiteral("报告 v2.docx"));
+    QCOMPARE(sanitizeFileName(QStringLiteral("dir/file.txt")), QStringLiteral("file.txt"));
+    QCOMPARE(sanitizeFileName(QStringLiteral("C:\\dir\\file.txt")), QStringLiteral("file.txt"));
+    QVERIFY(sanitizeFileName(QStringLiteral("..")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral(".")).isEmpty());
+    QVERIFY(sanitizeFileName(QString()).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("trailing.")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("trailing ")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("a:b.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("a*b?.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("a<b>c|d\"e.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("bad\nname.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("CON")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("con.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("NUL")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("COM1")).isEmpty());
+    QVERIFY(sanitizeFileName(QStringLiteral("lpt9.log")).isEmpty());
+    QVERIFY(!sanitizeFileName(QStringLiteral("CONSOLE.txt")).isEmpty());
+    QVERIFY(sanitizeFileName(QString(256, QLatin1Char('a'))).isEmpty());
+    QCOMPARE(sanitizeFileName(QString(255, QLatin1Char('a'))).size(), 255);
+    // keepBothName + part names + resume math.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(writeTestFile(dir.filePath(QStringLiteral("a.txt")), QByteArrayLiteral("x")));
+    QCOMPARE(keepBothName(dir.path(), QStringLiteral("a.txt")), QStringLiteral("a (2).txt"));
+    QVERIFY(writeTestFile(dir.filePath(QStringLiteral("a (2).txt")), QByteArrayLiteral("x")));
+    QCOMPARE(keepBothName(dir.path(), QStringLiteral("a.txt")), QStringLiteral("a (3).txt"));
+    QCOMPARE(keepBothName(dir.path(), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+    QVERIFY(partFileName(QStringLiteral("a.txt")).startsWith(QLatin1Char('.')));
+    QVERIFY(partFileName(QStringLiteral("a.txt")).endsWith(QStringLiteral(".tender-part")));
+    QVERIFY(partFileName(QString(255, QLatin1Char('a'))).size() <= 255);
+    QCOMPARE(resolveResumeOffset(100, 1000), quint64(100));
+    QCOMPARE(resolveResumeOffset(1000, 1000), quint64(1000));
+    QCOMPARE(resolveResumeOffset(1001, 1000), quint64(0));
+    // ChunkWindow flow control.
+    {
+        ChunkWindow window(10u * 1024 * 1024, 0, 4u * 1024 * 1024, 2, 3, 30000);
+        auto first = window.takeSendable(0);
+        QCOMPARE(first.size(), 2);
+        QCOMPARE(first[0].offset, quint64(0));
+        QCOMPARE(first[0].length, quint32(4u * 1024 * 1024));
+        QCOMPARE(first[1].offset, quint64(4u * 1024 * 1024));
+        QCOMPARE(window.inFlight(), 2);
+        QVERIFY(!window.done());
+        // Duplicate ACK is harmless, ACK beyond sent is a protocol error.
+        QVERIFY(window.applyAck(0));
+        QVERIFY(!window.applyAck(8u * 1024 * 1024 + 1));
+        QVERIFY(window.applyAck(4u * 1024 * 1024, 10));
+        QCOMPARE(window.inFlight(), 1);
+        auto more = window.takeSendable(20);
+        QCOMPARE(more.size(), 1);
+        QCOMPARE(more[0].offset, quint64(8u * 1024 * 1024));
+        QCOMPARE(more[0].length, quint32(2u * 1024 * 1024));
+        QCOMPARE(window.sentOffset(), quint64(10u * 1024 * 1024));
+        QVERIFY(window.applyAck(10u * 1024 * 1024, 30));
+        QVERIFY(window.done());
+        QCOMPARE(window.inFlight(), 0);
+    }
+    {
+        // Ack timeout -> retransmit -> fatal after retries.
+        ChunkWindow window(1024, 0, 512, 1, 2, 1000);
+        QCOMPARE(window.takeSendable(0).size(), 1);
+        QVERIFY(window.pollTimeouts(500).isEmpty());
+        bool fatal = false;
+        auto retry1 = window.pollTimeouts(1000, &fatal);
+        QCOMPARE(retry1.size(), 1);
+        QVERIFY(!fatal);
+        auto retry2 = window.pollTimeouts(2000, &fatal);
+        QCOMPARE(retry2.size(), 1);
+        QVERIFY(!fatal);
+        window.pollTimeouts(3000, &fatal);
+        QVERIFY(fatal);
+        // Partial ACK slides a chunk.
+        ChunkWindow slide(2048, 0, 1024, 1, 2, 1000);
+        slide.takeSendable(0);
+        QVERIFY(slide.applyAck(512, 10));
+        QCOMPARE(slide.ackOffset(), quint64(512));
+        QCOMPARE(slide.inFlight(), 1);
+    }
+    {
+        // 64-bit offsets and zero-size files.
+        const quint64 fourGiB = 4ULL * 1024 * 1024 * 1024;
+        ChunkWindow window(fourGiB + 4096, fourGiB + 5, 1024 * 1024, 4);
+        QVERIFY(!window.done());
+        auto chunks = window.takeSendable(0);
+        QCOMPARE(chunks[0].offset, fourGiB + 5);
+        QCOMPARE(chunks[0].length, quint32(4091));
+        ChunkWindow empty(0, 0, 1024, 4);
+        QVERIFY(empty.done());
+    }
+    // Session phase transitions.
+    QVERIFY(canTransition(SessionPhase::Idle, SessionPhase::Handshaking));
+    QVERIFY(!canTransition(SessionPhase::Idle, SessionPhase::Transferring));
+    QVERIFY(canTransition(SessionPhase::Handshaking, SessionPhase::SasPending));
+    QVERIFY(canTransition(SessionPhase::SasPending, SessionPhase::Transferring));
+    QVERIFY(canTransition(SessionPhase::Transferring, SessionPhase::Completing));
+    QVERIFY(canTransition(SessionPhase::Completing, SessionPhase::Done));
+    QVERIFY(canTransition(SessionPhase::Done, SessionPhase::Idle));
+    QVERIFY(!canTransition(SessionPhase::Done, SessionPhase::Transferring));
+    QCOMPARE(phaseName(SessionPhase::SasPending), QStringLiteral("sas"));
+}
+
+void TestCore::nearbyStoreIdentityTrustAndPersistence()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    NearbyStore store(dir.path());
+    QString warning;
+    QVERIFY(store.load(&warning));
+    QVERIFY(store.identity().valid());
+    QCOMPARE(store.deviceId().size(), 12);
+    QVERIFY(QFileInfo::exists(store.storePath()));
+    const QString firstDeviceId = store.deviceId();
+    const QByteArray publicKey = store.publicKeyBlob();
+    QVERIFY(!publicKey.isEmpty());
+    // Private key unprotects and signs for the stored public key.
+    QString error;
+    const QByteArray privateKey = store.privateKeyBlob(&error);
+    QVERIFY(!privateKey.isEmpty());
+    const QByteArray signature = NearbyCrypto::ecdsaSign(privateKey, QByteArrayLiteral("m"), &error);
+    QVERIFY(!signature.isEmpty());
+    QVERIFY(NearbyCrypto::ecdsaVerify(publicKey, QByteArrayLiteral("m"), signature));
+    // Reload keeps identity.
+    NearbyStore reloaded(dir.path());
+    QVERIFY(reloaded.load(&warning));
+    QCOMPARE(reloaded.deviceId(), firstDeviceId);
+    // Trust/forget + dedupe.
+    QVERIFY(!store.isTrusted(QStringLiteral("PEER00000001")));
+    QVERIFY(store.trustPeer(QStringLiteral("PEER00000001"), QStringLiteral("PC-B"), publicKey));
+    QVERIFY(store.isTrusted(QStringLiteral("PEER00000001")));
+    QVERIFY(store.isTrusted(QStringLiteral("PEER00000001"), publicKey));
+    QVERIFY(!store.isTrusted(QStringLiteral("PEER00000001"), QByteArrayLiteral("different-key")));
+    QVERIFY(!store.trustPeer(QStringLiteral("PEER00000001"), QStringLiteral("PC-B"), publicKey));
+    QCOMPARE(store.trustedPeers().size(), 1);
+    QVERIFY(store.trustPeer(QStringLiteral("PEER00000001"), QStringLiteral("PC-B renamed"), publicKey));
+    QCOMPARE(store.trustedPeers().size(), 1);
+    QCOMPARE(store.trustedPeers().first().name, QStringLiteral("PC-B renamed"));
+    store.setName(QStringLiteral("My Laptop"));
+    QVERIFY(store.save(&error));
+    // Unknown fields survive a round trip.
+    {
+        QJsonObject root;
+        QFile in(store.storePath());
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        root = QJsonDocument::fromJson(in.readAll()).object();
+        in.close();
+        root.insert(QStringLiteral("futureField"), 42);
+        QJsonArray peers = root.value(QStringLiteral("trustedPeers")).toArray();
+        QJsonObject peer = peers.at(0).toObject();
+        peer.insert(QStringLiteral("note"), QStringLiteral("keep me"));
+        peers.replace(0, peer);
+        root.insert(QStringLiteral("trustedPeers"), peers);
+        QFile out(store.storePath());
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write(QJsonDocument(root).toJson());
+    }
+    NearbyStore roundTrip(dir.path());
+    QVERIFY(roundTrip.load(&warning));
+    QCOMPARE(roundTrip.deviceId(), firstDeviceId);
+    QCOMPARE(roundTrip.name(), QStringLiteral("My Laptop"));
+    QCOMPARE(roundTrip.trustedPeers().size(), 1);
+    QCOMPARE(roundTrip.trustedPeers().first().extra.value(QStringLiteral("note")).toString(),
+             QStringLiteral("keep me"));
+    QVERIFY(roundTrip.trustPeer(QStringLiteral("PEER00000002"), QStringLiteral("PC-C"), publicKey));
+    QVERIFY(roundTrip.save(&error));
+    {
+        QFile in(roundTrip.storePath());
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(in.readAll()).object();
+        QCOMPARE(root.value(QStringLiteral("futureField")).toInt(), 42);
+    }
+    QVERIFY(roundTrip.forgetPeer(QStringLiteral("PEER00000001")));
+    QCOMPARE(roundTrip.trustedPeers().size(), 1);
+    QVERIFY(!roundTrip.forgetPeer(QStringLiteral("NOPE")));
+    // Hotspot backup file.
+    NearbyHotspotBackup backup;
+    QVERIFY(!roundTrip.hasActiveHotspotBackup());
+    backup.active = true;
+    backup.wasOn = false;
+    backup.ssid = QStringLiteral("🐠 My Hotspot 中文");
+    backup.passphrase = QStringLiteral("secret-pass");
+    QVERIFY(roundTrip.saveHotspotBackup(backup, &error));
+    QVERIFY(roundTrip.hasActiveHotspotBackup());
+    NearbyHotspotBackup loaded;
+    QVERIFY(roundTrip.loadHotspotBackup(&loaded));
+    QCOMPARE(loaded.ssid, backup.ssid);
+    QCOMPARE(loaded.passphrase, backup.passphrase);
+    QVERIFY(loaded.active);
+    QVERIFY(roundTrip.clearHotspotBackup());
+    QVERIFY(!roundTrip.hasActiveHotspotBackup());
+    // Corrupt store is backed up and regenerated.
+    {
+        QFile f(roundTrip.storePath());
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("{not json");
+    }
+    NearbyStore corrupt(dir.path());
+    QString corruptWarning;
+    QVERIFY(corrupt.load(&corruptWarning));
+    QVERIFY(!corruptWarning.isEmpty());
+    QVERIFY(corrupt.identity().valid());
+    QVERIFY(corrupt.deviceId() != firstDeviceId);
+    const QStringList backups = QDir(dir.path()).entryList(
+        QStringList{QStringLiteral("nearby.json.bak-*")}, QDir::Files);
+    QVERIFY(!backups.isEmpty());
+}
+
+void TestCore::nearbyTransportHandshakeAndLoopback()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    NearbyStore storeA(QDir(dir.path()).filePath(QStringLiteral("a")));
+    NearbyStore storeB(QDir(dir.path()).filePath(QStringLiteral("b")));
+    QVERIFY(storeA.load());
+    QVERIFY(storeB.load());
+    QVERIFY(storeA.deviceId() != storeB.deviceId());
+
+    QString error;
+    NearbyCrypto::KeyPair eph;
+    QVERIFY(NearbyCrypto::generateEcdhP256(&eph, &error));
+    const QByteArray nonce = NearbyCrypto::randomBytes(16);
+    const QJsonObject hello = NearbyTransport::makeHello(storeA, eph.publicBlob, nonce, true, true);
+    QVERIFY(!hello.isEmpty());
+    QByteArray identityPub;
+    QVERIFY(NearbyTransport::verifyHello(hello, &identityPub, &error));
+    QCOMPARE(identityPub, storeA.publicKeyBlob());
+    QJsonObject tampered = hello;
+    tampered.insert(QStringLiteral("name"), QStringLiteral("evil"));
+    QVERIFY(!NearbyTransport::verifyHello(tampered, &identityPub, &error));
+    tampered = hello;
+    tampered.insert(QStringLiteral("deviceId"), QStringLiteral("AAAAAAAAAAAA"));
+    QVERIFY(!NearbyTransport::verifyHello(tampered, &identityPub, &error));
+
+    // Key derivation is symmetric and SAS is 6 digits.
+    const QByteArray shared = NearbyCrypto::randomBytes(32);
+    const QByteArray ephA = NearbyCrypto::randomBytes(72);
+    const QByteArray ephB = NearbyCrypto::randomBytes(72);
+    const QByteArray nA = NearbyCrypto::randomBytes(16);
+    const QByteArray nB = NearbyCrypto::randomBytes(16);
+    QByteArray keyC2S1, keyS2C1, keyC2S2, keyS2C2;
+    QString sas1, sas2;
+    QVERIFY(NearbyTransport::deriveKeys(shared, ephA, ephB, nA, nB, &keyC2S1, &keyS2C1, &sas1));
+    QVERIFY(NearbyTransport::deriveKeys(shared, ephB, ephA, nB, nA, &keyC2S2, &keyS2C2, &sas2));
+    QCOMPARE(keyC2S1, keyC2S2);
+    QCOMPARE(keyS2C1, keyS2C2);
+    QVERIFY(keyC2S1 != keyS2C1);
+    QCOMPARE(keyC2S1.size(), 32);
+    QCOMPARE(keyS2C1.size(), 32);
+    QCOMPARE(sas1, sas2);
+    QCOMPARE(sas1.size(), 6);
+    bool sasDigits = true;
+    for (const QChar ch : sas1)
+        sasDigits = sasDigits && ch.isDigit();
+    QVERIFY(sasDigits);
+
+    // Loopback transfer (no Wi-Fi): normal + interrupt/resume.
+    const QString loopDir = QDir(dir.path()).filePath(QStringLiteral("loop1"));
+    const quint64 size = 2ULL * 1024 * 1024 + 777;
+    const NearbyLoopbackResult normal = NearbyTransport::runLoopbackTest(loopDir, size, false);
+    QVERIFY2(normal.ok, qPrintable(normal.error));
+    QCOMPARE(normal.fileSize, size);
+    QCOMPARE(normal.sha256.size(), 64);
+    QCOMPARE(normal.resumedFrom, quint64(0));
+    QVERIFY(QFileInfo::exists(normal.destPath));
+    QCOMPARE(quint64(QFileInfo(normal.destPath).size()), size);
+    QVERIFY(QDir(QDir(loopDir).filePath(QStringLiteral("received")))
+                .entryList(QDir::Files | QDir::Hidden).size() == 1);
+
+    const QString resumeDir = QDir(dir.path()).filePath(QStringLiteral("loop2"));
+    const quint64 resumeSize = 5ULL * 1024 * 1024 + 321;
+    const NearbyLoopbackResult resumed = NearbyTransport::runLoopbackTest(resumeDir, resumeSize, true);
+    QVERIFY2(resumed.ok, qPrintable(resumed.error));
+    QVERIFY(resumed.resumedFrom > 0);
+    QVERIFY(resumed.resumedFrom < resumeSize);
+    QVERIFY(resumed.bytesOnWire < resumeSize);
+    QCOMPARE(resumed.sha256.size(), 64);
+    QVERIFY(QFileInfo::exists(resumed.destPath));
+    QCOMPARE(quint64(QFileInfo(resumed.destPath).size()), resumeSize);
+    const QStringList residual = QDir(QDir(resumeDir).filePath(QStringLiteral("received")))
+                                     .entryList(QDir::Files | QDir::Hidden);
+    QCOMPARE(residual.size(), 1);
+    QVERIFY(!residual.first().contains(QStringLiteral(".tender-part")));
+
+    // Zero-byte file loopback.
+    const QString emptyDir = QDir(dir.path()).filePath(QStringLiteral("loop3"));
+    const NearbyLoopbackResult empty = NearbyTransport::runLoopbackTest(emptyDir, 0, false);
+    QVERIFY2(empty.ok, qPrintable(empty.error));
+    QCOMPARE(quint64(QFileInfo(empty.destPath).size()), quint64(0));
 }
 
 QTEST_MAIN(TestCore)

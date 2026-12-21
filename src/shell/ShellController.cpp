@@ -12,6 +12,7 @@
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/NearbyTransferService.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
@@ -328,6 +329,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_wallpaper = new WallpaperService(m_settings, this);
     m_unlock = new UnlockService(this);
     m_usage = new UsageService(m_settings, icons, this);
+    m_nearby = new NearbyTransferService(m_settings, this);
+    m_nearby->setLockChecker([this]() { return lockActive(); });
 
     m_file = new FileManagerService(icons, m_settings, this);
     m_desktopUndo = new FileManagerService(icons, m_settings, this);
@@ -1597,6 +1600,16 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     }
     if (requester == QStringLiteral("external.dialog")) {
         finishExternalDialog(accepted, path);
+        return;
+    }
+    if (requester == QStringLiteral("nearby.send")) {
+        if (accepted && !path.isEmpty() && m_nearby)
+            m_nearby->addSendFile(path);
+        return;
+    }
+    if (requester == QStringLiteral("nearby.dir")) {
+        if (accepted && !path.isEmpty() && m_nearby)
+            m_nearby->setReceiveDir(path);
         return;
     }
     FileManagerService *file = originFile ? originFile.data() : activeFileService();
@@ -3593,7 +3606,8 @@ void ShellController::openPage(const QString &name)
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
         && previousPage != QStringLiteral("usage")
-        && previousPage != QStringLiteral("lock"))
+        && previousPage != QStringLiteral("lock")
+        && previousPage != QStringLiteral("nearby"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -3624,7 +3638,8 @@ void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, q
         hideCharms(false);
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
         && previousPage != QStringLiteral("usage")
-        && previousPage != QStringLiteral("lock"))
+        && previousPage != QStringLiteral("lock")
+        && previousPage != QStringLiteral("nearby"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -6205,6 +6220,8 @@ void ShellController::shutdown()
     if (m_shutdown)
         return;
     m_shutdown = true;
+    if (m_nearby)
+        m_nearby->shutdown();
     uninstallClickAwayHook();
     m_guardTimer.stop();
     m_assocTimer.stop();
