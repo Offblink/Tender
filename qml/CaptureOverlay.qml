@@ -165,7 +165,7 @@ Window {
 
     objectName: "captureOverlayWindow"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: "#101014"
+    color: win.isRecording ? "transparent" : "#101014"
     visibility: Window.Hidden
     x: 0
     y: 0
@@ -215,6 +215,28 @@ Window {
     property bool windowDropdownOpen: false
     property string windowFilter: ""
     property string popover: ""
+
+    // During recording the desktop must stay interactive: shrink this
+    // topmost window to just the floating control bar so the rest of the
+    // screen routes clicks to whatever is underneath.
+    function fitToRecordingBar() {
+        if (!win.isRecording)
+            return
+        if (!win.isPrimary) {
+            win.hide()
+            return
+        }
+        var bw = Math.ceil(recBar.width)
+        var bh = Math.ceil(recBar.height)
+        if (bw < 80 || bh < 24)
+            return
+        var sx = win.physX / win.overlayDpr
+        var sw = win.physW / win.overlayDpr
+        win.width = bw
+        win.height = bh
+        win.x = Math.round(sx + (sw - bw) / 2)
+        win.y = Math.round(win.physY / win.overlayDpr + 20)
+    }
 
     readonly property bool hasSelection: Capture.hasSelection
     readonly property real selCenterLocalX: Capture.hasSelection
@@ -1262,6 +1284,8 @@ Window {
                     Qt.callLater(function() { rootItem.forceActiveFocus() })
                 }
             }
+            if (win.captureState === "recording")
+                Qt.callLater(win.fitToRecordingBar)
             canvas.requestPaint()
         }
         function onToolChanged() { canvas.requestPaint() }
@@ -1288,6 +1312,7 @@ Window {
 
         Image {
             anchors.fill: parent
+            visible: !win.isRecording
             source: (Capture.sessionToken > 0 && Capture.state !== "idle")
                 ? ("image://capture/screen/" + win.overlayScreenIndex + "?t=" + Capture.sessionToken)
                 : ""
@@ -1300,6 +1325,7 @@ Window {
         Canvas {
             id: canvas
             anchors.fill: parent
+            visible: !win.isRecording
             renderStrategy: Canvas.Immediate
             onPaint: win.paintCanvas()
         }
@@ -1339,6 +1365,7 @@ Window {
         MouseArea {
             id: surface
             anchors.fill: parent
+            visible: !win.isRecording
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton
             cursorShape: win.cursorFor(win.mousePhys.x, win.mousePhys.y)
@@ -1991,9 +2018,10 @@ Window {
             // R25 (clarified): the recording bar stays at the top center of
             // the screen, like the selecting capsule, not on the window top.
             visible: win.isRecording && win.isPrimary
-            x: Math.max(12, Math.min(parent.width - width - 12,
-                                     (parent.width - width) / 2))
-            y: 20
+            x: win.isRecording ? 0
+                               : Math.max(12, Math.min(parent.width - width - 12,
+                                                       (parent.width - width) / 2))
+            y: win.isRecording ? 0 : 20
             width: recRow.implicitWidth + 20
             height: recRow.implicitHeight + 16
             radius: 22

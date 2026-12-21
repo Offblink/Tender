@@ -1727,6 +1727,13 @@ int main(int argc, char **argv)
                 if (QQuickWindow *toastWin = controller.findQmlWindow(QStringLiteral("notificationToastWindow")))
                     root.insert(QStringLiteral("toastWindowVisible"), toastWin->isVisible());
                 if (QQuickWindow *ov = controller.findQmlWindow(QStringLiteral("captureOverlayWindow"))) {
+                    QJsonObject overlayObj;
+                    overlayObj.insert(QStringLiteral("x"), ov->x());
+                    overlayObj.insert(QStringLiteral("y"), ov->y());
+                    overlayObj.insert(QStringLiteral("w"), ov->width());
+                    overlayObj.insert(QStringLiteral("h"), ov->height());
+                    overlayObj.insert(QStringLiteral("visible"), ov->isVisible());
+                    root.insert(QStringLiteral("overlay"), overlayObj);
                     root.insert(QStringLiteral("popover"), ov->property("popover").toString());
                     root.insert(QStringLiteral("textEditing"), ov->property("textEditing").toBool());
                     root.insert(QStringLiteral("recording"), ov->property("isRecording").toBool());
