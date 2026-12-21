@@ -69,7 +69,10 @@ public:
                                     const QByteArray &cipherAndTag, const QByteArray &aad,
                                     bool *ok = nullptr, QString *error = nullptr);
 
-    // DPAPI user-scope protection.
+    // DPAPI user-scope protection. The description overload allows separate
+    // descriptions (e.g. "TenderAwayApiKey") without changing Nearby behavior.
     static QByteArray protectData(const QByteArray &plain, QString *error = nullptr);
+    static QByteArray protectData(const QByteArray &plain, const QString &description,
+                                  QString *error);
     static QByteArray unprotectData(const QByteArray &protectedBlob, QString *error = nullptr);
 };

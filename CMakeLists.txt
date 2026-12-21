@@ -103,6 +103,12 @@ set(APP_SOURCES
     src/core/NearbyTransport.cpp
     src/core/NearbyTransferService.h
     src/core/NearbyTransferService.cpp
+    src/core/AwayProtocol.h
+    src/core/AwayProtocol.cpp
+    src/core/AwayStore.h
+    src/core/AwayStore.cpp
+    src/core/AwayBackup.h
+    src/core/AwayBackup.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -272,6 +278,9 @@ if(BUILD_TESTING)
         src/core/NearbyProtocol.h src/core/NearbyProtocol.cpp
         src/core/NearbyStore.h src/core/NearbyStore.cpp
         src/core/NearbyTransport.h src/core/NearbyTransport.cpp
+        src/core/AwayProtocol.h src/core/AwayProtocol.cpp
+        src/core/AwayStore.h src/core/AwayStore.cpp
+        src/core/AwayBackup.h src/core/AwayBackup.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")

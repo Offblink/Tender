@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -612,11 +613,18 @@ QByteArray NearbyCrypto::aesGcmDecrypt(const QByteArray &key, const QByteArray &
 
 QByteArray NearbyCrypto::protectData(const QByteArray &plain, QString *error)
 {
+    return protectData(plain, QStringLiteral("TenderNearbyIdentity"), error);
+}
+
+QByteArray NearbyCrypto::protectData(const QByteArray &plain, const QString &description,
+                                     QString *error)
+{
     DATA_BLOB in{};
     in.pbData = reinterpret_cast<BYTE *>(const_cast<char *>(plain.constData()));
     in.cbData = DWORD(plain.size());
     DATA_BLOB out{};
-    if (!CryptProtectData(&in, L"TenderNearbyIdentity", nullptr, nullptr, nullptr,
+    const std::wstring wideDescription = description.toStdWString();
+    if (!CryptProtectData(&in, wideDescription.c_str(), nullptr, nullptr, nullptr,
                           CRYPTPROTECT_UI_FORBIDDEN, &out)) {
         if (error)
             *error = QStringLiteral("DPAPI 加密失败（%1）").arg(GetLastError());

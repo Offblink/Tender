@@ -28,6 +28,9 @@
 #include "core/NearbyProtocol.h"
 #include "core/NearbyStore.h"
 #include "core/NearbyTransport.h"
+#include "core/AwayProtocol.h"
+#include "core/AwayStore.h"
+#include "core/AwayBackup.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -277,6 +280,9 @@ private slots:
     void nearbyStoreIdentityTrustAndPersistence();
     void nearbyTransportHandshakeAndLoopback();
     void nearbyTransportRejectConflictAndMultiFile();
+    void awayProtocolEnvelopeAndAntiPingPong();
+    void awayStorePersistenceKeyAndSummary();
+    void awayBackupManifestAndCleanup();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -7370,6 +7376,949 @@ void TestCore::nearbyTransportRejectConflictAndMultiFile()
         QVERIFY(!ok);
         QVERIFY(QDir(outDir).entryList(QDir::Files | QDir::Hidden).isEmpty());
     }
+}
+
+void TestCore::awayProtocolEnvelopeAndAntiPingPong()
+{
+    using namespace AwayProtocol;
+
+    // Protocol constants match docs/SPEC-AWAY.md.
+    QCOMPARE(int(kTcpPort), 47656);
+    QCOMPARE(int(kUdpPort), 47657);
+    QCOMPARE(kVersion, 1);
+    QCOMPARE(kMaxHops, 3);
+    QCOMPARE(kMaxControlMessages, 64);
+    QCOMPARE(kMaxProgressMessages, 50);
+    QCOMPARE(kMaxToolRounds, 8);
+    QCOMPARE(kMaxToolCalls, 16);
+    QCOMPARE(kMaxDuplicateToolCalls, 2);
+    QCOMPARE(kHistoryLimit, 200);
+    QCOMPARE(kMaxExchangesPerMinute, 6);
+    QCOMPARE(kMaxControlPerMinute, 30);
+
+    // Only request triggers an agent turn.
+    QVERIFY(triggersTurn(MessageKind::Request));
+    const QVector<MessageKind> nonTurns = {
+        MessageKind::Progress, MessageKind::Result,  MessageKind::Error,
+        MessageKind::Offer,    MessageKind::Accept,  MessageKind::Reject,
+        MessageKind::Resume,   MessageKind::ChunkAck, MessageKind::Done,
+        MessageKind::Complete, MessageKind::Cancel,  MessageKind::Ack};
+    for (MessageKind kind : nonTurns)
+        QVERIFY(!triggersTurn(kind));
+    QVERIFY(isFinalKind(MessageKind::Result));
+    QVERIFY(isFinalKind(MessageKind::Error));
+    QVERIFY(!isFinalKind(MessageKind::Request));
+    QVERIFY(isFileControl(MessageKind::Offer));
+    QVERIFY(isFileControl(MessageKind::ChunkAck));
+    QVERIFY(!isFileControl(MessageKind::Ack));
+
+    // Ids are 16 hex chars.
+    QSet<QString> ids;
+    for (int i = 0; i < 8; ++i) {
+        const QString id = generateId();
+        QCOMPARE(id.size(), 16);
+        QVERIFY(isValidId(id));
+        ids.insert(id);
+    }
+    QCOMPARE(ids.size(), 8);
+    QVERIFY(!isValidId(QStringLiteral("xyz")));
+    QVERIFY(!isValidId(QString(16, QLatin1Char('g'))));
+    QVERIFY(!isValidId(QStringLiteral("short")));
+
+    const qint64 t0 = 1000000;
+    const qint64 deadline = t0 + 60000;
+    const QString exId = generateId();
+
+    QJsonObject requestBody;
+    requestBody.insert(QStringLiteral("text"), QStringLiteral("帮我整理桌面上的报告"));
+    requestBody.insert(QStringLiteral("ops"), QJsonArray{QStringLiteral("list")});
+    const Envelope request = makeMessage(MessageKind::Request, exId, 1, 1, requestBody, deadline);
+    QVERIFY(request.replyExpected);
+    QVERIFY(!request.final);
+    QCOMPARE(request.turnsLeft, 1);
+    QCOMPARE(request.maxHops, kMaxHops);
+    QVERIFY(isValidId(request.msgId));
+
+    // Envelope encode/decode round trip.
+    const QByteArray encoded = encodeEnvelope(request);
+    QVERIFY(!encoded.isEmpty());
+    Envelope decoded;
+    QString error;
+    QVERIFY2(decodeEnvelope(encoded, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.type, QStringLiteral("request"));
+    QCOMPARE(decoded.exchangeId, exId);
+    QCOMPARE(decoded.msgId, request.msgId);
+    QCOMPARE(decoded.seq, qint64(1));
+    QCOMPARE(decoded.hop, 1);
+    QCOMPARE(decoded.maxHops, kMaxHops);
+    QCOMPARE(decoded.deadlineMs, deadline);
+    QCOMPARE(decoded.body.value(QStringLiteral("text")).toString(),
+             QStringLiteral("帮我整理桌面上的报告"));
+
+    // Malformed envelopes are rejected.
+    QJsonObject raw = envelopeToJson(request);
+    auto rejectsMutation = [&](const std::function<void(QJsonObject &)> &mutate) {
+        QJsonObject copy = raw;
+        mutate(copy);
+        Envelope out;
+        QString localError;
+        return !validateEnvelope(copy, &out, &localError) && !localError.isEmpty();
+    };
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("v"), 2); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("type"), QStringLiteral("bogus")); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("exchangeId"), QStringLiteral("short")); }));
+    QVERIFY(rejectsMutation([&](QJsonObject &o) { o.insert(QStringLiteral("msgId"), generateId() + QStringLiteral("x")); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("seq"), 0); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("hop"), 4); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("maxHops"), 4); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("final"), true); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("replyExpected"), false); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) { o.insert(QStringLiteral("body"), QJsonArray{}); }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) {
+        QJsonObject body = o.value(QStringLiteral("body")).toObject();
+        body.insert(QStringLiteral("text"), QString());
+        o.insert(QStringLiteral("body"), body);
+    }));
+    QVERIFY(rejectsMutation([](QJsonObject &o) {
+        QJsonObject body = o.value(QStringLiteral("body")).toObject();
+        body.insert(QStringLiteral("ops"), QStringLiteral("nope"));
+        o.insert(QStringLiteral("body"), body);
+    }));
+    {
+        QJsonObject resultRaw = envelopeToJson(makeMessage(
+            MessageKind::Result, exId, 2, 1, QJsonObject{{QStringLiteral("ok"), true}}, deadline));
+        QJsonObject badResult = resultRaw;
+        badResult.insert(QStringLiteral("body"), QJsonObject{});
+        QVERIFY(!validateEnvelope(badResult, nullptr, &error));
+        QJsonObject badFinal = resultRaw;
+        badFinal.insert(QStringLiteral("final"), false);
+        QVERIFY(!validateEnvelope(badFinal, nullptr, &error));
+        QJsonObject badError = envelopeToJson(makeMessage(
+            MessageKind::Error, exId, 2, 1, QJsonObject{{QStringLiteral("message"), QStringLiteral("x")}},
+            deadline));
+        QVERIFY(!validateEnvelope(badError, nullptr, &error));
+        QJsonObject badProgress = envelopeToJson(makeMessage(
+            MessageKind::Progress, exId, 2, 1, QJsonObject{}, deadline));
+        badProgress.insert(QStringLiteral("final"), true);
+        QVERIFY(!validateEnvelope(badProgress, nullptr, &error));
+    }
+    QVERIFY(!decodeEnvelope(QByteArrayLiteral("{not json"), nullptr, &error));
+    QVERIFY(!decodeEnvelope(QByteArray("{" + QByteArray(70000, 'a') + "}"), nullptr, &error));
+    QVERIFY(!decodeEnvelope(QByteArray(), nullptr, &error));
+
+    // Error/result helper envelopes validate.
+    const Envelope resultEnv = makeMessage(
+        MessageKind::Result, exId, 5, 1,
+        QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("reply"), QStringLiteral("完成")}},
+        deadline);
+    QVERIFY(!encodeEnvelope(resultEnv).isEmpty());
+    QVERIFY2(decodeEnvelope(encodeEnvelope(resultEnv), nullptr, &error), qPrintable(error));
+    const Envelope errorEnv = makeMessage(MessageKind::Error, exId, 3, 1,
+                                          errorBody(QStringLiteral("llm_failed"), QStringLiteral("失败")),
+                                          deadline);
+    QVERIFY2(decodeEnvelope(encodeEnvelope(errorEnv), nullptr, &error), qPrintable(error));
+
+    // Normal single-turn guard flow.
+    {
+        BudgetConfig cfg;
+        ExchangeGuard guard(exId, t0, cfg);
+        Admission a = guard.admit(request, t0 + 10);
+        QCOMPARE(a.action, AdmissionAction::Accept);
+        QVERIFY(a.accepted);
+        QVERIFY(a.triggersTurn);
+        QVERIFY(!a.isFinal);
+        QVERIFY(!a.shouldClose);
+
+        const Admission duplicate = guard.admit(request, t0 + 11);
+        QCOMPARE(duplicate.action, AdmissionAction::DropDuplicate);
+        QVERIFY(!duplicate.accepted);
+
+        const Envelope progress = makeMessage(MessageKind::Progress, exId, 2, 1,
+                                              QJsonObject{{QStringLiteral("text"), QStringLiteral("处理中")}},
+                                              deadline);
+        a = guard.admit(progress, t0 + 12);
+        QVERIFY(a.accepted);
+        QVERIFY(!a.triggersTurn);
+
+        Envelope tooManyHops = makeMessage(MessageKind::Progress, exId, 3, 3, QJsonObject{}, deadline);
+        tooManyHops.maxHops = 2;
+        QCOMPARE(guard.admit(tooManyHops, t0 + 13).action, AdmissionAction::DropTooManyHops);
+
+        const Envelope ack = makeMessage(MessageKind::Ack, exId, 4, 1, QJsonObject{}, deadline);
+        a = guard.admit(ack, t0 + 14);
+        QVERIFY(a.accepted);
+        QVERIFY(!a.triggersTurn);
+
+        a = guard.admit(resultEnv, t0 + 15);
+        QCOMPARE(a.action, AdmissionAction::Accept);
+        QVERIFY(a.accepted);
+        QVERIFY(a.isFinal);
+        QVERIFY(a.shouldClose);
+        QVERIFY(!a.triggersTurn);
+        QVERIFY(guard.isClosed());
+        QCOMPARE(guard.finalCount(), 1);
+        QCOMPARE(guard.acceptedControlCount(), 4);
+        QCOMPARE(guard.progressCount(), 1);
+
+        const Envelope lateProgress = makeMessage(MessageKind::Progress, exId, 6, 1, QJsonObject{}, deadline);
+        QCOMPARE(guard.admit(lateProgress, t0 + 16).action, AdmissionAction::DropClosed);
+        const Envelope lateRequest = makeMessage(MessageKind::Request, exId, 7, 1, requestBody, deadline);
+        QCOMPARE(guard.admit(lateRequest, t0 + 17).action, AdmissionAction::DropClosed);
+    }
+
+    // Deadline expiry closes the exchange.
+    {
+        ExchangeGuard guard(exId, t0, BudgetConfig());
+        QCOMPARE(guard.admit(request, deadline + 1).action, AdmissionAction::DropExpired);
+        QVERIFY(guard.isClosed());
+    }
+
+    // Wall-clock budget check.
+    {
+        BudgetConfig cfg;
+        cfg.wallClockMs = 1000;
+        ExchangeGuard guard(exId, t0, cfg);
+        QString reason;
+        QVERIFY(!guard.checkWallClock(t0 + 1000, &reason));
+        QVERIFY(guard.checkWallClock(t0 + 1001, &reason));
+        QVERIFY(!reason.isEmpty());
+        QVERIFY(guard.isClosed());
+        QCOMPARE(guard.admit(request, t0 + 1002).action, AdmissionAction::DropClosed);
+    }
+
+    // Second request in the same exchange is a budget violation.
+    {
+        ExchangeGuard guard(exId, t0, BudgetConfig());
+        QVERIFY(guard.admit(request, t0 + 10).accepted);
+        const Envelope secondRequest = makeMessage(MessageKind::Request, exId, 2, 1, requestBody, deadline);
+        const Admission rejected = guard.admit(secondRequest, t0 + 11);
+        QCOMPARE(rejected.action, AdmissionAction::BudgetExhausted);
+        QCOMPARE(rejected.errorCode, QStringLiteral("budget_exhausted"));
+        QVERIFY(rejected.shouldClose);
+        QVERIFY(rejected.shouldReplyError);
+        QVERIFY(guard.isClosed());
+        const Admission after = guard.admit(
+            makeMessage(MessageKind::Error, exId, 3, 1, errorBody(QStringLiteral("x"), QStringLiteral("y")),
+                        deadline),
+            t0 + 12);
+        QCOMPARE(after.action, AdmissionAction::DropClosed);
+        QVERIFY(!after.shouldReplyError);
+    }
+
+    // Wrong exchangeId / final-before-request are protocol violations.
+    {
+        ExchangeGuard guard(exId, t0, BudgetConfig());
+        const Envelope wrongExchange = makeMessage(MessageKind::Request, generateId(), 1, 1,
+                                                   requestBody, deadline);
+        const Admission rejected = guard.admit(wrongExchange, t0 + 10);
+        QCOMPARE(rejected.action, AdmissionAction::ProtocolViolation);
+        QCOMPARE(rejected.errorCode, QStringLiteral("protocol_violation"));
+        QVERIFY(rejected.shouldReplyError);
+        QVERIFY(guard.isClosed());
+    }
+    {
+        ExchangeGuard guard(exId, t0, BudgetConfig());
+        const Admission rejected = guard.admit(resultEnv, t0 + 10);
+        QCOMPARE(rejected.action, AdmissionAction::ProtocolViolation);
+    }
+
+    // Progress / control / offer caps.
+    {
+        BudgetConfig cfg;
+        cfg.maxProgressMessages = 2;
+        ExchangeGuard guard(exId, t0, cfg);
+        QVERIFY(guard.admit(request, t0 + 10).accepted);
+        QVERIFY(guard.admit(makeMessage(MessageKind::Progress, exId, 2, 1, QJsonObject{}, deadline), t0 + 11).accepted);
+        QVERIFY(guard.admit(makeMessage(MessageKind::Progress, exId, 3, 1, QJsonObject{}, deadline), t0 + 12).accepted);
+        const Admission over = guard.admit(
+            makeMessage(MessageKind::Progress, exId, 4, 1, QJsonObject{}, deadline), t0 + 13);
+        QCOMPARE(over.action, AdmissionAction::BudgetExhausted);
+        QCOMPARE(over.errorCode, QStringLiteral("budget_exhausted"));
+        QVERIFY(over.shouldReplyError);
+    }
+    {
+        BudgetConfig cfg;
+        cfg.maxControlMessages = 2;
+        ExchangeGuard guard(exId, t0, cfg);
+        QVERIFY(guard.admit(request, t0 + 10).accepted);
+        QVERIFY(guard.admit(makeMessage(MessageKind::Ack, exId, 2, 1, QJsonObject{}, deadline), t0 + 11).accepted);
+        const Admission over = guard.admit(
+            makeMessage(MessageKind::Ack, exId, 3, 1, QJsonObject{}, deadline), t0 + 12);
+        QCOMPARE(over.action, AdmissionAction::BudgetExhausted);
+    }
+    {
+        BudgetConfig cfg;
+        cfg.maxFileOffers = 1;
+        ExchangeGuard guard(exId, t0, cfg);
+        QVERIFY(guard.admit(request, t0 + 10).accepted);
+        QVERIFY(guard.admit(makeMessage(MessageKind::Offer, exId, 2, 1, QJsonObject{}, deadline), t0 + 11).accepted);
+        const Admission over = guard.admit(
+            makeMessage(MessageKind::Offer, exId, 3, 1, QJsonObject{}, deadline), t0 + 12);
+        QCOMPARE(over.action, AdmissionAction::BudgetExhausted);
+    }
+
+    // Bad-agent stress: both sides always want to reply/request more. The
+    // hard limits must terminate within budget with exactly one terminal error
+    // and zero accepted messages after it.
+    {
+        BudgetConfig cfg;
+        ExchangeGuard guardRequester(exId, t0, cfg);
+        ExchangeGuard guardExecutor(exId, t0, cfg);
+        int wireMessages = 0;
+        int finalErrors = 0;
+        int turnsTriggered = 0;
+        int messagesAfterFinal = 0;
+        bool finalSeen = false;
+        qint64 now = t0 + 10;
+
+        auto sendWire = [&](ExchangeGuard &sender, ExchangeGuard *receiver, const Envelope &env,
+                        bool bypassSenderGuard) -> bool {
+            if (!bypassSenderGuard) {
+                const Admission self = sender.admit(env, now);
+                if (!self.accepted)
+                    return false;
+            }
+            if (receiver) {
+                const Admission remote = receiver->admit(env, now);
+                if (!remote.accepted)
+                    return false;
+            }
+            ++wireMessages;
+            if (finalSeen)
+                ++messagesAfterFinal;
+            if (env.kind() == MessageKind::Request)
+                ++turnsTriggered;
+            if (isFinalKind(env.kind())) {
+                finalSeen = true;
+                if (env.kind() == MessageKind::Error)
+                    ++finalErrors;
+            }
+            now += 5;
+            return true;
+        };
+
+        // Requester opens the exchange.
+        QVERIFY(sendWire(guardRequester, &guardExecutor, request, false));
+
+        // Bad executor agent tries to answer with another request.
+        const Envelope badReply = makeMessage(MessageKind::Request, exId, 2, 2, requestBody, deadline);
+        QVERIFY(!sendWire(guardExecutor, &guardRequester, badReply, false));
+
+        // Its guard hit the budget and was told to emit exactly one final error.
+        const Envelope budgetError = makeMessage(
+            MessageKind::Error, exId, 3, 1,
+            errorBody(QStringLiteral("budget_exhausted"), QStringLiteral("单 exchange 只允许一个 request")),
+            deadline);
+        QVERIFY(sendWire(guardExecutor, &guardRequester, budgetError, true));
+
+        QVERIFY(guardRequester.isClosed());
+        QVERIFY(guardExecutor.isClosed());
+        QCOMPARE(finalErrors, 1);
+        QCOMPARE(turnsTriggered, 1);
+        QCOMPARE(messagesAfterFinal, 0);
+
+        // Late attempts from both "always reply" agents are dropped: no wire traffic.
+        int lateAccepted = 0;
+        for (int i = 0; i < 10; ++i) {
+            const Envelope p1 = makeMessage(MessageKind::Progress, exId, 10 + i, 1, QJsonObject{}, deadline);
+            const Envelope r1 = makeMessage(MessageKind::Request, exId, 30 + i, 1, requestBody, deadline);
+            if (sendWire(guardRequester, &guardExecutor, p1, false))
+                ++lateAccepted;
+            if (sendWire(guardExecutor, &guardRequester, r1, false))
+                ++lateAccepted;
+            if (sendWire(guardRequester, &guardExecutor, r1, true)) // even bypassing sender guard
+                ++lateAccepted;
+        }
+        QCOMPARE(lateAccepted, 0);
+        QCOMPARE(messagesAfterFinal, 0);
+        QVERIFY(wireMessages <= cfg.maxControlMessages);
+        QCOMPARE(wireMessages, 2);
+    }
+
+    // Tool-loop guard: 8 rounds, 16 calls, duplicate tool+args limit.
+    {
+        ToolLoopGuard rounds;
+        for (int i = 0; i < 8; ++i)
+            QVERIFY(rounds.beginRound());
+        QVERIFY(!rounds.beginRound());
+        QCOMPARE(rounds.rounds(), 8);
+        QCOMPARE(rounds.errorCode(), QStringLiteral("budget_exhausted"));
+        QVERIFY(!rounds.lastError().isEmpty());
+
+        ToolLoopGuard calls;
+        for (int i = 0; i < 16; ++i)
+            QVERIFY(calls.recordToolCall(QStringLiteral("read_file"),
+                                         QStringLiteral("{\"path\":\"f%1\"}").arg(i)));
+        QVERIFY(!calls.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"new\"}")));
+        QCOMPARE(calls.toolCalls(), 16);
+        QCOMPARE(calls.errorCode(), QStringLiteral("budget_exhausted"));
+
+        ToolLoopGuard duplicate;
+        QVERIFY(duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
+        QVERIFY(duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
+        QVERIFY(!duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
+        QCOMPARE(duplicate.errorCode(), QStringLiteral("budget_exhausted"));
+        QCOMPARE(duplicate.toolCalls(), 2);
+
+        ToolLoopGuard distinct;
+        QVERIFY(distinct.recordToolCall(QStringLiteral("read_file"), QStringLiteral("same")));
+        QVERIFY(distinct.recordToolCall(QStringLiteral("stat_path"), QStringLiteral("same")));
+        QVERIFY(distinct.recordToolCall(QStringLiteral("read_file"), QStringLiteral("different")));
+        QCOMPARE(distinct.toolCalls(), 3);
+    }
+
+    // Per-peer rate limiter: 6 exchanges/min, 30 controls/min, 1 concurrent.
+    {
+        PeerRateLimiter limiter;
+        QString reason;
+        QVERIFY(limiter.tryOpenExchange(QStringLiteral("peer1"), 1000, &reason));
+        QCOMPARE(limiter.activeExchanges(QStringLiteral("peer1")), 1);
+        QVERIFY(!limiter.tryOpenExchange(QStringLiteral("peer1"), 1001, &reason));
+        QVERIFY(!reason.isEmpty());
+        QVERIFY(limiter.closeExchange(QStringLiteral("peer1")));
+        QVERIFY(!limiter.closeExchange(QStringLiteral("peer1")));
+
+        for (int i = 1; i < 6; ++i) {
+            QVERIFY2(limiter.tryOpenExchange(QStringLiteral("peer1"), 2000 + i, &reason),
+                     qPrintable(reason));
+            QVERIFY(limiter.closeExchange(QStringLiteral("peer1")));
+        }
+        QCOMPARE(limiter.exchangeCountInWindow(QStringLiteral("peer1"), 3000), 6);
+        QVERIFY(!limiter.tryOpenExchange(QStringLiteral("peer1"), 3000, &reason));
+        QVERIFY(!reason.isEmpty());
+        QVERIFY(limiter.tryOpenExchange(QStringLiteral("peer1"), 1000 + kRateWindowMs + 100, &reason));
+
+        for (int i = 0; i < 30; ++i)
+            QVERIFY2(limiter.allowControl(QStringLiteral("peer2"), 5000 + i, &reason), qPrintable(reason));
+        QVERIFY(!limiter.allowControl(QStringLiteral("peer2"), 6000, &reason));
+        QVERIFY(!reason.isEmpty());
+        QCOMPARE(limiter.controlCountInWindow(QStringLiteral("peer2"), 6000), 30);
+        QVERIFY(limiter.allowControl(QStringLiteral("peer2"), 5000 + kRateWindowMs + 1, &reason));
+        QVERIFY(limiter.tryOpenExchange(QStringLiteral("peer3"), 6000, &reason));
+    }
+}
+
+void TestCore::awayStorePersistenceKeyAndSummary()
+{
+    using namespace AwayProtocol;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QString warning;
+    QString error;
+
+    // ---- Phase A: round trip, DPAPI key, unknown fields, probe, summary ----
+    const QString s1 = QDir(dir.path()).filePath(QStringLiteral("s1"));
+    AwayStore store(s1);
+    QVERIFY(store.load(&warning));
+    QVERIFY(warning.isEmpty());
+    QCOMPARE(store.configDir(), QDir::cleanPath(s1));
+    QCOMPARE(store.storePath(), QDir(s1).filePath(QStringLiteral("away.json")));
+    QCOMPARE(store.auditPath(), QDir(s1).filePath(QStringLiteral("away-audit.jsonl")));
+    QCOMPARE(store.backupDir(), QDir(s1).filePath(QStringLiteral("away-backup")));
+    QCOMPARE(store.exchangeCount(), 0);
+    QVERIFY(!store.hasApiKey());
+    QVERIFY(store.apiKey(&error).isEmpty());
+    QVERIFY(!error.isEmpty());
+
+    const QString exId = generateId();
+    AwayExchange ex;
+    ex.id = exId;
+    ex.peerDeviceId = QStringLiteral("PEER00000001");
+    ex.peerName = QStringLiteral("PC-B");
+    ex.role = QStringLiteral("requester");
+    ex.createdAt = QStringLiteral("2026-12-21T10:00:00Z");
+    ex.status = QStringLiteral("open");
+    ex.requestText = QStringLiteral("帮我总结文档");
+    ex.extra.insert(QStringLiteral("futureExchangeField"), QStringLiteral("keep"));
+    AwayMessage msg;
+    msg.msgId = generateId();
+    msg.type = QStringLiteral("request");
+    msg.at = QStringLiteral("2026-12-21T10:00:01Z");
+    msg.text = QStringLiteral("帮我总结文档");
+    msg.final = false;
+    msg.extra.insert(QStringLiteral("note"), QStringLiteral("m1"));
+    ex.messages.push_back(msg);
+    AwayAction act;
+    act.op = QStringLiteral("write_file");
+    act.path = QStringLiteral("C:/Users/test/报告.txt");
+    act.backupPath = QStringLiteral("C:/tmp/bak/报告.txt");
+    act.ok = true;
+    ex.actions.push_back(act);
+    AwayTransfer transfer;
+    transfer.direction = QStringLiteral("in");
+    transfer.name = QStringLiteral("结果.pdf");
+    transfer.size = 123456;
+    transfer.sha256 = QString(64, QLatin1Char('a'));
+    transfer.path = QStringLiteral("C:/Users/test/Downloads/结果.pdf");
+    transfer.status = QStringLiteral("done");
+    ex.transfers.push_back(transfer);
+
+    QVERIFY(store.upsertExchange(ex));
+    const QString secret = QStringLiteral("sk-away-test-secret-1234567890");
+    QVERIFY2(store.setApiKey(secret, &error), qPrintable(error));
+    QVERIFY(store.hasApiKey());
+    QVERIFY2(store.save(&error), qPrintable(error));
+    QVERIFY(QDir(s1).entryList(QStringList{QStringLiteral("away.json.tmp-*")}, QDir::Files).isEmpty());
+
+    // Plaintext key never touches away.json; saved root has expected shape.
+    {
+        QFile file(store.storePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray raw = file.readAll();
+        file.close();
+        QVERIFY(!raw.contains(secret.toUtf8()));
+        QVERIFY(raw.contains("apiKeyProtected"));
+        const QJsonObject root = QJsonDocument::fromJson(raw).object();
+        QCOMPARE(root.value(QStringLiteral("v")).toInt(), 1);
+        QCOMPARE(root.value(QStringLiteral("exchanges")).toArray().size(), 1);
+        QCOMPARE(root.value(QStringLiteral("exchanges")).toArray().at(0).toObject()
+                     .value(QStringLiteral("futureExchangeField")).toString(),
+                 QStringLiteral("keep"));
+
+        // Add a top-level unknown field and write it back.
+        QJsonObject modified = root;
+        modified.insert(QStringLiteral("futureField"), QJsonObject{{QStringLiteral("nested"), true}});
+        QVERIFY(writeTestFile(store.storePath(), QJsonDocument(modified).toJson(QJsonDocument::Indented)));
+    }
+
+    AwayStore reloaded(s1);
+    QVERIFY(reloaded.load(&warning));
+    QVERIFY(warning.isEmpty());
+    QCOMPARE(reloaded.exchangeCount(), 1);
+    QVERIFY(reloaded.hasApiKey());
+    error.clear();
+    QCOMPARE(reloaded.apiKey(&error), secret);
+    const AwayExchange *loaded = reloaded.findExchange(exId);
+    QVERIFY(loaded != nullptr);
+    QCOMPARE(loaded->peerDeviceId, QStringLiteral("PEER00000001"));
+    QCOMPARE(loaded->peerName, QStringLiteral("PC-B"));
+    QCOMPARE(loaded->role, QStringLiteral("requester"));
+    QCOMPARE(loaded->status, QStringLiteral("open"));
+    QCOMPARE(loaded->requestText, QStringLiteral("帮我总结文档"));
+    QCOMPARE(loaded->extra.value(QStringLiteral("futureExchangeField")).toString(), QStringLiteral("keep"));
+    QCOMPARE(loaded->messages.size(), 1);
+    QCOMPARE(loaded->messages.at(0).msgId, msg.msgId);
+    QCOMPARE(loaded->messages.at(0).text, QStringLiteral("帮我总结文档"));
+    QCOMPARE(loaded->messages.at(0).extra.value(QStringLiteral("note")).toString(), QStringLiteral("m1"));
+    QCOMPARE(loaded->actions.size(), 1);
+    QCOMPARE(loaded->actions.at(0).op, QStringLiteral("write_file"));
+    QCOMPARE(loaded->actions.at(0).path, QStringLiteral("C:/Users/test/报告.txt"));
+    QCOMPARE(loaded->actions.at(0).backupPath, QStringLiteral("C:/tmp/bak/报告.txt"));
+    QVERIFY(loaded->actions.at(0).ok);
+    QCOMPARE(loaded->transfers.size(), 1);
+    QCOMPARE(loaded->transfers.at(0).direction, QStringLiteral("in"));
+    QCOMPARE(loaded->transfers.at(0).name, QStringLiteral("结果.pdf"));
+    QCOMPARE(loaded->transfers.at(0).size, quint64(123456));
+    QCOMPARE(loaded->transfers.at(0).sha256, QString(64, QLatin1Char('a')));
+
+    // Saving again preserves both top-level and per-exchange unknown fields.
+    QVERIFY2(reloaded.save(&error), qPrintable(error));
+    {
+        QFile file(reloaded.storePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QVERIFY(root.value(QStringLiteral("futureField")).toObject()
+                    .value(QStringLiteral("nested")).toBool());
+        QCOMPARE(root.value(QStringLiteral("exchanges")).toArray().at(0).toObject()
+                     .value(QStringLiteral("futureExchangeField")).toString(),
+                 QStringLiteral("keep"));
+    }
+
+    // Closing an open exchange fills closedAt and fallback summary.
+    QVERIFY(reloaded.closeExchange(exId, QStringLiteral("closed"), QString(),
+                                   QStringLiteral("2026-12-21T10:05:00Z")));
+    loaded = reloaded.findExchange(exId);
+    QVERIFY(loaded != nullptr);
+    QCOMPARE(loaded->status, QStringLiteral("closed"));
+    QCOMPARE(loaded->closedAt, QStringLiteral("2026-12-21T10:05:00Z"));
+    QVERIFY(!loaded->summary.isEmpty());
+    QVERIFY(loaded->summary.contains(QStringLiteral("PC-B")));
+    QVERIFY(loaded->summary.contains(QStringLiteral("closed")));
+
+    // Explicit summary wins; missing id fails.
+    AwayExchange exExplicit;
+    exExplicit.id = generateId();
+    exExplicit.peerName = QStringLiteral("PC-C");
+    exExplicit.createdAt = QStringLiteral("2026-12-21T10:06:00Z");
+    exExplicit.status = QStringLiteral("open");
+    QVERIFY(reloaded.upsertExchange(exExplicit));
+    QVERIFY(reloaded.closeExchange(exExplicit.id, QStringLiteral("failed"),
+                                   QStringLiteral("LLM 失败")));
+    QCOMPARE(reloaded.findExchange(exExplicit.id)->summary, QStringLiteral("LLM 失败"));
+    QVERIFY(!reloaded.closeExchange(QStringLiteral("ffffffffffffffff"), QStringLiteral("closed")));
+
+    // Probe JSON never contains the API key.
+    const QJsonObject probe = reloaded.probeJson();
+    QVERIFY(probe.value(QStringLiteral("apiConfigured")).toBool());
+    QVERIFY(probe.value(QStringLiteral("exchangeCount")).toInt() == 2);
+    QVERIFY(!probe.value(QStringLiteral("lastSummary")).toString().isEmpty());
+    QVERIFY(probe.contains(QStringLiteral("backupDir")));
+    QVERIFY(probe.contains(QStringLiteral("auditPath")));
+    const QByteArray probeBytes = QJsonDocument(probe).toJson(QJsonDocument::Compact);
+    QVERIFY(!probeBytes.contains(secret.toUtf8()));
+    QVERIFY(!probeBytes.contains("apiKeyProtected"));
+
+    // Audit append is JSONL, additive, and never holds the key.
+    QVERIFY2(reloaded.appendAudit(QStringLiteral("PC-B"), exId, QStringLiteral("write_file"),
+                                  QStringLiteral("C:/Users/test/报告.txt"), true, 42, QString(), &error),
+             qPrintable(error));
+    QJsonObject customAudit;
+    customAudit.insert(QStringLiteral("peer"), QStringLiteral("PC-C"));
+    customAudit.insert(QStringLiteral("op"), QStringLiteral("delete_path"));
+    customAudit.insert(QStringLiteral("ok"), false);
+    QVERIFY2(reloaded.appendAudit(customAudit, &error), qPrintable(error));
+    {
+        QFile audit(reloaded.auditPath());
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        const QByteArray auditBytes = audit.readAll();
+        audit.close();
+        QVERIFY(!auditBytes.contains(secret.toUtf8()));
+        const QList<QByteArray> lines = auditBytes.split('\n');
+        QCOMPARE(lines.size(), 3); // two entries + trailing empty
+        QVERIFY(lines.at(2).isEmpty());
+        QJsonParseError parseError{};
+        const QJsonObject first = QJsonDocument::fromJson(lines.at(0), &parseError).object();
+        QCOMPARE(parseError.error, QJsonParseError::NoError);
+        QVERIFY(!first.value(QStringLiteral("time")).toString().isEmpty());
+        QCOMPARE(first.value(QStringLiteral("peer")).toString(), QStringLiteral("PC-B"));
+        QCOMPARE(first.value(QStringLiteral("exchangeId")).toString(), exId);
+        QCOMPARE(first.value(QStringLiteral("op")).toString(), QStringLiteral("write_file"));
+        QCOMPARE(first.value(QStringLiteral("path")).toString(), QStringLiteral("C:/Users/test/报告.txt"));
+        QCOMPARE(first.value(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(first.value(QStringLiteral("bytes")).toInt(), 42);
+        QVERIFY(first.contains(QStringLiteral("error")));
+        const QJsonObject second = QJsonDocument::fromJson(lines.at(1), &parseError).object();
+        QCOMPARE(parseError.error, QJsonParseError::NoError);
+        QVERIFY(!second.value(QStringLiteral("time")).toString().isEmpty());
+        QCOMPARE(second.value(QStringLiteral("peer")).toString(), QStringLiteral("PC-C"));
+        QCOMPARE(second.value(QStringLiteral("op")).toString(), QStringLiteral("delete_path"));
+        QCOMPARE(second.value(QStringLiteral("ok")).toBool(), false);
+    }
+
+    // Clear history keeps API key and audit log.
+    reloaded.clearExchanges();
+    QCOMPARE(reloaded.exchangeCount(), 0);
+    QVERIFY(reloaded.hasApiKey());
+    QVERIFY(QFileInfo::exists(reloaded.auditPath()));
+    QVERIFY2(reloaded.save(&error), qPrintable(error));
+    AwayStore afterClear(s1);
+    QVERIFY(afterClear.load(&warning));
+    QCOMPARE(afterClear.exchangeCount(), 0);
+    QCOMPARE(afterClear.apiKey(&error), secret);
+    QVERIFY(QFileInfo::exists(afterClear.auditPath()));
+
+    // Deterministic fallback summary template.
+    {
+        AwayExchange summaryExchange;
+        summaryExchange.peerName = QStringLiteral("PC-B");
+        summaryExchange.status = QStringLiteral("closed");
+        AwayAction a1;
+        a1.op = QStringLiteral("write_file");
+        a1.path = QStringLiteral("C:/Users/test/报告.txt");
+        AwayAction a2;
+        a2.op = QStringLiteral("read_file");
+        a2.path = QStringLiteral("C:/Users/test/notes.md");
+        summaryExchange.actions = {a1, a2};
+        AwayTransfer t1;
+        t1.direction = QStringLiteral("in");
+        t1.name = QStringLiteral("结果.pdf");
+        summaryExchange.transfers = {t1};
+        const QString s = fallbackSummary(summaryExchange);
+        QCOMPARE(fallbackSummary(summaryExchange), s);
+        QVERIFY(s.contains(QStringLiteral("PC-B")));
+        QVERIFY(s.contains(QStringLiteral("closed")));
+        QVERIFY(s.contains(QStringLiteral("执行 2 项操作")));
+        QVERIFY(s.contains(QStringLiteral("C:/Users/test/报告.txt")));
+        QVERIFY(s.contains(QStringLiteral("发送/接收 1 个文件")));
+        QVERIFY(s.contains(QStringLiteral("结果.pdf")));
+        QVERIFY(s.size() <= 120);
+        const QString empty = fallbackSummary(AwayExchange{});
+        QVERIFY(empty.contains(QStringLiteral("对方")));
+        QVERIFY(empty.contains(QStringLiteral("执行 0 项操作")));
+        QVERIFY(empty.contains(QStringLiteral("发送/接收 0 个文件")));
+    }
+
+    // ---- Phase B: corrupt away.json is backed up and rebuilt ----
+    {
+        const QString s2 = QDir(dir.path()).filePath(QStringLiteral("s2"));
+        QVERIFY(QDir().mkpath(s2));
+        QVERIFY(writeTestFile(QDir(s2).filePath(QStringLiteral("away.json")),
+                              QByteArrayLiteral("{not json")));
+        AwayStore corrupt(s2);
+        QString corruptWarning;
+        QVERIFY(corrupt.load(&corruptWarning));
+        QVERIFY(!corruptWarning.isEmpty());
+        QCOMPARE(corrupt.exchangeCount(), 0);
+        QVERIFY(!corrupt.hasApiKey());
+        QVERIFY(QFileInfo::exists(corrupt.storePath()));
+        const QStringList backups = QDir(s2).entryList(
+            QStringList{QStringLiteral("away.json.bak-*")}, QDir::Files);
+        QCOMPARE(backups.size(), 1);
+        QFile file(corrupt.storePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QCOMPARE(root.value(QStringLiteral("v")).toInt(), 1);
+        QCOMPARE(root.value(QStringLiteral("exchanges")).toArray().size(), 0);
+
+        // Unsupported version is treated as corrupt too.
+        const QString s2b = QDir(dir.path()).filePath(QStringLiteral("s2b"));
+        QVERIFY(QDir().mkpath(s2b));
+        QVERIFY(writeTestFile(QDir(s2b).filePath(QStringLiteral("away.json")),
+                              QByteArrayLiteral("{\"v\":2,\"exchanges\":[]}")));
+        AwayStore versioned(s2b);
+        QString versionWarning;
+        QVERIFY(versioned.load(&versionWarning));
+        QVERIFY(!versionWarning.isEmpty());
+        QCOMPARE(QDir(s2b).entryList(QStringList{QStringLiteral("away.json.bak-*")}, QDir::Files).size(), 1);
+    }
+
+    // ---- Phase C: history cap (200) + restart marks open as interrupted ----
+    {
+        const QString s3 = QDir(dir.path()).filePath(QStringLiteral("s3"));
+        AwayStore history(s3);
+        QVERIFY(history.load());
+        const qint64 base = QDateTime::fromString(QStringLiteral("2026-12-21T09:00:00Z"), Qt::ISODate)
+                                .toMSecsSinceEpoch();
+        for (int i = 0; i < 205; ++i) {
+            AwayExchange item;
+            item.id = QStringLiteral("%1").arg(i, 16, 16, QLatin1Char('0'));
+            item.peerName = QStringLiteral("P");
+            item.createdAt = QDateTime::fromMSecsSinceEpoch(base + i * 1000, Qt::UTC)
+                                 .toString(Qt::ISODate);
+            item.status = QStringLiteral("closed");
+            item.summary = QStringLiteral("sum %1").arg(i);
+            QVERIFY(history.upsertExchange(item));
+        }
+        QCOMPARE(history.exchangeCount(), 200);
+        const QString oldestGone = QStringLiteral("%1").arg(4, 16, 16, QLatin1Char('0'));
+        const QString oldestKept = QStringLiteral("%1").arg(5, 16, 16, QLatin1Char('0'));
+        QVERIFY(history.findExchange(oldestGone) == nullptr);
+        QVERIFY(history.findExchange(oldestKept) != nullptr);
+        QVERIFY(history.save(&error));
+
+        AwayStore historyReloaded(s3);
+        QVERIFY(historyReloaded.load(&warning));
+        QCOMPARE(historyReloaded.exchangeCount(), 200);
+        QVERIFY(historyReloaded.findExchange(oldestGone) == nullptr);
+        QVERIFY(historyReloaded.findExchange(oldestKept) != nullptr);
+
+        // Restart recovery: open -> interrupted + summary, closed untouched.
+        const QString openId = generateId();
+        AwayExchange openExchange;
+        openExchange.id = openId;
+        openExchange.peerName = QStringLiteral("PC-B");
+        openExchange.createdAt = QStringLiteral("2026-12-21T11:00:00Z");
+        openExchange.status = QStringLiteral("open");
+        openExchange.requestText = QStringLiteral("传输大文件");
+        AwayMessage m;
+        m.msgId = generateId();
+        m.type = QStringLiteral("request");
+        m.text = openExchange.requestText;
+        openExchange.messages.push_back(m);
+        QVERIFY(historyReloaded.upsertExchange(openExchange));
+        QVERIFY(historyReloaded.save(&error));
+
+        AwayStore restarted(s3);
+        QVERIFY(restarted.load(&warning));
+        QCOMPARE(restarted.exchangeCount(), 201 > 200 ? 200 : 201);
+        // Re-add explicitly to keep this assertion independent of eviction order.
+        QVERIFY(restarted.upsertExchange(openExchange));
+        const int changed = restarted.markOpenExchangesInterrupted(
+            QStringLiteral("2026-12-21T11:30:00Z"));
+        // Eviction might have dropped it if its createdAt was older than the kept
+        // window; with timestamps in Dec 2026 it should still be present.
+        QCOMPARE(changed, 1);
+        const AwayExchange *interrupted = restarted.findExchange(openId);
+        QVERIFY(interrupted != nullptr);
+        QCOMPARE(interrupted->status, QStringLiteral("interrupted"));
+        QCOMPARE(interrupted->closedAt, QStringLiteral("2026-12-21T11:30:00Z"));
+        QVERIFY(!interrupted->summary.isEmpty());
+        QVERIFY(interrupted->summary.contains(QStringLiteral("interrupted")));
+        QVERIFY(restarted.save(&error));
+
+        AwayStore restartedAgain(s3);
+        QVERIFY(restartedAgain.load(&warning));
+        const AwayExchange *persisted = restartedAgain.findExchange(openId);
+        QVERIFY(persisted != nullptr);
+        QCOMPARE(persisted->status, QStringLiteral("interrupted"));
+        QCOMPARE(restartedAgain.markOpenExchangesInterrupted(), 0);
+    }
+
+    // ---- Phase D: corrupted DPAPI blob is handled and cleared ----
+    {
+        const QString s4 = QDir(dir.path()).filePath(QStringLiteral("s4"));
+        AwayStore keyStore(s4);
+        QVERIFY(keyStore.load());
+        QVERIFY(keyStore.setApiKey(QStringLiteral("sk-key-x"), &error));
+        QVERIFY(keyStore.save(&error));
+
+        QFile file(keyStore.storePath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        root.insert(QStringLiteral("apiKeyProtected"),
+                    QString::fromLatin1(QByteArrayLiteral("garbage-not-dpapi").toBase64()));
+        QVERIFY(writeTestFile(keyStore.storePath(), QJsonDocument(root).toJson()));
+
+        AwayStore badKey(s4);
+        QVERIFY(badKey.load(&warning));
+        QVERIFY(badKey.hasApiKey());
+        error.clear();
+        QVERIFY(badKey.apiKey(&error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        badKey.clearApiKey();
+        QVERIFY(!badKey.hasApiKey());
+        QVERIFY(badKey.save(&error));
+        AwayStore cleared(s4);
+        QVERIFY(cleared.load(&warning));
+        QVERIFY(!cleared.hasApiKey());
+        QVERIFY(cleared.setApiKey(QStringLiteral("   "), &error));
+        QVERIFY(!cleared.hasApiKey());
+    }
+}
+
+void TestCore::awayBackupManifestAndCleanup()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString cfg = QDir(dir.path()).filePath(QStringLiteral("cfg"));
+    const QString srcRoot = QDir(dir.path()).filePath(QStringLiteral("src"));
+    QVERIFY(QDir().mkpath(srcRoot));
+    const QByteArray content = QByteArrayLiteral("original content 1234567890");
+    const QString srcFile = QDir(srcRoot).filePath(QStringLiteral("报告 2026.txt"));
+    QVERIFY(writeTestFile(srcFile, content));
+    const QString srcDir = QDir(srcRoot).filePath(QStringLiteral("folder"));
+    QVERIFY(QDir().mkpath(QDir(srcDir).filePath(QStringLiteral("nested"))));
+    QVERIFY(writeTestFile(QDir(srcDir).filePath(QStringLiteral("a.bin")), QByteArray(100, 'A')));
+    QVERIFY(writeTestFile(QDir(srcDir).filePath(QStringLiteral("nested/b.bin")), QByteArray(50, 'B')));
+
+    AwayBackup backup(cfg);
+    QCOMPARE(backup.rootDir(), QDir(cfg).filePath(QStringLiteral("away-backup")));
+    const QString exId = AwayProtocol::generateId();
+    AwayBackupItem item;
+    QString error;
+    QVERIFY2(backup.backup(srcFile, QStringLiteral("overwrite"), exId, &item, &error),
+             qPrintable(error));
+    QVERIFY(QFileInfo::exists(item.backupPath));
+    QCOMPARE(QFileInfo(item.backupPath).fileName(), QStringLiteral("报告 2026.txt"));
+    QCOMPARE(item.size, quint64(content.size()));
+    QCOMPARE(item.exchangeId, exId);
+    QCOMPARE(item.op, QStringLiteral("overwrite"));
+    QCOMPARE(item.originalPath,
+             QDir::cleanPath(QDir::toNativeSeparators(QFileInfo(srcFile).absoluteFilePath())));
+    QVERIFY(!item.ts.isEmpty());
+    {
+        QFile copied(item.backupPath);
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), content);
+    }
+
+    // Manifest fields match spec and round-trip through readManifest.
+    const QString firstBackupDir = QFileInfo(item.backupPath).absolutePath();
+    AwayBackupItem manifestItem;
+    QVERIFY2(AwayBackup::readManifest(firstBackupDir, &manifestItem, &error), qPrintable(error));
+    QCOMPARE(manifestItem.ts, item.ts);
+    QCOMPARE(manifestItem.exchangeId, item.exchangeId);
+    QCOMPARE(manifestItem.op, item.op);
+    QCOMPARE(manifestItem.originalPath, item.originalPath);
+    QCOMPARE(QDir::cleanPath(manifestItem.backupPath), QDir::cleanPath(item.backupPath));
+    QCOMPARE(manifestItem.size, item.size);
+    {
+        QFile manifest(QDir(firstBackupDir).filePath(QStringLiteral("manifest.json")));
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const QJsonObject object = QJsonDocument::fromJson(manifest.readAll()).object();
+        manifest.close();
+        for (const QString &key : {QStringLiteral("ts"), QStringLiteral("exchangeId"),
+                                   QStringLiteral("op"), QStringLiteral("originalPath"),
+                                   QStringLiteral("backupPath"), QStringLiteral("size")}) {
+            QVERIFY2(object.contains(key), qPrintable(key));
+        }
+        QCOMPARE(object.value(QStringLiteral("size")).toInt(), content.size());
+    }
+
+    // A second backup in the same second gets its own directory.
+    AwayBackupItem item2;
+    QVERIFY2(backup.backup(srcFile, QStringLiteral("append"), exId, &item2, &error),
+             qPrintable(error));
+    QVERIFY(QFileInfo(item2.backupPath).absolutePath() != firstBackupDir);
+    QVERIFY(QFileInfo::exists(item2.backupPath));
+    QVERIFY(!item2.originalPath.isEmpty());
+
+    // Directory backup preserves the tree and reports total size.
+    AwayBackupItem dirItem;
+    QVERIFY2(backup.backup(srcDir, QStringLiteral("permanent_delete"), exId, &dirItem, &error),
+             qPrintable(error));
+    QVERIFY(QFileInfo(dirItem.backupPath).isDir());
+    QCOMPARE(QFileInfo(dirItem.backupPath).fileName(), QStringLiteral("folder"));
+    QCOMPARE(dirItem.size, quint64(150));
+    QVERIFY(QFileInfo::exists(QDir(dirItem.backupPath).filePath(QStringLiteral("a.bin"))));
+    QVERIFY(QFileInfo::exists(QDir(dirItem.backupPath).filePath(QStringLiteral("nested/b.bin"))));
+
+    // Missing source fails; backup root's own contents are refused.
+    AwayBackupItem none;
+    error.clear();
+    QVERIFY(!backup.backup(QDir(srcRoot).filePath(QStringLiteral("missing.txt")),
+                           QStringLiteral("overwrite"), exId, &none, &error));
+    QVERIFY(!error.isEmpty());
+    error.clear();
+    QVERIFY(!backup.backup(dirItem.backupPath, QStringLiteral("overwrite"), exId, &none, &error));
+    QVERIFY(!error.isEmpty());
+
+    // Failure to create the backup root aborts cleanly, source untouched.
+    const QString blockedCfg = QDir(dir.path()).filePath(QStringLiteral("blocked"));
+    QVERIFY(QDir().mkpath(blockedCfg));
+    QVERIFY(writeTestFile(QDir(blockedCfg).filePath(QStringLiteral("away-backup")),
+                          QByteArrayLiteral("not a directory")));
+    AwayBackup blocked(blockedCfg);
+    error.clear();
+    QVERIFY(!blocked.backup(srcFile, QStringLiteral("overwrite"), exId, &none, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(none.backupPath.isEmpty());
+    QFile sourceCheck(srcFile);
+    QVERIFY(sourceCheck.open(QIODevice::ReadOnly));
+    QCOMPARE(sourceCheck.readAll(), content);
+    sourceCheck.close();
+
+    // Cleanup: 7-day age rule first, then 2 GiB/total cap removing oldest.
+    const QString cleanCfg = QDir(dir.path()).filePath(QStringLiteral("clean-cfg"));
+    AwayBackup clean(cleanCfg);
+    auto makeBackupDir = [&](const QString &name, int bytes) -> QString {
+        const QString path = QDir(clean.rootDir()).filePath(name);
+        if (!QDir().mkpath(path))
+            return {};
+        if (!writeTestFile(QDir(path).filePath(QStringLiteral("data.bin")), QByteArray(bytes, 'x')))
+            return {};
+        return path;
+    };
+    const QString oldDir = makeBackupDir(QStringLiteral("20261213-120000"), 50);
+    const QString midDir = makeBackupDir(QStringLiteral("20261220-120000"), 60);
+    const QString newDir = makeBackupDir(QStringLiteral("20261221-110000"), 60);
+    QVERIFY(!oldDir.isEmpty());
+    QVERIFY(!midDir.isEmpty());
+    QVERIFY(!newDir.isEmpty());
+    QCOMPARE(clean.totalBytes(), quint64(170));
+    QCOMPARE(clean.backupDirs().size(), 3);
+
+    const QDateTime now(QDate(2026, 12, 21), QTime(12, 0, 0), Qt::LocalTime);
+    QStringList removed;
+    const int removedCount = clean.cleanup(now.toMSecsSinceEpoch(), 7, 100, &removed);
+    QCOMPARE(removedCount, 2);
+    QCOMPARE(removed.size(), 2);
+    QVERIFY(!QFileInfo::exists(oldDir));
+    QVERIFY(!QFileInfo::exists(midDir));
+    QVERIFY(QFileInfo::exists(newDir));
+    QCOMPARE(clean.totalBytes(), quint64(60));
+    const QStringList remaining = clean.backupDirs();
+    QCOMPARE(remaining.size(), 1);
+    QCOMPARE(QDir::cleanPath(remaining.first()), QDir::cleanPath(newDir));
+
+    // Nothing to clean when fresh.
+    QStringList removedAgain;
+    QCOMPARE(clean.cleanup(now.toMSecsSinceEpoch(), 7, 100, &removedAgain), 0);
+    QVERIFY(removedAgain.isEmpty());
 }
 
 QTEST_MAIN(TestCore)
