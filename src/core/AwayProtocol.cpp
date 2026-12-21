@@ -442,7 +442,14 @@ Admission ExchangeGuard::admit(const Envelope &envelope, qint64 nowMs)
         return reject(AdmissionAction::DropExpired, QStringLiteral("expired"),
                       QStringLiteral("消息已过 deadline，关闭 exchange"), false);
     }
-    if (m_controlCount + 1 > m_config.maxControlMessages) {
+    // The 64-message control budget covers agent-loop messages; file-transfer
+    // control messages (offer/accept/resume/chunkAck/done/complete) are bounded
+    // separately by the offer cap and by the transport, because a >=1 GiB
+    // transfer legitimately produces hundreds of chunkAck messages.
+    const bool countsAsAgentControl = kind == MessageKind::Request || kind == MessageKind::Progress
+                                      || kind == MessageKind::Result || kind == MessageKind::Error
+                                      || kind == MessageKind::Ack;
+    if (countsAsAgentControl && m_controlCount + 1 > m_config.maxControlMessages) {
         return reject(AdmissionAction::BudgetExhausted, QStringLiteral("budget_exhausted"),
                       QStringLiteral("控制消息数超过上限"), true);
     }
@@ -473,7 +480,8 @@ Admission ExchangeGuard::admit(const Envelope &envelope, qint64 nowMs)
 
     // Accept.
     m_seenMsgIds.insert(envelope.msgId);
-    ++m_controlCount;
+    if (countsAsAgentControl)
+        ++m_controlCount;
     if (kind == MessageKind::Request)
         ++m_requestCount;
     else if (kind == MessageKind::Progress)

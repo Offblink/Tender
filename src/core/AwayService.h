@@ -1,0 +1,122 @@
+#pragma once
+
+#include "core/AwayProtocol.h"
+#include "core/AwayStore.h"
+#include "core/NearbyStore.h"
+#include "core/Settings.h"
+
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+
+#include <atomic>
+#include <functional>
+#include <thread>
+
+/// GUI-thread facade for Tender "Away" mode plus headless CLI entry points
+/// (--away-listen / --away-request / --away-probe). Worker threads own all
+/// blocking TCP/UDP/session work; QML only sees queued property updates.
+class AwayService : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY stateChanged)
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
+    Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(QString apiUrl READ apiUrl WRITE setApiUrl NOTIFY configChanged)
+    Q_PROPERTY(QString model READ model WRITE setModel NOTIFY configChanged)
+    Q_PROPERTY(bool apiConfigured READ apiConfigured NOTIFY configChanged)
+    Q_PROPERTY(bool backupBeforeWrite READ backupBeforeWrite WRITE setBackupBeforeWrite NOTIFY configChanged)
+    Q_PROPERTY(QString receiveDir READ receiveDir WRITE setReceiveDir NOTIFY configChanged)
+    Q_PROPERTY(QString lastPeerId READ lastPeerId WRITE setLastPeerId NOTIFY configChanged)
+    Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
+    Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
+    Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY exchangesChanged)
+    Q_PROPERTY(QString activePeer READ activePeer NOTIFY stateChanged)
+    Q_PROPERTY(bool listening READ listening NOTIFY stateChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+
+public:
+    explicit AwayService(Settings *settings = nullptr, QObject *parent = nullptr);
+    ~AwayService() override;
+
+    void setLockChecker(std::function<bool()> checker) { m_lockChecker = std::move(checker); }
+    bool isLocked() const { return m_lockChecker && m_lockChecker(); }
+
+    bool enabled() const;
+    void setEnabled(bool value);
+    QString state() const { return m_state; }
+    QString statusText() const { return m_status; }
+    QString error() const { return m_error; }
+    QString apiUrl() const;
+    void setApiUrl(const QString &value);
+    QString model() const;
+    void setModel(const QString &value);
+    bool apiConfigured() const;
+    bool backupBeforeWrite() const;
+    void setBackupBeforeWrite(bool value);
+    QString receiveDir() const;
+    void setReceiveDir(const QString &value);
+    QString lastPeerId() const;
+    void setLastPeerId(const QString &value);
+    QVariantList trustedPeers() const;
+    QVariantList exchanges() const;
+    QString lastSummary() const;
+    QString activePeer() const { return m_activePeer; }
+    bool listening() const { return m_listening; }
+    bool busy() const { return m_requestBusy.load(); }
+
+    Q_INVOKABLE bool saveApiKey(const QString &key);
+    Q_INVOKABLE void clearApiKey();
+    Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
+    Q_INVOKABLE void clearError();
+    void shutdown();
+
+    static QString defaultReceiveDir();
+    static QJsonObject probeJson(Settings &settings);
+
+    struct CliResult {
+        bool ok = false;
+        QString error;
+        QJsonObject json;
+    };
+    static CliResult runListenCli(const QString &directory, int seconds,
+                                  const QString &fakeLlmPath, const QString &outFile,
+                                  quint16 port = AwayProtocol::kTcpPort);
+    static CliResult runRequestCli(const QString &target, const QString &text,
+                                   const QString &host, int seconds,
+                                   const QString &fakeLlmPath, const QString &outFile,
+                                   const QStringList &sendFiles = QStringList(),
+                                   quint16 port = AwayProtocol::kTcpPort);
+
+signals:
+    void stateChanged();
+    void configChanged();
+    void peersChanged();
+    void exchangesChanged();
+
+private:
+    void startListening();
+    void stopListening();
+    void listenWorker();
+    void requestWorker(QString peer, QString text);
+    void postState(const QString &state, const QString &status, const QString &error = QString());
+    void reloadStores();
+
+    Settings *m_settings = nullptr;
+    std::function<bool()> m_lockChecker;
+    NearbyStore m_nearbyStore;
+    AwayStore m_store;
+    std::thread m_listenThread;
+    std::thread m_requestThread;
+    std::atomic<bool> m_listenStop{false};
+    std::atomic<bool> m_requestBusy{false};
+    QString m_state = QStringLiteral("idle");
+    QString m_status;
+    QString m_error;
+    QString m_activePeer;
+    bool m_listening = false;
+};

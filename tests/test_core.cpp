@@ -31,6 +31,8 @@
 #include "core/AwayProtocol.h"
 #include "core/AwayStore.h"
 #include "core/AwayBackup.h"
+#include "core/AwayDiscovery.h"
+#include "core/AwaySession.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
@@ -283,6 +285,9 @@ private slots:
     void awayProtocolEnvelopeAndAntiPingPong();
     void awayStorePersistenceKeyAndSummary();
     void awayBackupManifestAndCleanup();
+    void awayDiscoveryProtocolAndUdpLoopback();
+    void awaySessionLoopbackTransfer();
+    void awaySessionUntrustedAndResume();
     void hotkeyWinComboConsumedByWheel();
 };
 
@@ -8319,6 +8324,521 @@ void TestCore::awayBackupManifestAndCleanup()
     QStringList removedAgain;
     QCOMPARE(clean.cleanup(now.toMSecsSinceEpoch(), 7, 100, &removedAgain), 0);
     QVERIFY(removedAgain.isEmpty());
+}
+
+void TestCore::awayDiscoveryProtocolAndUdpLoopback()
+{
+    const QJsonObject find = AwayDiscovery::makeFind(QStringLiteral("SELF00000001"),
+                                                     QStringLiteral("nonce123"));
+    QCOMPARE(find.value(QStringLiteral("type")).toString(), QStringLiteral("away-find"));
+    QCOMPARE(find.value(QStringLiteral("v")).toInt(), 1);
+    QString id;
+    QString nonce;
+    QVERIFY(AwayDiscovery::parseFind(find, &id, &nonce));
+    QCOMPARE(id, QStringLiteral("SELF00000001"));
+    QCOMPARE(nonce, QStringLiteral("nonce123"));
+    QJsonObject badFind = find;
+    badFind.insert(QStringLiteral("v"), 2);
+    QVERIFY(!AwayDiscovery::parseFind(badFind));
+    badFind = find;
+    badFind.insert(QStringLiteral("deviceId"), QString());
+    QVERIFY(!AwayDiscovery::parseFind(badFind));
+    QVERIFY(!AwayDiscovery::parseFind(AwayDiscovery::makeHere(QStringLiteral("A"), QStringLiteral("B"))));
+
+    QJsonObject here = AwayDiscovery::makeHere(QStringLiteral("PEER00000001"),
+                                               QString::fromUtf8("电脑 A"), 47656);
+    AwayDiscoveredPeer peer;
+    QVERIFY(AwayDiscovery::parseHere(here, &peer));
+    QCOMPARE(peer.deviceId, QStringLiteral("PEER00000001"));
+    QCOMPARE(peer.name, QString::fromUtf8("电脑 A"));
+    QCOMPARE(peer.tcpPort, quint16(47656));
+    QJsonObject badHere = here;
+    badHere.insert(QStringLiteral("tcpPort"), 70000);
+    QVERIFY(!AwayDiscovery::parseHere(badHere, &peer));
+    badHere = here;
+    badHere.insert(QStringLiteral("type"), QStringLiteral("away-find"));
+    QVERIFY(!AwayDiscovery::parseHere(badHere, &peer));
+
+    AwayDiscovery::Responder responder;
+    QString error;
+    QVERIFY2(responder.start(QStringLiteral("PEER00000001"), QString::fromUtf8("电脑 A"), 47656,
+                             &error, 0, QHostAddress::AnyIPv4),
+             qPrintable(error));
+    QVERIFY(responder.isRunning());
+    const quint16 udpPort = responder.boundPort();
+    QVERIFY(udpPort != 0);
+
+    AwayDiscovery::Responder conflicting;
+    QString conflictError;
+    QVERIFY(!conflicting.start(QStringLiteral("PEER00000002"), QStringLiteral("B"), 47656,
+                               &conflictError, udpPort, QHostAddress::AnyIPv4));
+    QVERIFY(!conflictError.isEmpty());
+
+    const QVector<AwayDiscoveredPeer> peers =
+        AwayDiscovery::findPeers(QStringLiteral("SELF00000001"), 500, 1, nullptr, udpPort, true);
+    bool found = false;
+    for (const AwayDiscoveredPeer &candidate : peers) {
+        if (candidate.deviceId != QLatin1String("PEER00000001"))
+            continue;
+        found = true;
+        QCOMPARE(candidate.name, QString::fromUtf8("电脑 A"));
+        QCOMPARE(candidate.tcpPort, quint16(47656));
+        QHostAddress discoveredAddress;
+        QVERIFY(discoveredAddress.setAddress(candidate.host));
+        QVERIFY(!discoveredAddress.isNull());
+    }
+    QVERIFY(found);
+
+    responder.stop();
+    QVERIFY(!responder.isRunning());
+    const QVector<AwayDiscoveredPeer> afterStop =
+        AwayDiscovery::findPeers(QStringLiteral("SELF00000001"), 250, 1, nullptr, udpPort, true);
+    bool stillPresent = false;
+    for (const AwayDiscoveredPeer &candidate : afterStop) {
+        if (candidate.deviceId == QLatin1String("PEER00000001"))
+            stillPresent = true;
+    }
+    QVERIFY(!stillPresent);
+}
+
+namespace {
+
+struct AwayLoopbackRun {
+    bool requesterRan = false;
+    bool executorRan = false;
+    AwayRequestOutcome requester;
+    AwayListenOutcome executor;
+};
+
+AwayLoopbackRun runAwayLoopback(NearbyStore &storeExecutor, NearbyStore &storeRequester,
+                                const QString &executorDir, const QString &requesterDir,
+                                const QString &text, const QStringList &requesterFiles,
+                                const AwayRequestHandler &handler,
+                                const AwaySessionOptions &requesterExtra = AwaySessionOptions())
+{
+    AwayLoopbackRun out;
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool ready = false;
+    QString serverError;
+    quint16 port = 0;
+    std::thread server([&]() {
+        QTcpServer srv;
+        if (!srv.listen(QHostAddress::LocalHost, 0)) {
+            std::lock_guard<std::mutex> lock(mutex);
+            serverError = QStringLiteral("listen failed");
+            ready = true;
+            cv.notify_all();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            port = srv.serverPort();
+            ready = true;
+        }
+        cv.notify_all();
+        if (!srv.waitForNewConnection(10000))
+            return;
+        QTcpSocket *sock = srv.nextPendingConnection();
+        if (!sock)
+            return;
+        AwaySessionOptions options;
+        options.receiveDir = executorDir;
+        options.autoAcceptFiles = true;
+        options.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+        AwaySession session(storeExecutor, options);
+        out.executorRan = session.runExecutor(sock, handler, &out.executor);
+        delete sock;
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&]() { return ready; });
+    }
+    if (!serverError.isEmpty() || port == 0) {
+        server.join();
+        return out;
+    }
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    if (!socket.waitForConnected(5000)) {
+        server.join();
+        return out;
+    }
+    AwaySessionOptions options = requesterExtra;
+    options.receiveDir = requesterDir;
+    options.autoAcceptFiles = true;
+    if (options.overallDeadlineMs <= 0)
+        options.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+    AwaySession session(storeRequester, options);
+    out.requesterRan =
+        session.runRequester(&socket, text, QJsonArray(), requesterFiles, &out.requester);
+    socket.disconnectFromHost();
+    server.join();
+    return out;
+}
+
+QByteArray awayTestData(int size, quint32 seed)
+{
+    QByteArray data(size, Qt::Uninitialized);
+    quint32 state = seed;
+    for (int i = 0; i < data.size(); ++i) {
+        state = state * 1664525u + 1013904223u;
+        data[i] = char(state >> 24);
+    }
+    return data;
+}
+
+QStringList awayTenderPartFiles(const QString &dir)
+{
+    QStringList parts;
+    const QStringList files = QDir(dir).entryList(QDir::Files | QDir::Hidden);
+    for (const QString &name : files) {
+        if (name.contains(QStringLiteral(".tender-part")))
+            parts.push_back(QDir(dir).filePath(name));
+    }
+    return parts;
+}
+
+} // namespace
+
+void TestCore::awaySessionLoopbackTransfer()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.path();
+    const QString cfgExecutor = QDir(base).filePath(QStringLiteral("cfg-executor"));
+    const QString cfgRequester = QDir(base).filePath(QStringLiteral("cfg-requester"));
+    NearbyStore storeExecutor(cfgExecutor);
+    NearbyStore storeRequester(cfgRequester);
+    QVERIFY(storeExecutor.load());
+    QVERIFY(storeRequester.load());
+    QVERIFY(storeExecutor.trustPeer(storeRequester.deviceId(), QStringLiteral("PC-B"),
+                                    storeRequester.publicKeyBlob()));
+    QVERIFY(storeRequester.trustPeer(storeExecutor.deviceId(), QStringLiteral("PC-A"),
+                                     storeExecutor.publicKeyBlob()));
+
+    const QString executorDir = QDir(base).filePath(QStringLiteral("recv-executor"));
+    const QString requesterDir = QDir(base).filePath(QStringLiteral("recv-requester"));
+    QVERIFY(QDir().mkpath(executorDir));
+    QVERIFY(QDir().mkpath(requesterDir));
+
+    const QString execSrc = QDir(base).filePath(QStringLiteral("exec-src"));
+    const QString reqSrc = QDir(base).filePath(QStringLiteral("req-src"));
+    QVERIFY(QDir().mkpath(execSrc));
+    QVERIFY(QDir().mkpath(reqSrc));
+
+    const QByteArray execConflictContent = awayTestData(120 * 1024 + 17, 0x1111u);
+    const QByteArray execChineseContent = awayTestData(8193, 0x2222u);
+    const QByteArray reqFileContent = awayTestData(160 * 1024 + 5, 0x3333u);
+    const QByteArray reqChineseContent = awayTestData(7777, 0x4444u);
+
+    const QString execConflictSrc = QDir(execSrc).filePath(QString::fromUtf8("结果.bin"));
+    const QString execEmptySrc = QDir(execSrc).filePath(QString::fromUtf8("空.bin"));
+    const QString execChineseSrc = QDir(execSrc).filePath(QString::fromUtf8("中文 报告.txt"));
+    QVERIFY(writeTestFile(execConflictSrc, execConflictContent));
+    QVERIFY(writeTestFile(execEmptySrc, QByteArray()));
+    QVERIFY(writeTestFile(execChineseSrc, execChineseContent));
+
+    const QString reqFileSrc = QDir(reqSrc).filePath(QStringLiteral("req.bin"));
+    const QString reqEmptySrc = QDir(reqSrc).filePath(QStringLiteral("req-empty.bin"));
+    const QString reqChineseSrc = QDir(reqSrc).filePath(QString::fromUtf8("req-中文.txt"));
+    QVERIFY(writeTestFile(reqFileSrc, reqFileContent));
+    QVERIFY(writeTestFile(reqEmptySrc, QByteArray()));
+    QVERIFY(writeTestFile(reqChineseSrc, reqChineseContent));
+
+    // Pre-existing file with the same name forces keep-both naming.
+    QVERIFY(writeTestFile(QDir(requesterDir).filePath(QString::fromUtf8("结果.bin")),
+                          QByteArrayLiteral("old-content")));
+
+    const QStringList executorFiles = {execConflictSrc, execEmptySrc, execChineseSrc};
+    const QStringList requesterFiles = {reqFileSrc, reqEmptySrc, reqChineseSrc};
+    int progressSent = -1;
+    const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &request,
+                                           AwaySession &session) -> AwayHandlerReply {
+        Q_UNUSED(request);
+        progressSent = session.sendProgress(QStringLiteral("处理中")) ? 1 : 0;
+        QVector<AwayFileTransferResult> results;
+        QString fileError;
+        const bool ok = session.sendFiles(executorFiles, &results, &fileError);
+        AwayHandlerReply reply;
+        reply.ok = ok;
+        reply.reply = ok ? QStringLiteral("已处理") : fileError;
+        AwayProtocol::AwayAction action;
+        action.op = QStringLiteral("send_files");
+        action.path = executorFiles.join(QStringLiteral("; "));
+        action.ok = ok;
+        action.error = fileError;
+        reply.actions.push_back(action);
+        return reply;
+    };
+
+    const QString requestText = QStringLiteral("帮我整理并回传文件");
+    const AwayLoopbackRun run = runAwayLoopback(storeExecutor, storeRequester, executorDir,
+                                                requesterDir, requestText, requesterFiles,
+                                                handler);
+    QVERIFY2(run.executorRan, qPrintable(run.executor.error));
+    QVERIFY2(run.requesterRan, qPrintable(run.requester.error));
+    QVERIFY2(run.requester.ok, qPrintable(run.requester.error));
+    QCOMPARE(progressSent, 1);
+    QCOMPARE(run.requester.peerDeviceId, storeExecutor.deviceId());
+    QCOMPARE(run.executor.request.peerDeviceId, storeRequester.deviceId());
+    QCOMPARE(run.requester.replyText, QStringLiteral("已处理"));
+    QVERIFY(run.requester.progressTexts.contains(QStringLiteral("处理中")));
+    QVERIFY(!run.requester.summary.isEmpty());
+    QVERIFY(!run.executor.request.summary.isEmpty());
+    QVERIFY(run.executor.ok);
+    QCOMPARE(run.executor.handledCount, 1);
+    QCOMPARE(run.executor.request.requestText, requestText);
+    QVERIFY(run.executor.request.ok);
+    QVERIFY(!run.requester.actions.isEmpty());
+    QCOMPARE(run.requester.actions.first().op, QStringLiteral("send_files"));
+    QVERIFY(run.requester.actions.first().ok);
+    QVERIFY(!run.executor.request.actions.isEmpty());
+    QCOMPARE(run.executor.request.actions.first().op, QStringLiteral("send_files"));
+
+    // Executor -> requester files: conflict keep-both, zero-byte, Chinese name.
+    QFile oldFile(QDir(requesterDir).filePath(QString::fromUtf8("结果.bin")));
+    QVERIFY(oldFile.open(QIODevice::ReadOnly));
+    QCOMPARE(oldFile.readAll(), QByteArrayLiteral("old-content"));
+    oldFile.close();
+    const QString keptBoth = QDir(requesterDir).filePath(QString::fromUtf8("结果 (2).bin"));
+    QVERIFY(QFileInfo::exists(keptBoth));
+    {
+        QFile file(keptBoth);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), execConflictContent);
+    }
+    const QString receivedEmpty = QDir(requesterDir).filePath(QString::fromUtf8("空.bin"));
+    QVERIFY(QFileInfo::exists(receivedEmpty));
+    QCOMPARE(QFileInfo(receivedEmpty).size(), qint64(0));
+    const QString receivedChinese =
+        QDir(requesterDir).filePath(QString::fromUtf8("中文 报告.txt"));
+    QVERIFY(QFileInfo::exists(receivedChinese));
+    {
+        QFile file(receivedChinese);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), execChineseContent);
+    }
+
+    // Requester -> executor pre-request files.
+    {
+        QFile file(QDir(executorDir).filePath(QStringLiteral("req.bin")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), reqFileContent);
+    }
+    QVERIFY(QFileInfo::exists(QDir(executorDir).filePath(QStringLiteral("req-empty.bin"))));
+    QCOMPARE(QFileInfo(QDir(executorDir).filePath(QStringLiteral("req-empty.bin"))).size(),
+             qint64(0));
+    {
+        QFile file(QDir(executorDir).filePath(QString::fromUtf8("req-中文.txt")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), reqChineseContent);
+    }
+    QVERIFY(awayTenderPartFiles(requesterDir).isEmpty());
+    QVERIFY(awayTenderPartFiles(executorDir).isEmpty());
+
+    // File results carry direction/resume/sha256/path.
+    bool foundIncomingConflict = false;
+    bool foundOutgoingRequest = false;
+    bool foundIncomingEmpty = false;
+    for (const AwayFileTransferResult &result : run.requester.fileResults) {
+        if (!result.outgoing && result.name == QString::fromUtf8("结果.bin")) {
+            foundIncomingConflict = true;
+            QVERIFY(result.ok);
+            QCOMPARE(result.resumedFrom, quint64(0));
+            QCOMPARE(QDir::cleanPath(result.path), QDir::cleanPath(keptBoth));
+            QCOMPARE(result.sha256,
+                     QString::fromLatin1(NearbyCrypto::sha256(execConflictContent).toHex()));
+        }
+        if (!result.outgoing && result.name == QString::fromUtf8("空.bin")) {
+            foundIncomingEmpty = true;
+            QVERIFY(result.ok);
+            QCOMPARE(result.size, quint64(0));
+            QCOMPARE(result.sha256,
+                     QString::fromLatin1(NearbyCrypto::sha256(QByteArray()).toHex()));
+        }
+        if (result.outgoing && result.name == QStringLiteral("req.bin")) {
+            foundOutgoingRequest = true;
+            QVERIFY(result.ok);
+            QCOMPARE(result.sha256,
+                     QString::fromLatin1(NearbyCrypto::sha256(reqFileContent).toHex()));
+        }
+    }
+    QVERIFY(foundIncomingConflict);
+    QVERIFY(foundOutgoingRequest);
+    QVERIFY(foundIncomingEmpty);
+    QCOMPARE(run.requester.transfers.size(), 6);
+    bool foundOutTransfer = false;
+    bool foundInTransfer = false;
+    for (const AwayProtocol::AwayTransfer &transfer : run.requester.transfers) {
+        QCOMPARE(transfer.status, QStringLiteral("done"));
+        if (transfer.direction == QLatin1String("out"))
+            foundOutTransfer = true;
+        if (transfer.direction == QLatin1String("in"))
+            foundInTransfer = true;
+    }
+    QVERIFY(foundOutTransfer);
+    QVERIFY(foundInTransfer);
+    QCOMPARE(run.executor.request.transfers.size(), 6);
+    QVERIFY(run.executor.request.fileResults.size() >= 6);
+}
+
+void TestCore::awaySessionUntrustedAndResume()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.path();
+
+    // ---- Untrusted peers are rejected before any request handling ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("untrusted-a")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("untrusted-b")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        bool handlerCalled = false;
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            handlerCalled = true;
+            AwayHandlerReply reply;
+            reply.ok = true;
+            reply.reply = QStringLiteral("should-not-run");
+            return reply;
+        };
+        const AwayLoopbackRun run = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-a")),
+            QDir(base).filePath(QStringLiteral("recv-b")), QStringLiteral("hello"), {},
+            handler);
+        QVERIFY(!run.requesterRan);
+        QVERIFY(!run.executorRan);
+        QVERIFY(!handlerCalled);
+        QCOMPARE(run.requester.errorCode, QStringLiteral("untrusted"));
+        QCOMPARE(run.executor.errorCode, QStringLiteral("untrusted"));
+    }
+
+    // ---- Known deviceId with a changed public key is rejected in handshake ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("mismatch-a")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("mismatch-b")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        QVERIFY(storeA.trustPeer(storeB.deviceId(), QStringLiteral("PC-B"),
+                                 QByteArrayLiteral("different-public-key-blob")));
+        QVERIFY(storeB.trustPeer(storeA.deviceId(), QStringLiteral("PC-A"),
+                                 storeA.publicKeyBlob()));
+        bool handlerCalled = false;
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            handlerCalled = true;
+            return AwayHandlerReply{};
+        };
+        const AwayLoopbackRun run = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-ma")),
+            QDir(base).filePath(QStringLiteral("recv-mb")), QStringLiteral("hello"), {},
+            handler);
+        QVERIFY(!run.requesterRan);
+        QVERIFY(!run.executorRan);
+        QVERIFY(!handlerCalled);
+        QVERIFY(run.executor.error.contains(QStringLiteral("公钥")));
+    }
+
+    // ---- Disconnect keeps .tender-part and retry resumes from the offset ----
+    {
+        NearbyStore storeExecutor(QDir(base).filePath(QStringLiteral("resume-executor")));
+        NearbyStore storeRequester(QDir(base).filePath(QStringLiteral("resume-requester")));
+        QVERIFY(storeExecutor.load());
+        QVERIFY(storeRequester.load());
+        QVERIFY(storeExecutor.trustPeer(storeRequester.deviceId(), QStringLiteral("PC-B"),
+                                        storeRequester.publicKeyBlob()));
+        QVERIFY(storeRequester.trustPeer(storeExecutor.deviceId(), QStringLiteral("PC-A"),
+                                         storeExecutor.publicKeyBlob()));
+
+        const QString srcDir = QDir(base).filePath(QStringLiteral("resume-src"));
+        const QString executorDir = QDir(base).filePath(QStringLiteral("resume-recv-executor"));
+        const QString requesterDir = QDir(base).filePath(QStringLiteral("resume-recv-requester"));
+        QVERIFY(QDir().mkpath(srcDir));
+        QVERIFY(QDir().mkpath(executorDir));
+        QVERIFY(QDir().mkpath(requesterDir));
+        const QByteArray content = awayTestData(9 * 1024 * 1024 + 321, 0x5555u);
+        const QString fileName = QStringLiteral("big-resume.bin");
+        const QString sourcePath = QDir(srcDir).filePath(fileName);
+        QVERIFY(writeTestFile(sourcePath, content));
+
+        const AwayRequestHandler handler = [](const AwayProtocol::Envelope &,
+                                              AwaySession &) -> AwayHandlerReply {
+            AwayHandlerReply reply;
+            reply.ok = true;
+            reply.reply = QStringLiteral("续传完成");
+            return reply;
+        };
+
+        AwaySessionOptions firstRequester;
+        firstRequester.failAfterBytes = 4ULL * 1024ULL * 1024ULL + 1024ULL;
+        firstRequester.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+        const AwayLoopbackRun first = runAwayLoopback(
+            storeExecutor, storeRequester, executorDir, requesterDir,
+            QStringLiteral("传大文件"), QStringList{sourcePath}, handler, firstRequester);
+        QVERIFY(!first.requesterRan);
+        QVERIFY(!first.executorRan);
+        QVERIFY(first.requester.error.contains(QStringLiteral("模拟网络中断")));
+
+        const QString partPath = NearbyProtocol::partFilePath(executorDir, fileName);
+        QVERIFY2(QFileInfo::exists(partPath), "partial .tender-part was not preserved");
+        const quint64 partSize = quint64(QFileInfo(partPath).size());
+        QVERIFY(partSize > 0);
+        QVERIFY(partSize < quint64(content.size()));
+
+        const AwayLoopbackRun second = runAwayLoopback(
+            storeExecutor, storeRequester, executorDir, requesterDir,
+            QStringLiteral("传大文件"), QStringList{sourcePath}, handler);
+        QVERIFY2(second.executorRan, qPrintable(second.executor.error));
+        QVERIFY2(second.requesterRan, qPrintable(second.requester.error));
+        QVERIFY2(second.requester.ok, qPrintable(second.requester.error));
+        QVERIFY2(second.executor.ok, qPrintable(second.executor.error));
+        QCOMPARE(second.requester.replyText, QStringLiteral("续传完成"));
+
+        bool resumedOut = false;
+        for (const AwayFileTransferResult &result : second.requester.fileResults) {
+            if (result.outgoing && result.name == fileName) {
+                resumedOut = true;
+                QVERIFY(result.ok);
+                QCOMPARE(result.resumedFrom, partSize);
+                QVERIFY(result.bytesOnWire < quint64(content.size()));
+                QCOMPARE(result.sha256,
+                         QString::fromLatin1(NearbyCrypto::sha256(content).toHex()));
+            }
+        }
+        QVERIFY(resumedOut);
+        bool resumedIn = false;
+        for (const AwayFileTransferResult &result : second.executor.request.fileResults) {
+            if (!result.outgoing && result.name == fileName) {
+                resumedIn = true;
+                QVERIFY(result.ok);
+                QCOMPARE(result.resumedFrom, partSize);
+                QCOMPARE(result.sha256,
+                         QString::fromLatin1(NearbyCrypto::sha256(content).toHex()));
+            }
+        }
+        QVERIFY(resumedIn);
+
+        const QString finalPath = QDir(executorDir).filePath(fileName);
+        QVERIFY(QFileInfo::exists(finalPath));
+        QCOMPARE(quint64(QFileInfo(finalPath).size()), quint64(content.size()));
+        NearbyCrypto::Sha256 hasher;
+        {
+            QFile file(finalPath);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+            while (true) {
+                const qint64 n = file.read(buffer.data(), buffer.size());
+                if (n <= 0)
+                    break;
+                hasher.update(buffer.left(int(n)));
+            }
+        }
+        QCOMPARE(QString::fromLatin1(hasher.finish().toHex()),
+                 QString::fromLatin1(NearbyCrypto::sha256(content).toHex()));
+        QVERIFY(awayTenderPartFiles(executorDir).isEmpty());
+    }
 }
 
 QTEST_MAIN(TestCore)

@@ -12,6 +12,7 @@
 #include "core/IconProvider.h"
 #include "core/LockService.h"
 #include "core/NearbyTransferService.h"
+#include "core/AwayService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/WallpaperService.h"
@@ -339,6 +340,35 @@ int main(int argc, char **argv)
     QCommandLineOption nearbyLoopbackInterruptOpt(
         QStringLiteral("nearby-loopback-interrupt"),
         QStringLiteral("Abort once during --nearby-loopback to verify resume"));
+    QCommandLineOption awayProbeOpt(QStringLiteral("away-probe"),
+                                    QStringLiteral("Write Away status JSON (never contains API key)"),
+                                    QStringLiteral("file"));
+    QCommandLineOption awayListenOpt(QStringLiteral("away-listen"),
+                                     QStringLiteral("Run headless Away executor listener (TCP 47656 + UDP 47657)"));
+    QCommandLineOption awayRequestOpt(QStringLiteral("away-request"),
+                                      QStringLiteral("Run headless Away requester against trusted deviceId|name"),
+                                      QStringLiteral("peer"));
+    QCommandLineOption awayTextOpt(QStringLiteral("away-text"),
+                                   QStringLiteral("Request text for --away-request"),
+                                   QStringLiteral("text"));
+    QCommandLineOption awayHostOpt(QStringLiteral("away-host"),
+                                   QStringLiteral("Skip discovery and connect to this IP for --away-request"),
+                                   QStringLiteral("ip"));
+    QCommandLineOption awaySecondsOpt(QStringLiteral("away-seconds"),
+                                      QStringLiteral("Timeout seconds for --away-listen / --away-request"),
+                                      QStringLiteral("seconds"));
+    QCommandLineOption awayDirOpt(QStringLiteral("away-dir"),
+                                  QStringLiteral("Receive directory for --away-listen"),
+                                  QStringLiteral("dir"));
+    QCommandLineOption awayPortOpt(QStringLiteral("away-port"),
+                                   QStringLiteral("TCP port for --away-listen / --away-request (default 47656)"),
+                                   QStringLiteral("port"));
+    QCommandLineOption awayFakeLlmOpt(QStringLiteral("away-fake-llm"),
+                                      QStringLiteral("Automation-only fake LLM replay script JSON"),
+                                      QStringLiteral("file"));
+    QCommandLineOption awaySendOpt(QStringLiteral("away-send"),
+                                   QStringLiteral("File to send to the executor before --away-request (repeatable)"),
+                                   QStringLiteral("file"));
 
     parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
@@ -369,6 +399,8 @@ int main(int argc, char **argv)
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
                        nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
                        nearbyLoopbackInterruptOpt});
+    parser.addOptions({awayProbeOpt, awayListenOpt, awayRequestOpt, awayTextOpt, awayHostOpt,
+                       awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -863,6 +895,60 @@ int main(int argc, char **argv)
         return writeJsonFile(parser.value(nearbyProbeOpt), root) ? 0 : 1;
     }
 
+    if (parser.isSet(awayListenOpt) || parser.isSet(awayRequestOpt)) {
+        const QString probeOut = parser.isSet(awayProbeOpt) ? parser.value(awayProbeOpt) : QString();
+        bool portOk = true;
+        quint16 port = AwayProtocol::kTcpPort;
+        if (parser.isSet(awayPortOpt)) {
+            const int parsedPort = parser.value(awayPortOpt).toInt(&portOk);
+            portOk = portOk && parsedPort >= 1 && parsedPort <= 65535;
+            if (portOk)
+                port = quint16(parsedPort);
+        }
+        if (!portOk) {
+            qWarning("Tender away: invalid --away-port");
+            return 2;
+        }
+        if (parser.isSet(awayListenOpt)) {
+            const QString dir = parser.isSet(awayDirOpt) ? parser.value(awayDirOpt) : QString();
+            const int seconds = parser.isSet(awaySecondsOpt) ? parser.value(awaySecondsOpt).toInt() : 0;
+            const QString fake = parser.isSet(awayFakeLlmOpt) ? parser.value(awayFakeLlmOpt) : QString();
+            const AwayService::CliResult result =
+                AwayService::runListenCli(dir, seconds, fake, probeOut, port);
+            if (probeOut.isEmpty()) {
+                fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
+            } else if (!result.ok) {
+                qWarning("Tender away-listen: %s", qPrintable(result.error));
+            }
+            return result.ok ? 0 : 1;
+        }
+        if (!parser.isSet(awayTextOpt)) {
+            qWarning("Tender away-request: --away-text is required");
+            return 2;
+        }
+        QStringList sendFiles;
+        if (parser.isSet(awaySendOpt))
+            sendFiles = parser.values(awaySendOpt);
+        const QString fake = parser.isSet(awayFakeLlmOpt) ? parser.value(awayFakeLlmOpt) : QString();
+        const int seconds = parser.isSet(awaySecondsOpt) ? parser.value(awaySecondsOpt).toInt() : 0;
+        const QString host = parser.isSet(awayHostOpt) ? parser.value(awayHostOpt) : QString();
+        const AwayService::CliResult result = AwayService::runRequestCli(
+            parser.value(awayRequestOpt), parser.value(awayTextOpt), host, seconds, fake, probeOut,
+            sendFiles, port);
+        if (probeOut.isEmpty()) {
+            fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
+        } else if (!result.ok) {
+            qWarning("Tender away-request: %s", qPrintable(result.error));
+        }
+        return result.ok ? 0 : 1;
+    }
+
+    if (parser.isSet(awayProbeOpt)) {
+        Settings settings;
+        const QJsonObject root = AwayService::probeJson(settings);
+        return writeJsonFile(parser.value(awayProbeOpt), root) ? 0 : 1;
+    }
+
     if (parser.isSet(usageProbeOpt))
         return UsageService::probeToFile(parser.value(usageProbeOpt)) ? 0 : 1;
     if (parser.isSet(faceProbeImageOpt)) {
@@ -1046,6 +1132,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Transfer"), controller.transferService());
     engine.rootContext()->setContextProperty(QStringLiteral("Desktop"), controller.desktopIconService());
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
         QObject::connect(nearby, &NearbyTransferService::activeChanged, &systemStatus,
                          [nearby, &systemStatus]() {

@@ -45,6 +45,7 @@ class WallpaperService;
 class UnlockService;
 class UsageService;
 class NearbyTransferService;
+class AwayService;
 class FileManagerService;
 class FilePickerService;
 class FileTransferService;
@@ -169,6 +170,7 @@ public:
     UnlockService *unlockService() const { return m_unlock; }
     UsageService *usageService() const { return m_usage; }
     NearbyTransferService *nearbyService() const { return m_nearby; }
+    AwayService *awayService() const { return m_away; }
     FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
     bool desktopIconsEnabled() const;
@@ -634,6 +636,7 @@ private:
     UnlockService *m_unlock = nullptr;
     UsageService *m_usage = nullptr;
     NearbyTransferService *m_nearby = nullptr;
+    AwayService *m_away = nullptr;
     FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
     FileManagerService *m_desktopUndo = nullptr; // desktop-initiated task undo stack (Ctrl+Z on desktop)
     QPointer<FileManagerService> m_activeFile; // service of the active/last active file window

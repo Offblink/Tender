@@ -13,6 +13,7 @@
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/NearbyTransferService.h"
+#include "core/AwayService.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
@@ -331,6 +332,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_usage = new UsageService(m_settings, icons, this);
     m_nearby = new NearbyTransferService(m_settings, this);
     m_nearby->setLockChecker([this]() { return lockActive(); });
+    m_away = new AwayService(m_settings, this);
+    m_away->setLockChecker([this]() { return lockActive(); });
 
     m_file = new FileManagerService(icons, m_settings, this);
     m_desktopUndo = new FileManagerService(icons, m_settings, this);
@@ -6222,6 +6225,8 @@ void ShellController::shutdown()
     m_shutdown = true;
     if (m_nearby)
         m_nearby->shutdown();
+    if (m_away)
+        m_away->shutdown();
     uninstallClickAwayHook();
     m_guardTimer.stop();
     m_assocTimer.stop();
