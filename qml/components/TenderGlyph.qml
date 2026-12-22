@@ -49,7 +49,13 @@ Item {
     property real ripple: 0
     property real pulse: 0
     property real launch: 1
-    property real phase: 0
+    property real timerPhase: 0
+    // A glyph can share another glyph's phase (e.g. the taskbar's charging
+    // bolt follows its battery glyph) so both sweeps advance on one timer and
+    // one repaint per tick instead of two independent timers drifting apart.
+    property bool externalPhase: false
+    property real phaseInput: 0
+    readonly property real phase: externalPhase ? phaseInput : timerPhase
     property real winSpinAmt: (kind === "win" && hovered && !active) ? 1 : 0
     property real winMergeAmt: (kind === "win" && active) ? 1 : 0
     property real muteAmt: (kind === "volume" && muted) ? 1 : 0
@@ -97,7 +103,7 @@ Item {
     readonly property bool windowShown: Window.window ? Window.window.visible : true
 
     readonly property bool phaseNeeded: {
-        if (reduced || !visible || dragging || !windowShown)
+        if (reduced || !visible || dragging || !windowShown || externalPhase)
             return false
         // Battery's charging sweep is rendered as a plain QML overlay (see
         // batteryChargeOverlay) driven by the same throttled phase; the Canvas
@@ -170,20 +176,24 @@ Item {
     // Canvas repaints are expensive (JS 2D + texture upload on the main
     // thread), so phase-driven glyphs advance at ~30 fps instead of display
     // refresh rate. The visual loop is identical, at a third of the CPU cost.
+    // The battery/charging sweeps are GPU overlays whose 1.6s loop still reads
+    // smoothly at 15 fps; every phase tick repaints the whole taskbar window,
+    // so those two glyphs use a slower 66ms cadence.
+    readonly property int phaseInterval: (kind === "battery" || kind === "charging") ? 66 : 33
     Timer {
         id: phaseTimer
-        interval: 33
+        interval: root.phaseInterval
         repeat: true
         running: root.phaseNeeded
         onRunningChanged: {
             if (running) {
-                root.phase = 0
+                root.timerPhase = 0
                 root.phaseStartedAt = Date.now()
             }
         }
         onTriggered: {
             var elapsed = Date.now() - root.phaseStartedAt
-            root.phase = (elapsed % root.phaseDuration) / root.phaseDuration
+            root.timerPhase = (elapsed % root.phaseDuration) / root.phaseDuration
         }
     }
 

@@ -3822,6 +3822,7 @@ Window {
                         ReorderTileGrid {
                             width: parent.width
                             items: modelData.items
+                            viewport: flick
                             columns: win.cols
                             cellSize: win.tileSize
                             gap: win.gap

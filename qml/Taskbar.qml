@@ -1292,6 +1292,7 @@ Window {
                                 spacing: 4
 
                                 TenderGlyph {
+                                    id: batteryGlyph
                                     width: 24
                                     height: 24
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1310,6 +1311,8 @@ Window {
                                     height: 22
                                     anchors.verticalCenter: parent.verticalCenter
                                     kind: "charging"
+                                    externalPhase: true
+                                    phaseInput: batteryGlyph.phase
                                     hovered: chipMouse.containsMouse && !chipSlot.isDragging
                                     color: Expressive.content
                                     accentColor: App.accentColor

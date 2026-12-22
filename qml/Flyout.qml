@@ -844,6 +844,8 @@ Window {
                         height: 44
                         anchors.verticalCenter: parent.verticalCenter
                         kind: "charging"
+                        externalPhase: true
+                        phaseInput: win.batteryPhase
                         color: Expressive.content
                         accentColor: App.accentColor
                     }

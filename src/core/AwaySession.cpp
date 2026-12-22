@@ -172,7 +172,25 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
         notice.insert(QStringLiteral("code"), code);
         notice.insert(QStringLiteral("message"), message);
         sendJson(*m_io, *m_codec, notice, 3000);
+        // Let the peer's in-flight confirm arrive (or the peer close) before
+        // disconnecting. Closing immediately races the peer's confirm write:
+        // it can fail the peer's send and/or trigger a TCP reset that discards
+        // our error notice, leaving the peer with connection_lost instead of
+        // the rejection code.
+        QElapsedTimer drainTimer;
+        drainTimer.start();
+        while (m_socket->state() == QAbstractSocket::ConnectedState
+               && drainTimer.elapsed() < 300) {
+            if (m_socket->bytesAvailable() > 0) {
+                m_socket->readAll();
+                break;
+            }
+            const qint64 remaining = 300 - drainTimer.elapsed();
+            m_socket->waitForReadyRead(int(std::min<qint64>(remaining, 50)));
+        }
         m_socket->disconnectFromHost();
+        if (m_socket->state() != QAbstractSocket::UnconnectedState)
+            m_socket->waitForDisconnected(300);
         if (error)
             *error = text;
         m_lastErrorCode = code;

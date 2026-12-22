@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Tender
 
 /// 网格流式重排的应用卡片组：按住拖动，其余卡片实时让位，松手提交新顺序。
@@ -6,6 +7,7 @@ Item {
     id: root
 
     property var items: []
+    property var viewport: null
     property int columns: 1
     property int cellSize: Expressive.grid.tile
     property int gap: Expressive.grid.gutter
@@ -14,6 +16,71 @@ Item {
     readonly property int count: items ? items.length : 0
     width: parent ? parent.width : 0
     height: Math.max(1, Math.ceil(count / Math.max(1, columns))) * (cellSize + gap) - gap
+
+    // Virtualization: only instantiate tile rows near the enclosing Flickable
+    // viewport. The group keeps its full layout height so scroll geometry is
+    // unchanged, but a ~260-app grid holds a few dozen live delegates instead
+    // of all of them. Tiles scrolled in are rebuilt from the same items model.
+    readonly property int rowStep: cellSize + gap
+    readonly property int rowCount: Math.max(1, Math.ceil(count / Math.max(1, columns)))
+    readonly property bool windowVisible: Window.window ? Window.window.visible : true
+    readonly property bool pageActive: windowVisible && (viewport ? viewport.visible : true)
+    readonly property real viewContentY: viewport ? viewport.contentY : 0
+    readonly property real viewHeight: viewport ? viewport.height : 4000
+    // Content-space y of this grid. Updated from layout signals instead of a
+    // binding so a grid created while the Flickable is scrolled gets its real
+    // offset as soon as the Column positions it (mapToItem is not observable,
+    // and the delegate Column's own y changes without moving this item).
+    property real gridContentY: 0
+    function updateGridContentY() {
+        gridContentY = viewport ? viewport.mapFromItem(root, 0, 0).y + viewport.contentY : 0
+    }
+    onYChanged: updateGridContentY()
+    onHeightChanged: updateGridContentY()
+    onWidthChanged: updateGridContentY()
+    onViewportChanged: updateGridContentY()
+    Component.onCompleted: updateGridContentY()
+    Connections {
+        target: root.parent
+        ignoreUnknownSignals: true
+        function onYChanged() { root.updateGridContentY() }
+        function onHeightChanged() { root.updateGridContentY() }
+        function onWidthChanged() { root.updateGridContentY() }
+    }
+    // Raw row bounds are intentionally left unclamped on the far side so a
+    // grid entirely above or below the viewport yields an empty slice
+    // (lastVisibleRow < firstVisibleRow) instead of pinning one row alive.
+    readonly property int visibleFirstRow: {
+        var row = Math.floor((viewContentY - gridContentY) / rowStep) - 1
+        return Math.max(0, row)
+    }
+    readonly property int visibleLastRow: {
+        var row = Math.floor((viewContentY + viewHeight - gridContentY) / rowStep) + 1
+        return Math.min(rowCount - 1, row)
+    }
+    readonly property int firstVisibleRow: {
+        var row = visibleFirstRow
+        if (dragAppId.length > 0 && dragIndex >= 0)
+            row = Math.min(row, Math.floor(dragIndex / Math.max(1, columns)))
+        return Math.max(0, row)
+    }
+    readonly property int lastVisibleRow: {
+        var row = visibleLastRow
+        if (dragAppId.length > 0 && dragIndex >= 0)
+            row = Math.max(row, Math.floor(dragIndex / Math.max(1, columns)))
+        return Math.min(rowCount - 1, row)
+    }
+    readonly property int firstVisibleIndex: firstVisibleRow * Math.max(1, columns)
+    readonly property int visibleSliceCount: {
+        if (!pageActive || count <= 0 || lastVisibleRow < firstVisibleRow)
+            return 0
+        var end = Math.min(count, (lastVisibleRow + 1) * Math.max(1, columns))
+        return Math.max(0, end - firstVisibleIndex)
+    }
+    function appAt(index) {
+        var list = root.items || []
+        return index >= 0 && index < list.length ? list[index] : null
+    }
 
     signal orderCommitted(string appId, int toIndex, var orderedIds)
 
@@ -152,23 +219,35 @@ Item {
     }
 
     Repeater {
-        model: root.items
+        model: root.visibleSliceCount
         delegate: Tile {
             id: tile
-            property string appId: modelData.appId
+            readonly property int appIndex: root.firstVisibleIndex + index
+            readonly property var app: {
+                var list = root.items || []
+                return appIndex >= 0 && appIndex < list.length ? list[appIndex] : null
+            }
+            readonly property string appId: app ? app.appId : ""
+            visible: app !== null
             x: root.dragAppId === appId ? root.dragX(appId) : root.slotXFor(appId)
             y: root.dragAppId === appId ? root.dragY(appId) : root.slotYFor(appId)
             z: root.dragAppId === appId ? 20 : 0
             tileSize: "small"
-            title: modelData.name
-            iconSource: modelData.iconKey && modelData.iconKey.length > 0
-                ? "image://icon/" + modelData.iconKey : ""
-            selected: root.selectedAppId === modelData.appId
+            title: app ? app.name : ""
+            iconSource: app && app.iconKey && app.iconKey.length > 0
+                ? "image://icon/" + app.iconKey : ""
+            selected: app !== null && root.selectedAppId === app.appId
             dragRoot: root
             dragCardId: appId
-            onClicked: App.launchApp(modelData.appId)
-            onRightClicked: (gx, gy) => App.showContextMenu("app", modelData.appId,
-                                                            Math.round(gx), Math.round(gy))
+            onClicked: {
+                if (app)
+                    App.launchApp(app.appId)
+            }
+            onRightClicked: (gx, gy) => {
+                if (app)
+                    App.showContextMenu("app", app.appId,
+                                        Math.round(gx), Math.round(gy))
+            }
 
             Behavior on x {
                 enabled: root.dragAppId !== appId
