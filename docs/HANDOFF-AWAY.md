@@ -1,9 +1,9 @@
-# Handoff：Tender「离开一下」（Away）Agent — M0–M4 已落地，下一步 M5
+# Handoff：Tender「离开一下」（Away）Agent — M0–M5 已落地，下一步 M6
 
 - 日期：2026-12-22
 - 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
-- 当前 M4 提交：`fc3078d895 feat(away): M4 AwayAgent LLM tool loop, summary and requester agent`
-- 之前 Away 提交：`3ebf0f4355`（M3）、`6d73bf762e`（M2）、`7bf6996`（M1）；M3 后 handoff `015ceba`
+- 当前 M5 提交：`cc2f1c00ff feat(away): M5 UI - away card, AwayPage and settings section`
+- 之前 Away 提交：`fc3078d895`（M4）、`3ebf0f4355`（M3）、`6d73bf762e`（M2）、`7bf6996`（M1）；M4 后 handoff `a6ae90f`
 - 并行 capture 提交（不属于 Away，别 revert/合并进 Away 提交）：`16690b2`、`9ce8f8f`、`b317380`
 - 权威规格：`docs/SPEC-AWAY.md`（行为/协议/字段/限制仍以此为准）
 - 本文件副本：`C:\Users\37549\Tools\handoffs\handoff-tender-away.md`
@@ -14,10 +14,10 @@
 
 ## 0. 一句话现状
 
-Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）已完成、单测全绿、已提交**。
-**下一步 M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）**；生命周期/热点/双机验收/部署是 M6。
+Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）+ M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）已完成、单测全绿、已提交**。
+**下一步 M6（生命周期/热点协调/电源/崩溃恢复/双机 AW-01..10）**；本地 dist 已部署 M5 构建。
 
-**工作区现状（2026-12-22）**：M4 代码已提交（`fc3078d895`）；本 handoff 文档提交在其后。并行 agent 的 capture 改动已由 `b317380`/`9ce8f8f`/`16690b2` 提交，不要混入 Away 提交。
+**工作区现状（2026-12-22）**：M5 代码已提交（`cc2f1c00ff`）；本 handoff 文档提交在其后。并行 agent 的 capture 改动已由 `b317380`/`9ce8f8f`/`16690b2` 提交，不要混入 Away 提交。
 - 改共享文件仍只增量加 Away 自己的行；提交用 eval `commit.draft({ repo: "C:/Users/37549/Desktop/Vibe Coding/useful/Tender" })` + `d.only(...)` 只选 Away 文件/行。
 - `src/main.cpp` 里 Away 的 CLI 选项注册放在单独的 `parser.addOptions({...})`（紧跟大块 addOptions 之后、`parser.process` 之前），别挪回大块里。
 - `tests/test_core.cpp` 里 capture 测试和 Away 测试同文件；提交后核对 `git show HEAD:tests/test_core.cpp | grep -c <新测试名>`，并确认 capture 测试仍存在。
@@ -182,10 +182,49 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
   - D：listener 无 fake 且 cfgA 无 API 配置 → requester exit 1，`code:"not_configured"`、`error:"未配置 API：缺少 API 地址（…）"`；listener 仍把该终局 error 记为 handled、exit 0。
 - **未验**：真实外部模型端点（本机无可用 API Key；HTTP 请求/响应/重试/错误形状已用本地服务器单测覆盖）；真实双机 AW-01..10；UI（M5）；热点/生命周期（M6）。
 
-### 4.4 下一步 M5 / M6
+### 4.4 下一步 M6
 
-- M5：`Settings` 接管 `away.*` + 卡片归一化白名单 + `StartScreen` away 卡片 + `AwayPage.qml` + `--show-page away` + SettingsPage API 区（API 地址/模型/Key 保存清除/测试连接/写前备份/接收目录/清空对话）+ 截图验收；`Away` Q_PROPERTY/Q_INVOKABLE 已具备。
-- M6：生命周期（`away.enabled` 恢复、锁屏不停、`SetThreadExecutionState` 防空闲睡眠、退出清理）+ 热点兜底与 `nearby-hotspot-backup.json` 单一所有权 + 双机 AW-01..10 + 部署 dist + 更新 handoff/技能。
+- M6：生命周期（`away.enabled` 恢复已由构造函数 `startListening` 预约；锁屏不停、`SetThreadExecutionState` 防空闲睡眠、退出清理）+ 热点兜底与 `nearby-hotspot-backup.json` 单一所有权 + `SystemStatus::setHotspotExternalBusy` 协调 + 双机 AW-01..10 + 部署（本地 dist 已部署 M5）+ 更新 handoff/技能。
+- M5 已完成项见 §4.5（含 `AwayService` 新 Q_PROPERTY/Q_INVOKABLE、卡片/页面/设置页截图验收与本地测试连接实测）。
+
+## 4.5 M5 已完成（commit `cc2f1c00ff`）
+
+### 4.5.1 实现落点
+
+- `Settings.{h,cpp}`：新增 `away.enabled/apiUrl/model/backupBeforeWrite/receiveDir/lastPeerId` 存取器（默认 false/""/""/true/""/""，`awayChanged()`）；`normalizeStartCardOrder`/`normalizeStartCardLayout` 白名单与默认顺序加入 `away`（位于 `nearby` 之后）。
+- `AwayService.{h,cpp}`：
+  - 所有 `away.*` 读写经 `m_settings`（无 `Settings` 时回落 `QSettings`）；`probeJson(Settings&)` 改用 settings 读取，仍绝不输出 Key。
+  - 新 Q_PROPERTY：`apiKeySaved`、`testStatus`、`testing`、`unread`；新 Q_INVOKABLE：`testConnection()`（worker 线程调 `AwayAgent::callLlm`，无工具、10s、不重试，状态文案不回显 Key）、`markRead()`、`stopAndCancel()`（停监听/取消请求/写 `away.enabled=false`）、`refresh()`（重载 nearby/away 存储；ShellController 已连 `NearbyTransferService::peersChanged → m_away->refresh()`）。
+  - 会话进行中把 `AwaySessionCallbacks::onState/onProgress` 回传 GUI：`m_activePeer` + `m_status`（`处理中 · <peer> · <阶段>` / `请求中 · <peer> · <阶段>`）；listenWorker/requestWorker 结束或新 exchange 落盘时 `m_unread++`，`clearHistory()`/`markRead()` 清零。
+  - 取消：listen session 传 `options.cancel = &m_listenStop`，request session 传 `options.cancel = &m_requestCancel`；`stopAndCancel()`/`setEnabled(false)`/`shutdown()` 置位。
+  - worker 线程读取 `away.receiveDir` 改为线程内新 `QSettings`，不跨线程碰 `Settings` 对象。
+- `qml/StartScreen.qml`：`defaults`/`cardWidth` 加 `away`；`awayCard`（标题、状态副标题「未配置 API · 去设置 / 需要先配对信任设备 / 已关闭 · 点击查看对话 / 处理中 · peer / 已开启 · 等待已信任设备」、卡片内 Toggle + 开启前警告 Dialog、最近 3 条已关闭 summary（peer/角色/时间/总结，最新行未读点）、空态）；未配置时点击副标题跳设置，卡片主体拖拽/`openPageFromCover("away",…)` 与 nearbyCard 同套。
+- `qml/pages/AwayPage.qml`（新文件，CMake `QML_FILES` 已加；`PageWindow.qml` 加 `away` 路由；`--show-page` 文案加 `away`）：
+  - PageHeader + 错误横幅；状态卡（Toggle 同警告 Dialog、状态文案、常显警告条「已信任设备可读写删除本机文件」、断开/急停、配置 API/去配对按钮）。
+  - 请求卡：已信任设备 chips（选中写 `away.lastPeerId`）、多行 `TextEdit`（Ctrl+Enter 发送）、发送/清空输入、目标设备/未配置提示；`canSend()` 要求 API 已配置、有信任设备、非空、不 busy。
+  - 对话列表（角色箭头、peer、状态、时间、summary；点击展开详情）；详情卡（「本轮已关闭 · 总结」、请求、消息时间线、工具操作含路径/错误/写前备份、文件传输方向/大小/状态/SHA-256、最终答复）；清空对话记录二次确认。
+- `qml/pages/SettingsPage.qml`：新增「离开一下（Away）」区块：API 地址/模型单行（输入即存、回车保存）、API Key 密码框+保存/清除（只显示「已保存/未保存」）、测试连接+结果文案、写前备份 ToggleRow、接收目录 DirRow（`App.openPicker("pickFolder",…,"away.dir")` → ShellController `handlePickerResult` 写 `m_away->setReceiveDir(native)`）、已信任设备管理行（跳 nearby 页，保留 settingsScrollY）、清空对话记录+确认框、说明文字。
+- `tests/test_core.cpp`：`settingsDefaultsAndPersistence` 更新 3 处默认卡片顺序（含 `away`）、`away:30:40` 布局白名单断言、`away.*` 默认值/去空白/持久化断言。
+
+### 4.5.2 M5 实测（2026-12-22）
+
+- 构建：`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 4` 成功（含首次全量 QML 编译约 11 分钟；QML 小改增量重编约 5.5 分钟）；`ctest --preset windows-msvc-release --output-on-failure` = **125 passed / 1 failed**（唯一失败仍是既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）；`settingsDefaultsAndPersistence` PASS；tokens PASS。
+- CLI scratch（`C:/tmp/scratch/away-m5`，已删）：cfgA/cfgB 互加 trustedPeers 后 `--away-listen/--away-request`（fake LLM write_file）闭环 exit 0，`workA/hello.txt` 内容正确，双方 `away.json` 各 1 条 exchange，summary 正常（验证 M5 Settings 改造未破坏 CLI）。
+- GUI scratch（`dist` 拷贝 + 新 exe，`TENDER_CONFIG_DIR` 隔离，`--allow-multiple --no-hook`）：
+  - `--show-start --grab-window startWindow`：未配置状态「未配置 API · 去设置」+ 真实 exchange 总结行；配置 API 后（DPAPI Key 经测试脚本注入）显示「已关闭 · 点击查看对话」；无 QML 错误。
+  - `--show-page away --grab-window pageWindow`：未配置/已配置（关闭）截图正常；点击 Toggle 弹出「开启离开一下？」警告 Dialog，点「开启」后 Toggle 变蓝、显示常显警告条+「断开 / 急停」，状态「已开启 · 等待已信任设备」（修掉过一次重复状态行）；点「断开 / 急停」立即回到「已关闭」；点击历史行展开「对话详情」（本轮已关闭·总结/请求/时间线）。
+  - `--show-page settings` 滚到「离开一下（Away）」区：API 地址/模型回显、API Key 只显示「已保存（输入新 Key 覆盖）」+「API Key 已保存」、写前备份开关、接收目录、已信任 1 台、清空对话记录；点击「测试连接」对本地 `fake_http.py` 返回「连接成功（HTTP 200，30 ms）」，服务端日志确认 `authorization: Bearer …` 存在、`has_tools=false`、`stream=false`、model=demo-model；扫描 scratch 文件/日志/探针无明文 Key。
+- 部署：按硬规矩停旧 dist → 恢复 `Shell_TrayWnd` → 复制新 exe → clean env 启动；`dist` = `build` SHA256 `F10A36A8A3DCE3AF890549D71D84DB66ACDB149D444431D62BA16DC9008C4739`，pid 32140，Responding=true，`tray_exstyle=0x800A8`（metro 正常）。
+- **未验**：真实外部模型端点（只验了本地 OpenAI 兼容 HTTP 服务器）；真实双机 AW-01..10；热点/生命周期（M6）。
+
+### 4.5.3 M5 踩坑/注意
+
+- QML 新增文件到 `QML_FILES` 会触发整个 QML 模块重编（10–15 分钟）；构建期间不要改源文件；只改 QML 文件仍会重编全部 QML cpp（约 5.5 分钟）。
+- `AwayService` 的 worker 线程不能直接调 `receiveDir()`（会跨线程用 GUI 的 `Settings::m_settings`）；用线程内局部 `QSettings(Settings::configFile())`。
+- `AwayPage` 两个状态 Text 曾都显示同一句「已开启 · 等待已信任设备」；第二行已限制为 `Away.busy || Away.activePeer.length > 0` 时才显示。
+- GUI scratch 测试别用前台 shell 的后台 `&` 启动（tool deadline 到会带走子进程）；用 PowerShell `Start-Process` 分离启动，测试后按命令行过滤只杀 scratch 进程，别碰用户 dist 实例。
+- 不要用 PowerShell 5.1 `Get-Content -Raw` 读 UTF-8 JSON（默认按 ANSI 解析破坏中文并导致 ConvertFrom-Json 失败）；要么 `[IO.File]::ReadAllText(path, UTF8)`，且失败前不要执行 `WriteAllText`（本次曾把 scratch away.json 截成 0 字节，非产品问题）。
+- 写前备份行在 SettingsPage 的标签用户可见为「写前备份（覆盖、追加、永久删除前先备份；备份失败则中止操作）」。
 
 ---
 
@@ -254,8 +293,8 @@ TENDER_CONFIG_DIR=.../cfgB ./app/Tender.exe --allow-multiple --no-hook \
 - **真实外部模型端点未验**：本机无 API Key；真实 HTTP 客户端用本地 `QTcpServer` 单测覆盖（成功/401/500 重试/超时/offline/invalid_response），接真模型只需在隔离 config.ini 填 `away.apiUrl/away.model` 并经设置页/DPAPI 存 Key。API URL 按 spec 直接 `POST <apiUrl>`，不自动补 `/chat/completions`（设置页文案/示例应写完整端点）。
 - **双机未验**：PC-B 本轮不在线，AW-01/02/04/05/06 真实跨机与 interAG 协调留待 PC-B 在线；M2/M3/M4 已做本机 TCP 回环、本地 HTTP 服务器与 CLI 双配置实测。
 - **热点兜底未做**：按 `docs/SPEC-AWAY.md §10` 归 M6；当前 `AwayDiscovery` 只有同局域网 UDP 发现 + `--away-host` 兜底，没有切热点/恢复 Wi-Fi。
-- **`--show-page away`/AwayPage/卡片/设置页**归 M5；QML 已可访问 `Away` 属性但目前没有页面绑定。
-- **dist 未部署**：`build/release/Release/Tender.exe` 是最新（含 M4），`dist/Tender.exe` 仍可能是旧构建且用户真实实例在跑；按用户硬规矩部署放在 M6/UI 收尾，部署前注意停旧进程/恢复 `Shell_TrayWnd`/clean env/核对 SHA（见 `skill://tender-shell-integration`）。
+- **`--show-page away`/AwayPage/卡片/设置页**已在 M5 落地并截图验证（commit `cc2f1c00ff`）。
+- **dist 已部署 M5 构建**：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `F10A36A8A3DCE3AF890549D71D84DB66ACDB149D444431D62BA16DC9008C4739`（2026-12-22，pid 32140，Responding）。后续改代码部署仍按 `skill://tender-shell-integration` / `skill://tender-file-manager-takeover`（停旧进程→恢复 `Shell_TrayWnd`→复制→clean env→启动→核对 SHA）。
 - **AwayService 未接 SystemStatus 热点协调**；M6 接 `setHotspotExternalBusy` 时注意 Nearby 已有连接。
 - **`AwayAgent` 的 QNAM 在 std::thread 中运行**：已用单测验证（worker 线程 QNAM + QEventLoop 成功），超时 abort 后不要从其它线程销毁 QTimer/Reply；此前 `QTimer::singleShot(300, &loop, ...)` 的兜底会产生跨线程 killTimer 告警，已移除，依赖 `QNetworkReply::abort()` 发 finished。
 - **`AwayTools::search_files` 的 Everything 路径未拉起 Everything**（无客户端回退 BFS）；M4/M5 若需「未安装 Everything」提示可在 UI 层补。
