@@ -266,6 +266,7 @@ private:
                    const QString &fileName = QString(), bool error = false);
     void setError(const QString &error);
     bool writeImage(const QString &path, const QImage &image, QString *errorOut) const;
+    static void setClipboardImage(const QImage &image);
     QString uniquePath(const QString &dir, const QString &baseName, const QString &ext) const;
     QPoint screenshotDir() const;
 

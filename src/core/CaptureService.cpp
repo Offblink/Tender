@@ -1247,6 +1247,12 @@ bool CaptureService::writeImage(const QString &path, const QImage &image, QStrin
     return false;
 }
 
+void CaptureService::setClipboardImage(const QImage &image)
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard())
+        clipboard->setImage(image);
+}
+
 QString CaptureService::uniquePath(const QString &dir, const QString &baseName, const QString &ext) const
 {
     QDir d(dir);
@@ -1279,6 +1285,7 @@ bool CaptureService::save()
         showToast(QStringLiteral("保存失败：%1").arg(error), QString(), QString(), true);
         return false;
     }
+    setClipboardImage(composed);
     showToast(QStringLiteral("截图已保存"), dir, QFileInfo(path).fileName(), false);
     finishSession();
     return true;
@@ -1318,6 +1325,7 @@ bool CaptureService::saveToPath(const QString &rawPath)
         showToast(QStringLiteral("保存失败：%1").arg(error), QString(), QString(), true);
         return false;
     }
+    setClipboardImage(composed);
     showToast(QStringLiteral("截图已保存"),
               QFileInfo(path).absolutePath(), QFileInfo(path).fileName(), false);
     finishSession();
@@ -1333,8 +1341,7 @@ void CaptureService::copyOnly()
     if (base.isNull())
         return;
     const QImage composed = m_model.render(m_selection, base);
-    if (QClipboard *clipboard = QGuiApplication::clipboard())
-        clipboard->setImage(composed);
+    setClipboardImage(composed);
     showToast(QStringLiteral("已复制到剪贴板"), QString(), QString(), false);
     finishSession();
 }

@@ -129,9 +129,9 @@ PrtSc（或 Alt+PrtSc）
 
 | 顺序 | 项目 | 行为 |
 |---|---|---|
-| 1 | 保存 | 写入默认截图目录（PNG），关闭遮罩，弹出保存通知（§8/§17.3）；点击通知打开文件所在位置并**选中该文件** |
-| 2 | 另存 | 弹出 **Tender 文件夹选择窗口**（`FilePickerWindow` 的 `pickFolder` 模式，起始目录=默认截图目录）；选定文件夹后以默认名 `Screenshot_yyyyMMdd_HHmmss.png`（冲突追加 `_2`）写入，关闭遮罩，同样弹出带「打开所在位置」的通知并选中该文件；取消/失败留在编辑器 |
-| 3 | 仅复制 | 把选区 + 标注合成图写入 `QClipboard::setImage`；关闭遮罩、不写文件；弹出通知「已复制到剪贴板」（无文件路径，点击仅关闭通知） |
+| 1 | 保存 | 写入默认截图目录（PNG）并把合成图写入 `QClipboard::setImage`，关闭遮罩，弹出保存通知（§8/§17.3）；点击通知打开文件所在位置并**选中该文件** |
+| 2 | 另存 | 弹出 **Tender 文件夹选择窗口**（`FilePickerWindow` 的 `pickFolder` 模式，起始目录=默认截图目录）；选定文件夹后以默认名 `Screenshot_yyyyMMdd_HHmmss.png`（冲突追加 `_2`）写入并把合成图写入 `QClipboard::setImage`，关闭遮罩，同样弹出带「打开所在位置」的通知并选中该文件；取消/失败留在编辑器 |
+| 3 | 仅复制 | 把选区 + 标注合成图写入 `QClipboard::setImage`；关闭遮罩、不写文件（「仅」= 不写文件，复制为三者共有）；弹出通知「已复制到剪贴板」（无文件路径，点击仅关闭通知） |
 | — | 分隔 | |
 | 4 | 文字 | 点击选区内放置插入点，出现内联多行 `TextEdit`（支持中文 IME）；**Enter 换行**（不提交），**点击空白区域/失焦提交并退出编辑**，Esc 取消当前文本编辑（不退出整张截图）；颜色=文字颜色，字号三档 S/M/L（16/24/36 物理像素，可横条切换）。**点击已有文字可继续编辑**（预填文本、可改字/颜色/字号）；**文本框可拖动**移动位置。文字框/光标/渲染均约束在选区内 |
 | 5 | 画笔 | 按住拖动自由手绘折线（`QPainterPath`），圆头圆角；拖动过程实时预览；线宽由「线宽」横条选择（3/6/10，默认 4）；颜色=画笔颜色；只在选区内生效（越界点 clamp/裁剪） |
@@ -264,8 +264,8 @@ PrtSc（或 Alt+PrtSc）
 
 | 动作 | 结果 | 剪贴板 | 遮罩 / 通知 |
 |---|---|---|---|
-| 保存 | 写 PNG 到默认截图目录；弹出保存通知；点击通知 → 打开所在位置并**选中该文件** | 不改 | 关闭 / 是 |
-| 另存 | 弹出 **Tender 文件夹选择窗口**（`FilePickerWindow` `pickFolder` 模式，起始=默认截图目录）；选目录后以默认名 PNG 保存；弹出保存通知（点击 → 打开该目录并选中文件） | 不改 | 成功后关闭；取消/失败留在编辑器 |
+| 保存 | 写 PNG 到默认截图目录；同时把选区 + 标注合成图写入剪贴板；弹出保存通知；点击通知 → 打开所在位置并**选中该文件** | `setImage`（与写盘失败时均不写） | 关闭 / 是 |
+| 另存 | 弹出 **Tender 文件夹选择窗口**（`FilePickerWindow` `pickFolder` 模式，起始=默认截图目录）；选目录后以默认名 PNG 保存；同时写入剪贴板；弹出保存通知（点击 → 打开该目录并选中文件） | `setImage`（写盘失败不改） | 成功后关闭；取消/失败留在编辑器 |
 | 仅复制 | 不写文件 | `setImage`（选区 + 标注合成位图） | 关闭 / 通知「已复制到剪贴板」（无文件位置，点击仅收起） |
 | 放弃 | 不写文件 | 不改 | 关闭 / 无 |
 | 录屏结束 | 写 MP4 到默认录屏目录；弹出保存通知（点击 → 打开目录并选中文件） | 不改 | 关闭 / 是 |
@@ -278,7 +278,7 @@ PrtSc（或 Alt+PrtSc）
   - `Screenshot_yyyyMMdd_HHmmss.png`；同秒冲突追加 `_2`、`_3`。
   - `Tender_Recording_yyyyMMdd_HHmmss.mp4`；同上。
 - 格式：截图默认 PNG；另存走文件夹选择，仍输出 PNG（如后续要 JPG，在文件名/格式选择再扩展；dist 图像插件只有 png 内置 + `qjpeg`，不支持 webp）。
-- 剪贴板只在“仅复制”与 OCR“复制全部”时写；捕获开始/取消/保存都不动用户剪贴板。
+- 剪贴板：保存 / 另存 / 仅复制三种动作成功后都写入选区 + 标注合成位图（`setImage`）；「仅复制」只是「不写文件」。OCR「复制全部」写文本剪贴板。捕获开始/放弃/失败都不动用户剪贴板。
 - **保存 / 另存 / 仅复制通知**：**复用 Tender 现有右下角通知卡（`NotificationToast.qml`）**——`ShellController::notifications()` 在 capture toast 有效期间追加一个 `kind:"capture"` 项（`appName` 截屏与录屏 / `title` Tender 截屏 / `body` 已保存路径或「已复制到剪贴板」/ 错误时红色样式），与 transfer/routine/system 通知共用同一个 `notificationToastWindow`（右下角、堆叠、动效）；不走系统通知、不进通知中心；由 `CaptureService` 计时 2.5s（错误 4.5s）自动消失（`NotificationToast` 自身 5s 计时对 capture 禁用）。
   - 文案：`已保存到 <路径>` / `已复制到剪贴板`；带文件的成功通知右侧显示「打开所在位置」提示。
   - **点击有文件的通知** → 打开相片所在位置并选中所保存的文件：优先 `ShellController::openFileWindow(folder, fileName)`（Tender 文件窗口定位并选中该文件；若文件窗口不可用则回落 `explorer.exe /select,"<path>"`）。`CaptureService` 需新增 `toastRevealRequested(folder, fileName)` 信号，由 `ShellController` 接线；不再只是打开目录。
@@ -794,3 +794,9 @@ runp() { # 例：抓编辑态+字号弹层
 - 问题：`CaptureWindowList::enumerate()` 原先以 `pid == GetCurrentProcessId()` 过滤掉全部自身窗口，窗口选择模式/窗口列表里找不到 Tender 的窗口（设置页、文件窗口等）。
 - 修法：`CaptureWindowList::enumerate(const QSet<quintptr> &excludedOwnHwnds = {})`——传入排除集时只跳过集合内的自身窗口（仍跳过外来进程不可选等原有规则）；`CaptureService::setExcludedWindowHwnds()` 保存集合，`refreshWindows()` 传入。`ShellController::captureExcludedWindowHwnds()` 在 `requestCapture()` 前构建：允许列表 = `m_pageWindow`、`m_unlockWindow`、`m_pickerWindow`、`m_transferWindow`、全部 `m_fileWindows[].window`；其余 `m_engine->rootObjects()` 的 QQuickWindow（任务栏、桌面层、遮罩、Flyout/TrayMenu/NotificationToast/NotificationCenter/RunWindow/Charms/Switcher/SnapAssist/SnapPreview/DragOverlay/VoiceHud/LockOverlay/StartScreen）全进排除集。`--capture-window-list` CLI 不传排除集，保持旧行为（跨进程列出所有）。
 - 验证：scratch `--show-page settings --capture-rebegin-ms 2500 --capture-probe-file`，`windowTitles` 中新增自身的 `Tender.exe|Tender`（设置页），任务栏/桌面层/遮罩未入列；窗口模式点击屏幕中心选中设置页（selection 2240×1400）→ 进入 editing → S 保存得到 2240×1400 PNG，内容为 Tender 设置页（无遮罩/黑图）。
+
+## 22. R27 保存/另存同时写剪贴板（2026-12-22）
+
+- 需求口径：保存 / 另存 / 仅复制三者成功后都把「选区 + 标注合成位图」写入 `QClipboard::setImage`；「仅复制」的「仅」= 不写文件，复制为三者共有。
+- 实现：`CaptureService` 新增静态 helper `setClipboardImage(const QImage&)`；`save()` / `saveToPath()` 在 `writeImage` 成功后调用（写盘失败不改剪贴板）；`copyOnly()` 复用同一 helper。通知文案不变（保存/另存仍「截图已保存」，仅复制仍「已复制到剪贴板」）。
+- 验证：构建 `Tender` + `TenderTests`；单测；探针/脚本断言 保存、另存、仅复制三种路径后 `QClipboard::image()` 与合成图一致、写盘失败路径剪贴板不变。
