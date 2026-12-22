@@ -46,7 +46,9 @@ Window {
         if (!Away.enabled)
             return "已关闭 · 点击查看对话"
         if (Away.listening)
-            return "已开启 · 等待已信任设备"
+            return (Away.hotspotActive && Away.hotspotSsid.length > 0)
+                    ? "已开启 · 热点 " + Away.hotspotSsid
+                    : "已开启 · 等待已信任设备"
         return Away.statusText.length > 0 ? Away.statusText : "已开启"
     }
 

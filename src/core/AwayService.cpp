@@ -1,9 +1,18 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <winrt/base.h>
+
 #include "core/AwayService.h"
 
 #include "core/AwayAgent.h"
 #include "core/AwayDiscovery.h"
 #include "core/AwaySession.h"
 #include "core/AwayTools.h"
+#include "core/HotspotController.h"
+#include "core/NearbyCrypto.h"
+#include "core/NearbyDiscovery.h"
 #include "core/NearbyProtocol.h"
 
 #include <QDateTime>
@@ -29,9 +38,76 @@
 
 namespace {
 
+struct ApartmentScope {
+    ApartmentScope()
+    {
+        try {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        } catch (...) {
+        }
+    }
+};
+
+/// Keeps the system awake while Away is listening or a request is in flight.
+/// ES_CONTINUOUS is per-thread; the destructor (and OS thread exit) clears it.
+struct ExecutionStateGuard {
+    bool held = false;
+    ExecutionStateGuard()
+    {
+        if (SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) != 0)
+            held = true;
+    }
+    ~ExecutionStateGuard()
+    {
+        if (held)
+            SetThreadExecutionState(ES_CONTINUOUS);
+    }
+    ExecutionStateGuard(const ExecutionStateGuard &) = delete;
+    ExecutionStateGuard &operator=(const ExecutionStateGuard &) = delete;
+};
+
+struct ScopeExit {
+    std::function<void()> fn;
+    ~ScopeExit()
+    {
+        if (fn)
+            fn();
+    }
+};
+
 QString isoNowUtc()
 {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+}
+
+/// Scans for `Tender-*` networks until one is found or the deadline passes.
+QVector<NearbyWifiNetwork> scanAwayHotspotNetworks(qint64 deadlineMs,
+                                                   const std::atomic<bool> *cancel,
+                                                   const QStringList &exclude)
+{
+    QVector<NearbyWifiNetwork> out;
+    do {
+        if (cancel && cancel->load())
+            break;
+        const QVector<NearbyWifiNetwork> networks = NearbyDiscovery::scanTenderNetworks(1800);
+        for (const NearbyWifiNetwork &network : networks) {
+            if (exclude.contains(network.ssid))
+                continue;
+            if (NearbyProtocol::tokenFromSsid(network.ssid).isEmpty())
+                continue;
+            out.push_back(network);
+        }
+        if (!out.isEmpty())
+            break;
+        if (QDateTime::currentMSecsSinceEpoch() >= deadlineMs)
+            break;
+        QThread::msleep(200);
+    } while (true);
+    std::sort(out.begin(), out.end(),
+              [](const NearbyWifiNetwork &a, const NearbyWifiNetwork &b) {
+                  return a.signal > b.signal;
+              });
+    return out;
 }
 
 bool writeJsonOut(const QString &path, const QJsonObject &object, QString *error)
@@ -424,6 +500,24 @@ AwayRequestHandler makeAgentHandler(const AwayAgentConfig &config, const QString
 
 } // namespace
 
+bool AwayService::recoverHotspotBackup(NearbyStore &store, QString *error)
+{
+    NearbyHotspotBackup backup;
+    if (!store.loadHotspotBackup(&backup) || !backup.active)
+        return false;
+    HotspotController::Backup original;
+    original.valid = true;
+    original.wasOn = backup.wasOn;
+    original.ssid = backup.ssid;
+    original.passphrase = backup.passphrase;
+    QString message;
+    const bool ok = HotspotController::restoreAccessPoint(original, &message);
+    store.clearHotspotBackup();
+    if (!ok && error)
+        *error = message;
+    return true;
+}
+
 AwayService::AwayService(Settings *settings, QObject *parent)
     : QObject(parent)
     , m_settings(settings)
@@ -435,8 +529,33 @@ AwayService::AwayService(Settings *settings, QObject *parent)
     m_store.load(&warning);
     if (m_store.markOpenExchangesInterrupted() > 0)
         m_store.save();
+    // Crash recovery order: restore any leftover hotspot snapshot before the
+    // Away listener (and any hotspot fallback) starts.
+    if (m_nearbyStore.hasActiveHotspotBackup())
+        recoverHotspotBackup(m_nearbyStore, nullptr);
     if (enabled()) {
-        QMetaObject::invokeMethod(this, [this]() { startListening(); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            this,
+            [this]() {
+                if (!enabled())
+                    return;
+                QString reason;
+                if (trustedPeers().isEmpty())
+                    reason = QStringLiteral("没有已信任设备，离开一下未恢复");
+                else if (!apiConfigured())
+                    reason = QStringLiteral("API 配置不完整，离开一下未恢复");
+                if (!reason.isEmpty()) {
+                    persistEnabled(false);
+                    m_error = reason;
+                    m_state = QStringLiteral("stopped");
+                    m_status = QStringLiteral("已关闭");
+                    m_listening = false;
+                    emit stateChanged();
+                    return;
+                }
+                startListening();
+            },
+            Qt::QueuedConnection);
     }
 }
 
@@ -464,10 +583,21 @@ bool AwayService::enabled() const
     return ini.value(QStringLiteral("away.enabled"), false).toBool();
 }
 
+void AwayService::persistEnabled(bool value)
+{
+    if (m_settings)
+        m_settings->setAwayEnabled(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.enabled"), value);
+        ini.sync();
+    }
+}
+
 void AwayService::setEnabled(bool value)
 {
     if (value == enabled()) {
-        if (value && !m_listening && !isLocked())
+        if (value && !m_listening && !isLocked() && !m_listenActive.load())
             startListening();
         return;
     }
@@ -487,30 +617,30 @@ void AwayService::setEnabled(bool value)
             emit stateChanged();
             return;
         }
-        if (m_settings)
-            m_settings->setAwayEnabled(true);
-        else {
-            QSettings ini(Settings::configFile(), QSettings::IniFormat);
-            ini.setValue(QStringLiteral("away.enabled"), true);
-            ini.sync();
-        }
+        persistEnabled(true);
         m_error.clear();
         startListening();
     } else {
         m_requestCancel.store(true);
-        stopListening();
-        if (m_settings)
-            m_settings->setAwayEnabled(false);
-        else {
-            QSettings ini(Settings::configFile(), QSettings::IniFormat);
-            ini.setValue(QStringLiteral("away.enabled"), false);
-            ini.sync();
+        persistEnabled(false);
+        m_listenStop.store(true);
+        if (m_listenThread.joinable() && m_listenActive.load()) {
+            m_state = QStringLiteral("stopping");
+            m_status = QStringLiteral("正在关闭…");
+            m_activePeer.clear();
+            emit stateChanged();
+        } else {
+            if (m_listenThread.joinable())
+                m_listenThread.join();
+            m_listenActive.store(false);
+            m_state = QStringLiteral("stopped");
+            m_status = QStringLiteral("已关闭");
+            m_listening = false;
+            m_activePeer.clear();
+            m_hotspotActive = false;
+            m_hotspotSsid.clear();
+            emit stateChanged();
         }
-        m_state = QStringLiteral("stopped");
-        m_status = QStringLiteral("已关闭");
-        m_listening = false;
-        m_activePeer.clear();
-        emit stateChanged();
     }
 }
 
@@ -579,6 +709,26 @@ void AwayService::setBackupBeforeWrite(bool value)
     else {
         QSettings ini(Settings::configFile(), QSettings::IniFormat);
         ini.setValue(QStringLiteral("away.backupBeforeWrite"), value);
+        ini.sync();
+    }
+    emit configChanged();
+}
+
+bool AwayService::hotspotFallback() const
+{
+    if (m_settings)
+        return m_settings->awayHotspotFallback();
+    const QSettings ini(Settings::configFile(), QSettings::IniFormat);
+    return ini.value(QStringLiteral("away.hotspotFallback"), false).toBool();
+}
+
+void AwayService::setHotspotFallback(bool value)
+{
+    if (m_settings)
+        m_settings->setAwayHotspotFallback(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.hotspotFallback"), value);
         ini.sync();
     }
     emit configChanged();
@@ -820,19 +970,35 @@ void AwayService::stopAndCancel()
     if (enabled())
         setEnabled(false);
     else {
-        stopListening();
-        m_state = QStringLiteral("stopped");
-        m_status = QStringLiteral("已关闭");
-        m_listening = false;
-        m_activePeer.clear();
-        emit stateChanged();
+        m_listenStop.store(true);
+        if (m_listenThread.joinable() && m_listenActive.load()) {
+            m_state = QStringLiteral("stopping");
+            m_status = QStringLiteral("正在关闭…");
+            m_activePeer.clear();
+            emit stateChanged();
+        } else {
+            if (m_listenThread.joinable())
+                m_listenThread.join();
+            m_listenActive.store(false);
+            m_state = QStringLiteral("stopped");
+            m_status = QStringLiteral("已关闭");
+            m_listening = false;
+            m_activePeer.clear();
+            m_hotspotActive = false;
+            m_hotspotSsid.clear();
+            emit stateChanged();
+        }
     }
 }
 
 void AwayService::shutdown()
 {
     m_requestCancel.store(true);
-    stopListening();
+    m_listenStop.store(true);
+    if (m_listenThread.joinable())
+        m_listenThread.join();
+    m_listenActive.store(false);
+    m_listening = false;
     if (m_requestThread.joinable())
         m_requestThread.join();
     m_requestBusy.store(false);
@@ -850,6 +1016,11 @@ void AwayService::postState(const QString &state, const QString &status, const Q
             m_status = status;
             m_error = error;
             m_listening = (state == QLatin1String("listening"));
+            if (state == QLatin1String("stopped") || state == QLatin1String("error")
+                || state == QLatin1String("starting")) {
+                m_hotspotActive = false;
+                m_hotspotSsid.clear();
+            }
             emit stateChanged();
         },
         Qt::QueuedConnection);
@@ -857,13 +1028,18 @@ void AwayService::postState(const QString &state, const QString &status, const Q
 
 void AwayService::startListening()
 {
-    if (m_listenThread.joinable())
-        return;
+    if (m_listenThread.joinable()) {
+        if (m_listenActive.load())
+            return;
+        m_listenThread.join();
+    }
     m_listenStop.store(false);
     m_state = QStringLiteral("starting");
     m_status = QStringLiteral("正在开启…");
     m_error.clear();
     m_listening = false;
+    m_hotspotActive = false;
+    m_hotspotSsid.clear();
     emit stateChanged();
     m_listenThread = std::thread([this]() { listenWorker(); });
 }
@@ -873,11 +1049,18 @@ void AwayService::stopListening()
     m_listenStop.store(true);
     if (m_listenThread.joinable())
         m_listenThread.join();
+    m_listenActive.store(false);
     m_listening = false;
+    m_hotspotActive = false;
+    m_hotspotSsid.clear();
 }
 
 void AwayService::listenWorker()
 {
+    m_listenActive.store(true);
+    ScopeExit aliveGuard{[this]() { m_listenActive.store(false); }};
+    ApartmentScope apartment;
+    ExecutionStateGuard powerGuard;
     const QString configDir = Settings::configDir();
     NearbyStore nearby(configDir);
     QString warning;
@@ -886,6 +1069,15 @@ void AwayService::listenWorker()
     store.load(&warning);
     if (store.markOpenExchangesInterrupted() > 0)
         store.save();
+    // Crash recovery first: never start listening/hotspot on top of a stale
+    // hotspot snapshot left by an earlier killed process.
+    {
+        QString recoverError;
+        if (recoverHotspotBackup(nearby, &recoverError)) {
+            store.appendAudit(QStringLiteral("local"), QString(), QStringLiteral("hotspot_recover"),
+                              QString(), recoverError.isEmpty(), 0, recoverError);
+        }
+    }
 
     const QString configuredRecv =
         QSettings(Settings::configFile(), QSettings::IniFormat)
@@ -894,6 +1086,138 @@ void AwayService::listenWorker()
             .trimmed();
     const QString recvDir = configuredRecv.isEmpty() ? defaultReceiveDir() : configuredRecv;
     QDir().mkpath(recvDir);
+
+    const bool hotspotRequested =
+        m_settings ? m_settings->awayHotspotFallback()
+                   : QSettings(Settings::configFile(), QSettings::IniFormat)
+                         .value(QStringLiteral("away.hotspotFallback"), false)
+                         .toBool();
+
+    HotspotController::Backup original;
+    bool originalCaptured = false;
+    bool backupSaved = false;
+    bool hotspotStarted = false;
+    NearbyBleAdvertiser ble;
+    bool bleRunning = false;
+    QString hotspotToken;
+    QString hotspotSsid;
+    QString hotspotIp;
+    QString hotspotError;
+    bool cleaned = false;
+    auto cleanupHotspot = [&]() {
+        if (cleaned)
+            return;
+        cleaned = true;
+        if (bleRunning) {
+            ble.stop();
+            bleRunning = false;
+        }
+        if (originalCaptured && original.valid) {
+            HotspotController::restoreAccessPoint(original, nullptr);
+            originalCaptured = false;
+        }
+        if (backupSaved) {
+            nearby.clearHotspotBackup();
+            backupSaved = false;
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this]() {
+                m_hotspotActive = false;
+                m_hotspotSsid.clear();
+                emit stateChanged();
+            },
+            Qt::QueuedConnection);
+    };
+    ScopeExit hotspotGuard{cleanupHotspot};
+
+    if (hotspotRequested) {
+        if (m_nearbyBusyChecker && m_nearbyBusyChecker()) {
+            hotspotError = QStringLiteral("附近传输正在使用移动热点，热点兜底未启动");
+        } else {
+            QString capError;
+            original = HotspotController::captureBackup(&capError);
+            if (!original.valid) {
+                hotspotError = capError.isEmpty()
+                                   ? QStringLiteral("当前设备不支持移动热点或没有可用的网络连接")
+                                   : capError;
+            } else {
+                originalCaptured = true;
+                NearbyHotspotBackup backup;
+                backup.active = true;
+                backup.wasOn = original.wasOn;
+                backup.ssid = original.ssid;
+                backup.passphrase = original.passphrase;
+                if (!nearby.saveHotspotBackup(backup, &capError)) {
+                    originalCaptured = false;
+                    hotspotError = capError.isEmpty()
+                                       ? QStringLiteral("无法写入 nearby-hotspot-backup.json")
+                                       : capError;
+                } else {
+                    backupSaved = true;
+                    hotspotToken =
+                        NearbyCrypto::generateToken(NearbyProtocol::kSsidTokenLength);
+                    hotspotSsid = NearbyProtocol::makeSsid(hotspotToken);
+                    const QString passphrase =
+                        NearbyProtocol::deriveHotspotPassphrase(hotspotToken);
+                    if (hotspotToken.isEmpty()
+                        || !HotspotController::configureAccessPoint(hotspotSsid, passphrase,
+                                                                    &capError)
+                        || !HotspotController::startTethering(&capError)) {
+                        hotspotError = capError.isEmpty() ? QStringLiteral("启动移动热点失败")
+                                                          : capError;
+                    } else {
+                        hotspotStarted = true;
+                        HotspotController::waitForState(true, 10000, nullptr);
+                        hotspotIp = HotspotController::hotspotIpv4();
+                        const bool bleEnabled =
+                            QSettings(Settings::configFile(), QSettings::IniFormat)
+                                .value(QStringLiteral("nearby.bleRendezvous"), true)
+                                .toBool();
+                        if (bleEnabled) {
+                            QJsonObject payload;
+                            payload.insert(QStringLiteral("v"), NearbyProtocol::kVersion);
+                            payload.insert(QStringLiteral("deviceId"), nearby.deviceId());
+                            payload.insert(QStringLiteral("name"), nearby.name());
+                            payload.insert(QStringLiteral("token"), hotspotToken);
+                            payload.insert(QStringLiteral("ssid"), hotspotSsid);
+                            payload.insert(QStringLiteral("pass"), passphrase);
+                            payload.insert(QStringLiteral("host"), hotspotIp);
+                            payload.insert(QStringLiteral("port"),
+                                           int(AwayProtocol::kTcpPort));
+                            payload.insert(QStringLiteral("state"),
+                                           QStringLiteral("listening"));
+                            QString bleError;
+                            bleRunning = ble.start(
+                                QJsonDocument(payload).toJson(QJsonDocument::Compact), &bleError);
+                        }
+                        QMetaObject::invokeMethod(
+                            this,
+                            [this, ssid = hotspotSsid]() {
+                                m_hotspotActive = true;
+                                m_hotspotSsid = ssid;
+                                emit stateChanged();
+                            },
+                            Qt::QueuedConnection);
+                    }
+                }
+                if (!hotspotStarted) {
+                    if (originalCaptured && original.valid) {
+                        HotspotController::restoreAccessPoint(original, nullptr);
+                        originalCaptured = false;
+                    }
+                    if (backupSaved) {
+                        nearby.clearHotspotBackup();
+                        backupSaved = false;
+                    }
+                }
+            }
+        }
+        if (!hotspotError.isEmpty()) {
+            store.appendAudit(QStringLiteral("local"), QString(), QStringLiteral("hotspot_fallback"),
+                              QString(), false, 0, hotspotError);
+        }
+    }
 
     QTcpServer server;
     if (!server.listen(QHostAddress::AnyIPv4, AwayProtocol::kTcpPort)) {
@@ -904,8 +1228,13 @@ void AwayService::listenWorker()
     AwayDiscovery::Responder responder;
     QString discoveryError;
     responder.start(nearby.deviceId(), nearby.name(), server.serverPort(), &discoveryError);
-    postState(QStringLiteral("listening"), QStringLiteral("已开启 · 等待已信任设备"));
+    const QString listeningStatus =
+        hotspotStarted
+            ? QStringLiteral("已开启 · 热点 %1 · 等待已信任设备").arg(hotspotSsid)
+            : QStringLiteral("已开启 · 等待已信任设备");
+    postState(QStringLiteral("listening"), listeningStatus, hotspotError);
 
+    AwayProtocol::PeerRateLimiter rateLimiter;
     while (!m_listenStop.load()) {
         if (!server.waitForNewConnection(300))
             continue;
@@ -920,8 +1249,17 @@ void AwayService::listenWorker()
         options.receiveDir = recvDir;
         options.autoAcceptFiles = true;
         options.cancel = &m_listenStop;
+        options.rateLimiter = &rateLimiter;
         AwaySession *sessionPtr = nullptr;
         AwaySessionCallbacks callbacks;
+        callbacks.onRejected = [&store](const QString &peerDeviceId, const QString &,
+                                        const QString &errorCode, const QString &errorMessage) {
+            store.appendAudit(peerDeviceId.isEmpty() ? QStringLiteral("unknown") : peerDeviceId,
+                              QString(), QStringLiteral("reject"), QString(), false, 0,
+                              errorMessage.isEmpty() ? errorCode
+                                                     : errorCode + QStringLiteral("：")
+                                                           + errorMessage);
+        };
         callbacks.onState = [this, &sessionPtr](const QString &state) {
             if (!sessionPtr)
                 return;
@@ -981,7 +1319,7 @@ void AwayService::listenWorker()
         const bool stopped = m_listenStop.load();
         QMetaObject::invokeMethod(
             this,
-            [this, recorded, stopped, summary, peer]() {
+            [this, recorded, stopped, summary, peer, hotspotStarted, hotspotSsid]() {
                 m_activePeer.clear();
                 QString w;
                 m_store.load(&w);
@@ -990,7 +1328,10 @@ void AwayService::listenWorker()
                     if (!stopped)
                         m_status = QStringLiteral("已开启 · 最后：%1 · %2").arg(peer, summary);
                 } else if (!stopped && m_state == QLatin1String("listening")) {
-                    m_status = QStringLiteral("已开启 · 等待已信任设备");
+                    m_status = hotspotStarted
+                                   ? QStringLiteral("已开启 · 热点 %1 · 等待已信任设备")
+                                         .arg(hotspotSsid)
+                                   : QStringLiteral("已开启 · 等待已信任设备");
                 }
                 emit exchangesChanged();
                 emit stateChanged();
@@ -999,8 +1340,8 @@ void AwayService::listenWorker()
     }
     responder.stop();
     server.close();
-    if (m_listenStop.load())
-        postState(QStringLiteral("stopped"), QStringLiteral("已关闭"));
+    cleanupHotspot();
+    postState(QStringLiteral("stopped"), QStringLiteral("已关闭"));
 }
 
 void AwayService::sendRequest(const QString &peerIdOrName, const QString &text)
@@ -1025,6 +1366,8 @@ void AwayService::sendRequest(const QString &peerIdOrName, const QString &text)
 
 void AwayService::requestWorker(QString peer, QString text)
 {
+    ApartmentScope apartment;
+    ExecutionStateGuard powerGuard;
     auto finish = [this](bool ok, const QString &error, const QString &summary,
                          bool recorded) {
         QMetaObject::invokeMethod(
@@ -1081,100 +1424,186 @@ void AwayService::requestWorker(QString peer, QString text)
                 *errorCodeOut = QStringLiteral("target_not_trusted");
             return;
         }
-        const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
-            nearby.deviceId(), 1500, 2, nullptr, AwayProtocol::kUdpPort, true);
-        QString host;
-        quint16 port = AwayProtocol::kTcpPort;
-        for (const AwayDiscoveredPeer &candidate : peers) {
-            if (candidate.deviceId == targetDeviceId) {
-                host = candidate.host;
-                port = candidate.tcpPort;
-                break;
+
+        auto sessionWithHost = [&](const QString &host, quint16 port,
+                                   AwayRequestOutcome *out, bool *ranOut2, QString *errorOut2,
+                                   QString *codeOut2) {
+            if (ranOut2)
+                *ranOut2 = false;
+            if (out)
+                *out = AwayRequestOutcome();
+            if (errorOut2)
+                errorOut2->clear();
+            if (codeOut2)
+                codeOut2->clear();
+            QTcpSocket socket;
+            socket.setProxy(QNetworkProxy::NoProxy);
+            socket.connectToHost(host, port);
+            if (!socket.waitForConnected(8000)) {
+                if (errorOut2)
+                    *errorOut2 = QStringLiteral("连接对端失败：%1").arg(socket.errorString());
+                if (codeOut2)
+                    *codeOut2 = QStringLiteral("connect_failed");
+                return;
             }
-        }
-        if (host.isEmpty()) {
-            if (errorOut)
-                *errorOut = QStringLiteral("未在局域网发现目标设备");
-            if (errorCodeOut)
-                *errorCodeOut = QStringLiteral("peer_not_found");
+            AwaySessionOptions options;
+            const QSettings recvIni(Settings::configFile(), QSettings::IniFormat);
+            const QString configuredRecvDir =
+                recvIni.value(QStringLiteral("away.receiveDir")).toString().trimmed();
+            options.receiveDir =
+                configuredRecvDir.isEmpty() ? defaultReceiveDir() : configuredRecvDir;
+            QDir().mkpath(options.receiveDir);
+            options.autoAcceptFiles = true;
+            options.connectTimeoutMs = 8000;
+            options.cancel = &m_requestCancel;
+            options.expectedPeerDeviceId = targetDeviceId;
+            AwaySessionCallbacks callbacks;
+            callbacks.onState = [this, requested](const QString &state) {
+                QString phase;
+                if (state == QLatin1String("waiting_result"))
+                    phase = QStringLiteral("等待结果");
+                else if (state == QLatin1String("handling_request"))
+                    phase = QStringLiteral("对端执行中");
+                if (phase.isEmpty())
+                    return;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, requested, phase]() {
+                        if (!m_requestBusy.load())
+                            return;
+                        m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, phase);
+                        emit stateChanged();
+                    },
+                    Qt::QueuedConnection);
+            };
+            callbacks.onProgress = [this, requested](const AwayProtocol::Envelope &envelope) {
+                const QString text =
+                    envelope.body.value(QStringLiteral("text")).toString().left(60);
+                if (text.isEmpty())
+                    return;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, requested, text]() {
+                        if (!m_requestBusy.load())
+                            return;
+                        m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, text);
+                        emit stateChanged();
+                    },
+                    Qt::QueuedConnection);
+            };
+            AwaySession session(nearby, options, callbacks);
+            AwayRequestOutcome localOutcome;
+            const bool ran = session.runRequester(&socket, requestText, QJsonArray(),
+                                                  QStringList(), &localOutcome);
+            if (ran) {
+                const AwayExchange exchange =
+                    makeExchangeRecord(localOutcome, QStringLiteral("requester"), agentConfig);
+                saveExchangeRecord(store, exchange);
+            } else {
+                localOutcome.error = localOutcome.error.isEmpty()
+                                         ? QStringLiteral("请求失败")
+                                         : localOutcome.error;
+                const QString rejectCode = localOutcome.errorCode;
+                if (rejectCode == QStringLiteral("untrusted")
+                    || rejectCode == QStringLiteral("peer_mismatch")
+                    || rejectCode == QStringLiteral("handshake_failed")
+                    || rejectCode == QStringLiteral("rate_limited")) {
+                    store.appendAudit(targetDeviceId, QString(), QStringLiteral("reject"),
+                                      QString(), false, 0,
+                                      rejectCode + QStringLiteral("：") + localOutcome.error);
+                }
+                if (errorOut2)
+                    *errorOut2 = localOutcome.error;
+                if (codeOut2)
+                    *codeOut2 = localOutcome.errorCode;
+            }
+            if (out)
+                *out = localOutcome;
+            if (ranOut2)
+                *ranOut2 = ran;
+        };
+
+        const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
+            nearby.deviceId(), 1500, 2, &m_requestCancel, AwayProtocol::kUdpPort, true);
+        for (const AwayDiscoveredPeer &candidate : peers) {
+            if (candidate.deviceId != targetDeviceId)
+                continue;
+            sessionWithHost(candidate.host, candidate.tcpPort, outcome, ranOut, errorOut,
+                            errorCodeOut);
             return;
         }
 
-        QTcpSocket socket;
-        socket.setProxy(QNetworkProxy::NoProxy);
-        socket.connectToHost(host, port);
-        if (!socket.waitForConnected(8000)) {
-            if (errorOut)
-                *errorOut = QStringLiteral("连接对端失败：%1").arg(socket.errorString());
-            if (errorCodeOut)
-                *errorCodeOut = QStringLiteral("connect_failed");
-            return;
-        }
-        AwaySessionOptions options;
-        const QSettings recvIni(Settings::configFile(), QSettings::IniFormat);
-        const QString configuredRecvDir =
-            recvIni.value(QStringLiteral("away.receiveDir")).toString().trimmed();
-        options.receiveDir =
-            configuredRecvDir.isEmpty() ? defaultReceiveDir() : configuredRecvDir;
-        QDir().mkpath(options.receiveDir);
-        options.autoAcceptFiles = true;
-        options.connectTimeoutMs = 8000;
-        options.cancel = &m_requestCancel;
-        AwaySessionCallbacks callbacks;
-        callbacks.onState = [this, requested](const QString &state) {
-            QString phase;
-            if (state == QLatin1String("waiting_result"))
-                phase = QStringLiteral("等待结果");
-            else if (state == QLatin1String("handling_request"))
-                phase = QStringLiteral("对端执行中");
-            if (phase.isEmpty())
+        // Same-LAN discovery failed: fall back to joining a Tender-* hotspot
+        // (Away listener with hotspot fallback enabled), verify the peer
+        // identity inside the handshake, and restore the original Wi-Fi after.
+        const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 8000;
+        const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
+        bool wifiSwitched = false;
+        ScopeExit wifiGuard{[&]() {
+            if (wifiSwitched && savedWifi.valid) {
+                QString restoreError;
+                NearbyDiscovery::reconnectSavedWifi(savedWifi, 6000, &restoreError);
+            }
+        }};
+        QStringList tried;
+        QString lastError;
+        QString lastCode = QStringLiteral("peer_not_found");
+        while (!m_requestCancel.load() && QDateTime::currentMSecsSinceEpoch() < deadline) {
+            const QVector<NearbyWifiNetwork> networks =
+                scanAwayHotspotNetworks(deadline, &m_requestCancel, tried);
+            if (networks.isEmpty())
+                break;
+            const NearbyWifiNetwork chosen = networks.first();
+            tried.push_back(chosen.ssid);
+            const QString token = NearbyProtocol::tokenFromSsid(chosen.ssid);
+            if (token.isEmpty())
+                continue;
+            const QString passphrase = NearbyProtocol::deriveHotspotPassphrase(token);
+            const qint64 remaining =
+                qMax<qint64>(3000, deadline - QDateTime::currentMSecsSinceEpoch());
+            const NearbyJoinResult join = NearbyDiscovery::joinWifi(
+                chosen.ssid, passphrase, int(qMin<qint64>(remaining, 15000)));
+            if (!join.ok) {
+                lastError = join.error;
+                lastCode = QStringLiteral("hotspot_join_failed");
+                continue;
+            }
+            wifiSwitched = true;
+            const QString host =
+                join.gateway.isEmpty() ? QStringLiteral("192.168.137.1") : join.gateway;
+            AwayRequestOutcome localOutcome;
+            bool ran = false;
+            QString err;
+            QString code;
+            sessionWithHost(host, AwayProtocol::kTcpPort, &localOutcome, &ran, &err, &code);
+            if (ran) {
+                if (outcome)
+                    *outcome = localOutcome;
+                if (ranOut)
+                    *ranOut = true;
+                if (errorOut)
+                    *errorOut = err;
+                if (errorCodeOut)
+                    *errorCodeOut = code;
                 return;
-            QMetaObject::invokeMethod(
-                this,
-                [this, requested, phase]() {
-                    if (!m_requestBusy.load())
-                        return;
-                    m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, phase);
-                    emit stateChanged();
-                },
-                Qt::QueuedConnection);
-        };
-        callbacks.onProgress = [this, requested](const AwayProtocol::Envelope &envelope) {
-            const QString text =
-                envelope.body.value(QStringLiteral("text")).toString().left(60);
-            if (text.isEmpty())
-                return;
-            QMetaObject::invokeMethod(
-                this,
-                [this, requested, text]() {
-                    if (!m_requestBusy.load())
-                        return;
-                    m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, text);
-                    emit stateChanged();
-                },
-                Qt::QueuedConnection);
-        };
-        AwaySession session(nearby, options, callbacks);
-        AwayRequestOutcome localOutcome;
-        const bool ran =
-            session.runRequester(&socket, requestText, QJsonArray(), QStringList(), &localOutcome);
-        if (ran) {
-            const AwayExchange exchange =
-                makeExchangeRecord(localOutcome, QStringLiteral("requester"), agentConfig);
-            saveExchangeRecord(store, exchange);
-        } else {
-            localOutcome.error = localOutcome.error.isEmpty()
-                                     ? QStringLiteral("请求失败")
-                                     : localOutcome.error;
-            if (errorOut)
-                *errorOut = localOutcome.error;
-            if (errorCodeOut)
-                *errorCodeOut = localOutcome.errorCode;
+            }
+            lastError = err;
+            lastCode = code;
+            if (code != QStringLiteral("peer_mismatch")
+                && code != QStringLiteral("untrusted")
+                && code != QStringLiteral("handshake_failed")
+                && code != QStringLiteral("connect_failed")
+                && code != QStringLiteral("rate_limited")) {
+                break;
+            }
         }
-        if (outcome)
-            *outcome = localOutcome;
-        if (ranOut)
-            *ranOut = ran;
+        if (errorOut) {
+            *errorOut = lastError.isEmpty()
+                            ? QStringLiteral("未在局域网或 Tender 热点发现目标设备（可在对方设置开启移动热点兜底）")
+                            : lastError;
+        }
+        if (errorCodeOut)
+            *errorCodeOut = lastCode.isEmpty() ? QStringLiteral("peer_not_found") : lastCode;
     };
 
     if (AwayAgent::isConfigured(agentConfig, nullptr)) {
@@ -1257,6 +1686,8 @@ QJsonObject AwayService::probeJson(Settings &settings)
     root.insert(QStringLiteral("receiveDir"),
                 configuredDir.isEmpty() ? defaultReceiveDir() : configuredDir);
     root.insert(QStringLiteral("backupBeforeWrite"), settings.awayBackupBeforeWrite());
+    root.insert(QStringLiteral("hotspotFallback"), settings.awayHotspotFallback());
+    root.insert(QStringLiteral("hotspotBackupActive"), nearby.hasActiveHotspotBackup());
     QJsonArray peers;
     for (const NearbyPeer &peer : nearby.trustedPeers()) {
         QJsonObject item;
@@ -1271,11 +1702,14 @@ QJsonObject AwayService::probeJson(Settings &settings)
 
 AwayService::CliResult AwayService::runListenCli(const QString &directory, int seconds,
                                                  const QString &fakeLlmPath,
-                                                 const QString &outFile, quint16 port)
+                                                 const QString &outFile, quint16 port,
+                                                 bool hotspotFallback)
 {
     CliResult result;
     QElapsedTimer timer;
     timer.start();
+    ApartmentScope apartment;
+    ExecutionStateGuard powerGuard;
     const QString configDir = Settings::configDir();
     NearbyStore nearby(configDir);
     QString warning;
@@ -1291,6 +1725,13 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     store.load(&warning);
     if (store.markOpenExchangesInterrupted() > 0)
         store.save();
+    {
+        QString recoverError;
+        if (recoverHotspotBackup(nearby, &recoverError)) {
+            store.appendAudit(QStringLiteral("local"), QString(), QStringLiteral("hotspot_recover"),
+                              QString(), recoverError.isEmpty(), 0, recoverError);
+        }
+    }
 
     const QString recvDir = directory.trimmed().isEmpty() ? defaultReceiveDir() : directory;
     if (!QDir().mkpath(recvDir)) {
@@ -1320,6 +1761,95 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     }
     AwayRequestHandler handler = makeAgentHandler(agentConfig, configDir);
 
+    const bool hostWanted =
+        hotspotFallback
+        || QSettings(Settings::configFile(), QSettings::IniFormat)
+               .value(QStringLiteral("away.hotspotFallback"), false)
+               .toBool();
+    HotspotController::Backup original;
+    bool originalCaptured = false;
+    bool backupSaved = false;
+    bool hotspotStarted = false;
+    QString hotspotToken;
+    QString hotspotSsid;
+    QString hotspotIp;
+    QString hotspotError;
+    NearbyBleAdvertiser ble;
+    bool bleRunning = false;
+    bool cleaned = false;
+    auto cleanupHotspot = [&]() {
+        if (cleaned)
+            return;
+        cleaned = true;
+        if (bleRunning) {
+            ble.stop();
+            bleRunning = false;
+        }
+        if (originalCaptured && original.valid) {
+            HotspotController::restoreAccessPoint(original, nullptr);
+            originalCaptured = false;
+        }
+        if (backupSaved) {
+            nearby.clearHotspotBackup();
+            backupSaved = false;
+        }
+    };
+    ScopeExit hotspotGuard{cleanupHotspot};
+
+    if (hostWanted) {
+        QString capError;
+        original = HotspotController::captureBackup(&capError);
+        if (!original.valid) {
+            hotspotError = capError.isEmpty()
+                               ? QStringLiteral("当前设备不支持移动热点或没有可用的网络连接")
+                               : capError;
+        } else {
+            originalCaptured = true;
+            NearbyHotspotBackup backup;
+            backup.active = true;
+            backup.wasOn = original.wasOn;
+            backup.ssid = original.ssid;
+            backup.passphrase = original.passphrase;
+            if (!nearby.saveHotspotBackup(backup, &capError)) {
+                originalCaptured = false;
+                hotspotError = capError.isEmpty()
+                                   ? QStringLiteral("无法写入 nearby-hotspot-backup.json")
+                                   : capError;
+            } else {
+                backupSaved = true;
+                hotspotToken = NearbyCrypto::generateToken(NearbyProtocol::kSsidTokenLength);
+                hotspotSsid = NearbyProtocol::makeSsid(hotspotToken);
+                const QString passphrase =
+                    NearbyProtocol::deriveHotspotPassphrase(hotspotToken);
+                if (hotspotToken.isEmpty()
+                    || !HotspotController::configureAccessPoint(hotspotSsid, passphrase,
+                                                                &capError)
+                    || !HotspotController::startTethering(&capError)) {
+                    hotspotError = capError.isEmpty() ? QStringLiteral("启动移动热点失败")
+                                                      : capError;
+                } else {
+                    hotspotStarted = true;
+                    HotspotController::waitForState(true, 10000, nullptr);
+                    hotspotIp = HotspotController::hotspotIpv4();
+                }
+            }
+            if (!hotspotStarted) {
+                if (originalCaptured && original.valid) {
+                    HotspotController::restoreAccessPoint(original, nullptr);
+                    originalCaptured = false;
+                }
+                if (backupSaved) {
+                    nearby.clearHotspotBackup();
+                    backupSaved = false;
+                }
+            }
+        }
+        if (!hotspotError.isEmpty()) {
+            store.appendAudit(QStringLiteral("local"), QString(), QStringLiteral("hotspot_fallback"),
+                              QString(), false, 0, hotspotError);
+        }
+    }
+
     QTcpServer server;
     if (!server.listen(QHostAddress::AnyIPv4, port)) {
         result.error = QStringLiteral("TCP %1 监听失败：%2").arg(port).arg(server.errorString());
@@ -1332,6 +1862,28 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     }
     const quint16 actualPort = server.serverPort();
 
+    if (hotspotStarted) {
+        const bool bleEnabled = QSettings(Settings::configFile(), QSettings::IniFormat)
+                                    .value(QStringLiteral("nearby.bleRendezvous"), true)
+                                    .toBool();
+        if (bleEnabled) {
+            QJsonObject payload;
+            payload.insert(QStringLiteral("v"), NearbyProtocol::kVersion);
+            payload.insert(QStringLiteral("deviceId"), nearby.deviceId());
+            payload.insert(QStringLiteral("name"), nearby.name());
+            payload.insert(QStringLiteral("token"), hotspotToken);
+            payload.insert(QStringLiteral("ssid"), hotspotSsid);
+            payload.insert(QStringLiteral("pass"),
+                           NearbyProtocol::deriveHotspotPassphrase(hotspotToken));
+            payload.insert(QStringLiteral("host"), hotspotIp);
+            payload.insert(QStringLiteral("port"), int(actualPort));
+            payload.insert(QStringLiteral("state"), QStringLiteral("listening"));
+            QString bleError;
+            bleRunning = ble.start(QJsonDocument(payload).toJson(QJsonDocument::Compact),
+                                   &bleError);
+        }
+    }
+
     AwayDiscovery::Responder responder;
     QString discoveryError;
     const bool discovery =
@@ -1342,6 +1894,7 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     const qint64 deadlineMs = QDateTime::currentMSecsSinceEpoch() + qint64(safeSeconds) * 1000;
     QString lastError;
     QString lastCode;
+    AwayProtocol::PeerRateLimiter rateLimiter;
 
     while (QDateTime::currentMSecsSinceEpoch() < deadlineMs) {
         const qint64 remaining = deadlineMs - QDateTime::currentMSecsSinceEpoch();
@@ -1356,7 +1909,17 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
         options.receiveDir = recvDir;
         options.autoAcceptFiles = true;
         options.overallDeadlineMs = deadlineMs;
-        AwaySession session(nearby, options);
+        options.rateLimiter = &rateLimiter;
+        AwaySessionCallbacks callbacks;
+        callbacks.onRejected = [&store](const QString &peerDeviceId, const QString &,
+                                        const QString &errorCode, const QString &errorMessage) {
+            store.appendAudit(peerDeviceId.isEmpty() ? QStringLiteral("unknown") : peerDeviceId,
+                              QString(), QStringLiteral("reject"), QString(), false, 0,
+                              errorMessage.isEmpty() ? errorCode
+                                                     : errorCode + QStringLiteral("：")
+                                                           + errorMessage);
+        };
+        AwaySession session(nearby, options, callbacks);
         AwayListenOutcome outcome;
         session.runExecutor(socket, handler, &outcome);
         delete socket;
@@ -1374,10 +1937,19 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
             result.json.insert(QStringLiteral("discovery"), discovery);
             if (!discoveryError.isEmpty())
                 result.json.insert(QStringLiteral("discoveryError"), discoveryError);
+            result.json.insert(QStringLiteral("hotspot"), hotspotStarted);
+            if (hotspotStarted) {
+                result.json.insert(QStringLiteral("hotspotSsid"), hotspotSsid);
+                result.json.insert(QStringLiteral("hotspotIp"), hotspotIp);
+            }
+            if (!hotspotError.isEmpty())
+                result.json.insert(QStringLiteral("hotspotError"), hotspotError);
+            result.json.insert(QStringLiteral("ble"), bleRunning);
             result.json.insert(QStringLiteral("summary"), exchange.summary);
             result.json.insert(QStringLiteral("exchange"), outcomeToJson(outcome.request));
             responder.stop();
             server.close();
+            cleanupHotspot();
             QString outError;
             if (!writeJsonOut(outFile, result.json, &outError)) {
                 result.ok = false;
@@ -1390,6 +1962,7 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     }
     responder.stop();
     server.close();
+    cleanupHotspot();
 
     result.ok = false;
     result.error = lastError.isEmpty() ? QStringLiteral("等待超时（未收到请求）") : lastError;
@@ -1404,6 +1977,14 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     result.json.insert(QStringLiteral("discovery"), discovery);
     if (!discoveryError.isEmpty())
         result.json.insert(QStringLiteral("discoveryError"), discoveryError);
+    result.json.insert(QStringLiteral("hotspot"), hotspotStarted);
+    if (hotspotStarted) {
+        result.json.insert(QStringLiteral("hotspotSsid"), hotspotSsid);
+        result.json.insert(QStringLiteral("hotspotIp"), hotspotIp);
+    }
+    if (!hotspotError.isEmpty())
+        result.json.insert(QStringLiteral("hotspotError"), hotspotError);
+    result.json.insert(QStringLiteral("ble"), bleRunning);
     writeJsonOut(outFile, result.json, nullptr);
     return result;
 }
@@ -1412,11 +1993,14 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
                                                   const QString &host, int seconds,
                                                   const QString &fakeLlmPath,
                                                   const QString &outFile,
-                                                  const QStringList &sendFiles, quint16 port)
+                                                  const QStringList &sendFiles, quint16 port,
+                                                  bool preferHotspot)
 {
     CliResult result;
     QElapsedTimer timer;
     timer.start();
+    ApartmentScope apartment;
+    ExecutionStateGuard powerGuard;
     const QString configDir = Settings::configDir();
     NearbyStore nearby(configDir);
     QString warning;
@@ -1459,6 +2043,10 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
     const bool fakeMode = !fakeLlmPath.trimmed().isEmpty();
     const AwayAgentConfig summaryConfig = fakeMode ? AwayAgentConfig() : realConfig;
 
+    QString usedPath;
+    QString usedHotspotSsid;
+    bool usedWifiRestored = true;
+
     auto performRequest = [&](const QString &peerSpec, const QString &reqText,
                               const QStringList &filesToSend,
                               AwayRequestOutcome *outcomeOut, QString *errorOut,
@@ -1470,115 +2058,226 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
             errorOut->clear();
         if (codeOut)
             codeOut->clear();
-        QString connectHost = host.trimmed();
-        quint16 connectPort = port;
-        QString targetDeviceId;
+        usedPath.clear();
+        usedHotspotSsid.clear();
+        usedWifiRestored = true;
         const QString wanted =
             peerSpec.trimmed().isEmpty() ? target.trimmed() : peerSpec.trimmed();
-        if (connectHost.isEmpty()) {
-            bool foundTrusted = false;
-            for (const NearbyPeer &peer : nearby.trustedPeers()) {
-                if (wanted.isEmpty() || peer.deviceId == wanted
-                    || peer.name.compare(wanted, Qt::CaseInsensitive) == 0) {
-                    targetDeviceId = peer.deviceId;
-                    foundTrusted = true;
+        QString targetDeviceId;
+        bool foundTrusted = false;
+        for (const NearbyPeer &peer : nearby.trustedPeers()) {
+            if (wanted.isEmpty() || peer.deviceId == wanted
+                || peer.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+                targetDeviceId = peer.deviceId;
+                foundTrusted = true;
+                break;
+            }
+        }
+        if (!foundTrusted) {
+            if (errorOut)
+                *errorOut = wanted.isEmpty() ? QStringLiteral("没有已信任设备")
+                                             : QStringLiteral("目标设备不在信任列表中");
+            if (codeOut)
+                *codeOut = QStringLiteral("target_not_trusted");
+            return false;
+        }
+
+        auto sessionWithHost = [&](const QString &connectHost, quint16 connectPort,
+                                   AwayRequestOutcome *out, bool *ranOut, QString *errorOut2,
+                                   QString *codeOut2) {
+            if (ranOut)
+                *ranOut = false;
+            if (out)
+                *out = AwayRequestOutcome();
+            if (errorOut2)
+                errorOut2->clear();
+            if (codeOut2)
+                codeOut2->clear();
+            if (hostOut)
+                *hostOut = connectHost;
+            if (portOut)
+                *portOut = connectPort;
+            QTcpSocket socket;
+            socket.setProxy(QNetworkProxy::NoProxy);
+            bool connected = false;
+            for (int attempt = 0; attempt < 2 && !connected; ++attempt) {
+                const qint64 remaining = deadlineMs - QDateTime::currentMSecsSinceEpoch();
+                if (remaining <= 0)
                     break;
+                socket.connectToHost(connectHost, connectPort);
+                const int waitMs = int(qMin<qint64>(remaining, 8000));
+                connected = socket.waitForConnected(waitMs);
+                if (!connected && attempt == 0)
+                    QThread::msleep(300);
+            }
+            if (!connected) {
+                if (errorOut2) {
+                    *errorOut2 = QStringLiteral("连接对端 %1:%2 失败：%3")
+                                     .arg(connectHost)
+                                     .arg(connectPort)
+                                     .arg(socket.errorString());
                 }
+                if (codeOut2)
+                    *codeOut2 = QStringLiteral("connect_failed");
+                return;
             }
-            if (!foundTrusted) {
-                if (errorOut)
-                    *errorOut = wanted.isEmpty() ? QStringLiteral("没有已信任设备")
-                                                 : QStringLiteral("目标设备不在信任列表中");
-                if (codeOut)
-                    *codeOut = QStringLiteral("target_not_trusted");
-                return false;
+
+            const QSettings ini(Settings::configFile(), QSettings::IniFormat);
+            const QString configuredDir =
+                ini.value(QStringLiteral("away.receiveDir")).toString().trimmed();
+            const QString recvDir = configuredDir.isEmpty() ? defaultReceiveDir()
+                                                            : configuredDir;
+            QDir().mkpath(recvDir);
+            AwaySessionOptions options;
+            options.receiveDir = recvDir;
+            options.autoAcceptFiles = true;
+            options.overallDeadlineMs = deadlineMs;
+            options.expectedPeerDeviceId = targetDeviceId;
+            AwaySessionCallbacks callbacks;
+            AwaySession session(nearby, options, callbacks);
+            AwayRequestOutcome localOutcome;
+            const bool ran =
+                session.runRequester(&socket, reqText, QJsonArray(), filesToSend, &localOutcome);
+            if (ran) {
+                const AwayExchange exchange =
+                    makeExchangeRecord(localOutcome, QStringLiteral("requester"), summaryConfig);
+                saveExchangeRecord(store, exchange);
             }
+            if (out)
+                *out = localOutcome;
+            if (ranOut)
+                *ranOut = ran;
+            if (!ran) {
+                const QString rejectCode = localOutcome.errorCode;
+                if (rejectCode == QStringLiteral("untrusted")
+                    || rejectCode == QStringLiteral("peer_mismatch")
+                    || rejectCode == QStringLiteral("handshake_failed")
+                    || rejectCode == QStringLiteral("rate_limited")) {
+                    store.appendAudit(targetDeviceId, QString(), QStringLiteral("reject"),
+                                      QString(), false, 0,
+                                      rejectCode
+                                          + QStringLiteral("：")
+                                          + (localOutcome.error.isEmpty()
+                                                 ? QStringLiteral("请求失败")
+                                                 : localOutcome.error));
+                }
+                if (errorOut2)
+                    *errorOut2 = localOutcome.error.isEmpty() ? QStringLiteral("请求失败")
+                                                             : localOutcome.error;
+                if (codeOut2)
+                    *codeOut2 = localOutcome.errorCode;
+                return;
+            }
+            if (!localOutcome.ok && errorOut2) {
+                *errorOut2 = localOutcome.error.isEmpty() ? QStringLiteral("请求未成功")
+                                                         : localOutcome.error;
+            }
+            if (!localOutcome.ok && codeOut2)
+                *codeOut2 = localOutcome.errorCode;
+        };
+
+        const QString directHost = host.trimmed();
+        if (!directHost.isEmpty()) {
+            usedPath = QStringLiteral("direct");
+            bool ran = false;
+            sessionWithHost(directHost, port, outcomeOut, &ran, errorOut, codeOut);
+            return ran;
+        }
+
+        if (!preferHotspot) {
             const std::atomic<bool> noCancel{false};
             const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
                 nearby.deviceId(), 1500, 2, &noCancel, AwayProtocol::kUdpPort, true);
             for (const AwayDiscoveredPeer &peer : peers) {
-                if (peer.deviceId == targetDeviceId) {
-                    connectHost = peer.host;
-                    connectPort = peer.tcpPort;
-                    break;
-                }
-            }
-            if (connectHost.isEmpty()) {
-                if (errorOut)
-                    *errorOut =
-                        QStringLiteral("未在局域网发现目标设备（可先用 --away-host 指定 IP）");
-                if (codeOut)
-                    *codeOut = QStringLiteral("peer_not_found");
-                return false;
+                if (peer.deviceId != targetDeviceId)
+                    continue;
+                usedPath = QStringLiteral("lan");
+                bool ran = false;
+                sessionWithHost(peer.host, peer.tcpPort, outcomeOut, &ran, errorOut, codeOut);
+                return ran;
             }
         }
-        if (hostOut)
-            *hostOut = connectHost;
-        if (portOut)
-            *portOut = connectPort;
 
-        QTcpSocket socket;
-        socket.setProxy(QNetworkProxy::NoProxy);
-        bool connected = false;
-        for (int attempt = 0; attempt < 2 && !connected; ++attempt) {
-            const qint64 remaining = deadlineMs - QDateTime::currentMSecsSinceEpoch();
-            if (remaining <= 0)
+        // Hotspot fallback: scan Tender-* SSIDs, join, connect to the hotspot
+        // gateway, verify the expected peer deviceId in the handshake, then
+        // restore the original Wi-Fi.
+        usedPath = QStringLiteral("hotspot");
+        const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
+        bool wifiSwitched = false;
+        auto restoreWifi = [&]() {
+            if (!wifiSwitched)
+                return;
+            wifiSwitched = false;
+            if (savedWifi.valid) {
+                QString restoreError;
+                usedWifiRestored =
+                    NearbyDiscovery::reconnectSavedWifi(savedWifi, 6000, &restoreError);
+            } else {
+                usedWifiRestored = true;
+            }
+        };
+        ScopeExit wifiGuard{restoreWifi};
+        QStringList tried;
+        QString lastError;
+        QString lastCode = QStringLiteral("peer_not_found");
+        bool reached = false;
+        while (QDateTime::currentMSecsSinceEpoch() < deadlineMs) {
+            const QVector<NearbyWifiNetwork> networks =
+                scanAwayHotspotNetworks(deadlineMs, nullptr, tried);
+            if (networks.isEmpty())
                 break;
-            socket.connectToHost(connectHost, connectPort);
-            const int waitMs = int(qMin<qint64>(remaining, 8000));
-            connected = socket.waitForConnected(waitMs);
-            if (!connected && attempt == 0)
-                QThread::msleep(300);
+            const NearbyWifiNetwork chosen = networks.first();
+            tried.push_back(chosen.ssid);
+            const QString token = NearbyProtocol::tokenFromSsid(chosen.ssid);
+            if (token.isEmpty())
+                continue;
+            const QString passphrase = NearbyProtocol::deriveHotspotPassphrase(token);
+            const qint64 remaining =
+                qMax<qint64>(3000, deadlineMs - QDateTime::currentMSecsSinceEpoch());
+            const NearbyJoinResult join = NearbyDiscovery::joinWifi(
+                chosen.ssid, passphrase, int(qMin<qint64>(remaining, 15000)));
+            if (!join.ok) {
+                lastError = join.error;
+                lastCode = QStringLiteral("hotspot_join_failed");
+                continue;
+            }
+            wifiSwitched = true;
+            usedHotspotSsid = chosen.ssid;
+            const QString connectHost =
+                join.gateway.isEmpty() ? QStringLiteral("192.168.137.1") : join.gateway;
+            bool ran = false;
+            QString stepError;
+            QString stepCode;
+            sessionWithHost(connectHost, port, outcomeOut, &ran, &stepError, &stepCode);
+            if (ran) {
+                if (errorOut)
+                    *errorOut = stepError;
+                if (codeOut)
+                    *codeOut = stepCode;
+                reached = true;
+                break;
+            }
+            lastError = stepError;
+            lastCode = stepCode;
+            if (stepCode != QStringLiteral("peer_mismatch")
+                && stepCode != QStringLiteral("untrusted")
+                && stepCode != QStringLiteral("handshake_failed")
+                && stepCode != QStringLiteral("connect_failed")
+                && stepCode != QStringLiteral("rate_limited")) {
+                break;
+            }
         }
-        if (!connected) {
+        restoreWifi();
+        if (!reached) {
             if (errorOut) {
-                *errorOut = QStringLiteral("连接对端 %1:%2 失败：%3")
-                                .arg(connectHost)
-                                .arg(connectPort)
-                                .arg(socket.errorString());
+                *errorOut = lastError.isEmpty()
+                                ? QStringLiteral("未在局域网或 Tender 热点发现目标设备（可先用 --away-host 指定 IP）")
+                                : lastError;
             }
             if (codeOut)
-                *codeOut = QStringLiteral("connect_failed");
-            return false;
+                *codeOut = lastCode.isEmpty() ? QStringLiteral("peer_not_found") : lastCode;
         }
-
-        const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-        const QString configuredDir =
-            ini.value(QStringLiteral("away.receiveDir")).toString().trimmed();
-        const QString recvDir = configuredDir.isEmpty() ? defaultReceiveDir() : configuredDir;
-        QDir().mkpath(recvDir);
-        AwaySessionOptions options;
-        options.receiveDir = recvDir;
-        options.autoAcceptFiles = true;
-        options.overallDeadlineMs = deadlineMs;
-        AwaySessionCallbacks callbacks;
-        AwaySession session(nearby, options, callbacks);
-        AwayRequestOutcome localOutcome;
-        const bool ran =
-            session.runRequester(&socket, reqText, QJsonArray(), filesToSend, &localOutcome);
-        if (ran) {
-            const AwayExchange exchange =
-                makeExchangeRecord(localOutcome, QStringLiteral("requester"), summaryConfig);
-            saveExchangeRecord(store, exchange);
-        }
-        if (outcomeOut)
-            *outcomeOut = localOutcome;
-        if (!ran) {
-            if (errorOut)
-                *errorOut = localOutcome.error.isEmpty() ? QStringLiteral("请求失败")
-                                                         : localOutcome.error;
-            if (codeOut)
-                *codeOut = localOutcome.errorCode;
-            return false;
-        }
-        if (!localOutcome.ok) {
-            if (errorOut)
-                *errorOut = localOutcome.error.isEmpty() ? QStringLiteral("请求未成功")
-                                                         : localOutcome.error;
-            if (codeOut)
-                *codeOut = localOutcome.errorCode;
-        }
-        return true;
+        return reached;
     };
 
     if (fakeMode) {
@@ -1643,6 +2342,10 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
         json.insert(QStringLiteral("agentRequestText"), turn.requestText);
         json.insert(QStringLiteral("host"), agentHost.isEmpty() ? host.trimmed() : agentHost);
         json.insert(QStringLiteral("port"), int(agentPort));
+        json.insert(QStringLiteral("networkPath"), usedPath);
+        if (!usedHotspotSsid.isEmpty())
+            json.insert(QStringLiteral("hotspotSsid"), usedHotspotSsid);
+        json.insert(QStringLiteral("wifiRestored"), usedWifiRestored);
         json.insert(QStringLiteral("elapsedMs"), double(timer.elapsed()));
         result.json = json;
         QString outError;
@@ -1674,6 +2377,10 @@ AwayService::CliResult AwayService::runRequestCli(const QString &target, const Q
                                             : outcome.errorCode);
     json.insert(QStringLiteral("host"), connectHost);
     json.insert(QStringLiteral("port"), int(connectPort));
+    json.insert(QStringLiteral("networkPath"), usedPath);
+    if (!usedHotspotSsid.isEmpty())
+        json.insert(QStringLiteral("hotspotSsid"), usedHotspotSsid);
+    json.insert(QStringLiteral("wifiRestored"), usedWifiRestored);
     json.insert(QStringLiteral("elapsedMs"), double(timer.elapsed()));
     result.json = json;
     QString outError;

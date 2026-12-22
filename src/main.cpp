@@ -494,6 +494,9 @@ int main(int argc, char **argv)
     QCommandLineOption awaySendOpt(QStringLiteral("away-send"),
                                    QStringLiteral("File to send to the executor before --away-request (repeatable)"),
                                    QStringLiteral("file"));
+    QCommandLineOption awayHotspotOpt(
+        QStringLiteral("away-hotspot"),
+        QStringLiteral("Use Tender hotspot fallback (listen: keep hotspot; request: join hotspot instead of LAN discovery)"));
     QCommandLineOption voiceTranscribeOpt(QStringLiteral("voice-transcribe"),
                                           QStringLiteral("Run local voice VAD+ASR+punctuation on a WAV file"),
                                           QStringLiteral("wav"));
@@ -556,7 +559,8 @@ int main(int argc, char **argv)
                        voiceTranscribeOpt, voiceProbeOutOpt, voiceInjectFileOpt,
                        voiceInjectDelayOpt, voiceInjectOutOpt, voiceStartOpt, voiceStartWavOpt});
     parser.addOptions({awayProbeOpt, awayListenOpt, awayRequestOpt, awayTextOpt, awayHostOpt,
-                       awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt});
+                       awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt,
+                       awayHotspotOpt});
     parser.process(app);
 
     if (parser.isSet(restoreOpt)) {
@@ -1277,8 +1281,9 @@ int main(int argc, char **argv)
             const QString dir = parser.isSet(awayDirOpt) ? parser.value(awayDirOpt) : QString();
             const int seconds = parser.isSet(awaySecondsOpt) ? parser.value(awaySecondsOpt).toInt() : 0;
             const QString fake = parser.isSet(awayFakeLlmOpt) ? parser.value(awayFakeLlmOpt) : QString();
+            const bool hotspot = parser.isSet(awayHotspotOpt);
             const AwayService::CliResult result =
-                AwayService::runListenCli(dir, seconds, fake, probeOut, port);
+                AwayService::runListenCli(dir, seconds, fake, probeOut, port, hotspot);
             if (probeOut.isEmpty()) {
                 fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
             } else if (!result.ok) {
@@ -1296,9 +1301,10 @@ int main(int argc, char **argv)
         const QString fake = parser.isSet(awayFakeLlmOpt) ? parser.value(awayFakeLlmOpt) : QString();
         const int seconds = parser.isSet(awaySecondsOpt) ? parser.value(awaySecondsOpt).toInt() : 0;
         const QString host = parser.isSet(awayHostOpt) ? parser.value(awayHostOpt) : QString();
+        const bool hotspot = parser.isSet(awayHotspotOpt);
         const AwayService::CliResult result = AwayService::runRequestCli(
             parser.value(awayRequestOpt), parser.value(awayTextOpt), host, seconds, fake, probeOut,
-            sendFiles, port);
+            sendFiles, port, hotspot);
         if (probeOut.isEmpty()) {
             fputs(QJsonDocument(result.json).toJson(QJsonDocument::Indented).constData(), stdout);
         } else if (!result.ok) {
@@ -1548,18 +1554,40 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
+        AwayService *away = controller.awayService();
+        auto syncHotspotBusy = [nearby, away, &systemStatus]() {
+            const bool nearbyBusy =
+                nearby && nearby->busy() && nearby->role() == QStringLiteral("receive");
+            const bool awayBusy =
+                away && (away->enabled() || away->listening() || away->hotspotActive());
+            systemStatus.setHotspotExternalBusy(nearbyBusy || awayBusy);
+        };
         QObject::connect(nearby, &NearbyTransferService::activeChanged, &systemStatus,
-                         [nearby, &systemStatus]() {
-                             systemStatus.setHotspotExternalBusy(
-                                 nearby->busy() && nearby->role() == QStringLiteral("receive"));
-                         });
+                         [syncHotspotBusy]() { syncHotspotBusy(); });
+        if (away) {
+            QObject::connect(away, &AwayService::stateChanged, &systemStatus,
+                             [syncHotspotBusy]() { syncHotspotBusy(); });
+            QObject::connect(away, &AwayService::configChanged, &systemStatus,
+                             [syncHotspotBusy]() { syncHotspotBusy(); });
+        }
         QObject::connect(nearby, &NearbyTransferService::stateChanged, &systemStatus,
-                         [nearby, &systemStatus]() {
+                         [nearby, away, &systemStatus]() {
                              if (nearby->state() == QStringLiteral("done")
                                  || nearby->state() == QStringLiteral("error")
                                  || nearby->state() == QStringLiteral("idle"))
                                  systemStatus.refreshHotspot();
+                             if (away && (away->state() == QStringLiteral("stopped")
+                                          || away->state() == QStringLiteral("error")))
+                                 systemStatus.refreshHotspot();
                          });
+        if (away) {
+            QObject::connect(away, &AwayService::stateChanged, &systemStatus,
+                             [away, &systemStatus]() {
+                                 if (away->state() == QStringLiteral("stopped")
+                                     || away->state() == QStringLiteral("listening"))
+                                     systemStatus.refreshHotspot();
+                             });
+        }
     }
 
     if (!parser.isSet(noHookOpt))

@@ -104,7 +104,11 @@ AwaySession::AwaySession(NearbyStore &nearbyStore, const AwaySessionOptions &opt
 {
 }
 
-AwaySession::~AwaySession() = default;
+AwaySession::~AwaySession()
+{
+    if (m_rateLimitHeld && m_options.rateLimiter)
+        m_options.rateLimiter->closeExchange(m_peerDeviceId);
+}
 
 qint64 AwaySession::nowMs() const
 {
@@ -143,9 +147,17 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
     m_io = std::make_unique<SocketIo>(m_socket, m_options.cancel);
     HandshakeResult hs = performHandshake(*m_io, m_store, requesterSide);
     if (!hs.ok) {
+        m_peerDeviceId = hs.peerDeviceId;
+        m_peerName = hs.peerName;
+        const bool keyMismatch = !hs.peerDeviceId.isEmpty()
+                                 && hs.error.contains(QStringLiteral("公钥"));
+        m_lastErrorCode = keyMismatch ? QStringLiteral("untrusted")
+                                      : QStringLiteral("handshake_failed");
+        const QString message = hs.error.isEmpty() ? QStringLiteral("握手失败") : hs.error;
         if (error)
-            *error = hs.error.isEmpty() ? QStringLiteral("握手失败") : hs.error;
-        m_lastErrorCode = QStringLiteral("handshake_failed");
+            *error = message;
+        if (m_callbacks.onRejected)
+            m_callbacks.onRejected(m_peerDeviceId, m_peerName, m_lastErrorCode, message);
         return false;
     }
     m_peerDeviceId = hs.peerDeviceId;
@@ -154,19 +166,42 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
     m_codec = std::make_unique<FrameCodec>(
         FrameCodec{hs.keyC2S, hs.keyS2C, requesterSide});
 
-    if (!hs.peerTrusted) {
-        // Send one best-effort encrypted error before disconnecting. Both sides
-        // may abort at once; failure to send is harmless.
+    auto rejectEncrypted = [&](const QString &code, const QString &message, const QString &text) {
         QJsonObject notice;
         notice.insert(QStringLiteral("type"), QStringLiteral("error"));
-        notice.insert(QStringLiteral("code"), QStringLiteral("untrusted"));
-        notice.insert(QStringLiteral("message"), QStringLiteral("device is not trusted"));
+        notice.insert(QStringLiteral("code"), code);
+        notice.insert(QStringLiteral("message"), message);
         sendJson(*m_io, *m_codec, notice, 3000);
         m_socket->disconnectFromHost();
         if (error)
-            *error = QStringLiteral("对端设备未受信任，已拒绝");
-        m_lastErrorCode = QStringLiteral("untrusted");
+            *error = text;
+        m_lastErrorCode = code;
+        if (m_callbacks.onRejected)
+            m_callbacks.onRejected(m_peerDeviceId, m_peerName, code, text);
+    };
+
+    if (!hs.peerTrusted) {
+        // Send one best-effort encrypted error before disconnecting. Both sides
+        // may abort at once; failure to send is harmless.
+        rejectEncrypted(QStringLiteral("untrusted"), QStringLiteral("device is not trusted"),
+                        QStringLiteral("对端设备未受信任，已拒绝"));
         return false;
+    }
+    if (!m_options.expectedPeerDeviceId.isEmpty()
+        && m_peerDeviceId != m_options.expectedPeerDeviceId) {
+        rejectEncrypted(QStringLiteral("peer_mismatch"), QStringLiteral("peer identity mismatch"),
+                        QStringLiteral("目标设备身份不匹配，已拒绝"));
+        return false;
+    }
+    if (m_options.rateLimiter) {
+        QString reason;
+        if (!m_options.rateLimiter->tryOpenExchange(m_peerDeviceId, nowMs(), &reason)) {
+            rejectEncrypted(QStringLiteral("rate_limited"),
+                            reason.isEmpty() ? QStringLiteral("rate limited") : reason,
+                            reason.isEmpty() ? QStringLiteral("对端请求过于频繁，已限流") : reason);
+            return false;
+        }
+        m_rateLimitHeld = true;
     }
 
     QJsonObject confirm;
@@ -193,11 +228,18 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
         return false;
     }
     const QString replyType = peerConfirm.value(QStringLiteral("type")).toString();
-    if (replyType == QLatin1String("error")
-        && peerConfirm.value(QStringLiteral("code")).toString() == QLatin1String("untrusted")) {
+    if (replyType == QLatin1String("error")) {
+        const QString code = peerConfirm.value(QStringLiteral("code")).toString();
+        if (code == QLatin1String("untrusted")) {
+            if (error)
+                *error = QStringLiteral("对端未信任本机设备，已拒绝");
+            m_lastErrorCode = QStringLiteral("untrusted");
+            return false;
+        }
+        const QString message = peerConfirm.value(QStringLiteral("message")).toString();
         if (error)
-            *error = QStringLiteral("对端未信任本机设备，已拒绝");
-        m_lastErrorCode = QStringLiteral("untrusted");
+            *error = message.isEmpty() ? QStringLiteral("对端拒绝连接") : message;
+        m_lastErrorCode = code.isEmpty() ? QStringLiteral("protocol_violation") : code;
         return false;
     }
     if (replyType != QLatin1String("confirm")
@@ -386,8 +428,28 @@ bool AwaySession::receiveEnvelopeFromFrame(const NearbyProtocol::Frame &frame,
     }
     if (!admitEnvelope(envelope, accepted, error))
         return false;
-    if (accepted && *accepted && out)
-        *out = envelope;
+    if (accepted && *accepted) {
+        const AwayProtocol::MessageKind kind = envelope.kind();
+        const bool agentControl = kind == AwayProtocol::MessageKind::Request
+                                  || kind == AwayProtocol::MessageKind::Progress
+                                  || kind == AwayProtocol::MessageKind::Result
+                                  || kind == AwayProtocol::MessageKind::Error
+                                  || kind == AwayProtocol::MessageKind::Ack;
+        if (agentControl && m_options.rateLimiter && m_rateLimitHeld) {
+            QString reason;
+            if (!m_options.rateLimiter->allowControl(m_peerDeviceId, nowMs(), &reason)) {
+                sendTerminalError(QStringLiteral("rate_limited"),
+                                  reason.isEmpty() ? QStringLiteral("对端控制消息过于频繁")
+                                                   : reason);
+                if (error)
+                    *error = reason.isEmpty() ? QStringLiteral("对端控制消息过于频繁") : reason;
+                m_lastErrorCode = QStringLiteral("rate_limited");
+                return false;
+            }
+        }
+        if (out)
+            *out = envelope;
+    }
     return true;
 }
 

@@ -244,7 +244,11 @@ Rectangle {
                             if ((Away.trustedPeers || []).length === 0)
                                 return "需要先配对已信任设备：请到「附近传输」与另一台电脑完成配对。"
                             if (Away.enabled)
-                                return Away.listening ? "已开启 · 等待已信任设备" : (Away.statusText.length > 0 ? Away.statusText : "正在开启…")
+                                return Away.listening
+                                        ? (Away.hotspotActive && Away.hotspotSsid.length > 0
+                                           ? "已开启 · 热点 " + Away.hotspotSsid + " · 等待已信任设备"
+                                           : "已开启 · 等待已信任设备")
+                                        : (Away.statusText.length > 0 ? Away.statusText : "正在开启…")
                             return "已关闭 · 点击右侧开关开启（开启前会确认）"
                         }
                         color: Expressive.contentLight

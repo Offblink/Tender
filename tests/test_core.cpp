@@ -310,6 +310,7 @@ private slots:
     void awayDiscoveryProtocolAndUdpLoopback();
     void awaySessionLoopbackTransfer();
     void awaySessionUntrustedAndResume();
+    void awaySessionExpectedPeerRateLimitAndReject();
     void awayToolsPathAndReadWrite();
     void awayToolsMoveCopyRenameDelete();
     void awayToolsSearchAndErrors();
@@ -597,6 +598,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.awayApiUrl(), QString());
         QCOMPARE(s.awayModel(), QString());
         QCOMPARE(s.awayBackupBeforeWrite(), true);
+        QCOMPARE(s.awayHotspotFallback(), false);
         QCOMPARE(s.awayReceiveDir(), QString());
         QCOMPARE(s.awayLastPeerId(), QString());
 
@@ -612,6 +614,7 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setAwayApiUrl(QStringLiteral("  http://127.0.0.1:8080/v1/chat/completions  "));
         s.setAwayModel(QStringLiteral("  demo-model  "));
         s.setAwayBackupBeforeWrite(false);
+        s.setAwayHotspotFallback(true);
         s.setAwayReceiveDir(QStringLiteral("  C:\\AwayIn  "));
         s.setAwayLastPeerId(QStringLiteral("  peer-1  "));
         s.setStartAppOrder({QStringLiteral("b"), QStringLiteral("a"),
@@ -662,6 +665,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.awayApiUrl(), QStringLiteral("http://127.0.0.1:8080/v1/chat/completions"));
         QCOMPARE(s2.awayModel(), QStringLiteral("demo-model"));
         QCOMPARE(s2.awayBackupBeforeWrite(), false);
+        QCOMPARE(s2.awayHotspotFallback(), true);
         QCOMPARE(s2.awayReceiveDir(), QStringLiteral("C:\\AwayIn"));
         QCOMPARE(s2.awayLastPeerId(), QStringLiteral("peer-1"));
         QCOMPARE(s2.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
@@ -9040,7 +9044,9 @@ AwayLoopbackRun runAwayLoopback(NearbyStore &storeExecutor, NearbyStore &storeRe
                                 const QString &executorDir, const QString &requesterDir,
                                 const QString &text, const QStringList &requesterFiles,
                                 const AwayRequestHandler &handler,
-                                const AwaySessionOptions &requesterExtra = AwaySessionOptions())
+                                const AwaySessionOptions &requesterExtra = AwaySessionOptions(),
+                                const AwaySessionCallbacks &executorCallbacks = AwaySessionCallbacks(),
+                                const AwaySessionOptions &executorExtra = AwaySessionOptions())
 {
     AwayLoopbackRun out;
     std::mutex mutex;
@@ -9068,11 +9074,12 @@ AwayLoopbackRun runAwayLoopback(NearbyStore &storeExecutor, NearbyStore &storeRe
         QTcpSocket *sock = srv.nextPendingConnection();
         if (!sock)
             return;
-        AwaySessionOptions options;
+        AwaySessionOptions options = executorExtra;
         options.receiveDir = executorDir;
         options.autoAcceptFiles = true;
-        options.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
-        AwaySession session(storeExecutor, options);
+        if (options.overallDeadlineMs <= 0)
+            options.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+        AwaySession session(storeExecutor, options, executorCallbacks);
         out.executorRan = session.runExecutor(sock, handler, &out.executor);
         delete sock;
     });
@@ -9464,6 +9471,164 @@ void TestCore::awaySessionUntrustedAndResume()
         QCOMPARE(QString::fromLatin1(hasher.finish().toHex()),
                  QString::fromLatin1(NearbyCrypto::sha256(content).toHex()));
         QVERIFY(awayTenderPartFiles(executorDir).isEmpty());
+    }
+}
+
+void TestCore::awaySessionExpectedPeerRateLimitAndReject()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.path();
+
+    // ---- Requester rejects a trusted-but-wrong peer before sending request ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("peer-a")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("peer-b")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        QVERIFY(storeA.trustPeer(storeB.deviceId(), QStringLiteral("PC-B"),
+                                 storeB.publicKeyBlob()));
+        QVERIFY(storeB.trustPeer(storeA.deviceId(), QStringLiteral("PC-A"),
+                                 storeA.publicKeyBlob()));
+        int handlerCalls = 0;
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            ++handlerCalls;
+            AwayHandlerReply reply;
+            reply.ok = true;
+            reply.reply = QStringLiteral("should-not-run");
+            return reply;
+        };
+        AwaySessionOptions requesterExtra;
+        requesterExtra.expectedPeerDeviceId = QStringLiteral("00000000deadbeef");
+        const AwayLoopbackRun run = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-pa")),
+            QDir(base).filePath(QStringLiteral("recv-pb")), QStringLiteral("hello"), {},
+            handler, requesterExtra);
+        QVERIFY(!run.requesterRan);
+        QVERIFY(!run.executorRan);
+        QCOMPARE(run.requester.errorCode, QStringLiteral("peer_mismatch"));
+        QCOMPARE(run.executor.errorCode, QStringLiteral("peer_mismatch"));
+        QCOMPARE(handlerCalls, 0);
+    }
+
+    // ---- Untrusted device triggers onRejected with its authenticated deviceId ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("untrusted-a2")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("untrusted-b2")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        QString rejectedPeer;
+        QString rejectedCode;
+        AwaySessionCallbacks executorCallbacks;
+        executorCallbacks.onRejected = [&](const QString &peerDeviceId, const QString &,
+                                           const QString &errorCode, const QString &) {
+            rejectedPeer = peerDeviceId;
+            rejectedCode = errorCode;
+        };
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            return AwayHandlerReply{};
+        };
+        const AwayLoopbackRun run = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-ua2")),
+            QDir(base).filePath(QStringLiteral("recv-ub2")), QStringLiteral("hello"), {},
+            handler, AwaySessionOptions(), executorCallbacks);
+        QVERIFY(!run.requesterRan);
+        QVERIFY(!run.executorRan);
+        QCOMPARE(run.requester.errorCode, QStringLiteral("untrusted"));
+        QCOMPARE(run.executor.errorCode, QStringLiteral("untrusted"));
+        QCOMPARE(rejectedPeer, storeB.deviceId());
+        QCOMPARE(rejectedCode, QStringLiteral("untrusted"));
+    }
+
+    // ---- Per-peer exchange limit: second exchange in the window is rate limited ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("rate-a")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("rate-b")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        QVERIFY(storeA.trustPeer(storeB.deviceId(), QStringLiteral("PC-B"),
+                                 storeB.publicKeyBlob()));
+        QVERIFY(storeB.trustPeer(storeA.deviceId(), QStringLiteral("PC-A"),
+                                 storeA.publicKeyBlob()));
+        int handlerCalls = 0;
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            ++handlerCalls;
+            AwayHandlerReply reply;
+            reply.ok = true;
+            reply.reply = QStringLiteral("ok");
+            return reply;
+        };
+        AwayProtocol::PeerRateLimiter limiter(1, 30, 1, AwayProtocol::kRateWindowMs);
+        QString rejectedCode;
+        AwaySessionCallbacks executorCallbacks;
+        executorCallbacks.onRejected = [&](const QString &, const QString &,
+                                           const QString &errorCode, const QString &) {
+            rejectedCode = errorCode;
+        };
+        AwaySessionOptions executorExtra;
+        executorExtra.rateLimiter = &limiter;
+        const AwayLoopbackRun first = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-ra")),
+            QDir(base).filePath(QStringLiteral("recv-rb")), QStringLiteral("one"), {},
+            handler, AwaySessionOptions(), executorCallbacks, executorExtra);
+        QVERIFY2(first.requesterRan, qPrintable(first.requester.error));
+        QVERIFY(first.requester.ok);
+        QVERIFY(first.executorRan);
+        QCOMPARE(handlerCalls, 1);
+        QCOMPARE(limiter.activeExchanges(storeB.deviceId()), 0);
+        QCOMPARE(limiter.exchangeCountInWindow(storeB.deviceId(),
+                                               QDateTime::currentMSecsSinceEpoch()),
+                 1);
+
+        const AwayLoopbackRun second = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-ra")),
+            QDir(base).filePath(QStringLiteral("recv-rb")), QStringLiteral("two"), {},
+            handler, AwaySessionOptions(), executorCallbacks, executorExtra);
+        QVERIFY(!second.requesterRan);
+        QVERIFY(!second.executorRan);
+        QCOMPARE(second.requester.errorCode, QStringLiteral("rate_limited"));
+        QCOMPARE(second.executor.errorCode, QStringLiteral("rate_limited"));
+        QCOMPARE(rejectedCode, QStringLiteral("rate_limited"));
+        QCOMPARE(handlerCalls, 1);
+    }
+
+    // ---- Per-peer control-message limit rejects the inbound request ----
+    {
+        NearbyStore storeA(QDir(base).filePath(QStringLiteral("ctrl-a")));
+        NearbyStore storeB(QDir(base).filePath(QStringLiteral("ctrl-b")));
+        QVERIFY(storeA.load());
+        QVERIFY(storeB.load());
+        QVERIFY(storeA.trustPeer(storeB.deviceId(), QStringLiteral("PC-B"),
+                                 storeB.publicKeyBlob()));
+        QVERIFY(storeB.trustPeer(storeA.deviceId(), QStringLiteral("PC-A"),
+                                 storeA.publicKeyBlob()));
+        int handlerCalls = 0;
+        const AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                               AwaySession &) -> AwayHandlerReply {
+            ++handlerCalls;
+            AwayHandlerReply reply;
+            reply.ok = true;
+            reply.reply = QStringLiteral("should-not-run");
+            return reply;
+        };
+        // tryOpenExchange consumes the 1 control slot; the request is the 2nd.
+        AwayProtocol::PeerRateLimiter limiter(6, 1, 1, AwayProtocol::kRateWindowMs);
+        AwaySessionOptions executorExtra;
+        executorExtra.rateLimiter = &limiter;
+        const AwayLoopbackRun run = runAwayLoopback(
+            storeA, storeB, QDir(base).filePath(QStringLiteral("recv-ca")),
+            QDir(base).filePath(QStringLiteral("recv-cb")), QStringLiteral("hello"), {},
+            handler, AwaySessionOptions(), AwaySessionCallbacks(), executorExtra);
+        QVERIFY(!run.executorRan);
+        QCOMPARE(run.executor.errorCode, QStringLiteral("rate_limited"));
+        QVERIFY2(run.requesterRan || run.requester.errorCode == QLatin1String("rate_limited"),
+                 qPrintable(run.requester.error));
+        QVERIFY(!run.requester.ok);
+        QCOMPARE(run.requester.errorCode, QStringLiteral("rate_limited"));
+        QCOMPARE(handlerCalls, 0);
     }
 }
 

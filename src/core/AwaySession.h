@@ -28,6 +28,13 @@ struct AwaySessionOptions {
     /// Absolute wall-clock cap (epoch ms) for the whole CLI run; 0 = exchange default.
     qint64 overallDeadlineMs = 0;
     std::atomic<bool> *cancel = nullptr;
+    /// Requester-side hardening: reject any peer whose authenticated deviceId
+    /// differs from this value before sending a request.
+    QString expectedPeerDeviceId;
+    /// Optional per-peer rate limiter (listener side). When set, the session
+    /// opens an exchange slot after authentication and consumes control slots
+    /// for inbound agent messages; the slot is released on destruction.
+    AwayProtocol::PeerRateLimiter *rateLimiter = nullptr;
     /// Test hook: abort the connection abruptly after N DATA bytes once.
     quint64 failAfterBytes = 0;
 };
@@ -77,6 +84,11 @@ struct AwaySessionCallbacks {
     std::function<void(const AwayTransferProgress &progress)> onTransferProgress;
     std::function<void(const AwayFileTransferResult &result)> onTransferDone;
     std::function<void(const AwayProtocol::AwayTransfer &transfer)> onTransferRecord;
+    /// Called when a connection is rejected before any request is handled:
+    /// untrusted device, public key mismatch, wrong expected peer, rate limit.
+    std::function<void(const QString &peerDeviceId, const QString &peerName,
+                       const QString &errorCode, const QString &errorMessage)>
+        onRejected;
 };
 
 struct AwayRequestOutcome {
@@ -193,6 +205,7 @@ private:
     bool m_finalSent = false;
     bool m_terminalSent = false;
     bool m_exchangeBegin = false;
+    bool m_rateLimitHeld = false;
     QString m_lastErrorCode;
 
     std::unique_ptr<AwayProtocol::ExchangeGuard> m_guard;

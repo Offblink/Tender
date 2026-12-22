@@ -2,7 +2,7 @@
 
 - 日期：2026-12-22
 - 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
-- 当前最新提交：`2b5b8b3e70 fix(ui): keep settings scroll when returning from nearby or away`
+- M6 已落地（生命周期/热点兜底/电源/崩溃恢复/安全加固 + 本地验收）；最新提交见 `git log -1`（M5 后为 `2b5b8b3e70` + capture 提交 + M6 提交）。
 - M5 代码提交：`cc2f1c00ff feat(away): M5 UI - away card, AwayPage and settings section`
 - 之前 Away 提交：`fc3078d895`（M4）、`3ebf0f4355`（M3）、`6d73bf762e`（M2）、`7bf6996`（M1）；M4 后 handoff `a6ae90f`
 - 真实配置（2026-12-22）：`%APPDATA%\Tender\config.ini` 已写 `away.model=deepseek-flash`、`away.apiUrl=https://api.deepseek.com/chat/completions`；`%APPDATA%\Tender\away.json` DPAPI 存 `DEEPSEEK_API_KEY`；`--away-probe` = `apiConfigured=true`（`enabled=false`，`trustedPeers=0`）。
@@ -17,7 +17,7 @@
 ## 0. 一句话现状
 
 Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）+ M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）已完成、单测全绿、已提交**；M5 后补了设置页滚动恢复修复（`2b5b8b3e70`）并把真实配置写成 DeepSeek Flash。
-**下一步 M6（生命周期/热点协调/电源/崩溃恢复/双机 AW-01..10）**；本地 dist 已部署最新构建（SHA `BF2361BB…`）。
+**M6 已在本机落地并验证（2026-12-22）**：生命周期/自动恢复监听/异步关闭/电源请求/热点兜底（A 保持热点 + 备份恢复 + B 扫描入网 Wi-Fi 恢复）/崩溃恢复/安全加固（expected peer、每 peer 限流、拒绝审计）/`--away-hotspot`/设置页热点开关。**剩余未验仅真实双机 AW-01..10（PC-B 本轮不在线，interAG 25s 无回复）与 B 侧热点入网真机路径**；本地等价项已全部通过。详见 §4.6。
 
 **工作区现状（2026-12-22）**：Away 代码已提交（M5 `cc2f1c00ff`、scroll fix `2b5b8b3e70`）；本 handoff 文档提交在其后。注意当前工作区可能还有并行 capture 的未提交改动（`docs/SPEC-CAPTURE.md`、`src/core/CaptureService.*`），不要混入 Away 提交、不要 revert。
 - 改共享文件仍只增量加 Away 自己的行；提交用 eval `commit.draft({ repo: "C:/Users/37549/Desktop/Vibe Coding/useful/Tender" })` + `d.only(...)` 只选 Away 文件/行。
@@ -234,6 +234,48 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
 - 真实配置写入 DeepSeek Flash：用 DPAPI 把 `~/.omp/agent/.env` 的 `DEEPSEEK_API_KEY` 写成 `%APPDATA%\Tender\away.json` 的 `apiKeyProtected`；`config.ini` 写入 `away.model=deepseek-flash`、`away.apiUrl=https://api.deepseek.com/chat/completions`。直连端点实测 `model=deepseek-flash` HTTP 200；`--away-probe` 输出 `apiConfigured=true`、不含 Key；明文 Key 未进 config/探针。当前 `away.enabled=false`、`trustedPeers=0`，要启用仍需先在附近传输配对信任设备。
 
 ---
+
+## 4.6 M6 已落地（2026-12-22 本地验证；双机待 PC-B 在线）
+
+### 4.6.1 实现落点
+
+- `Settings.{h,cpp}`：新增 `away.hotspotFallback`（bool，默认 false）+ `awayHotspotFallback/setAwayHotspotFallback`；测试 `settingsDefaultsAndPersistence` 已覆盖默认/持久化。
+- `AwaySession.{h,cpp}`：
+  - `AwaySessionOptions.expectedPeerDeviceId`：握手后若对端认证 deviceId 不匹配，加密发 `error{code:"peer_mismatch"}` 后断开（请求方 B 不经手发请求给错误可信设备）。
+  - `AwaySessionOptions.rateLimiter`（`AwayProtocol::PeerRateLimiter*`）：认证成功即 `tryOpenExchange`（6 次/分/peer、并发 1），入站 Agent 控制消息（request/progress/result/error/ack）逐个 `allowControl`（30 次/分/peer），超限发终局 `rate_limited`；析构 `closeExchange`。
+  - `AwaySessionCallbacks.onRejected(peerDeviceId, peerName, code, message)`：握手公钥不一致（由 `NearbySecureChannel::performHandshake` 失败时回填 peer 字段）、未受信任、peer_mismatch、rate_limited 都回调。
+  - 对端在 confirm 阶段回任意 `error` 时正确透传 code/message（此前非 untrusted 会变 protocol_violation）。
+- `AwayService.{h,cpp}`：
+  - 构造时先恢复遗留 `nearby-hotspot-backup.json`；若 `away.enabled=true` 但缺少信任设备/API 配置则写回 `enabled=false` 并显示错误（不再强行监听）。
+  - `listenWorker`/`requestWorker`/CLI 线程持有 `ExecutionStateGuard`（`SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`，析构/线程退出恢复 `ES_CONTINUOUS`）防空闲睡眠。
+  - `stopListening`/`shutdown` 同步 join；`setEnabled(false)`/`stopAndCancel()` 在监听线程活跃时置 `m_listenStop` 并异步收敛（状态 `stopping`→worker 清理后 `stopped`），不阻塞 GUI；`startListening` 会回收已结束的旧线程。`m_listenActive` 原子标志区分运行中/已结束。
+  - 热点兜底（A）：`away.hotspotFallback=true`（或 CLI `--away-hotspot`）时在监听线程内 captureBackup → saveHotspotBackup(active) → configureAccessPoint(`Tender-<6位>`/派生口令) → startTethering → waitForState(true) → `hotspotIpv4()`；BLE 广播复用 `NearbyBleAdvertiser`（payload 含 deviceId/name/token/ssid/pass/host/port/state，受 `nearby.bleRendezvous` 控制）；状态文案「已开启 · 热点 <SSID> · 等待已信任设备」；退出/异常/关闭用 ScopeExit 恢复原 AP/开关状态并清备份；热点启动失败非致命（记 `hotspot_fallback` 审计，继续同局域网监听）。
+  - 热点兜底（B）：局域网 UDP 未发现目标时自动扫描 `Tender-*`（`NearbyDiscovery::scanTenderNetworks`）、按信号排序逐个 joinWifi、连网关:47656 并在握手校验 `expectedPeerDeviceId`，错误 peer 自动跳过下一个；结束后用 `captureCurrentWifi`/`reconnectSavedWifi` 恢复原 Wi-Fi。GUI 扫描窗口 8s；CLI `--away-hotspot` 跳过局域网发现直接走热点。CLI/GUI 结果 JSON 新增 `networkPath`（direct/lan/hotspot）、`hotspotSsid`、`wifiRestored`。
+  - 监听线程持久 `PeerRateLimiter` + `onRejected` 写审计（`op=reject`）；请求方 session 握手失败/未受信任/peer_mismatch/rate_limited 也在本端写 `op=reject` 审计。热点恢复写 `op=hotspot_recover`，热点失败写 `op=hotspot_fallback`。
+  - 新 Q_PROPERTY：`hotspotFallback`（配置读写）、`hotspotActive`、`hotspotSsid`；`probeJson` 增 `hotspotFallback`、`hotspotBackupActive`（仍绝不含 API Key）。
+  - CLI 签名：`runListenCli(..., quint16 port, bool hotspotFallback=false)`、`runRequestCli(..., quint16 port, bool preferHotspot=false)`。
+- 协调：
+  - `NearbyTransferService` 新增 `setHotspotBusyChecker` / `hotspotInUse()`；接收 worker 期间 `m_hotspotInUse=true`；`startReceive` 在 Away enabled/listening/hotspotActive 时拒绝并提示。
+  - `ShellController` 构造顺序：`m_nearby`（构造时先恢复遗留备份）→ `m_away`（构造时再兜底恢复）→ 双向注 busy checker。
+  - `main.cpp`：`--away-hotspot` 选项；`SystemStatus::setHotspotExternalBusy` 改为 nearby receive busy **或** Away enabled/listening/hotspotActive；`SystemStatus` 忙碌文案改「附近传输或离开一下正在使用移动热点」。
+- QML：`SettingsPage.qml` Away 区新增「移动热点兜底」ToggleRow；`AwayPage.qml`/`StartScreen.qml` 监听状态在 `hotspotActive` 时显示「已开启 · 热点 Tender-XXXXXX」。
+- 测试：`tests/test_core.cpp` 新增 `awaySessionExpectedPeerRateLimitAndReject`（expected peer 拒绝、untrusted onRejected 回调、每 peer exchange 限流、控制消息限流），并扩展 `runAwayLoopback` 支持 executor callbacks/options；`settingsDefaultsAndPersistence` 增加 hotspotFallback。
+
+### 4.6.2 本地实测（2026-12-22，scratch `C:/tmp/scratch/m6`）
+
+- 构建：`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 4` 成功；之后只改 `AwayService.cpp` 增量重建成功（注意本次 QML 曾被反复全量重编，耗时较长）。`ctest --preset windows-msvc-release --output-on-failure` = **126 passed / 1 failed**（唯一失败仍是既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）；tokens PASS。
+- CLI 直连回环（`--away-host 127.0.0.1 --away-port 47780`）：fake LLM write_file 成功、`workA/m6-hello.txt` 内容正确、`networkPath=direct`、`summary` 正常、端口释放（仅 TIME_WAIT）、audit 1 行 write_file。
+- UDP 同局域网发现（默认 47656/47657，cfgA `hotspotFallback=false`）：requester 无 `--away-host`，`networkPath=lan`、host 为本机虚拟网卡 `192.168.91.1`、端口 47656、elapsedMs≈1572、exit 0。
+- 未受信任拒绝：A 无信任 B、B 信任 A → A 拒绝并不退出继续监听；B 返回 `code=untrusted` exit 1；双方 `away-audit.jsonl` 各一条 `op=reject` 含 peer deviceId。
+- expected peer 不匹配：B 用 cfgC deviceId 作目标 + `--away-host 127.0.0.1` 指向 A → B 返回 `code=peer_mismatch`，B audit 记 `op=reject` peer=cfgC deviceId；A 无请求处理。
+- 热点兜底 A（`--away-listen --away-hotspot --away-seconds 12 --away-port 47783`）：启动后 `--status-probe` 显示 `hotspotEnabled=true`、`hotspotSsid=Tender-44A4KT`；`cfgA/nearby-hotspot-backup.json` 写入 `{active:true,wasOn:false,ssid:"🐠"}`；TCP 47783 监听；结束/超时后 `listen_hotspot.json` 为 `hotspot:true, hotspotSsid, hotspotIp=192.168.137.1, state:timeout`；系统热点恢复为 `🐠` 关闭、备份删除、端口释放。
+- 热点崩溃恢复：`--away-listen --away-hotspot --away-seconds 60` 启动后强杀 → 备份仍在、系统热点仍 `Tender-Z37PTK`；再跑无热点 `--away-listen --away-seconds 1` → 恢复 `🐠` 关闭、备份删除、audit 记 `hotspot_recover`。
+- GUI 生命周期：cfgA `away.enabled=true` + DPAPI key + 1 个信任设备；scratch GUI `--show-page away --grab-window pageWindow ... --quit-after 8000` 运行中 TCP 47656 LISTENING、退出后端口释放、截图显示「已开启 · 等待已信任设备」；QML 无报错。
+- GUI 热点：cfgA `away.hotspotFallback=true` 重启 GUI → 运行中系统热点 `Tender-45DPEX` + 备份存在 + AwayPage 截图显示「已开启 · 热点 Tender-45DPEX · 等待已信任设备」；退出后系统热点恢复 `🐠` 关闭、备份删除。
+- GUI 设置页：截图确认「移动热点兜底（…）」ToggleRow 在 Away 区可见且绑定 `Away.hotspotFallback`；API Key 仅显示「已保存」，明文 `sk-m6-dummy` 未出现在 config.ini / away.json / probe JSON / 日志（grep 0）。
+- 崩溃 exchange 恢复：手工写一条 `status=open` exchange → 启动监听进程 → 变为 `status=interrupted` + closedAt + 模板 summary。
+- powercfg `/requests` 因本机非管理员返回 rc=1，无法外部读取电源请求；电源保持由 `ExecutionStateGuard` 实现（线程退出恢复 ES_CONTINUOUS），未做外部验证。
+- **未验**：PC-B 本轮 interAG 25s 无回复，真实双机 AW-01..10 未跑；B 侧扫描/加入 `Tender-*` 热点并恢复原 Wi-Fi 的真机路径未跑（代码复用 NearbyDiscovery 路径，须双机验证）；锁屏不关闭仅按代码审查（无锁事件停 Away 逻辑）。
 
 ## 5. 复用地图（不要重造）
 

@@ -337,6 +337,11 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    m_nearby->setHotspotBusyChecker([this]() {
+        return m_away && (m_away->enabled() || m_away->listening() || m_away->hotspotActive());
+    });
+    m_away->setNearbyHotspotBusyChecker(
+        [this]() { return m_nearby && m_nearby->hotspotInUse(); });
     connect(m_nearby, &NearbyTransferService::peersChanged, m_away, [this]() {
         if (m_away)
             m_away->refresh();

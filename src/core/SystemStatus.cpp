@@ -887,7 +887,7 @@ void SystemStatus::setHotspotExternalBusy(bool busy)
         return;
     m_hotspotExternalBusy = busy;
     refreshHotspot();
-    const QString busyText = QStringLiteral("附近传输正在使用移动热点");
+    const QString busyText = QStringLiteral("附近传输或离开一下正在使用移动热点");
     if (busy && m_hotspotMessage != busyText) {
         m_hotspotMessage = busyText;
         emit hotspotChanged();

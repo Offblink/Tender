@@ -107,7 +107,7 @@
 
 ### 3.4 热点兜底与崩溃恢复
 
-- A 开启 Away 且需要热点兜底时，复用 `HotspotController` 的热点快照/备份/恢复：备份写入 `nearby-hotspot-backup.json`（`active:true`），关闭 Away/退出/出错时恢复原 SSID、口令、开关状态并删备份。
+- A 开启 Away 且需要热点兜底时（设置 `away.hotspotFallback=true` 或 CLI `--away-hotspot`），复用 `HotspotController` 的热点快照/备份/恢复：备份写入 `nearby-hotspot-backup.json`（`active:true`），关闭 Away/退出/出错时恢复原 SSID、口令、开关状态并删备份。
 - 与 `NearbyTransferService` 协调：同一时刻只允许一个模块占用/改写热点；Away 活跃期间通过 `SystemStatus::setHotspotExternalBusy` 等既有协调点阻止 Nearby 同时启停热点；启动顺序必须是「先恢复遗留备份，再进入 Away 监听」。
 - BLE 可选：A 可复用现有 BLE 广播/扫描作发现增强；BLE 不传文件内容。
 
@@ -335,6 +335,7 @@ SettingsPage 增加「离开一下（Away）」区块（可放在扩展工具附
   - `away.backupBeforeWrite`（bool，默认 `true`）
   - `away.receiveDir`（默认空 → 计算默认 `%USERPROFILE%\Downloads\TenderAway`）
   - `away.lastPeerId`（上次选择的对端，默认空）
+  - `away.hotspotFallback`（bool，默认 `false`：开启后 Away 监听期间由本机保持 `Tender-<token>` 移动热点兜底；关闭 Away/退出/出错时恢复原热点与状态；同局域网直连仍可用）
 - 说明文字需写明：设备链路只走局域网/热点不跨互联网；模型请求会发往上面填写的 API 端点（本地端点可完全离线）；开启后已信任设备可全机读写删文件。
 - 离开一下开关本身以开始页卡片/AwayPage 为主；设置页只放配置项（与 Nearby「设置页只放开关、通讯在卡片/页面」的产品约定一致，但用户已点名卡片是 Agent 对话入口）。
 
@@ -364,10 +365,10 @@ SettingsPage 增加「离开一下（Away）」区块（可放在扩展工具附
 ```text
 --show-page away
 --away-probe <out.json>                 # 输出状态 JSON：enabled/listening/activePeer/apiConfigured/model/trustedPeers/exchangeCount/lastSummary/backupDir/auditPath（绝不含 API Key）
---away-listen [--away-seconds N] [--away-dir <dir>] [--away-port N] [--away-fake-llm <script.json>] [--away-probe <out.json>]
-                                         # 无头执行端：监听 47656，接受已信任对端请求（需要已有信任列表/配置）；--away-fake-llm 用于自动化（不调真 API）
---away-request <deviceId|name> --away-text <text> [--away-host <ip>] [--away-seconds N] [--away-fake-llm <script.json>] [--away-probe <out.json>]
-                                         # 无头发起端：直接向目标发 request 并输出结果/传输列表；--away-host 可跳过发现用于同一台机器/回环调试
+--away-listen [--away-seconds N] [--away-dir <dir>] [--away-port N] [--away-fake-llm <script.json>] [--away-probe <out.json>] [--away-hotspot]
+                                         # 无头执行端：监听 47656，接受已信任对端请求（需要已有信任列表/配置）；--away-fake-llm 用于自动化（不调真 API）；--away-hotspot 强制保持 Tender-XXXXXX 热点兜底
+--away-request <deviceId|name> --away-text <text> [--away-host <ip>] [--away-seconds N] [--away-fake-llm <script.json>] [--away-probe <out.json>] [--away-hotspot]
+                                         # 无头发起端：直接向目标发 request 并输出结果/传输列表；--away-host 可跳过发现用于同一台机器/回环调试；--away-hotspot 跳过局域网发现直接扫描/加入 Tender-* 热点（结束后恢复原 Wi-Fi）
 ```
 
 - `--away-fake-llm` 脚本格式（测试用，生产 UI 永不启用）：JSON 数组按调用序号回放 `{content, tool_calls}`；或 `{"alwaysReply": true}` 模式（每次返回一个要求对方再回的消息）用于验证防乒乓硬限制必须在 N 轮内终止。

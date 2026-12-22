@@ -365,6 +365,9 @@ HandshakeResult performHandshake(SocketIo &io, NearbyStore &store, bool senderSi
         QByteArray::fromBase64(peerHello.value(QStringLiteral("ephPub")).toString().toLatin1());
     const QByteArray peerNonce =
         QByteArray::fromBase64(peerHello.value(QStringLiteral("nonce")).toString().toLatin1());
+    out.peerDeviceId = peerDeviceId;
+    out.peerName = peerName;
+    out.peerIdentityPub = peerIdentityPub;
     const bool known = store.hasPeer(peerDeviceId);
     const bool trusted = store.isTrusted(peerDeviceId, peerIdentityPub);
     if (known && !trusted) {
@@ -384,9 +387,6 @@ HandshakeResult performHandshake(SocketIo &io, NearbyStore &store, bool senderSi
         out.error = QStringLiteral("密钥派生失败");
         return out;
     }
-    out.peerDeviceId = peerDeviceId;
-    out.peerName = peerName;
-    out.peerIdentityPub = peerIdentityPub;
     out.peerTrusted = trusted;
     out.keyC2S = keyC2S;
     out.keyS2C = keyS2C;

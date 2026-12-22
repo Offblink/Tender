@@ -1169,6 +1169,12 @@ Rectangle {
                 onToggled: (c) => Away.backupBeforeWrite = c
             }
 
+            ToggleRow {
+                label: "移动热点兜底（双方不在同一局域网时由本机提供 Tender-XXXXXX 热点；开启 Away 期间保持，关闭后恢复原热点）"
+                checked: Away.hotspotFallback
+                onToggled: (c) => Away.hotspotFallback = c
+            }
+
             DirRow {
                 label: "接收目录（已信任设备发来的文件保存到此）"
                 value: Away.receiveDir

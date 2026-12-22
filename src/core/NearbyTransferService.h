@@ -58,6 +58,12 @@ public:
 
     void setLockChecker(std::function<bool()> checker) { m_lockChecker = std::move(checker); }
     bool isLocked() const { return m_lockChecker && m_lockChecker(); }
+    /// Returns true when Away currently owns/uses the mobile hotspot.
+    void setHotspotBusyChecker(std::function<bool()> checker)
+    {
+        m_hotspotBusyChecker = std::move(checker);
+    }
+    bool hotspotInUse() const { return m_hotspotInUse.load(); }
 
     QString state() const { return m_state; }
     QString role() const { return m_role; }
@@ -155,9 +161,11 @@ private:
     Settings *m_settings = nullptr;
     NearbyStore m_store;
     std::function<bool()> m_lockChecker;
+    std::function<bool()> m_hotspotBusyChecker;
     std::thread m_worker;
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_active{false};
+    std::atomic<bool> m_hotspotInUse{false};
 
     std::mutex m_storeMutex;
     std::mutex m_waitMutex;

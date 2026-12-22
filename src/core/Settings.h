@@ -216,6 +216,8 @@ public:
     void setAwayModel(const QString &value);
     bool awayBackupBeforeWrite() const;
     void setAwayBackupBeforeWrite(bool value);
+    bool awayHotspotFallback() const;
+    void setAwayHotspotFallback(bool value);
     QString awayReceiveDir() const;
     void setAwayReceiveDir(const QString &value);
     QString awayLastPeerId() const;

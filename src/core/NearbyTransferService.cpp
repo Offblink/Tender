@@ -617,6 +617,12 @@ void NearbyTransferService::startReceive(const QString &directory)
         emit stateChanged();
         return;
     }
+    if (m_hotspotBusyChecker && m_hotspotBusyChecker()) {
+        m_error = QStringLiteral("离开一下正在使用移动热点，请先关闭离开一下或等待其结束后再接收");
+        m_state = QStringLiteral("error");
+        emit stateChanged();
+        return;
+    }
     if (m_active.load()) {
         m_error = QStringLiteral("已有进行中的传输");
         emit stateChanged();
@@ -782,6 +788,7 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
                                          int listenSeconds, bool bleEnabled, bool autoAcceptTrusted)
 {
     ApartmentScope apartment;
+    m_hotspotInUse.store(true);
     bool bleRunning = false;
     NearbyBleAdvertiser ble;
     QTcpServer server;
@@ -810,6 +817,7 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
                 m_bleActive = false;
             emit stateChanged();
         }, Qt::QueuedConnection);
+        m_hotspotInUse.store(false);
         m_active.store(false);
         QMetaObject::invokeMethod(this, [this]() { emit activeChanged(); }, Qt::QueuedConnection);
     };

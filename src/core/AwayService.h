@@ -32,6 +32,9 @@ class AwayService : public QObject
     Q_PROPERTY(QString testStatus READ testStatus NOTIFY configChanged)
     Q_PROPERTY(bool testing READ testing NOTIFY configChanged)
     Q_PROPERTY(bool backupBeforeWrite READ backupBeforeWrite WRITE setBackupBeforeWrite NOTIFY configChanged)
+    Q_PROPERTY(bool hotspotFallback READ hotspotFallback WRITE setHotspotFallback NOTIFY configChanged)
+    Q_PROPERTY(bool hotspotActive READ hotspotActive NOTIFY stateChanged)
+    Q_PROPERTY(QString hotspotSsid READ hotspotSsid NOTIFY stateChanged)
     Q_PROPERTY(QString receiveDir READ receiveDir WRITE setReceiveDir NOTIFY configChanged)
     Q_PROPERTY(QString lastPeerId READ lastPeerId WRITE setLastPeerId NOTIFY configChanged)
     Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
@@ -48,6 +51,12 @@ public:
 
     void setLockChecker(std::function<bool()> checker) { m_lockChecker = std::move(checker); }
     bool isLocked() const { return m_lockChecker && m_lockChecker(); }
+    /// Returns true when the nearby-transfer module currently owns/uses the
+    /// mobile hotspot, so Away must not start its own hotspot fallback.
+    void setNearbyHotspotBusyChecker(std::function<bool()> checker)
+    {
+        m_nearbyBusyChecker = std::move(checker);
+    }
 
     bool enabled() const;
     void setEnabled(bool value);
@@ -64,6 +73,10 @@ public:
     bool testing() const { return m_testing.load(); }
     bool backupBeforeWrite() const;
     void setBackupBeforeWrite(bool value);
+    bool hotspotFallback() const;
+    void setHotspotFallback(bool value);
+    bool hotspotActive() const { return m_hotspotActive; }
+    QString hotspotSsid() const { return m_hotspotSsid; }
     QString receiveDir() const;
     void setReceiveDir(const QString &value);
     QString lastPeerId() const;
@@ -89,6 +102,8 @@ public:
 
     static QString defaultReceiveDir();
     static QJsonObject probeJson(Settings &settings);
+    /// Restores a leftover nearby-hotspot-backup.json snapshot (crash recovery).
+    static bool recoverHotspotBackup(NearbyStore &store, QString *error = nullptr);
 
     struct CliResult {
         bool ok = false;
@@ -97,12 +112,14 @@ public:
     };
     static CliResult runListenCli(const QString &directory, int seconds,
                                   const QString &fakeLlmPath, const QString &outFile,
-                                  quint16 port = AwayProtocol::kTcpPort);
+                                  quint16 port = AwayProtocol::kTcpPort,
+                                  bool hotspotFallback = false);
     static CliResult runRequestCli(const QString &target, const QString &text,
                                    const QString &host, int seconds,
                                    const QString &fakeLlmPath, const QString &outFile,
                                    const QStringList &sendFiles = QStringList(),
-                                   quint16 port = AwayProtocol::kTcpPort);
+                                   quint16 port = AwayProtocol::kTcpPort,
+                                   bool preferHotspot = false);
 
 signals:
     void stateChanged();
@@ -111,6 +128,7 @@ signals:
     void exchangesChanged();
 
 private:
+    void persistEnabled(bool value);
     void startListening();
     void stopListening();
     void listenWorker();
@@ -120,12 +138,14 @@ private:
 
     Settings *m_settings = nullptr;
     std::function<bool()> m_lockChecker;
+    std::function<bool()> m_nearbyBusyChecker;
     NearbyStore m_nearbyStore;
     AwayStore m_store;
     std::thread m_listenThread;
     std::thread m_requestThread;
     std::thread m_testThread;
     std::atomic<bool> m_listenStop{false};
+    std::atomic<bool> m_listenActive{false};
     std::atomic<bool> m_requestBusy{false};
     std::atomic<bool> m_requestCancel{false};
     std::atomic<bool> m_testing{false};
@@ -134,6 +154,8 @@ private:
     QString m_error;
     QString m_testStatus;
     QString m_activePeer;
+    bool m_hotspotActive = false;
+    QString m_hotspotSsid;
     int m_unread = 0;
     bool m_listening = false;
 };

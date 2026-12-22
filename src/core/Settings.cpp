@@ -1210,6 +1210,20 @@ void Settings::setAwayBackupBeforeWrite(bool value)
     emit awayChanged();
 }
 
+bool Settings::awayHotspotFallback() const
+{
+    return m_settings.value(QStringLiteral("away.hotspotFallback"), false).toBool();
+}
+
+void Settings::setAwayHotspotFallback(bool value)
+{
+    if (awayHotspotFallback() == value)
+        return;
+    m_settings.setValue(QStringLiteral("away.hotspotFallback"), value);
+    m_settings.sync();
+    emit awayChanged();
+}
+
 QString Settings::awayReceiveDir() const
 {
     return m_settings.value(QStringLiteral("away.receiveDir"), QString()).toString();
