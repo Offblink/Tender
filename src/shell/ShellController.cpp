@@ -3941,7 +3941,8 @@ void ShellController::openPage(const QString &name)
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
         && previousPage != QStringLiteral("usage")
         && previousPage != QStringLiteral("lock")
-        && previousPage != QStringLiteral("nearby"))
+        && previousPage != QStringLiteral("nearby")
+        && previousPage != QStringLiteral("away"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -3973,7 +3974,8 @@ void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, q
     if (name == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
         && previousPage != QStringLiteral("usage")
         && previousPage != QStringLiteral("lock")
-        && previousPage != QStringLiteral("nearby"))
+        && previousPage != QStringLiteral("nearby")
+        && previousPage != QStringLiteral("away"))
         setSettingsScrollY(0);
     if (m_taskManager)
         m_taskManager->setActive(false);
@@ -4127,7 +4129,9 @@ void ShellController::pageBack()
         m_taskManager->setActive(false);
     if (target == QStringLiteral("settings") && previousPage != QStringLiteral("dyn")
         && previousPage != QStringLiteral("usage")
-        && previousPage != QStringLiteral("lock"))
+        && previousPage != QStringLiteral("lock")
+        && previousPage != QStringLiteral("nearby")
+        && previousPage != QStringLiteral("away"))
         setSettingsScrollY(0);
     m_page = target;
     if (target == QStringLiteral("usage") && m_usage)
