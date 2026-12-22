@@ -65,7 +65,7 @@ QString windowClassOf(HWND hwnd)
 DesktopShellHost::DesktopShellHost(QObject *parent)
     : QObject(parent)
 {
-    m_guardTimer.setInterval(100);
+    m_guardTimer.setInterval(1000);
     connect(&m_guardTimer, &QTimer::timeout, this, &DesktopShellHost::guardTick);
     if (QCoreApplication *app = QCoreApplication::instance())
         app->installNativeEventFilter(this);

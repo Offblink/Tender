@@ -93,9 +93,15 @@ Item {
         return 200
     }
 
+    readonly property bool windowShown: Window.window ? Window.window.visible : true
+
     readonly property bool phaseNeeded: {
-        if (reduced || !visible || dragging)
+        if (reduced || !visible || dragging || !windowShown)
             return false
+        // Battery's charging sweep is rendered as a plain QML overlay (see
+        // batteryChargeOverlay) driven by the same throttled phase; the Canvas
+        // itself only repaints for the lightning bolt glyph and transient
+        // hover/launch effects.
         if (kind === "charging")
             return true
         if (kind === "battery")
@@ -156,16 +162,28 @@ Item {
         duration: root.reduced ? 1 : 260
         easing.type: Easing.OutCubic
     }
-    NumberAnimation {
-        id: phaseAnim
-        target: root
-        property: "phase"
-        from: 0
-        to: 1
-        duration: root.kind === "face" ? 1500 : (root.kind === "wifi" ? 1200 : (root.kind === "win" ? 680 : 1600))
-        loops: Animation.Infinite
-        easing.type: Easing.Linear
+    readonly property int phaseDuration: kind === "face" ? 1500
+                                          : (kind === "wifi" ? 1200
+                                             : (kind === "win" ? 680 : 1600))
+    property double phaseStartedAt: 0
+    // Canvas repaints are expensive (JS 2D + texture upload on the main
+    // thread), so phase-driven glyphs advance at ~30 fps instead of display
+    // refresh rate. The visual loop is identical, at a third of the CPU cost.
+    Timer {
+        id: phaseTimer
+        interval: 33
+        repeat: true
         running: root.phaseNeeded
+        onRunningChanged: {
+            if (running) {
+                root.phase = 0
+                root.phaseStartedAt = Date.now()
+            }
+        }
+        onTriggered: {
+            var elapsed = Date.now() - root.phaseStartedAt
+            root.phase = (elapsed % root.phaseDuration) / root.phaseDuration
+        }
     }
 
     function triggerPulse() {
@@ -242,7 +260,11 @@ Item {
     onRippleChanged: canvas.requestPaint()
     onPulseChanged: canvas.requestPaint()
     onLaunchChanged: canvas.requestPaint()
-    onPhaseChanged: canvas.requestPaint()
+    onPhaseChanged: {
+        // The battery glyph's sweep is a QML overlay, not Canvas drawing.
+        if (root.kind !== "battery")
+            canvas.requestPaint()
+    }
     onBatteryFillChanged: canvas.requestPaint()
     onColorChanged: canvas.requestPaint()
     onAccentColorChanged: canvas.requestPaint()
@@ -264,6 +286,32 @@ Item {
             ctx.save()
             root.paint(ctx)
             ctx.restore()
+        }
+    }
+
+    // Charging sweep inside the battery fill: plain QML item driven by the
+    // throttled phase timer (no per-frame Canvas repaint), pixel-equivalent to
+    // the old drawBattery band in design coordinates (24x24 box centered in
+    // the item).
+    Item {
+        id: batteryChargeOverlay
+        anchors.fill: parent
+        visible: root.kind === "battery" && root.charging && !root.reduced
+                 && root.available && root.level >= 0
+        scale: 1 + 0.05 * Math.sin(Math.max(0, Math.min(1, root.pulse)) * Math.PI)
+        transformOrigin: Item.Center
+
+        Rectangle {
+            readonly property real s: Math.min(root.width, root.height) / 24
+            readonly property real fw: Math.max(0, 16 * root.batteryFill)
+            readonly property real bandW: Math.min(3, fw)
+            visible: fw > bandW + 1
+            width: bandW * s
+            height: 4.8 * s
+            radius: 1.2 * s
+            color: Qt.rgba(root.color.r, root.color.g, root.color.b, root.color.a * 0.45)
+            x: root.width / 2 + (-8.5 + (fw - bandW) * root.phase) * s
+            y: root.height / 2 - 2.4 * s
         }
     }
 
@@ -808,15 +856,7 @@ Item {
             ctx.globalAlpha = a
             roundRect(ctx, -8.5, -3, fw, 6, Math.min(1.6, fw / 2))
             ctx.fill()
-            if (root.charging && !root.reduced) {
-                var bandW = Math.min(3, fw)
-                if (fw > bandW + 1) {
-                    var bandX = -8.5 + (fw - bandW) * root.phase
-                    ctx.fillStyle = paintColor(root.color, 0.45)
-                    roundRect(ctx, bandX, -2.4, bandW, 4.8, 1.2)
-                    ctx.fill()
-                }
-            } else if (root.hovered && root.ripple > 0 && root.ripple < 1) {
+            if (!root.charging && root.hovered && root.ripple > 0 && root.ripple < 1) {
                 var bandW2 = 3
                 if (fw > bandW2 + 1) {
                     var sw = Math.sin(Math.PI * root.ripple)

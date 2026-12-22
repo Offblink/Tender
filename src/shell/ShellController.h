@@ -649,6 +649,7 @@ private:
     static LRESULT CALLBACK mouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
     void installClickAwayHook();
     void uninstallClickAwayHook();
+    void updateClickAwayHook();
     void handleGlobalMouseDown(int x, int y);
     static ShellController *s_clickAwayTarget;
 

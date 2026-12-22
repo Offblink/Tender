@@ -613,6 +613,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_tracker, &WindowTracker::windowsChanged, this, &ShellController::windowsChanged);
     connect(m_tracker, &WindowTracker::windowsChanged, this,
             &ShellController::updateSnapAvailability);
+    connect(m_tracker, &WindowTracker::foregroundChanged, this,
+            &ShellController::updateTaskbarVisibilityForFullscreen);
 
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
@@ -701,7 +703,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_flyoutAutoHideTimer.setInterval(1800);
     connect(&m_flyoutAutoHideTimer, &QTimer::timeout, this, &ShellController::closeFlyout);
 
-    m_fullscreenTimer.setInterval(200);
+    m_fullscreenTimer.setInterval(500);
     connect(&m_fullscreenTimer, &QTimer::timeout, this,
             &ShellController::updateTaskbarVisibilityForFullscreen);
 
@@ -1001,6 +1003,15 @@ void ShellController::initWindows(bool galleryOnly)
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
+    // The global WH_MOUSE_LL hook is only needed while one of these popups is
+    // visible; keep it uninstalled at idle so mouse input never waits on the
+    // Qt main thread.
+    for (QQuickWindow *popup : {m_flyoutWindow, m_trayMenuWindow, m_notificationCenterWindow}) {
+        if (popup) {
+            connect(popup, &QQuickWindow::visibleChanged, this,
+                    [this]() { updateClickAwayHook(); });
+        }
+    }
     m_runWindow = findWindow(QStringLiteral("runWindow"));
     m_captureOverlays.clear();
     m_captureFrames.clear();
@@ -6404,7 +6415,7 @@ void ShellController::start(bool enableHookAndTray)
     if (m_shellChange)
         m_shellChange->start();
     applyTaskbarMode();
-    installClickAwayHook();
+    updateClickAwayHook();
     if (enableHookAndTray) {
         m_hook->install();
         createTray();
@@ -6447,6 +6458,17 @@ void ShellController::start(bool enableHookAndTray)
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
+
+void ShellController::updateClickAwayHook()
+{
+    const bool needed = (m_flyoutWindow && m_flyoutWindow->isVisible())
+        || (m_trayMenuWindow && m_trayMenuWindow->isVisible())
+        || (m_notificationCenterWindow && m_notificationCenterWindow->isVisible());
+    if (needed)
+        installClickAwayHook();
+    else
+        uninstallClickAwayHook();
+}
 
 void ShellController::installClickAwayHook()
 {

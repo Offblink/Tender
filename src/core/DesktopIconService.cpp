@@ -136,7 +136,7 @@ DesktopIconService::DesktopIconService(Settings *settings, IconStore *icons, QOb
             refresh();
     });
     m_pollTimer = new QTimer(this);
-    m_pollTimer->setInterval(700);
+    m_pollTimer->setInterval(1200);
     connect(m_pollTimer, &QTimer::timeout, this, [this]() {
         if (!m_active || !m_watchEnabled)
             return;

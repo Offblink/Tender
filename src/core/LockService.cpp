@@ -88,7 +88,7 @@ LockService::LockService(QObject *parent)
 {
     loadSettings();
     ensureDefaultRules();
-    m_tick.setInterval(400);
+    m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &LockService::onTick);
 
     m_faceService = new FaceService(this);

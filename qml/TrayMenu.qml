@@ -181,10 +181,22 @@ Window {
             App.hideContextMenu()
     }
 
+    Timer {
+        id: statusRefreshTimer
+        interval: 120
+        repeat: false
+        onTriggered: {
+            Status.refreshBluetooth()
+            Status.refreshHotspot()
+        }
+    }
+
     onVisibleChanged: {
         if (visible) {
             root.forceActiveFocus()
             playOpen(true)
+            if (kind === "connectivity")
+                statusRefreshTimer.restart()
         } else {
             openGroup.stop()
             closeGroup.stop()

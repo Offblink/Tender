@@ -1,8 +1,13 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h>
+#include <ws2def.h>
+#include <ws2ipdef.h>
 #include <windows.h>
 #include <bluetoothapis.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <shellapi.h>
 #include <wlanapi.h>
 #include <mmdeviceapi.h>
@@ -26,6 +31,8 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <optional>
 
 namespace {
@@ -527,24 +534,140 @@ bool applyBrightness(int percent)
 
 } // namespace
 
+// Receives Core Audio endpoint volume/mute notifications on the audio service
+// thread and forwards them to the Qt main thread as queued calls.
+class VolumeNotifySink final : public IAudioEndpointVolumeCallback
+{
+public:
+    VolumeNotifySink(SystemStatus *owner, Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpoint)
+        : m_owner(owner)
+        , m_endpoint(std::move(endpoint))
+    {
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv)
+            return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IAudioEndpointVolumeCallback)) {
+            *ppv = static_cast<IAudioEndpointVolumeCallback *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return m_refs.fetch_add(1) + 1; }
+
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG count = m_refs.fetch_sub(1) - 1;
+        if (count == 0)
+            delete this;
+        return count;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data) override
+    {
+        if (!data)
+            return S_OK;
+        const int percent = qBound(0, qRound(data->fMasterVolume * 100.0f), 100);
+        const bool muted = data->bMuted != FALSE;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (SystemStatus *owner = m_owner) {
+            QMetaObject::invokeMethod(
+                owner,
+                [owner, percent, muted]() { owner->applyVolumeNotification(percent, muted); },
+                Qt::QueuedConnection);
+        }
+        return S_OK;
+    }
+
+    IAudioEndpointVolume *endpoint() const { return m_endpoint.Get(); }
+
+    void detach()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_owner = nullptr;
+    }
+
+private:
+    std::atomic<ULONG> m_refs{1};
+    std::mutex m_mutex;
+    SystemStatus *m_owner = nullptr; // guarded by m_mutex
+    Microsoft::WRL::ComPtr<IAudioEndpointVolume> m_endpoint;
+};
+
+void SystemStatus::startVolumeNotifications()
+{
+    stopVolumeNotifications();
+    auto endpoint = defaultEndpointVolume();
+    if (!endpoint)
+        return;
+    auto *sink = new VolumeNotifySink(this, endpoint);
+    if (FAILED(endpoint->RegisterControlChangeNotify(sink))) {
+        sink->Release();
+        return;
+    }
+    m_volumeSink = sink;
+}
+
+void SystemStatus::stopVolumeNotifications()
+{
+    if (!m_volumeSink)
+        return;
+    m_volumeSink->detach();
+    if (IAudioEndpointVolume *endpoint = m_volumeSink->endpoint())
+        endpoint->UnregisterControlChangeNotify(m_volumeSink);
+    m_volumeSink->Release();
+    m_volumeSink = nullptr;
+}
+
+void SystemStatus::applyVolumeNotification(int percent, bool muted)
+{
+    if (m_volumeAvailable && m_volume == percent && m_volumeMuted == muted)
+        return;
+    m_volumeAvailable = true;
+    m_volume = percent;
+    m_volumeMuted = muted;
+    emit volumeChanged();
+}
+
 SystemStatus::SystemStatus(QObject *parent)
     : QObject(parent)
 {
-    m_wifiTimer.setInterval(15000);
+    // Wi-Fi is polled slowly as a fallback; connectivity changes arrive via
+    // NotifyIpInterfaceChange, volume via IAudioEndpointVolumeCallback, and
+    // brightness/Bluetooth/hotspot are refreshed on demand when their UI
+    // (flyout / tray menu / tray tooltip) opens. No synchronous WMI/WinRT
+    // queries are scheduled on the Qt main thread.
+    m_wifiTimer.setInterval(60000);
     connect(&m_wifiTimer, &QTimer::timeout, this, &SystemStatus::refreshWifi);
-    m_connectivityTimer.setInterval(2000);
-    connect(&m_connectivityTimer, &QTimer::timeout, this, &SystemStatus::refreshConnectivity);
-    m_bluetoothTimer.setInterval(15000);
-    connect(&m_bluetoothTimer, &QTimer::timeout, this, &SystemStatus::refreshBluetooth);
     m_batteryTimer.setInterval(15000);
     connect(&m_batteryTimer, &QTimer::timeout, this, &SystemStatus::refreshBattery);
-    m_hotspotTimer.setInterval(20000);
-    connect(&m_hotspotTimer, &QTimer::timeout, this, &SystemStatus::refreshHotspot);
-    m_levelTimer.setInterval(2500);
-    connect(&m_levelTimer, &QTimer::timeout, this, [this]() {
-        refreshBrightness();
-        refreshVolume();
-    });
+}
+
+SystemStatus::~SystemStatus()
+{
+    if (m_ipNotifyHandle) {
+        CancelMibChangeNotify2(static_cast<HANDLE>(m_ipNotifyHandle));
+        m_ipNotifyHandle = nullptr;
+    }
+    stopVolumeNotifications();
+}
+
+void CALLBACK ipInterfaceChangeCallback(PVOID context, PMIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE)
+{
+    auto *self = static_cast<SystemStatus *>(context);
+    if (self)
+        self->notifyConnectivityChanged();
+}
+
+void SystemStatus::notifyConnectivityChanged()
+{
+    QMetaObject::invokeMethod(
+        this, [this]() { refreshConnectivity(); }, Qt::QueuedConnection);
 }
 
 void SystemStatus::start()
@@ -556,11 +679,18 @@ void SystemStatus::start()
     refreshBrightness();
     refreshHotspot();
     m_wifiTimer.start();
-    m_connectivityTimer.start();
-    m_bluetoothTimer.start();
     m_batteryTimer.start();
-    m_hotspotTimer.start();
-    m_levelTimer.start();
+    startVolumeNotifications();
+    if (!m_ipNotifyHandle) {
+#ifndef AF_UNSPEC
+#define AF_UNSPEC 0
+#endif
+        HANDLE handle = nullptr;
+        const DWORD rc = NotifyIpInterfaceChange(
+            AF_UNSPEC, &ipInterfaceChangeCallback, this, FALSE, &handle);
+        if (rc == NO_ERROR)
+            m_ipNotifyHandle = handle;
+    }
 }
 
 void SystemStatus::refreshAll()

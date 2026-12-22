@@ -7,6 +7,8 @@
 #include <QVariantList>
 #include <QTimer>
 
+class VolumeNotifySink;
+
 /// Wi-Fi / Bluetooth / battery status for the taskbar tray and flyout.
 /// Wi-Fi networks are enumerated through the native WLAN API; radio on/off is
 /// driven by Windows.Devices.Radios (C++/WinRT); Bluetooth devices come from
@@ -46,8 +48,11 @@ class SystemStatus : public QObject
 
 public:
     explicit SystemStatus(QObject *parent = nullptr);
+    ~SystemStatus() override;
 
     void start();
+    /// Thread-safe: schedule a connectivity refresh after an IP change event.
+    void notifyConnectivityChanged();
 
     bool wifiEnabled() const { return m_wifiEnabled; }
     bool networkConnected() const { return m_networkConnected; }
@@ -119,7 +124,11 @@ signals:
     void hotspotChanged();
 
 private:
+    friend class VolumeNotifySink;
     void refreshConnectivity();
+    void applyVolumeNotification(int percent, bool muted);
+    void startVolumeNotifications();
+    void stopVolumeNotifications();
     void applyWifi(bool enabled, bool busy, const QString &ssid, const QString &message,
                    const QVariantList &networks, bool networkConnected, bool internetConnected);
     void applyBluetooth(bool enabled, bool busy, const QString &message, const QVariantList &devices);
@@ -159,9 +168,7 @@ private:
     QString m_hotspotMessage;
 
     QTimer m_wifiTimer;
-    QTimer m_connectivityTimer;
-    QTimer m_bluetoothTimer;
     QTimer m_batteryTimer;
-    QTimer m_hotspotTimer;
-    QTimer m_levelTimer;
+    void *m_ipNotifyHandle = nullptr;
+    VolumeNotifySink *m_volumeSink = nullptr;
 };

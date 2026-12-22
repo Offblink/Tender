@@ -31,6 +31,7 @@
 #include "core/TaskManagerService.h"
 #include "core/WindowRaise.h"
 #include "core/TrayProbe.h"
+#include "core/Win32Util.h"
 #include "core/WeatherService.h"
 #include "core/WindowTracker.h"
 #include "shell/HotkeyHook.h"
@@ -127,6 +128,9 @@ int main(int argc, char **argv)
     }
 
     QApplication app(argc, argv);
+    // Keep the shell's UI/input path responsive under battery saver: only the
+    // main thread opts out of EcoQoS; worker threads remain throttle-friendly.
+    winutil::disableCurrentThreadPowerThrottling();
     QApplication::setQuitOnLastWindowClosed(false);
     QCoreApplication::setApplicationName(QStringLiteral("Tender"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));

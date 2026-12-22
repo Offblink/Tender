@@ -16,7 +16,7 @@ namespace {
 constexpr ULONG_PTR kInjectedTag = 0x57494E38; // "WIN8"
 constexpr UINT kMsgProcess = WM_APP + 0x41;
 constexpr UINT_PTR kHookTimerId = 0x7E4D;
-constexpr UINT kHookTimerMs = 100;
+constexpr UINT kHookTimerMs = 250;
 constexpr qint64 kPendingWatchdogMs = 3000;
 constexpr qint64 kSilentWatchdogMs = 5000;
 
@@ -135,6 +135,7 @@ void HotkeyHook::install()
         g_hookThreadId = 0;
     }
     g_hookThread = std::thread([this]() {
+        winutil::disableCurrentThreadPowerThrottling();
         MSG msg;
         PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
         HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, &HotkeyHook::keyboardProc,

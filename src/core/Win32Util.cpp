@@ -256,6 +256,17 @@ bool isWindowOurs(HWND hwnd)
     return QFileInfo(processPath(pid)).fileName().compare(selfName, Qt::CaseInsensitive) == 0;
 }
 
+void disableCurrentThreadPowerThrottling()
+{
+#ifdef THREAD_POWER_THROTTLING_CURRENT_VERSION
+    THREAD_POWER_THROTTLING_STATE state{};
+    state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+    state.StateMask = 0; // clear throttling for this thread
+    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));
+#endif
+}
+
 QString resolveShortcutTarget(const QString &lnkPath)
 {
     if (lnkPath.trimmed().isEmpty())

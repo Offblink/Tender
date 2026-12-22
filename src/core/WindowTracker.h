@@ -35,6 +35,7 @@ public:
 
 signals:
     void windowsChanged();
+    void foregroundChanged();
 
 private:
     struct Item {
@@ -53,11 +54,15 @@ private:
     QString iconKeyForExe(const QString &exe) const;
 
     static LRESULT CALLBACK shellHookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static void CALLBACK winEventProc(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG idObject,
+                                      LONG idChild, DWORD thread, DWORD time);
     void createShellHookWindow();
     void handleShellHook(quintptr eventCode, HWND hwnd);
     void scheduleAttentionTimer();
+    void scheduleEventRefresh();
     void onAttentionTimeout();
 
+    static WindowTracker *s_eventTarget;
     IconStore *m_icons = nullptr;
     QVariantList m_windows;
     QList<Item> m_zOrder;
@@ -66,9 +71,11 @@ private:
     mutable QHash<QString, QString> m_iconKeys;
     QTimer m_timer;
     QTimer m_attentionTimer;
+    QTimer m_eventRefreshTimer;
     AttentionTracker m_attention;
     HWND m_shellHookHwnd = nullptr;
     UINT m_shellHookMessage = 0;
+    HWND m_activeHwnd = nullptr;
     bool m_suspended = false;
     void *m_eventHook = nullptr;
 };

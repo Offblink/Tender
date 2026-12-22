@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -69,6 +70,12 @@ QString devicePathToDrive(const QString &devicePath)
 
 QString foregroundProcessPath(DWORD pid)
 {
+    // Sampling runs once a second; cache the pid -> path mapping so the same
+    // foreground process does not pay an OpenProcess + query every tick.
+    static QHash<DWORD, QString> cache;
+    const auto it = cache.constFind(pid);
+    if (it != cache.constEnd())
+        return it.value();
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!h)
         return {};
@@ -83,6 +90,11 @@ QString foregroundProcessPath(DWORD pid)
             path = devicePathToDrive(QString::fromWCharArray(buf, static_cast<int>(n)));
     }
     CloseHandle(h);
+    if (!path.isEmpty()) {
+        if (cache.size() > 128)
+            cache.clear();
+        cache.insert(pid, path);
+    }
     return path;
 }
 
@@ -313,6 +325,7 @@ bool UsageStore::open(const QString &dbPath, QString *error)
     {
         QSqlQuery q(m_db);
         q.exec(QStringLiteral("PRAGMA journal_mode=WAL"));
+        q.exec(QStringLiteral("PRAGMA synchronous=NORMAL"));
         q.exec(QStringLiteral("PRAGMA busy_timeout=3000"));
         ok = q.exec(QStringLiteral(
             "CREATE TABLE IF NOT EXISTS segments ("
@@ -880,12 +893,12 @@ void UsageService::onTick()
     m_tracker.tick(now, fgPtr);
 
     ++m_tickCount;
-    if (m_tickCount % 10 == 0) {
+    if (m_tickCount % 10 == 0)
         flushNow(now);
-        refresh();
-    } else {
-        updateTodayTotal(now);
-    }
+    // Only the cheap running-total/current-app signals update every tick. The
+    // full list rebuild (SQLite queries + seven-day breakdown + icon cache) is
+    // done on demand when the UsagePage opens or its 10 s refresh timer fires.
+    updateTodayTotal(now);
 }
 
 bool UsageService::probeToFile(const QString &file)

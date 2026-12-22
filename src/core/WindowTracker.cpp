@@ -7,6 +7,7 @@
 #include <dwmapi.h>
 
 #include <QFileInfo>
+#include <QMetaObject>
 #include <QSet>
 #include <QVariantMap>
 
@@ -63,18 +64,31 @@ BOOL CALLBACK childEnumProc(HWND hwnd, LPARAM lp)
 
 } // namespace
 
+WindowTracker *WindowTracker::s_eventTarget = nullptr;
+
 WindowTracker::WindowTracker(IconStore *icons, QObject *parent)
     : QObject(parent)
     , m_icons(icons)
 {
-    m_timer.setInterval(500);
+    // Fallback poll only: window create/destroy/activation arrive through
+    // RegisterShellHookWindow and EVENT_SYSTEM_FOREGROUND and trigger a
+    // debounced refresh, so the idle wakeup rate can be 1 Hz instead of 2 Hz.
+    // Title-only changes (HSHELL_REDRAW) ride the 1 Hz fallback so an app that
+    // updates its title frequently cannot keep the taskbar re-rendering.
+    m_timer.setInterval(1000);
     connect(&m_timer, &QTimer::timeout, this, &WindowTracker::refreshNow);
+    m_eventRefreshTimer.setSingleShot(true);
+    m_eventRefreshTimer.setInterval(70);
+    connect(&m_eventRefreshTimer, &QTimer::timeout, this, &WindowTracker::refreshNow);
     m_attentionTimer.setSingleShot(true);
     connect(&m_attentionTimer, &QTimer::timeout, this, &WindowTracker::onAttentionTimeout);
 }
 
 WindowTracker::~WindowTracker()
 {
+    if (s_eventTarget == this)
+        s_eventTarget = nullptr;
+    m_eventRefreshTimer.stop();
     if (m_eventHook)
         UnhookWinEvent(reinterpret_cast<HWINEVENTHOOK>(m_eventHook));
     if (m_shellHookHwnd) {
@@ -132,26 +146,43 @@ QList<WindowTracker::Item> WindowTracker::enumerate() const
                 return TRUE;
             }
 
+            // Cheap filters first: most top-level windows are invisible,
+            // cloaked, tool windows or owned and must not pay for text/class
+            // reads on every tick.
+            const bool visible = IsWindowVisible(hwnd) != FALSE;
+            if (!visible)
+                return TRUE;
+            DWORD cloaked = 0;
+            DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+            if (cloaked)
+                return TRUE;
+            const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            const bool toolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
+            const bool appWindow = (exStyle & WS_EX_APPWINDOW) != 0;
+            if (toolWindow && !appWindow)
+                return TRUE;
+            const bool hasOwner = GetWindow(hwnd, GW_OWNER) != nullptr;
+            if (hasOwner && !appWindow)
+                return TRUE;
+
             wchar_t titleBuf[512]{};
             GetWindowTextW(hwnd, titleBuf, static_cast<int>(std::size(titleBuf)));
             const QString title = QString::fromWCharArray(titleBuf);
+            if (title.trimmed().isEmpty())
+                return TRUE;
 
             RECT rc{};
             GetWindowRect(hwnd, &rc);
 
-            const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            DWORD cloaked = 0;
-            DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-
             WindowCandidate cand;
             cand.className = winutil::windowClass(hwnd);
             cand.title = title;
-            cand.visible = IsWindowVisible(hwnd) != FALSE;
-            cand.cloaked = cloaked != 0;
-            cand.toolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
-            cand.appWindow = (exStyle & WS_EX_APPWINDOW) != 0;
+            cand.visible = true;
+            cand.cloaked = false;
+            cand.toolWindow = toolWindow;
+            cand.appWindow = appWindow;
             cand.ownProcess = false;
-            cand.hasOwner = GetWindow(hwnd, GW_OWNER) != nullptr;
+            cand.hasOwner = hasOwner;
             cand.width = rc.right - rc.left;
             cand.height = rc.bottom - rc.top;
             if (!isCandidateWindow(cand))
@@ -248,6 +279,17 @@ QVariantList WindowTracker::refresh()
         m_windows = next;
         emit windowsChanged();
     }
+    HWND activeHwnd = nullptr;
+    for (const Item &item : m_zOrder) {
+        if (item.active) {
+            activeHwnd = item.hwnd;
+            break;
+        }
+    }
+    if (activeHwnd != m_activeHwnd) {
+        m_activeHwnd = activeHwnd;
+        emit foregroundChanged();
+    }
     return m_windows;
 }
 
@@ -333,21 +375,34 @@ void WindowTracker::moveWindow(const QString &hwndStr, int toIndex)
     refresh();
 }
 
+void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND, LONG, LONG, DWORD,
+                                          DWORD)
+{
+    if (event != EVENT_SYSTEM_FOREGROUND)
+        return;
+    WindowTracker *self = s_eventTarget;
+    if (!self)
+        return;
+    QMetaObject::invokeMethod(
+        self, [self]() { self->scheduleEventRefresh(); }, Qt::QueuedConnection);
+}
+
+void WindowTracker::scheduleEventRefresh()
+{
+    if (!m_suspended)
+        m_eventRefreshTimer.start();
+}
+
 void WindowTracker::startWatching()
 {
     createShellHookWindow();
     m_timer.start();
     refresh();
 
+    s_eventTarget = this;
     m_eventHook = SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
-        [](HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
-            // Posted to the thread message queue by WinEvent; refresh via timer is fine.
-        },
-        0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    // A lightweight foreground watcher is not a QObject slot; rely on the
-    // 500ms timer for background updates, plus immediate refreshes from
-    // controller actions (show/hide switcher, taskbar clicks).
+        &WindowTracker::winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 }
 
 void WindowTracker::createShellHookWindow()
@@ -402,6 +457,9 @@ void WindowTracker::handleShellHook(quintptr eventCode, HWND hwnd)
             scheduleAttentionTimer();
             refreshNow();
         }
+        scheduleEventRefresh();
+    } else if (eventCode == HSHELL_WINDOWCREATED || eventCode == HSHELL_WINDOWREPLACED) {
+        scheduleEventRefresh();
     }
 }
 

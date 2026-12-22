@@ -31,6 +31,10 @@ QImage shellIcon(const QString &path, const QString &extension, bool useFileAttr
 /// the content already fills it.
 QImage trimIconPadding(const QImage &image);
 bool isWindowOurs(HWND hwnd);
+/// Opt the calling thread out of Windows EcoQoS execution-speed throttling
+/// (used for the shell UI and input-hook threads so battery saver cannot add
+/// input latency). Best-effort; no-op on systems without the API.
+void disableCurrentThreadPowerThrottling();
 /// Resolve a .lnk shortcut to its target path (empty when unavailable).
 QString resolveShortcutTarget(const QString &lnkPath);
 
