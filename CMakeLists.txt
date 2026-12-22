@@ -53,6 +53,8 @@ set(APP_SOURCES
     src/core/FilePickerService.cpp
     src/core/FileTransferService.h
     src/core/FileTransferService.cpp
+    src/core/FeelProbe.h
+    src/core/FeelProbe.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h

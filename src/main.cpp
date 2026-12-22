@@ -11,6 +11,7 @@
 #include "core/DesktopShellHost.h"
 #include "core/EverythingSearch.h"
 #include "core/FaceEngine.h"
+#include "core/FeelProbe.h"
 #include "core/FileContextMenuClient.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
@@ -425,6 +426,9 @@ int main(int argc, char **argv)
     QCommandLineOption recordProbeOutOpt(QStringLiteral("record-probe-out"),
                                          QStringLiteral("Write recording stats JSON to a file"),
                                          QStringLiteral("file"));
+    QCommandLineOption feelProbeOpt(QStringLiteral("feel-probe"),
+                                    QStringLiteral("Probe Media Foundation Media Engine (M0) on positional media files, write JSON and exit"),
+                                    QStringLiteral("file"));
     QCommandLineOption captureProbeFileOpt(QStringLiteral("capture-probe-file"),
                                            QStringLiteral("Write last PrtSc capture record JSON to a file"),
                                            QStringLiteral("file"));
@@ -554,7 +558,7 @@ int main(int argc, char **argv)
                        ocrProbeOpt, ocrLanguageOpt,
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
                        recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
-                       captureCountdownMsOpt, recordProbeOutOpt, captureProbeFileOpt, captureNowOpt,
+                       captureCountdownMsOpt, recordProbeOutOpt, feelProbeOpt, captureProbeFileOpt, captureNowOpt,
                        captureRebeginOpt, pickerNameOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
@@ -977,6 +981,14 @@ int main(int argc, char **argv)
             return writeJsonFile(pos.first(), root) ? 0 : 1;
         fputs(QJsonDocument(root).toJson(QJsonDocument::Indented).constData(), stdout);
         return result.value(QStringLiteral("ok")).toBool() ? 0 : 1;
+    }
+
+    if (parser.isSet(feelProbeOpt)) {
+        const QString outFile = parser.value(feelProbeOpt);
+        const QString frameDir = QFileInfo(outFile).absoluteDir().absoluteFilePath(
+            QStringLiteral("feel-probe-frames"));
+        const QJsonObject root = FeelProbe::run(parser.positionalArguments(), frameDir);
+        return writeJsonFile(outFile, root) ? 0 : 1;
     }
 
     if (parser.isSet(recordProbeOpt)) {
