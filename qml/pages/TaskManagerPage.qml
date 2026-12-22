@@ -523,6 +523,8 @@ Rectangle {
                     source: visible ? "image://icon/" + modelData.iconKey : ""
                     width: 24
                     height: 24
+                    sourceSize.width: 36
+                    sourceSize.height: 36
                     anchors.left: parent.left
                     anchors.leftMargin: 12 + modelData.depth * 22 + 20
                     anchors.verticalCenter: parent.verticalCenter

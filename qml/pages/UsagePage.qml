@@ -288,6 +288,8 @@ Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 18
                                 height: 18
+                                sourceSize.width: 32
+                                sourceSize.height: 32
                                 smooth: true
                                 fillMode: Image.PreserveAspectFit
                                 source: ganttRow.appEntry.icon_key
@@ -425,6 +427,8 @@ Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 18
                                     height: 18
+                                    sourceSize.width: 32
+                                    sourceSize.height: 32
                                     smooth: true
                                     fillMode: Image.PreserveAspectFit
                                     source: appRow.entry.icon_key
@@ -566,6 +570,8 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 18
                                         height: 18
+                                        sourceSize.width: 32
+                                        sourceSize.height: 32
                                         smooth: true
                                         fillMode: Image.PreserveAspectFit
                                         source: topRow.topEntry.icon_key

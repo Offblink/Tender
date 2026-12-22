@@ -738,16 +738,18 @@ QImage FileManagerService::shellFileTypeIcon(const QString &path, const QString 
     // Even for a type-keyed cache entry, prefer the real file's Shell image
     // factory when the path exists: it returns a proper full-canvas HD icon
     // for the associated application, whereas the system image list can hand
-    // back a tiny glyph placed in the corner of a 256px canvas.
+    // back a tiny glyph placed in the corner of a larger canvas. 128px covers
+    // the 52px file cards (96px at 150% DPI) without storing needless 256px
+    // copies for every cached file.
     if (useFileAttributes && !path.isEmpty()) {
         const DWORD attrs = pathAttributes(path);
         if (attrs != INVALID_FILE_ATTRIBUTES && !attributeIsDir(attrs)) {
-            const QImage perFile = winutil::shellIcon(path, ext, false, 256);
+            const QImage perFile = winutil::shellIcon(path, ext, false, 128);
             if (!perFile.isNull())
                 return perFile;
         }
     }
-    return winutil::shellIcon(path, ext, useFileAttributes, 256);
+    return winutil::shellIcon(path, ext, useFileAttributes, 128);
 }
 
 void FileManagerService::applyShellFileIcons(IconStore *icons, QVector<FileEntry> &entries)
@@ -929,7 +931,7 @@ void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
             const qint64 size = job.value(QStringLiteral("size")).toLongLong();
             if (QThread::currentThread()->isInterruptionRequested())
                 break;
-            const QImage image = shellThumbnail(path, 256);
+            const QImage image = shellThumbnail(path, 128);
             QMetaObject::invokeMethod(
                 this,
                 [this, key, image, path, modified, size]() {

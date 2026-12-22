@@ -125,6 +125,8 @@ Item {
             y: 12
             width: 40
             height: 40
+            sourceSize.width: 64
+            sourceSize.height: 64
             fillMode: Image.PreserveAspectFit
             smooth: true
         }

@@ -420,11 +420,21 @@ void FaceEngine::startEnroll()
 void FaceEngine::stop()
 {
     d->releaseCamera();
+    // Free the OpenCV DNN detector/recognizer (~300MB) once verification is
+    // over; they are reloaded on the next verify/enroll.
+    d->models.detector.release();
+    d->models.recognizer.release();
+    d->models.loaded = false;
+    d->models.tried = false;
 }
 
 void FaceEngine::shutdown()
 {
     d->releaseCamera();
+    d->models.detector.release();
+    d->models.recognizer.release();
+    d->models.loaded = false;
+    d->models.tried = false;
     if (d->timer) {
         d->timer->stop();
         delete d->timer;

@@ -125,8 +125,8 @@ Item {
             width: 48
             height: 48
             source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
-            sourceSize.width: 256
-            sourceSize.height: 256
+            sourceSize.width: 64
+            sourceSize.height: 64
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true

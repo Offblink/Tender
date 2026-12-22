@@ -91,12 +91,12 @@ Item {
             width: parent.iconSize
             height: parent.iconSize
             source: root.iconFile
-            sourceSize.width: 256
-            sourceSize.height: 256
+            sourceSize.width: 64
+            sourceSize.height: 64
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true
-            cache: true
+            cache: false
         }
 
         // Associated application icon ("打开它的应用"): shown for files when
@@ -110,8 +110,8 @@ Item {
             width: parent.iconSize
             height: parent.iconSize
             source: root.iconKey.length > 0 ? "image://icon/" + root.iconKey : ""
-            sourceSize.width: 256
-            sourceSize.height: 256
+            sourceSize.width: 64
+            sourceSize.height: 64
             fillMode: Image.PreserveAspectFit
             smooth: true
             asynchronous: true

@@ -607,7 +607,7 @@ QString DesktopIconService::iconKeyForItem(const Item &it)
     const QString ext = it.extension.trimmed().toLower();
     if (ext == QStringLiteral("lnk") || ext == QStringLiteral("exe")
         || ext == QStringLiteral("url")) {
-        return QStringLiteral("fic2:")
+        return QStringLiteral("dicon2:")
             + QString::fromLatin1(QCryptographicHash::hash(it.key.toLower().toUtf8(),
                                                            QCryptographicHash::Md5)
                                       .toHex());
@@ -626,7 +626,7 @@ QString DesktopIconService::iconKeyForItem(const Item &it)
     }
     // Regular files (md/txt/pdf/zip/…) show the icon of their associated
     // application ("打开它的应用"), matching the file window.
-    return QStringLiteral("fext2:") + QString::fromLatin1(ext.toUtf8().toHex());
+    return QStringLiteral("dext2:") + QString::fromLatin1(ext.toUtf8().toHex());
 }
 
 void DesktopIconService::scheduleIcons()
@@ -678,7 +678,7 @@ void DesktopIconService::scheduleIcons()
         job.insert(QStringLiteral("ext"), ext);
         job.insert(QStringLiteral("fallbackKey"),
                    thumb && !ext.isEmpty()
-                       ? (QStringLiteral("fext2:") + QString::fromLatin1(ext.toUtf8().toHex()))
+                       ? (QStringLiteral("dext2:") + QString::fromLatin1(ext.toUtf8().toHex()))
                        : QString());
         jobs.append(job);
     }
@@ -703,20 +703,20 @@ void DesktopIconService::scheduleIcons()
             QImage image;
             QString finalKey = key;
             if (thumb) {
-                image = FileManagerService::shellThumbnail(path, 256);
+                image = FileManagerService::shellThumbnail(path, 128);
                 if (image.isNull() && FileManagerService::isImageExtension(ext)) {
                     QImageReader reader(path);
                     reader.setAutoTransform(true);
                     const QSize sz = reader.size();
                     if (sz.isValid())
-                        reader.setScaledSize(sz.scaled(256, 256, Qt::KeepAspectRatio));
+                        reader.setScaledSize(sz.scaled(128, 128, Qt::KeepAspectRatio));
                     image = reader.read();
                 }
                 if (image.isNull() && !fallbackKey.isEmpty()) {
                     image = FileManagerService::shellFileTypeIcon(path, ext, true);
                     finalKey = fallbackKey;
                 }
-            } else if (key.startsWith(QStringLiteral("fic2:"))) {
+            } else if (key.startsWith(QStringLiteral("dicon2:"))) {
                 image = FileManagerService::shellFileTypeIcon(path, ext, false);
             } else {
                 image = FileManagerService::shellFileTypeIcon(path, ext, true);

@@ -270,6 +270,7 @@ private slots:
     void weatherWlocProtocol();
     void stateServiceValidationOrderingAndMigration();
     void routineServiceRecurrenceCompletionAndSnooze();
+    void iconStoreBoundsMemoryWithLru();
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
     void faceTemplatesAndLockPersistence();
@@ -2949,6 +2950,41 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
     }
 }
 
+
+void TestCore::iconStoreBoundsMemoryWithLru()
+{
+    // Oversized images are stored downscaled so a single icon cannot dominate
+    // the cache.
+    {
+        IconStore icons(/*budgetBytes*/ 300 * 1024, /*maxImageDimension*/ 64);
+        QImage big(256, 256, QImage::Format_ARGB32_Premultiplied);
+        big.fill(Qt::red);
+        icons.setImage(QStringLiteral("i2_big"), big);
+        QVERIFY(icons.contains(QStringLiteral("i2_big")));
+        QCOMPARE(icons.image(QStringLiteral("i2_big")).width(), 64);
+        QCOMPARE(icons.image(QStringLiteral("i2_big")).height(), 64);
+        QVERIFY(icons.bytesUsed() <= 64LL * 64 * 4);
+    }
+
+    // Protected keys survive while regenerable file-browser thumbnails are
+    // evicted least-recently-used to stay within the byte budget.
+    {
+        IconStore icons(/*budgetBytes*/ 100 * 1024, /*maxImageDimension*/ 64);
+        QImage icon(64, 64, QImage::Format_ARGB32_Premultiplied);
+        icon.fill(Qt::red);
+        QImage thumb(64, 64, QImage::Format_ARGB32_Premultiplied);
+        thumb.fill(Qt::blue);
+        icons.setImage(QStringLiteral("i2_app"), icon);
+        icons.setImage(QStringLiteral("dicon2_desktop"), icon);
+        for (int i = 0; i < 20; ++i)
+            icons.setImage(QStringLiteral("vthumb2:%1").arg(i), thumb);
+        QVERIFY(icons.contains(QStringLiteral("i2_app")));
+        QVERIFY(icons.contains(QStringLiteral("dicon2_desktop")));
+        QVERIFY(icons.contains(QStringLiteral("vthumb2:19")));
+        QVERIFY(!icons.contains(QStringLiteral("vthumb2:0")));
+        QVERIFY(icons.bytesUsed() <= 100 * 1024);
+    }
+}
 
 void TestCore::lockCryptoAndMatching()
 {

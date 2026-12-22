@@ -172,6 +172,8 @@ Window {
                             anchors.topMargin: 12
                             width: 20
                             height: 20
+                            sourceSize.width: 32
+                            sourceSize.height: 32
                             fillMode: Image.PreserveAspectFit
                             source: visible ? "image://icon/" + slot.item.iconKey : ""
                         }
@@ -296,6 +298,8 @@ Window {
                             anchors.centerIn: parent
                             width: 48
                             height: 48
+                            sourceSize.width: 64
+                            sourceSize.height: 64
                             fillMode: Image.PreserveAspectFit
                             source: visible ? "image://icon/" + modelData.iconKey : ""
                         }
@@ -317,6 +321,8 @@ Window {
                         y: 132
                         width: 20
                         height: 20
+                        sourceSize.width: 32
+                        sourceSize.height: 32
                         fillMode: Image.PreserveAspectFit
                         source: visible ? "image://icon/" + modelData.iconKey : ""
                     }

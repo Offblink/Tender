@@ -607,6 +607,8 @@ Window {
                             anchors.centerIn: parent
                             width: win.pinSlotWidth < 32 ? 18 : 22
                             height: width
+                            sourceSize.width: 32
+                            sourceSize.height: 32
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
@@ -857,6 +859,8 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 16
                             height: 16
+                            sourceSize.width: 24
+                            sourceSize.height: 24
                             fillMode: Image.PreserveAspectFit
                             source: visible ? "image://icon/" + model.iconKey : ""
                         }

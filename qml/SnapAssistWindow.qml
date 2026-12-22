@@ -155,6 +155,8 @@ Window {
                             anchors.centerIn: parent
                             width: 40
                             height: 40
+                            sourceSize.width: 64
+                            sourceSize.height: 64
                             fillMode: Image.PreserveAspectFit
                             source: visible ? "image://icon/" + modelData.iconKey : ""
                         }
@@ -176,6 +178,8 @@ Window {
                         y: 16
                         width: 20
                         height: 20
+                        sourceSize.width: 32
+                        sourceSize.height: 32
                         fillMode: Image.PreserveAspectFit
                         source: visible ? "image://icon/" + modelData.iconKey : ""
                     }

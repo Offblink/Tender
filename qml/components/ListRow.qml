@@ -40,6 +40,8 @@ Rectangle {
         source: root.iconSource
         width: 24
         height: 24
+        sourceSize.width: 48
+        sourceSize.height: 48
         fillMode: Image.PreserveAspectFit
         smooth: true
         anchors.left: parent.left

@@ -232,7 +232,7 @@ AppRegistry::ScanResult AppRegistry::scan()
                     if (SUCCEEDED(SHCreateItemFromParsingName(
                             reinterpret_cast<LPCWSTR>(native.utf16()), nullptr,
                             IID_PPV_ARGS(&item)))) {
-                        images[i] = shellIconForItem(item, 256);
+                        images[i] = shellIconForItem(item, 128);
                         item->Release();
                     }
                 }
