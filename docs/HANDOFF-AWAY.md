@@ -2,8 +2,10 @@
 
 - 日期：2026-12-22
 - 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
-- 当前 M5 提交：`cc2f1c00ff feat(away): M5 UI - away card, AwayPage and settings section`
+- 当前最新提交：`2b5b8b3e70 fix(ui): keep settings scroll when returning from nearby or away`
+- M5 代码提交：`cc2f1c00ff feat(away): M5 UI - away card, AwayPage and settings section`
 - 之前 Away 提交：`fc3078d895`（M4）、`3ebf0f4355`（M3）、`6d73bf762e`（M2）、`7bf6996`（M1）；M4 后 handoff `a6ae90f`
+- 真实配置（2026-12-22）：`%APPDATA%\Tender\config.ini` 已写 `away.model=deepseek-flash`、`away.apiUrl=https://api.deepseek.com/chat/completions`；`%APPDATA%\Tender\away.json` DPAPI 存 `DEEPSEEK_API_KEY`；`--away-probe` = `apiConfigured=true`（`enabled=false`，`trustedPeers=0`）。
 - 并行 capture 提交（不属于 Away，别 revert/合并进 Away 提交）：`16690b2`、`9ce8f8f`、`b317380`
 - 权威规格：`docs/SPEC-AWAY.md`（行为/协议/字段/限制仍以此为准）
 - 本文件副本：`C:\Users\37549\Tools\handoffs\handoff-tender-away.md`
@@ -14,10 +16,10 @@
 
 ## 0. 一句话现状
 
-Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）+ M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）已完成、单测全绿、已提交**。
-**下一步 M6（生命周期/热点协调/电源/崩溃恢复/双机 AW-01..10）**；本地 dist 已部署 M5 构建。
+Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/facade/CLI）+ M3（文件工具/写前备份/回收站/审计）+ M4（AwayAgent：真 LLM 客户端 + 工具循环 + 总结 + 请求方最小 Agent）+ M5（UI：开始页 `away` 卡片、`AwayPage`、设置页 API 区）已完成、单测全绿、已提交**；M5 后补了设置页滚动恢复修复（`2b5b8b3e70`）并把真实配置写成 DeepSeek Flash。
+**下一步 M6（生命周期/热点协调/电源/崩溃恢复/双机 AW-01..10）**；本地 dist 已部署最新构建（SHA `BF2361BB…`）。
 
-**工作区现状（2026-12-22）**：M5 代码已提交（`cc2f1c00ff`）；本 handoff 文档提交在其后。并行 agent 的 capture 改动已由 `b317380`/`9ce8f8f`/`16690b2` 提交，不要混入 Away 提交。
+**工作区现状（2026-12-22）**：Away 代码已提交（M5 `cc2f1c00ff`、scroll fix `2b5b8b3e70`）；本 handoff 文档提交在其后。注意当前工作区可能还有并行 capture 的未提交改动（`docs/SPEC-CAPTURE.md`、`src/core/CaptureService.*`），不要混入 Away 提交、不要 revert。
 - 改共享文件仍只增量加 Away 自己的行；提交用 eval `commit.draft({ repo: "C:/Users/37549/Desktop/Vibe Coding/useful/Tender" })` + `d.only(...)` 只选 Away 文件/行。
 - `src/main.cpp` 里 Away 的 CLI 选项注册放在单独的 `parser.addOptions({...})`（紧跟大块 addOptions 之后、`parser.process` 之前），别挪回大块里。
 - `tests/test_core.cpp` 里 capture 测试和 Away 测试同文件；提交后核对 `git show HEAD:tests/test_core.cpp | grep -c <新测试名>`，并确认 capture 测试仍存在。
@@ -226,6 +228,11 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
 - 不要用 PowerShell 5.1 `Get-Content -Raw` 读 UTF-8 JSON（默认按 ANSI 解析破坏中文并导致 ConvertFrom-Json 失败）；要么 `[IO.File]::ReadAllText(path, UTF8)`，且失败前不要执行 `WriteAllText`（本次曾把 scratch away.json 截成 0 字节，非产品问题）。
 - 写前备份行在 SettingsPage 的标签用户可见为「写前备份（覆盖、追加、永久删除前先备份；备份失败则中止操作）」。
 
+### 4.5.4 M5 后补丁/配置（2026-12-22）
+
+- `2b5b8b3e70 fix(ui): keep settings scroll when returning from nearby or away`：`ShellController.cpp` 三处 `setSettingsScrollY(0)` 白名单统一为 `dyn/usage/lock/nearby/away`（`openPage`、`openPageFromCover`、`pageBack`）。此前 `pageBack` 漏 `nearby`，从设置页「已信任设备管理」进附近传输再返回会回到顶部。已 scratch 实测：设置页滚到 Away 区 → 进附近传输 → 返回仍在 Away 区；重新构建并部署 `dist`（SHA `BF2361BB4C52BAD1889048AC0D9819CE084F27F71D620F460C39B04D9CCD27D4`，pid 28444，Responding）。
+- 真实配置写入 DeepSeek Flash：用 DPAPI 把 `~/.omp/agent/.env` 的 `DEEPSEEK_API_KEY` 写成 `%APPDATA%\Tender\away.json` 的 `apiKeyProtected`；`config.ini` 写入 `away.model=deepseek-flash`、`away.apiUrl=https://api.deepseek.com/chat/completions`。直连端点实测 `model=deepseek-flash` HTTP 200；`--away-probe` 输出 `apiConfigured=true`、不含 Key；明文 Key 未进 config/探针。当前 `away.enabled=false`、`trustedPeers=0`，要启用仍需先在附近传输配对信任设备。
+
 ---
 
 ## 5. 复用地图（不要重造）
@@ -290,11 +297,11 @@ TENDER_CONFIG_DIR=.../cfgB ./app/Tender.exe --allow-multiple --no-hook \
 ## 7. 已知未决/风险
 
 - **并行 agent**：capture 改动可能同时改 `src/main.cpp`、`src/shell/ShellController.*`、`qml/Capture*`、`CMakeLists.txt` 与 `tests/test_core.cpp`；提交前重跑 `git diff --name-only`，只选 Away 文件/行，不要 `git add -A`，不要 revert 别人的改动。
-- **真实外部模型端点未验**：本机无 API Key；真实 HTTP 客户端用本地 `QTcpServer` 单测覆盖（成功/401/500 重试/超时/offline/invalid_response），接真模型只需在隔离 config.ini 填 `away.apiUrl/away.model` 并经设置页/DPAPI 存 Key。API URL 按 spec 直接 `POST <apiUrl>`，不自动补 `/chat/completions`（设置页文案/示例应写完整端点）。
+- **真实外部模型端点**：真实配置已填 DeepSeek Flash（`https://api.deepseek.com/chat/completions` + DPAPI Key），直连返回 HTTP 200、`--away-probe` apiConfigured=true；尚未用该真实端点跑完整 Away 工具循环。注意 DeepSeek Flash 在 omp `models.yml` 标注 `requiresReasoningContentForToolCalls: true`，若真机工具调用 400，考虑在 AwayAgent 的 assistant `tool_calls` 消息回传 `reasoning_content`。API URL 按 spec 直接 `POST <apiUrl>`，不自动补 `/chat/completions`。
 - **双机未验**：PC-B 本轮不在线，AW-01/02/04/05/06 真实跨机与 interAG 协调留待 PC-B 在线；M2/M3/M4 已做本机 TCP 回环、本地 HTTP 服务器与 CLI 双配置实测。
 - **热点兜底未做**：按 `docs/SPEC-AWAY.md §10` 归 M6；当前 `AwayDiscovery` 只有同局域网 UDP 发现 + `--away-host` 兜底，没有切热点/恢复 Wi-Fi。
 - **`--show-page away`/AwayPage/卡片/设置页**已在 M5 落地并截图验证（commit `cc2f1c00ff`）。
-- **dist 已部署 M5 构建**：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `F10A36A8A3DCE3AF890549D71D84DB66ACDB149D444431D62BA16DC9008C4739`（2026-12-22，pid 32140，Responding）。后续改代码部署仍按 `skill://tender-shell-integration` / `skill://tender-file-manager-takeover`（停旧进程→恢复 `Shell_TrayWnd`→复制→clean env→启动→核对 SHA）。
+- **dist 已部署最新构建（含 scroll fix）**：`dist/Tender.exe` = `build/release/Release/Tender.exe`，SHA256 `BF2361BB4C52BAD1889048AC0D9819CE084F27F71D620F460C39B04D9CCD27D4`（2026-12-22，pid 28444，Responding）。后续改代码部署仍按 `skill://tender-shell-integration` / `skill://tender-file-manager-takeover`（停旧进程→恢复 `Shell_TrayWnd`→复制→clean env→启动→核对 SHA）。
 - **AwayService 未接 SystemStatus 热点协调**；M6 接 `setHotspotExternalBusy` 时注意 Nearby 已有连接。
 - **`AwayAgent` 的 QNAM 在 std::thread 中运行**：已用单测验证（worker 线程 QNAM + QEventLoop 成功），超时 abort 后不要从其它线程销毁 QTimer/Reply；此前 `QTimer::singleShot(300, &loop, ...)` 的兜底会产生跨线程 killTimer 告警，已移除，依赖 `QNetworkReply::abort()` 发 finished。
 - **`AwayTools::search_files` 的 Everything 路径未拉起 Everything**（无客户端回退 BFS）；M4/M5 若需「未安装 Everything」提示可在 UI 层补。
