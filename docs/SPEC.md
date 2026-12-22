@@ -63,7 +63,7 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 |---|---|---|
 | Start 屏 | Win 键唤起全屏磁贴网格（小/宽/大、按压、翻面 API、徽标）、页头、搜索框、键盘导航、应用启动 | M2 |
 | Charms | 右侧 86px 系统动作条：搜索 / 共享 / 开始 / 设备 / 设置；`Win+C` 默认拦截 | M3 |
-| 内置页面 | Settings（accent 选择、行为开关、关于）、全屏搜索/结果、全部应用列表（launcher） | M3 |
+| 内置页面 | Settings（accent 选择、行为开关、关于）、全屏搜索/结果 | M3 |
 | Metro 任务栏 | 开始按钮 + 运行中窗口按钮（图标+标题）+ 时钟；AppBar 占底边；隐藏原生任务栏；opt-in | M4 |
 | 切换器 | **Alt+Tab**（按住 Alt 循环、Shift 反向、Esc 取消、左侧竖排卡片 + DWM 实时缩略图）与 **Win+Tab**（全屏磁贴应用切换器） | M5 |
 | 通用控件 | Tile / PageHeader / AppBar / Charms / Button / Toggle / SearchBox / ListRow / Dialog / 五点环 / 线性进度 | M1 |
@@ -101,7 +101,6 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
                  |      │            ├──► Charms.qml (右侧滑出)                               |
                  |      │            ├──► Switcher.qml (Alt+Tab 竖排 / Win+Tab 全屏)           |
                  |      │            ├──► pages/SettingsPage.qml                              |
-                 |      │            ├──► pages/AppListPage.qml（全部应用）                    |
                  |      │            └──► Taskbar.qml (AppBar 窗口, opt-in)                   |
                  | AppRegistry (IShellLinkW + AppsFolder + 图标)   SearchService               |
                  | EverythingSearch (Everything IPC2: 全机文件/文件夹, 异步 + 超时)            |
@@ -147,7 +146,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
 │  ├─ components/               Tile / TileGrid / PageHeader / AppBar / Button /
 │  │                            Toggle / SearchBox / ListRow / Dialog /
 │  │                            ProgressRing5 / ProgressBar / Badge
-│  └─ pages/                    SettingsPage.qml / AppListPage.qml
+│  └─ pages/                    SettingsPage.qml
 ├─ tools/
 │  ├─ gen_metro_qml.py          tokens.css → Metro.qml（生成，防漂移）
 │  └─ check_tokens.py           校验生成物与 Metro.css 同步
@@ -173,7 +172,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
 - 布局：页边距 48（桌面档）；左上 `PageHeader` 标题「开始」42px Light；右上一个 `SearchBox`（360px）；下方磁贴网格。
 - 磁贴：`GridLayout` 固定 120 列宽 + 12 缝（宽/大用 `columnSpan`/`rowSpan`）；`scale(.975)` 按压 167ms；hover 只改亮度；翻面 600ms（实现 API + 2 个示例磁贴：显示当前日期/时间的时钟磁贴、显示器信息磁贴）。
 - 数据源：用户 + 公共开始菜单 `.lnk` + `shell:AppsFolder` 带 AUMID 的 UWP 应用；按文件夹分组，组名 15px accent。
-- 固定/置顶：磁贴区上方显示「已置顶」区（来自 `start.pinned`，与任务栏 `taskbar.pinned` 分开）；已置顶应用从下方原应用分组中移除（不重复显示）；右键任意应用磁贴/搜索结果/全部应用弹出菜单：打开文件位置（仅 .lnk）、置顶到启动页↔取消置顶、固定到任务栏↔从任务栏取消固定（菜单文字按当前固定状态实时切换）。
+- 固定/置顶：磁贴区上方显示「已置顶」区（来自 `start.pinned`，与任务栏 `taskbar.pinned` 分开）；已置顶应用从下方原应用分组中移除（不重复显示）；右键任意应用磁贴/搜索结果弹出菜单：打开文件位置（仅 .lnk）、置顶到启动页↔取消置顶、固定到任务栏↔从任务栏取消固定（菜单文字按当前固定状态实时切换）。
 - 启动：Win32 快捷方式 `ShellExecuteW`；UWP 用 `IApplicationActivationManager::ActivateApplication`；失败时在屏内显示错误行（Caption + `red` token）。
 - 导航：方向键/`WASD` 在磁贴间移动，`Enter` 启动，`Esc` 关闭；在 Start 屏直接键入可打印字符 → 焦点跳入搜索框；`Tab` 在搜索框与网格间切换。
 - 搜索：即时过滤应用名（不区分大小写、前缀优先 + 子串）+ 经本机 Everything IPC 搜索全机文件与文件夹（异步、120ms 防抖、250ms IPC 超时；「应用」与「文件与文件夹」分区显示，目录带文件夹字形图标，点击打开、右键在资源管理器中定位）；结果显示为 56px 行（图标 + 名称 + 路径/发布者 Caption）；底部常驻「在互联网搜索」Bing 行；`Enter` 启动首个应用、否则打开首个文件、否则打开互联网搜索；无结果时显示空态标题（Subtitle）；Everything 未运行时 Tender 自动以 `-startup` 托盘方式拉起本机安装的 Everything 并等待索引就绪，未安装时给出状态提示；`Esc` 关闭。
@@ -199,7 +198,6 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
   - 外壳：Start 热键开关、charms 热键开关、Alt+Tab 切换器开关、Win+Tab 切换器开关、缩略图开关、任务栏模式（native / metro，切换需确认对话框）、开机自启。
   - 关于：版本、许可（LGPLv3 声明 + Metro.css MIT 出处）。
   - 控件：Toggle（矩形开关）、Button 四角色、Dialog（确认/提示）、ListRow。
-- **AppListPage**（全部应用/启动器）：全屏列表，`listview` 分组，行高 56，点击启动，返回 Start。
 - **搜索**：与 Start 屏搜索共用组件；从 charms 进入时直接聚焦输入框。
 
 ### 5.4 Metro 任务栏（M4，opt-in，默认关闭）
@@ -253,7 +251,6 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
 | `taskbar.mode` | `native` | `native` / `metro` |
 | `autostart` | `false` | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 | `start.closeOnLaunch` | `true` | 启动应用后收起 Start 屏 |
-| `start.showAllApps` | `true` | 显示「全部应用」入口 |
 | `switcher.altTab` | `true` | Alt+Tab 由 Tender 接管 |
 | `switcher.winTab` | `true` | Win+Tab 由 Tender 接管 |
 | `switcher.thumbnails` | `true` | Alt+Tab 卡片显示 DWM 实时缩略图 |
@@ -300,7 +297,7 @@ C:\Users\37549\Desktop\Vibe Coding\useful\Tender\
 | M0 工具链 | 装 Qt 6.x（MSVC 2022 64-bit）+ CMake；CMakePresets；空 QML 窗口可跑 | `cmake --preset windows-msvc-release && cmake --build --preset windows-msvc-release` 成功；`Tender.exe` 起窗不崩 |
 | M1 Token + 控件 | `Metro.qml`（生成）+ 全部通用控件 + 控件画廊窗口 | `check_tokens.py` 通过；截图对照 Metro.css 组件 demo 逐组件复核；IME 中文输入实测记录 |
 | M2 Start 屏 | 覆盖层 + Win 键钩子 + 快捷方式/UWP 枚举 + 搜索 + 启动 | 真机：单击 Win 显/隐、组合键不劫持、搜索启动真实应用、Esc 关闭；记录唤起延迟 |
-| M3 Charms + 页面 | charms 5 动作 + SettingsPage + AppListPage | 逐动作真机触发；accent 切换持久化；重启后配置生效 |
+| M3 Charms + 页面 | charms 5 动作 + SettingsPage | 逐动作真机触发；accent 切换持久化；重启后配置生效 |
 | M4 任务栏 | 任务栏窗口 + AppBar + 隐藏/守护/恢复 + 窗口列表 | 切换 `metro` 模式后原生任务栏隐藏、底边占位；点击切窗；杀进程/重启 explorer 后原生任务栏恢复或自动重隐 |
 | M5 切换器 | Alt+Tab 竖排缩略图 + Win+Tab 全屏磁贴 + 钩子状态机 | 真机：Alt+Tab 循环/反向/取消/激活；Win+Tab 进入/选择/Esc；Alt+F4 等组合不受影响；Win+Tab 后 Win 抬起不弹 Start；独占全屏放行给系统 |
 | M6 打包打磨 | 开机自启、单实例、`--restore-taskbar`、windeployqt 打包、README、许可 | 打包目录冷启动跑通；退出/卸载后系统无残留 |
