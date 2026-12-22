@@ -561,7 +561,7 @@ Window {
                     width: 20
                     height: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    kind: "tender"
+                    kind: "feel"
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter

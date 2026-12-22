@@ -1,3 +1,12 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
 #include "core/FeelService.h"
 
 #include "core/Settings.h"
@@ -204,6 +213,7 @@ QVariantList FeelService::scanMediaDirectory(const QString &rawDir, const QStrin
     for (const QFileInfo &fi : files) {
         QVariantMap item;
         item.insert(QStringLiteral("path"), QDir::toNativeSeparators(QDir::cleanPath(fi.absoluteFilePath())));
+        item.insert(QStringLiteral("url"), QUrl::fromLocalFile(QDir::cleanPath(fi.absoluteFilePath())).toString());
         item.insert(QStringLiteral("name"), fi.fileName());
         item.insert(QStringLiteral("kind"), mediaKind(fi.fileName()));
         item.insert(QStringLiteral("size"), static_cast<qlonglong>(fi.size()));
@@ -212,6 +222,29 @@ QVariantList FeelService::scanMediaDirectory(const QString &rawDir, const QStrin
         out.append(item);
     }
     return out;
+}
+
+bool FeelService::moveToRecycleBin(const QStringList &paths)
+{
+    if (paths.isEmpty())
+        return false;
+    std::wstring buffer;
+    for (const QString &raw : paths) {
+        const QString path = normalizePath(raw);
+        if (path.isEmpty())
+            continue;
+        buffer += QDir::toNativeSeparators(path).toStdWString();
+        buffer.push_back(L'\0');
+    }
+    if (buffer.empty())
+        return false;
+    buffer.push_back(L'\0');
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = buffer.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    const int rc = SHFileOperationW(&op);
+    return rc == 0 && !op.fAnyOperationsAborted;
 }
 
 QString FeelService::formatDuration(qint64 ms)
@@ -464,6 +497,65 @@ void FeelService::openPath(const QString &raw)
     openFile(path);
 }
 
+bool FeelService::deleteFile(const QString &raw)
+{
+    const QString path = normalizePath(raw);
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        setError(QStringLiteral("文件不存在：") + path);
+        return false;
+    }
+    const bool wasCurrent = pathsEqual(m_filePath, path);
+    int idx = -1;
+    for (int i = 0; i < m_playlist.size(); ++i) {
+        if (pathsEqual(m_playlist.at(i).toMap().value(QStringLiteral("path")).toString(), path)) {
+            idx = i;
+            break;
+        }
+    }
+    const int oldIndex = m_currentIndex;
+    const QString oldFile = m_filePath;
+    if (wasCurrent) {
+        // Release the active image source before deleting the file.
+        m_currentIndex = -1;
+        setCurrentFile(QString());
+        emit currentChanged();
+    }
+    if (!moveToRecycleBin({path})) {
+        setError(QStringLiteral("无法删除：") + QFileInfo(path).fileName());
+        if (wasCurrent) {
+            m_currentIndex = oldIndex;
+            setCurrentFile(oldFile);
+            emit currentChanged();
+        }
+        return false;
+    }
+    if (idx >= 0) {
+        m_playlist.removeAt(idx);
+        emit playlistChanged();
+    }
+    if (wasCurrent) {
+        if (m_playlist.isEmpty()) {
+            m_currentIndex = -1;
+            setCurrentFile(QString());
+        } else {
+            openIndex(qBound(0, idx, m_playlist.size() - 1));
+        }
+        emit currentChanged();
+    } else if (idx >= 0 && idx < m_currentIndex) {
+        --m_currentIndex;
+        emit currentChanged();
+    }
+    setError(QString());
+    return true;
+}
+
+bool FeelService::deleteCurrent()
+{
+    if (m_filePath.isEmpty())
+        return false;
+    return deleteFile(m_filePath);
+}
+
 void FeelService::openFile(const QString &raw)
 {
     const QString path = normalizePath(raw);
@@ -687,7 +779,7 @@ void FeelService::buildActions()
         {QStringLiteral("play.drawer"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("播放列表"), QStringLiteral("I"), true},
         {QStringLiteral("play.delete"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("删除当前文件"), QStringLiteral("Del"), false},
+         QStringLiteral("删除当前文件"), QStringLiteral("Del"), true},
         {QStringLiteral("play.rotateLeft"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("向左旋转"), QStringLiteral("Ctrl+L"), true},
         {QStringLiteral("play.rotateRight"), QStringLiteral("播放"), QStringLiteral("play"),

@@ -56,6 +56,7 @@ public:
     static QString imageFilter();
     static QString mediaFilter();
     static bool pathsEqual(const QString &a, const QString &b);
+    static bool moveToRecycleBin(const QStringList &paths);
 
     QString filePath() const { return m_filePath; }
     QString fileName() const;
@@ -86,6 +87,8 @@ public:
     void setDirectDelete(bool value);
 
     Q_INVOKABLE void openPath(const QString &path);
+    Q_INVOKABLE bool deleteFile(const QString &path);
+    Q_INVOKABLE bool deleteCurrent();
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void openDirectory(const QString &path);
     Q_INVOKABLE void browseFolder(const QString &path);

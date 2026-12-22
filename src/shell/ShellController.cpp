@@ -4112,7 +4112,7 @@ void ShellController::ensureFeelWindow()
     win->setProperty("fullscreen", false);
     win->setProperty("maxAnimating", false);
     win->setProperty("normalGeometry", QRectF(target));
-    win->setIcon(makeTenderWindowIcon());
+    win->setIcon(makeFeelWindowIcon());
     win->setColor(QColor(0, 0, 0, 0));
 
     connect(win, &QQuickWindow::activeChanged, this, [this]() { updateSnapAvailability(); });
@@ -4154,7 +4154,7 @@ void ShellController::openFeel(const QString &path)
         enableNativeSnapStyles(m_feelWindow);
         m_feelWindow->setColor(QColor(0, 0, 0, 0));
         if (m_tracker)
-            m_tracker->registerOwnWindow(hwnd, m_feelWindow->title(), QStringLiteral("glyph:tender"));
+            m_tracker->registerOwnWindow(hwnd, m_feelWindow->title(), QStringLiteral("glyph:feel"));
     }
     forceForeground(m_feelWindow);
     updateSnapAvailability();
@@ -6650,6 +6650,37 @@ QIcon ShellController::makeTenderWindowIcon() const
     return icon;
 }
 
+QIcon ShellController::makeFeelWindowIcon() const
+{
+    // Distinct media-viewer mark: accent rounded square with a play triangle
+    // punched in the on-accent ink (never reused from the file manager's T).
+    const QColor accent(accentColor());
+    const QColor onAccent(onAccentColor());
+    QIcon icon;
+    const int sizes[] = {16, 20, 24, 32, 40, 48, 64, 128, 256};
+    for (int size : sizes) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const qreal s = size;
+        p.setPen(Qt::NoPen);
+        p.setBrush(accent);
+        p.drawRoundedRect(QRectF(2.8 / 24.0 * s, 2.8 / 24.0 * s,
+                                18.4 / 24.0 * s, 18.4 / 24.0 * s),
+                          6.0 / 24.0 * s, 6.0 / 24.0 * s);
+        QPolygonF play;
+        play << QPointF(9.4 / 24.0 * s, 7.2 / 24.0 * s)
+             << QPointF(17.0 / 24.0 * s, 12.0 / 24.0 * s)
+             << QPointF(9.4 / 24.0 * s, 16.8 / 24.0 * s);
+        p.setBrush(onAccent);
+        p.drawPolygon(play);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
 QIcon ShellController::makeTransferWindowIcon() const
 {
     // Native window icon matching FileGlyph "transfer": accent rounded square
@@ -6701,11 +6732,13 @@ void ShellController::applyTenderWindowIcons()
     QGuiApplication::setWindowIcon(icon);
     const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
     for (QWindow *window : windows) {
-        if (window && window != m_transferWindow)
+        if (window && window != m_transferWindow && window != m_feelWindow)
             window->setIcon(icon);
     }
     if (m_transferWindow)
         m_transferWindow->setIcon(makeTransferWindowIcon());
+    if (m_feelWindow)
+        m_feelWindow->setIcon(makeFeelWindowIcon());
 }
 
 void ShellController::updateTrayIcon()

@@ -195,6 +195,21 @@ Item {
         ctx.fill()
     }
 
+    function drawFeel(ctx) {
+        var accent = root.accentColor
+        roundRect(ctx, 2.8, 2.8, 18.4, 18.4, 6.0)
+        ctx.fillStyle = root.rgba(accent, 1.0)
+        ctx.fill()
+        // Play triangle punched in surface colour (media viewer identity).
+        ctx.beginPath()
+        ctx.moveTo(9.4, 7.2)
+        ctx.lineTo(17.0, 12.0)
+        ctx.lineTo(9.4, 16.8)
+        ctx.closePath()
+        ctx.fillStyle = root.rgba(root.surfaceColor, 1.0)
+        ctx.fill()
+    }
+
     function drawTransfer(ctx) {
         var accent = root.accentColor
         roundRect(ctx, 2.8, 2.8, 18.4, 18.4, 6.0)
@@ -418,6 +433,7 @@ Item {
             case "recycle": root.drawRecycle(ctx); break
             case "drive": root.drawDrive(ctx); break
             case "tender": root.drawTender(ctx); break
+            case "feel": root.drawFeel(ctx); break
             case "transfer": root.drawTransfer(ctx); break
             case "image": root.drawImage(ctx); break
             case "video": root.drawVideo(ctx); break

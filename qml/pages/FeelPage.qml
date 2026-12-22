@@ -8,9 +8,21 @@ Rectangle {
     focus: true
 
     property string section: "play"
+    property int sectionIndex: 0
+    property int prevSectionIndex: -1
+    property int sectionDir: 1
     property bool fullscreenMode: false
     property bool drawerOpen: false
+    property string pendingDeletePath: ""
+    property string pendingDeleteName: ""
     signal fullscreenToggleRequested()
+
+    readonly property var sectionOrder: ["play", "library", "settings", "help"]
+
+    function sectionIndexFor(name) {
+        var i = page.sectionOrder.indexOf(name)
+        return i < 0 ? 0 : i
+    }
     property real panX: 0
     property real panY: 0
     property bool dragging: false
@@ -25,7 +37,14 @@ Rectangle {
                 page.fullscreenToggleRequested()
             page.drawerOpen = false
         }
+        if (name !== "library")
+            librarySection.sortMenuOpen = false
+        var idx = page.sectionIndexFor(name)
+        page.sectionDir = idx > page.sectionIndex ? 1 : -1
+        page.prevSectionIndex = page.sectionIndex
+        page.sectionIndex = idx
         page.section = name
+        sectionSettleTimer.restart()
     }
 
     function toggleFullscreen() {
@@ -34,7 +53,35 @@ Rectangle {
         page.fullscreenToggleRequested()
     }
 
+    function requestDelete(path, name) {
+        if (!path || path.length === 0)
+            return
+        if (Feel.directDelete) {
+            Feel.deleteFile(path)
+            return
+        }
+        page.pendingDeletePath = path
+        page.pendingDeleteName = name && name.length > 0 ? name : path
+    }
+
+    function confirmDelete() {
+        var target = page.pendingDeletePath
+        page.pendingDeletePath = ""
+        page.pendingDeleteName = ""
+        if (target.length > 0)
+            Feel.deleteFile(target)
+    }
+
+    function cancelDelete() {
+        page.pendingDeletePath = ""
+        page.pendingDeleteName = ""
+    }
+
     function handleEsc() {
+        if (page.pendingDeletePath.length > 0) {
+            page.cancelDelete()
+            return
+        }
         if (page.fullscreenMode) {
             page.fullscreenToggleRequested()
             return
@@ -124,6 +171,57 @@ Rectangle {
         }
     }
 
+    component StageEmptyState: Column {
+        id: emptyRoot
+        property string title: ""
+        property string subtitle: ""
+        property string primaryText: "打开文件"
+        property string secondaryText: "打开文件夹"
+        signal primaryClicked()
+        signal secondaryClicked()
+        spacing: 14
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: emptyRoot.title
+            color: Expressive.content
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.subtitle.size
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: emptyRoot.subtitle.length > 0
+            width: Math.min(implicitWidth, emptyRoot.parent ? emptyRoot.parent.width - 48 : implicitWidth)
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: emptyRoot.subtitle
+            color: Expressive.contentVariant
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.bodyMedium.size
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 10
+            Button {
+                text: emptyRoot.primaryText
+                buttonRole: 1
+                onClicked: emptyRoot.primaryClicked()
+            }
+            Button {
+                text: emptyRoot.secondaryText
+                buttonRole: 0
+                onClicked: emptyRoot.secondaryClicked()
+            }
+        }
+    }
+
+    Timer {
+        id: sectionSettleTimer
+        interval: 240
+        repeat: false
+        onTriggered: page.prevSectionIndex = -1
+    }
+
     // Shortcut host driven by FeelService's action registry.
     Instantiator {
         model: Feel.shortcuts
@@ -156,6 +254,10 @@ Rectangle {
             else if (id === "play.drawer") {
                 if (page.section === "play")
                     page.drawerOpen = !page.drawerOpen
+            }
+            else if (id === "play.delete") {
+                if (Feel.filePath.length > 0)
+                    page.requestDelete(Feel.filePath, Feel.fileName)
             }
         }
         function onCurrentChanged() {
@@ -194,7 +296,7 @@ Rectangle {
             anchors.left: parent.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, Math.max(80, tabsRow.x - x - 16))
+            width: Math.min(implicitWidth, 220)
             elide: Text.ElideRight
             text: Feel.fileName.length > 0 ? Feel.fileName : "未打开文件"
             color: Expressive.content
@@ -203,47 +305,60 @@ Rectangle {
             font.weight: 500
         }
 
-        Row {
-            id: tabsRow
-            anchors.horizontalCenter: parent.horizontalCenter
+        Item {
+            id: tabsHost
+            anchors.left: titleText.right
+            anchors.leftMargin: 12
+            anchors.right: rightBar.left
+            anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
+            height: 34
 
-            Repeater {
-                model: [
-                    { id: "play", label: "播放" },
-                    { id: "library", label: "资料库" },
-                    { id: "settings", label: "设置" },
-                    { id: "help", label: "帮助" }
-                ]
-                delegate: Rectangle {
-                    readonly property bool selected: page.section === modelData.id
-                    implicitWidth: tabLabel.implicitWidth + 28
-                    implicitHeight: 34
-                    radius: Expressive.shapeFull
-                    color: selected ? Expressive.secondaryContainer
-                                    : (tabMouse.containsMouse ? Expressive.hover : "transparent")
-                    Text {
-                        id: tabLabel
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: parent.selected ? Expressive.contentSecondaryContainer : Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: parent.selected ? 600 : 400
-                    }
-                    MouseArea {
-                        id: tabMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: page.setSection(modelData.id)
+            Row {
+                id: tabsRow
+                anchors.centerIn: parent
+                spacing: 4
+
+                Repeater {
+                    model: [
+                        { id: "play", label: "播放" },
+                        { id: "library", label: "资料库" },
+                        { id: "settings", label: "设置" },
+                        { id: "help", label: "帮助" }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool selected: page.section === modelData.id
+                        implicitWidth: tabLabel.implicitWidth + 28
+                        implicitHeight: 34
+                        radius: Expressive.shapeFull
+                        color: selected ? Expressive.secondaryContainer
+                                        : (tabMouse.containsMouse ? Expressive.hover : "transparent")
+                        Behavior on color {
+                            ColorAnimation { duration: App.reducedMotion ? 1 : 160 }
+                        }
+                        Text {
+                            id: tabLabel
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: parent.selected ? Expressive.contentSecondaryContainer : Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelLarge.size
+                            font.weight: parent.selected ? 600 : 400
+                        }
+                        MouseArea {
+                            id: tabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: page.setSection(modelData.id)
+                        }
                     }
                 }
             }
         }
 
         Row {
+            id: rightBar
             anchors.right: parent.right
             anchors.rightMargin: 16
             anchors.verticalCenter: parent.verticalCenter
@@ -260,10 +375,22 @@ Rectangle {
                 onClicked: Feel.requestOpenFolder()
             }
             Button {
+                visible: page.section === "library"
+                text: "刷新"
+                buttonRole: 0
+                onClicked: Feel.refresh()
+            }
+            Button {
                 visible: page.section === "play"
                 text: page.drawerOpen ? "收起列表" : "播放列表"
                 buttonRole: 0
                 onClicked: page.drawerOpen = !page.drawerOpen
+            }
+            Button {
+                visible: Feel.filePath.length > 0
+                text: "删除"
+                buttonRole: 0
+                onClicked: page.requestDelete(Feel.filePath, Feel.fileName)
             }
             Button {
                 text: page.fullscreenMode ? "退出全屏" : "全屏"
@@ -276,11 +403,29 @@ Rectangle {
     // ---------------- Play section ----------------
     Item {
         id: playSection
-        visible: page.section === "play"
+        visible: page.sectionIndex === 0 || page.prevSectionIndex === 0
+        enabled: page.sectionIndex === 0
+        opacity: page.sectionIndex === 0 ? 1 : 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: topBar.visible ? topBar.bottom : parent.top
         anchors.bottom: parent.bottom
+        transform: Translate {
+            x: page.sectionIndex === 0 ? 0
+               : (page.prevSectionIndex === 0 ? -page.sectionDir * 24 : page.sectionDir * 36)
+            Behavior on x {
+                enabled: !App.reducedMotion
+                NumberAnimation {
+                    duration: 220
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+            }
+        }
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
 
         Rectangle {
             id: stage
@@ -288,49 +433,99 @@ Rectangle {
             color: Expressive.surfaceContainerLowest
         }
 
+        // Dedicated image toolbar strip (never overlays the picture).
+        Rectangle {
+            id: playToolbar
+            visible: Feel.mediaKind === "image" && !page.fullscreenMode
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 46
+            color: Expressive.surfaceContainerLow
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Expressive.withAlpha(Expressive.outlineVariant, 0.4)
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Button {
+                    text: "⟲"
+                    buttonRole: 0
+                    implicitWidth: 40
+                    implicitHeight: 32
+                    onClicked: Feel.rotateLeft()
+                }
+                Button {
+                    text: "⟳"
+                    buttonRole: 0
+                    implicitWidth: 40
+                    implicitHeight: 32
+                    onClicked: Feel.rotateRight()
+                }
+                Button {
+                    text: "−"
+                    buttonRole: 0
+                    implicitWidth: 40
+                    implicitHeight: 32
+                    onClicked: Feel.zoomOut()
+                }
+                Rectangle {
+                    width: 62
+                    height: 32
+                    radius: Expressive.shapeFull
+                    color: Expressive.surfaceContainerHigh
+                    Text {
+                        anchors.centerIn: parent
+                        text: Math.round(Feel.zoom * 100) + "%"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelMedium.size
+                        font.weight: 600
+                    }
+                }
+                Button {
+                    text: "+"
+                    buttonRole: 0
+                    implicitWidth: 40
+                    implicitHeight: 32
+                    onClicked: Feel.zoomIn()
+                }
+                Button {
+                    text: "100%"
+                    buttonRole: 0
+                    implicitHeight: 32
+                    onClicked: Feel.resetZoom()
+                }
+            }
+        }
+
         Item {
             id: canvas
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
+            anchors.top: playToolbar.visible ? playToolbar.bottom : parent.top
             anchors.bottom: imageBar.visible ? imageBar.top : parent.bottom
             clip: true
 
-            // Empty state
-            Column {
+            // Empty state (shared StageEmptyState component)
+            StageEmptyState {
                 visible: Feel.filePath.length === 0 && !Feel.loading
                 anchors.centerIn: parent
-                spacing: 14
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: Feel.folderPath.length > 0 ? "此文件夹没有可播放的项目" : "未打开文件"
-                    color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.subtitle.size
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    visible: Feel.folderPath.length > 0
-                    text: Feel.folderPath
-                    color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                }
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 10
-                    Button {
-                        text: "打开文件"
-                        buttonRole: 1
-                        onClicked: Feel.requestOpenFile()
-                    }
-                    Button {
-                        text: "打开文件夹"
-                        buttonRole: 0
-                        onClicked: Feel.requestOpenFolder()
-                    }
-                }
+                title: Feel.folderPath.length > 0 ? "此文件夹没有可播放的项目" : "未打开文件"
+                subtitle: Feel.folderPath.length > 0 ? Feel.folderPath : ""
+                primaryText: "打开文件"
+                secondaryText: "打开文件夹"
+                onPrimaryClicked: Feel.requestOpenFile()
+                onSecondaryClicked: Feel.requestOpenFolder()
             }
 
             // Video / audio placeholder (M3)
@@ -447,63 +642,6 @@ Rectangle {
                         Feel.setZoom(Feel.zoom * (wheel.angleDelta.y > 0 ? 1.1 : 1.0 / 1.1))
                         page.clampPan()
                     }
-                }
-            }
-
-            // Zoom / rotate toolbar
-            Row {
-                visible: Feel.mediaKind === "image" && !page.fullscreenMode
-                anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 6
-
-                Button {
-                    text: "⟲"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 36
-                    onClicked: Feel.rotateLeft()
-                }
-                Button {
-                    text: "⟳"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 36
-                    onClicked: Feel.rotateRight()
-                }
-                Button {
-                    text: "−"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 36
-                    onClicked: Feel.zoomOut()
-                }
-                Rectangle {
-                    width: 62
-                    height: 36
-                    radius: Expressive.shapeFull
-                    color: Expressive.surfaceContainerHigh
-                    Text {
-                        anchors.centerIn: parent
-                        text: Math.round(Feel.zoom * 100) + "%"
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: 600
-                    }
-                }
-                Button {
-                    text: "+"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 36
-                    onClicked: Feel.zoomIn()
-                }
-                Button {
-                    text: "100%"
-                    buttonRole: 0
-                    onClicked: Feel.resetZoom()
                 }
             }
 
@@ -712,19 +850,54 @@ Rectangle {
         }
     }
 
-    // ---------------- Library section (M1: flat list; M2 replaces with grid) ----------------
+    // ---------------- Library section (M1: flat list + toolbar sort dropdown; M2 replaces with grid) ----------------
     Item {
         id: librarySection
-        visible: page.section === "library"
+        visible: page.sectionIndex === 1 || page.prevSectionIndex === 1
+        enabled: page.sectionIndex === 1
+        opacity: page.sectionIndex === 1 ? 1 : 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: topBar.visible ? topBar.bottom : parent.top
         anchors.bottom: parent.bottom
+        property bool sortMenuOpen: false
+        transform: Translate {
+            x: page.sectionIndex === 1 ? 0
+               : (page.prevSectionIndex === 1 ? -page.sectionDir * 24 : page.sectionDir * 36)
+            Behavior on x {
+                enabled: !App.reducedMotion
+                NumberAnimation {
+                    duration: 220
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+            }
+        }
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        onVisibleChanged: if (!visible) sortMenuOpen = false
+
+        function sortLabel(mode) {
+            if (mode === "time_desc")
+                return "时间新→旧"
+            if (mode === "time_asc")
+                return "时间旧→新"
+            return "名称（自然序）"
+        }
 
         Column {
-            anchors.fill: parent
-            anchors.margins: 32
-            spacing: 12
+            id: libraryHeader
+            z: 50
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 32
+            anchors.rightMargin: 32
+            anchors.topMargin: 28
+            spacing: 10
 
             Row {
                 width: parent.width
@@ -738,20 +911,110 @@ Rectangle {
                     font.pixelSize: Expressive.type.title.size
                     font.weight: 500
                 }
-                Item { width: parent.width - 330; height: 1 }
+                Item { width: Math.max(0, parent.width - 120 - sortButton.width); height: 1 }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
-                    Button {
-                        text: "打开文件夹"
-                        buttonRole: 0
-                        onClicked: Feel.requestOpenFolder()
+
+                    // Sort dropdown lives in the library toolbar (same placement as the file manager).
+                    Rectangle {
+                        id: sortButton
+                        width: sortLabelRow.implicitWidth + 30
+                        height: 40
+                        radius: Expressive.shapeFull
+                        color: librarySection.sortMenuOpen || sortMouse.containsMouse
+                               ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerLow
+                        border.width: 1
+                        border.color: librarySection.sortMenuOpen
+                            ? Expressive.primary : Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+
+                        Row {
+                            id: sortLabelRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "排序：" + librarySection.sortLabel(Feel.sortMode)
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelLarge.size
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "▾"
+                                color: Expressive.contentVariant
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        MouseArea {
+                            id: sortMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: librarySection.sortMenuOpen = !librarySection.sortMenuOpen
+                        }
+
+                        Rectangle {
+                            id: sortMenu
+                            visible: librarySection.sortMenuOpen
+                            z: 60
+                            x: sortButton.width - width
+                            y: sortButton.height + 6
+                            width: 216
+                            height: sortMenuCol.height + 12
+                            radius: Expressive.shapeLg
+                            color: Expressive.surfaceContainerHigh
+                            border.width: 1
+                            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+
+                            Column {
+                                id: sortMenuCol
+                                x: 6
+                                y: 6
+                                width: parent.width - 12
+                                spacing: 2
+
+                                Repeater {
+                                    model: [
+                                        { id: "name", label: "名称（自然序）" },
+                                        { id: "time_desc", label: "时间新→旧" },
+                                        { id: "time_asc", label: "时间旧→新" }
+                                    ]
+                                    delegate: Rectangle {
+                                        width: sortMenuCol.width
+                                        height: 40
+                                        radius: Expressive.shapeMd
+                                        color: modelData.id === Feel.sortMode
+                                               ? Expressive.secondaryContainer
+                                               : (sortOptMouse.containsMouse ? Expressive.hover : "transparent")
+                                        Text {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.label
+                                            color: modelData.id === Feel.sortMode
+                                                   ? Expressive.contentSecondaryContainer : Expressive.content
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.bodyMedium.size
+                                            font.weight: modelData.id === Feel.sortMode ? 600 : 400
+                                        }
+                                        MouseArea {
+                                            id: sortOptMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                Feel.sortMode = modelData.id
+                                                librarySection.sortMenuOpen = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Button {
-                        text: "刷新"
-                        buttonRole: 0
-                        onClicked: Feel.refresh()
-                    }
+
                 }
             }
 
@@ -772,71 +1035,51 @@ Rectangle {
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
             }
+        }
 
-            Rectangle {
-                visible: Feel.playlist.length === 0
-                width: parent.width
-                height: 180
-                radius: Expressive.shapeXl
-                color: Expressive.surfaceContainerLow
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.4)
-                Text {
-                    anchors.centerIn: parent
-                    text: Feel.folderPath.length > 0 ? "此文件夹没有媒体文件" : "点击「打开文件夹」开始浏览"
-                    color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.body.size
-                }
-            }
+        GridView {
+            id: libraryGrid
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: libraryHeader.bottom
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 32
+            anchors.rightMargin: 32
+            anchors.topMargin: 12
+            clip: true
+            model: Feel.playlist
+            cacheBuffer: 300
+            boundsBehavior: Flickable.StopAtBounds
 
-            ListView {
-                id: libraryList
-                width: parent.width
-                height: parent.height - 150
-                clip: true
-                spacing: 4
-                model: Feel.playlist
+            readonly property int cardMinWidth: 184
+            readonly property int gap: 12
+            readonly property int cardHeight: 168
+            readonly property int cols: Math.max(1, Math.floor((width + gap) / (cardMinWidth + gap)))
+            cellWidth: Math.floor(width / cols)
+            cellHeight: cardHeight + gap
 
-                delegate: Rectangle {
-                    id: libRow
-                    width: libraryList.width
-                    height: 56
-                    radius: Expressive.shapeMd
+            delegate: Item {
+                id: cardCell
+                width: libraryGrid.cellWidth
+                height: libraryGrid.cellHeight
+
+                Rectangle {
+                    id: card
+                    width: parent.width - libraryGrid.gap
+                    height: libraryGrid.cardHeight
+                    radius: Expressive.shapeXl
                     color: index === Feel.currentIndex
                            ? Expressive.secondaryContainer
-                           : (libMouse.containsMouse ? Expressive.hover : Expressive.surfaceContainerLow)
-
-                    Row {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 14
-                        spacing: 10
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 44
-                            text: modelData.kind === "image" ? "图片"
-                                  : (modelData.kind === "video" ? "视频" : "音频")
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 60
-                            elide: Text.ElideRight
-                            text: modelData.name
-                            color: index === Feel.currentIndex
-                                   ? Expressive.contentSecondaryContainer : Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            font.weight: index === Feel.currentIndex ? 700 : 400
-                        }
-                    }
+                           : (cardMouse.containsMouse ? Expressive.surfaceContainerHigh
+                                                      : Expressive.surfaceContainerLow)
+                    border.width: index === Feel.currentIndex || cardMouse.containsMouse ? 1 : 0
+                    border.color: index === Feel.currentIndex
+                                  ? Expressive.primary
+                                  : Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+                    clip: true
 
                     MouseArea {
-                        id: libMouse
+                        id: cardMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
@@ -845,19 +1088,154 @@ Rectangle {
                             page.setSection("play")
                         }
                     }
+
+                    Rectangle {
+                        id: thumb
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.topMargin: 8
+                        height: 110
+                        radius: Expressive.shapeLg
+                        color: Expressive.surfaceContainerHighest
+                        clip: true
+
+                        Image {
+                            anchors.fill: parent
+                            visible: modelData.kind === "image"
+                            source: modelData.kind === "image" ? modelData.url : ""
+                            asynchronous: true
+                            cache: true
+                            sourceSize.width: 320
+                            sourceSize.height: 180
+                            fillMode: Image.PreserveAspectCrop
+                            smooth: true
+                        }
+
+                        Column {
+                            visible: modelData.kind !== "image"
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.kind === "video" ? "▶" : "♪"
+                                color: Expressive.primary
+                                font.pixelSize: 30
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: modelData.kind === "video" ? "视频" : "音频"
+                                color: Expressive.contentVariant
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: thumb.bottom
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 8
+                        text: modelData.name
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignTop
+                        color: index === Feel.currentIndex
+                               ? Expressive.contentSecondaryContainer : Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                        font.weight: index === Feel.currentIndex ? 600 : 400
+                    }
+
+                    // Hover quick delete (top-right).
+                    Rectangle {
+                        visible: cardMouse.containsMouse
+                        z: 5
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: 14
+                        anchors.rightMargin: 14
+                        width: 28
+                        height: 28
+                        radius: Expressive.shapeFull
+                        color: deleteMouse.containsMouse ? Expressive.error : Expressive.surfaceContainerHighest
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "✕"
+                            color: deleteMouse.containsMouse ? Expressive.contentError : Expressive.content
+                            font.pixelSize: 12
+                            font.weight: 700
+                        }
+                        MouseArea {
+                            id: deleteMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: page.requestDelete(modelData.path, modelData.name)
+                        }
+                    }
                 }
             }
+        }
+
+        // Empty state: same StageEmptyState design as the play section.
+        StageEmptyState {
+            visible: Feel.playlist.length === 0
+            anchors.horizontalCenter: libraryGrid.horizontalCenter
+            anchors.verticalCenter: libraryGrid.verticalCenter
+            title: Feel.folderPath.length > 0 ? "此文件夹没有媒体文件" : "未打开文件夹"
+            subtitle: Feel.folderPath.length > 0 ? Feel.folderPath
+                                                : "选择一个文件夹浏览图片、视频与音频"
+            primaryText: "打开文件夹"
+            secondaryText: "打开文件"
+            onPrimaryClicked: Feel.requestOpenFolder()
+            onSecondaryClicked: Feel.requestOpenFile()
+        }
+
+        // Click-catching backdrop to dismiss the sort dropdown.
+        MouseArea {
+            visible: librarySection.sortMenuOpen
+            anchors.fill: parent
+            z: 40
+            onClicked: librarySection.sortMenuOpen = false
         }
     }
 
     // ---------------- Settings section ----------------
     Item {
         id: settingsSection
-        visible: page.section === "settings"
+        visible: page.sectionIndex === 2 || page.prevSectionIndex === 2
+        enabled: page.sectionIndex === 2
+        opacity: page.sectionIndex === 2 ? 1 : 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: topBar.visible ? topBar.bottom : parent.top
         anchors.bottom: parent.bottom
+        transform: Translate {
+            x: page.sectionIndex === 2 ? 0
+               : (page.prevSectionIndex === 2 ? -page.sectionDir * 24 : page.sectionDir * 36)
+            Behavior on x {
+                enabled: !App.reducedMotion
+                NumberAnimation {
+                    duration: 220
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+            }
+        }
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
 
         Flickable {
             anchors.fill: parent
@@ -877,35 +1255,6 @@ Rectangle {
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.title.size
                     font.weight: 500
-                }
-
-                Rectangle {
-                    width: parent.width
-                    height: 76
-                    radius: Expressive.shapeLg
-                    color: Expressive.surfaceContainerLow
-                    border.width: 1
-                    border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.4)
-                    Column {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 18
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 3
-                        Text {
-                            text: "外观主题"
-                            color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.body.size
-                            font.weight: 500
-                        }
-                        Text {
-                            text: "跟随系统 · 当前" + (App.darkTheme ? "深色" : "浅色")
-                                  + "（在 Tender 设置 → 外观中切换）"
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
-                        }
-                    }
                 }
 
                 Text {
@@ -998,31 +1347,6 @@ Rectangle {
                     font.weight: 500
                 }
 
-                Column {
-                    spacing: 8
-                    Text {
-                        text: "排序"
-                        color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                    }
-                    Row {
-                        spacing: 8
-                        Repeater {
-                            model: [
-                                { id: "name", label: "名称（自然序）" },
-                                { id: "time_desc", label: "时间新→旧" },
-                                { id: "time_asc", label: "时间旧→新" }
-                            ]
-                            delegate: ChipButton {
-                                label: modelData.label
-                                selected: Feel.sortMode === modelData.id
-                                onClicked: Feel.sortMode = modelData.id
-                            }
-                        }
-                    }
-                }
-
                 Row {
                     spacing: 12
                     Text {
@@ -1053,7 +1377,7 @@ Rectangle {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 240
-                        text: "直接删除（跳过回收站确认）"
+                        text: "直接删除（跳过确认）"
                         color: Expressive.content
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.bodyMedium.size
@@ -1071,11 +1395,29 @@ Rectangle {
     // ---------------- Help section ----------------
     Item {
         id: helpSection
-        visible: page.section === "help"
+        visible: page.sectionIndex === 3 || page.prevSectionIndex === 3
+        enabled: page.sectionIndex === 3
+        opacity: page.sectionIndex === 3 ? 1 : 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: topBar.visible ? topBar.bottom : parent.top
         anchors.bottom: parent.bottom
+        transform: Translate {
+            x: page.sectionIndex === 3 ? 0
+               : (page.prevSectionIndex === 3 ? -page.sectionDir * 24 : page.sectionDir * 36)
+            Behavior on x {
+                enabled: !App.reducedMotion
+                NumberAnimation {
+                    duration: 220
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Expressive.curveMain
+                }
+            }
+        }
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
 
         Flickable {
             anchors.fill: parent
@@ -1175,4 +1517,75 @@ Rectangle {
         }
     }
 
+
+    // ---------------- Delete confirmation dialog ----------------
+    Rectangle {
+        id: deleteDialog
+        visible: page.pendingDeletePath.length > 0
+        anchors.fill: parent
+        z: 200
+        color: Expressive.scrim
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: page.cancelDelete()
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(440, parent.width - 64)
+            height: 190
+            radius: Expressive.shapeXl
+            color: Expressive.surfaceContainerHigh
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 24
+                spacing: 12
+
+                Text {
+                    text: "删除文件？"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: 600
+                }
+                Text {
+                    width: parent.width
+                    elide: Text.ElideMiddle
+                    text: page.pendingDeleteName
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: "文件将移动到回收站。"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+                Item { width: 1; height: 6 }
+                Row {
+                    anchors.right: parent.right
+                    spacing: 10
+                    Button {
+                        text: "取消"
+                        buttonRole: 0
+                        onClicked: page.cancelDelete()
+                    }
+                    Button {
+                        text: "删除"
+                        buttonRole: 1
+                        onClicked: page.confirmDelete()
+                    }
+                }
+            }
+        }
+    }
 }

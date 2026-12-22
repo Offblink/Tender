@@ -573,7 +573,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
-                                                  QStringLiteral("feel"),
                                                   QStringLiteral("help")}));
         QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("connectivity"),
                                              QStringLiteral("volume"),
@@ -642,7 +641,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("away"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
-                                                  QStringLiteral("feel"),
                                                   QStringLiteral("help")}));
     }
     {
@@ -692,7 +690,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("away"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
-                                                   QStringLiteral("feel"),
                                                    QStringLiteral("help")}));
     }
     qunsetenv("TENDER_CONFIG_DIR");

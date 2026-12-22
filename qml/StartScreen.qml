@@ -1215,7 +1215,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "nearby", "away", "weather", "state", "lock", "usage", "feel", "help"]
+                        var defaults = ["clock", "reminder", "nearby", "away", "weather", "state", "lock", "usage", "help"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -1261,8 +1261,6 @@ Window {
                             return lockCard.naturalWidth
                         if (id === "usage")
                             return usageCard.naturalWidth
-                        if (id === "feel")
-                            return feelCard.naturalWidth
                         if (id === "help")
                             return helpCard.naturalWidth
                         return 0
@@ -3593,160 +3591,6 @@ Window {
                         }
                     }
                 }
-
-                    // Media viewer (Feel): opens the built-in image/video/audio page.
-                    Rectangle {
-                        id: feelCard
-                        readonly property bool hovered: feelCardMouse.containsMouse
-                            && startCards.dragId === ""
-                        readonly property real naturalWidth: Math.max(252, Math.min(320,
-                            Math.max(feelTitle.implicitWidth, feelSubtitle.implicitWidth,
-                                     feelFooter.implicitWidth, 180) + 40))
-                        x: startCards.dragId === "feel"
-                            ? startCards.dragX("feel")
-                            : startCards.visualSlotX("feel")
-                        y: startCards.dragId === "feel"
-                            ? startCards.dragY("feel")
-                            : startCards.visualSlotY("feel")
-                        width: startCards.fittedWidth("feel")
-                        visible: width >= 200
-                        height: Expressive.grid.tileLarge
-                        z: startCards.dragId === "feel" ? 20 : (hovered ? 5 : 0)
-                        radius: Expressive.shapeXl
-                        color: Expressive.surfaceContainerHigh
-                        clip: true
-                        scale: hovered ? 1.014 : 1.0
-
-                        Behavior on scale {
-                            enabled: !App.reducedMotion
-                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-                        }
-
-                        transform: Translate {
-                            y: feelCard.hovered ? -2 : 0
-                            Behavior on y {
-                                NumberAnimation {
-                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-                        }
-
-                        Behavior on x {
-                            enabled: startCards.dragId !== "feel" && (startCards.shiftAnim || startCards.settleId === "feel")
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 180
-                                easing.type: Easing.OutBack
-                                easing.overshoot: 1.04
-                            }
-                        }
-
-                        Behavior on y {
-                            enabled: startCards.dragId !== "feel" && (startCards.shiftAnim || startCards.settleId === "feel")
-                            NumberAnimation {
-                                duration: App.reducedMotion ? 1 : 180
-                                easing.type: Easing.OutBack
-                                easing.overshoot: 1.04
-                            }
-                        }
-
-                        MouseArea {
-                            id: feelCardMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton
-                            preventStealing: true
-                            property bool dragged: false
-
-                            onPressed: (mouse) => {
-                                dragged = false
-                                var p = mapToItem(startCards, mouse.x, mouse.y)
-                                startCards.beginDrag("feel", p)
-                            }
-                            onPositionChanged: (mouse) => {
-                                if (!pressed)
-                                    return
-                                var p = mapToItem(startCards, mouse.x, mouse.y)
-                                startCards.updateDrag("feel", p)
-                                if (startCards.didDrag)
-                                    dragged = true
-                            }
-                            onReleased: (mouse) => {
-                                if (startCards.didDrag)
-                                    dragged = true
-                                startCards.endDrag("feel")
-                                if (!dragged) {
-                                    var origin = feelCard.mapToItem(win.contentItem, 0, 0)
-                                    App.openPageFromCover("feel", win.x + origin.x, win.y + origin.y,
-                                                          feelCard.width, feelCard.height,
-                                                          feelCard.radius, feelCard.color, "媒体查看器")
-                                }
-                                dragged = false
-                            }
-                            onCanceled: {
-                                startCards.endDrag("feel")
-                                dragged = false
-                            }
-                        }
-
-                        CardHoverTint { hovered: feelCard.hovered }
-
-                        Item {
-                            anchors.fill: parent
-                            anchors.margins: 20
-
-                            Text {
-                                id: feelTitle
-                                width: parent.width - 60
-                                elide: Text.ElideRight
-                                text: "媒体查看器"
-                                color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.titleMedium.size
-                                font.weight: Expressive.type.titleMedium.weight
-                            }
-
-                            Text {
-                                text: "▶"
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                color: Expressive.primary
-                                font.pixelSize: 18
-                                opacity: feelCard.hovered ? 1.0 : 0.72
-                                scale: feelCard.hovered ? 1.12 : 1.0
-                                Behavior on opacity {
-                                    NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                                }
-                                Behavior on scale {
-                                    enabled: !App.reducedMotion
-                                    NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
-                                }
-                            }
-
-                            Text {
-                                id: feelSubtitle
-                                anchors.top: feelTitle.bottom
-                                anchors.topMargin: 2
-                                width: parent.width
-                                elide: Text.ElideRight
-                                text: "图片 · 视频 · 音频"
-                                color: Expressive.withAlpha(Expressive.content, 0.78)
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                            }
-
-                            Text {
-                                id: feelFooter
-                                anchors.bottom: parent.bottom
-                                text: Feel.fileName.length > 0 ? Feel.fileName : "打开 Feel 媒体查看器"
-                                width: parent.width
-                                elide: Text.ElideRight
-                                color: Expressive.withAlpha(Expressive.content, 0.72)
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
-                            }
-                        }
-                    }
 
                 Item {
                     visible: App.startPinnedApps.length > 0
