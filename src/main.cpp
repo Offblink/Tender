@@ -12,6 +12,7 @@
 #include "core/EverythingSearch.h"
 #include "core/FaceEngine.h"
 #include "core/FeelProbe.h"
+#include "core/FeelService.h"
 #include "core/FileContextMenuClient.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
@@ -196,11 +197,14 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby|away)"),
+                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby|away|feel)"),
                                QStringLiteral("page"));
     QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
                                      QStringLiteral("Open a folder in the Tender file window"),
                                      QStringLiteral("path"));
+    QCommandLineOption feelOpenOpt(QStringLiteral("feel-open"),
+                                   QStringLiteral("Open a media file or folder in the Feel page"),
+                                   QStringLiteral("path"));
     QCommandLineOption showFileWindowOpt(QStringLiteral("show-file-window"),
                                          QStringLiteral("Show the Tender file window on launch"));
     QCommandLineOption filePathOpt(QStringLiteral("file-path"),
@@ -559,7 +563,7 @@ int main(int argc, char **argv)
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
                        recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
                        captureCountdownMsOpt, recordProbeOutOpt, feelProbeOpt, captureProbeFileOpt, captureNowOpt,
-                       captureRebeginOpt, pickerNameOpt,
+                       captureRebeginOpt, pickerNameOpt, feelOpenOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
                        nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
@@ -1479,6 +1483,18 @@ int main(int argc, char **argv)
         }
     }
 
+    QString feelOpenPath;
+    if (parser.isSet(feelOpenOpt)) {
+        feelOpenPath = FeelService::normalizePath(parser.value(feelOpenOpt));
+    } else if (!galleryOnly && !allowMultiple && !parser.isSet(redirectProbeOpt)) {
+        const QStringList pos = parser.positionalArguments();
+        if (!pos.isEmpty() && pos.first().trimmed().length() > 0) {
+            const QString candidate = FeelService::normalizePath(pos.first());
+            if (!candidate.isEmpty() && QFileInfo::exists(candidate))
+                feelOpenPath = candidate;
+        }
+    }
+
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!allowMultiple && !galleryOnly) {
@@ -1487,6 +1503,9 @@ int main(int argc, char **argv)
         if (probe.waitForConnected(200)) {
             if (openFolderRequested) {
                 const QString msg = QStringLiteral("open-folder:") + openFolderPath + QLatin1Char('\n');
+                probe.write(msg.toUtf8());
+            } else if (!feelOpenPath.isEmpty()) {
+                const QString msg = QStringLiteral("feel-open:") + feelOpenPath + QLatin1Char('\n');
                 probe.write(msg.toUtf8());
             } else if (parser.isSet(unlockContextOpt)) {
                 const QString msg = QStringLiteral("unlock:") + parser.value(unlockContextActionOpt)
@@ -1569,6 +1588,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Voice"), &voice);
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Feel"), controller.feelService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
         AwayService *away = controller.awayService();
         auto syncHotspotBusy = [nearby, away, &systemStatus]() {
@@ -1675,6 +1695,8 @@ int main(int argc, char **argv)
             controller.showSwitcher(parser.value(switcherOpt), false);
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
+        if (!feelOpenPath.isEmpty())
+            controller.openFeel(feelOpenPath);
         if (parser.isSet(dragOverlayProbeOpt)) {
             const QString act = parser.value(dragOverlayProbeOpt).trimmed().toLower();
             controller.beginExternalDragHint(QStringLiteral("桌面"), act.isEmpty() ? QStringLiteral("copy") : act);

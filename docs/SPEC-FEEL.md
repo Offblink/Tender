@@ -1,8 +1,8 @@
 # Tender 内置媒体查看器 Feel（原生重写）SPEC
 
 - 日期：2026-12-23
-- 状态：设计定稿，待实现（M0 播放后端验证先行）
-- 范围：把独立 PySide6 应用 Feel 的全部功能迁入 Tender，成为 Tender 内置页面与系统媒体入口。
+- 状态：设计定稿，M0 已通过（见 §6.4），M1 已落地（独立窗口 + 图片查看）。（2026-12-23 用户定：Feel 是独立窗口，对齐资源管理器，不是 PageWindow 页面）
+- 范围：把独立 PySide6 应用 Feel 的全部功能迁入 Tender，成为 Tender 内置独立窗口与系统媒体入口。
 - 非范围：图片编辑、视频剪辑、在线流媒体、字幕、HEIC、云 OCR、扫码/投屏；不恢复 Feel 历史上已删除的「撤销/重做」与「拖拽移入」。
 
 ## 1. 目标与硬约束
@@ -28,19 +28,19 @@ Tender.exe (C++20 / Qt Quick)
 │   ├─ FeelFrameProvider                  视频悬停预览帧
 │   ├─ FeelOcr                            复用 OcrService（WinRT OCR）+ 线程调度
 │   └─ FeelActions                        快捷键表、改绑、冲突判定
-├─ qml/pages/FeelPage.qml                 ← 新，四区：播放 / 资料库 / 设置 / 帮助
-│   ├─ FeelPlayerView.qml
-│   ├─ FeelLibraryView.qml
-│   ├─ FeelSettingsView.qml
-│   └─ FeelHelpView.qml
-└─ 复用：PageWindow / Expressive / PageHeader / Button / Toggle / SearchBox / Dialog / Settings
+├─ qml/FeelWindow.qml                     ← 新，独立顶层窗口（对齐 FileWindow）
+│   ├─ 标题栏（拖动 WindowSnapDrag / 最小化 / 最大化 / 关闭）、8 向 resize、圆角 surface
+│   ├─ 开/关/最小化渐隐渐显；最大化/还原/贴边/全屏复用 App.animateWindowGeometry（120ms + Expressive.curveMain）与 0.97→1 settle
+│   ├─ snapWindow(direction)：Win+←/→/↑/↓、拖到屏幕边缘（WindowSnapDrag 预览 + SnapAssist）
+│   └─ qml/pages/FeelPage.qml              ← 内容四区：播放 / 资料库 / 设置 / 帮助
+└─ 复用：Expressive / PageHeader / Button / Toggle / SearchBox / Dialog / Settings
    资料库侧沿用资源管理器既有件：FileListModel 模型/选择模式、IconStore、FileTransferService、
    FileBreadcrumb、FileCard 样式与 GridView 列宽公式（映射见 §5.3.1）
 ```
 
-- 服务在 `ShellController` 构造时惰性创建（或首次 `openPage("feel")` 创建），注册到 `main.cpp` 根 context：`Feel`。
-- 页面注册：`PageWindow.qml::pageSource("feel") → "pages/FeelPage.qml"`；`CMakeLists.txt` `QML_FILES` 添加全部新 QML；`APP_SOURCES` 添加新 C++。
-- 导航：开始屏「Feel」卡片 + 设置页「扩展工具 · 媒体查看器」入口 + `App.openPage("feel")`，沿用 `openPageFromCover` 过渡。
+- 服务在 `ShellController` 构造时创建，注册到 `main.cpp` 根 context：`Feel`。
+- 窗口：`ShellController::openFeel(path)` 惰性创建并显示 `qml/FeelWindow.qml`（`objectName: "feelWindow"`，`Qt.Window | Qt.FramelessWindowHint`，DWM 角/边框处理与 `enableNativeSnapStyles` 同 FileWindow）；不放进 PageWindow。`openPage("feel")` / `openPageFromCover("feel", …)` 重定向到 `openFeel`。窗口标题栏拖动、贴边到半屏/四角/最大化、双击标题栏最大化、Win+方向键（`ShellController` 的 `windowSnapRequested` 识别 feelWindow 并调用其 `snapWindow`，左右贴边可选 SnapAssist）、8 向 resize。几何动画统一 `App.animateWindowGeometry`（与 FileWindow 同一 120ms curveMain 曲线 + surface scale settle）；`F` 全屏=窗口几何动画到当前屏幕可用区并隐藏标题栏/工具栏，`Esc` 依次退出全屏 → 关播放列表 → 关闭窗口。
+- 导航：开始屏「Feel」卡片 + 设置页「扩展工具 · 媒体查看器」入口 + `App.openPage("feel")` → `openFeel("")`（打开独立窗口，隐藏开始屏/关闭当前 page）。`CMakeLists.txt` `QML_FILES` 添加 FeelWindow/FeelPage；`APP_SOURCES` 添加 FeelService。
 - 文件入口：`Tender.exe --feel-open <path>` 以及 `Tender.exe <path>`（文件或目录，兼容现有 `openWith` 只传一个带引号路径的调用方式）。目录入口行为与 Feel CLI 一致：扫描并打开排序首项（空目录给出提示，不切换空播放页）。
 - 复用现有「打开方式」：Tender 文件窗口右键「打开方式…」→ 在 exe 选择器里选 `Tender.exe`（记入 `fileManager.openWithHistory`）→ `FileManagerService::openWithExecutable` 以 `"<path>"` 启动 → 单实例已存在时走现有 `Tender.SingleInstance` `QLocalServer`，新增消息 `feel-open:<path>\n`（`handleSecondInstance` 分发到 `ShellController`）→ 打开 `FeelPage` 并加载该文件/目录。不新增注册表关联、不弹 Windows 默认应用对话框、不碰 `SetUserFta`。
 - `Tender.exe` 被选作打开方式时可能无参数启动竞态：单实例探测 200ms 失败才 listen，转发失败按现有 `show` 回退路径处理；路径含空格/中文按现有 `openWithArguments` 引号规则。
@@ -107,7 +107,7 @@ rotation(path TEXT PRIMARY KEY, degrees INTEGER);
 ### 5.2 播放页（全部保留）
 
 - 顶部标题仅显示文件名（无文件显示「未打开文件」）；点击标题就地改名：Enter/失焦提交、Esc 取消、点标题外任意处提交；改当前媒体前先释放文件句柄，失败回滚重新打开。
-- 顶部操作：收藏、全屏、删除、打开文件夹、抽屉开关（390px 右抽屉，滑入滑出 180ms）；标题/图标随状态（全屏按钮翻转图标）。
+- 顶部操作：收藏、全屏、删除、打开文件夹、抽屉开关（390px 右抽屉，滑入滑出 180ms）；标题/图标随状态（全屏按钮翻转图标）。全屏走窗口级平滑几何动画（见 §2/§8），不是仅隐藏栏。
 - 舞台四态：空态、图片、视频、音频。图片工具组：旋转 ⟲/⟳、缩放 −/百分比/+、展开；音频隐藏工具组；图片/音频隐藏播放控制条（图片底部仅 ⏮/⏭ + `i / N`，音频保留控制条）；加载中显示环形 loading，且不得阻塞 UI。
 - 旋转 ±90°（图片/视频），持久化到 `rotation`；视频旋转作用于渲染 item。
 - 缩放 0.1–8.0（×1.1/步），滚轮与 `=`/`-`/`Ctrl+0`；图片/视频均支持拖拽平移（超过系统拖拽阈值才算拖；边界 clamp，图片边界内拖动必须重绘；手型光标 Open/Closed/Arrow）；换文件与 100% 重置平移。
@@ -131,7 +131,7 @@ rotation(path TEXT PRIMARY KEY, degrees INTEGER);
   - 文件信息：两列表格（固定 44px 右对齐标题 + 可选中的值），含文件名/路径/大小/类型/时间/分辨率/时长（可得时）。
 - 书签弹窗（`B`）：时间 + 内容输入，Save/Cancel/Esc；同位置 upsert；成功 InfoBar；按钮/快捷键是开关（再按关闭并丢弃输入）。
 - 收藏：`E` 或 ♥ 切换并落 `favorites` + InfoBar「已收藏/已取消收藏」。
-- 全屏：`F` 切换；`Esc` 退出全屏（输入浮层打开时 Esc 优先关浮层）；退出后按钮图标同步。
+- 全屏：`F` 切换（独立 FeelWindow 的窗口级全屏：复用 `App.animateWindowGeometry` 120ms 曲线到屏幕可用区并隐藏窗口/页面 chrome；还原回 `normalGeometry`）；`Esc` 退出全屏（输入浮层打开时 Esc 优先关浮层；再按依次关闭抽屉/窗口）；退出后按钮图标同步。
 - 删除当前文件：确认弹窗（`directDelete` 时跳过）→ 回收站 → 选相邻文件或清空舞台。
 - 播放结束复位：`once` 模式按 §5.2 回 0 停止并显示首帧；实现细节见 §6.3。
 - 切换媒体时释放旧源；把视频 sink 只挂视频，音频/图片不建视频输出（省资源）。

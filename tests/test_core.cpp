@@ -10,6 +10,7 @@
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
+#include "core/FeelService.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
 #include "core/ShellChangeWatcher.h"
@@ -320,6 +321,10 @@ private slots:
     void awayAgentSummaryAndRequester();
     void awayAgentBadAgentLoopback();
     void hotkeyWinComboConsumedByWheel();
+    void feelServiceMediaKindsAndSort();
+    void feelServiceOpenQueueAndViewState();
+    void feelShortcutsRegistryAndConflict();
+    void feelSettingsDefaultsAndPersistence();
 };
 
 namespace {
@@ -568,6 +573,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
+                                                  QStringLiteral("feel"),
                                                   QStringLiteral("help")}));
         QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("connectivity"),
                                              QStringLiteral("volume"),
@@ -636,6 +642,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("away"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
+                                                  QStringLiteral("feel"),
                                                   QStringLiteral("help")}));
     }
     {
@@ -685,6 +692,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("away"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
+                                                   QStringLiteral("feel"),
                                                    QStringLiteral("help")}));
     }
     qunsetenv("TENDER_CONFIG_DIR");
@@ -11263,6 +11271,243 @@ void TestCore::awayAgentBadAgentLoopback()
     QVERIFY(run.executor.ok);
     QCOMPARE(run.executor.handledCount, 1);
     QCOMPARE(run.executor.request.actions.size(), 2);
+}
+
+void TestCore::feelServiceMediaKindsAndSort()
+{
+    QCOMPARE(FeelService::mediaKind(QStringLiteral("a.JPG")), QStringLiteral("image"));
+    QCOMPARE(FeelService::mediaKind(QStringLiteral("clip.MKV")), QStringLiteral("video"));
+    QCOMPARE(FeelService::mediaKind(QStringLiteral("s.FLAC")), QStringLiteral("audio"));
+    QCOMPARE(FeelService::mediaKind(QStringLiteral("notes.txt")), QStringLiteral("none"));
+    QCOMPARE(FeelService::mediaKind(QStringLiteral("photo.heic")), QStringLiteral("none"));
+    QCOMPARE(FeelService::formatDuration(0), QStringLiteral("0:00"));
+    QCOMPARE(FeelService::formatDuration(65000), QStringLiteral("1:05"));
+    QCOMPARE(FeelService::formatDuration(3723000), QStringLiteral("1:02:03"));
+
+    QVERIFY(FeelService::naturalLess(QStringLiteral("img2.png"), QStringLiteral("img10.png")));
+    QVERIFY(FeelService::naturalLess(QStringLiteral("A2"), QStringLiteral("a10")));
+    QVERIFY(!FeelService::naturalLess(QStringLiteral("img10.png"), QStringLiteral("img2.png")));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir d(dir.path());
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("clip.mp4")), "v"));
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("img2.jpg")), "b"));
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("img10.png")), "c"));
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("song.mp3")), "s"));
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("notes.txt")), "t"));
+    QVERIFY(QDir().mkpath(d.filePath(QStringLiteral("sub"))));
+
+    const QVariantList byName = FeelService::scanMediaDirectory(dir.path());
+    QStringList names;
+    for (const QVariant &v : byName)
+        names.append(v.toMap().value(QStringLiteral("name")).toString());
+    QCOMPARE(names, (QStringList{QStringLiteral("clip.mp4"), QStringLiteral("img2.jpg"),
+                                 QStringLiteral("img10.png"), QStringLiteral("song.mp3")}));
+    QCOMPARE(byName.first().toMap().value(QStringLiteral("kind")).toString(),
+             QStringLiteral("video"));
+
+    auto setTime = [](const QString &path, qint64 sec) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadWrite))
+            return;
+        f.setFileTime(QDateTime::fromSecsSinceEpoch(sec), QFileDevice::FileModificationTime);
+    };
+    setTime(d.filePath(QStringLiteral("clip.mp4")), 400);
+    setTime(d.filePath(QStringLiteral("img2.jpg")), 300);
+    setTime(d.filePath(QStringLiteral("img10.png")), 200);
+    setTime(d.filePath(QStringLiteral("song.mp3")), 100);
+
+    const QVariantList asc = FeelService::scanMediaDirectory(dir.path(), QStringLiteral("time_asc"));
+    QStringList ascNames;
+    for (const QVariant &v : asc)
+        ascNames.append(v.toMap().value(QStringLiteral("name")).toString());
+    QCOMPARE(ascNames, (QStringList{QStringLiteral("song.mp3"), QStringLiteral("img10.png"),
+                                    QStringLiteral("img2.jpg"), QStringLiteral("clip.mp4")}));
+
+    const QVariantList desc = FeelService::scanMediaDirectory(dir.path(), QStringLiteral("time_desc"));
+    QCOMPARE(desc.first().toMap().value(QStringLiteral("name")).toString(),
+             QStringLiteral("clip.mp4"));
+    QCOMPARE(desc.last().toMap().value(QStringLiteral("name")).toString(),
+             QStringLiteral("song.mp3"));
+}
+
+void TestCore::feelServiceOpenQueueAndViewState()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    QTemporaryDir media;
+    QVERIFY(media.isValid());
+    const QDir d(media.path());
+    auto makeImage = [&](const QString &name, const QColor &color) {
+        QImage img(40, 20, QImage::Format_ARGB32);
+        img.fill(color);
+        return img.save(d.filePath(name));
+    };
+    QVERIFY(makeImage(QStringLiteral("a2.png"), Qt::red));
+    QVERIFY(makeImage(QStringLiteral("a10.png"), Qt::green));
+    QVERIFY(makeImage(QStringLiteral("b.jpg"), Qt::blue));
+    QVERIFY(writeTestFile(d.filePath(QStringLiteral("readme.txt")), "x"));
+
+    Settings settings;
+    FeelService feel(&settings);
+    const QString a10 = FeelService::normalizePath(d.filePath(QStringLiteral("a10.png")));
+    feel.openFile(a10);
+    QTRY_VERIFY(!feel.loading());
+    QTRY_COMPARE(feel.playlist().size(), 3);
+    QCOMPARE(feel.mediaKind(), QStringLiteral("image"));
+    QVERIFY(FeelService::pathsEqual(feel.filePath(), a10));
+    QCOMPARE(feel.fileName(), QStringLiteral("a10.png"));
+    QCOMPARE(feel.currentIndex(), 1);
+    QCOMPARE(feel.currentLabel(), QStringLiteral("2 / 3"));
+    QVERIFY(feel.imageUrl().isLocalFile());
+    QCOMPARE(feel.folderPath(), QDir::toNativeSeparators(media.path()));
+
+    feel.previous();
+    QCOMPARE(feel.currentIndex(), 0);
+    QCOMPARE(feel.fileName(), QStringLiteral("a2.png"));
+    QCOMPARE(feel.currentLabel(), QStringLiteral("1 / 3"));
+    feel.previous();
+    QCOMPARE(feel.currentIndex(), 2);
+    QCOMPARE(feel.fileName(), QStringLiteral("b.jpg"));
+    feel.next();
+    QCOMPARE(feel.currentIndex(), 0);
+
+    feel.setZoom(100.0);
+    QCOMPARE(feel.zoom(), 8.0);
+    feel.setZoom(0.001);
+    QCOMPARE(feel.zoom(), 0.1);
+    feel.resetZoom();
+    QCOMPARE(feel.zoom(), 1.0);
+    feel.zoomIn();
+    QVERIFY(feel.zoom() > 1.0);
+    feel.resetZoom();
+
+    feel.rotateLeft();
+    QCOMPARE(feel.rotation(), 270);
+    feel.rotateRight();
+    QCOMPARE(feel.rotation(), 0);
+    feel.setRotation(450);
+    QCOMPARE(feel.rotation(), 90);
+    feel.setRotation(-90);
+    QCOMPARE(feel.rotation(), 270);
+
+    // Empty directory: prompt without switching the current media.
+    QTemporaryDir emptyDir;
+    QVERIFY(emptyDir.isValid());
+    const QString beforePath = feel.filePath();
+    feel.openDirectory(emptyDir.path());
+    QTRY_VERIFY(!feel.loading());
+    QTRY_VERIFY(!feel.error().isEmpty());
+    QCOMPARE(feel.filePath(), beforePath);
+
+    feel.openPath(d.filePath(QStringLiteral("missing.png")));
+    QVERIFY(feel.error().contains(QStringLiteral("文件不存在")));
+
+    // Browse a folder: queue loaded without changing the current file.
+    feel.browseFolder(media.path());
+    QTRY_VERIFY(!feel.loading());
+    QTRY_COMPARE(feel.playlist().size(), 3);
+    QCOMPARE(feel.currentIndex(), -1);
+    QVERIFY(feel.filePath().isEmpty());
+    QCOMPARE(feel.mediaKind(), QStringLiteral("none"));
+    QCOMPARE(feel.folderPath(), QDir::toNativeSeparators(media.path()));
+
+    // CLI directory behavior: first sorted item opens.
+    feel.openDirectory(media.path());
+    QTRY_VERIFY(!feel.loading());
+    QTRY_COMPARE(feel.currentIndex(), 0);
+    QCOMPARE(feel.fileName(), QStringLiteral("a2.png"));
+    QVERIFY(feel.error().isEmpty());
+
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelShortcutsRegistryAndConflict()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    {
+        Settings settings;
+        FeelService feel(&settings);
+        QVERIFY(feel.shortcuts().size() >= 30);
+        QCOMPARE(feel.sequenceFor(QStringLiteral("global.openFile")), QStringLiteral("Ctrl+O"));
+        QVERIFY(feel.isImplemented(QStringLiteral("global.openFile")));
+        QVERIFY(!feel.isImplemented(QStringLiteral("play.toggle")));
+
+        const QString originalFolder = feel.sequenceFor(QStringLiteral("global.openFolder"));
+        QVERIFY(!feel.rebindAction(QStringLiteral("global.openFolder"), QStringLiteral("Ctrl+O")));
+        QVERIFY(feel.lastError().contains(QStringLiteral("冲突")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("global.openFolder")), originalFolder);
+
+        QVERIFY(!feel.rebindAction(QStringLiteral("play.drawer"), QString()));
+        QVERIFY(feel.rebindAction(QStringLiteral("play.drawer"), QStringLiteral("J")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("play.drawer")), QStringLiteral("J"));
+        QVERIFY(settings.feelShortcuts().contains(QStringLiteral("play.drawer=J")));
+
+        // Mutually exclusive contexts (play vs library) may share a key.
+        QVERIFY(feel.rebindAction(QStringLiteral("play.delete"), QStringLiteral("Del")));
+        // Global shortcuts conflict with every context.
+        QVERIFY(!feel.rebindAction(QStringLiteral("global.fullscreen"), QStringLiteral("Space")));
+        QVERIFY(feel.lastError().contains(QStringLiteral("冲突")));
+    }
+    {
+        Settings settings2;
+        FeelService feel2(&settings2);
+        QCOMPARE(feel2.sequenceFor(QStringLiteral("play.drawer")), QStringLiteral("J"));
+        QVERIFY(feel2.rebindAction(QStringLiteral("play.drawer"), QStringLiteral("I")));
+        QCOMPARE(feel2.sequenceFor(QStringLiteral("play.drawer")), QStringLiteral("I"));
+        QVERIFY(!settings2.feelShortcuts().contains(QStringLiteral("play.drawer=J")));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelSettingsDefaultsAndPersistence()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.feelSeekStepSec(), 5);
+        QCOMPARE(s.feelVolumeStepPct(), 5);
+        QCOMPARE(s.feelVolume(), 80);
+        QCOMPARE(s.feelPlayMode(), QStringLiteral("list"));
+        QCOMPARE(s.feelSpeed(), 1.0);
+        QCOMPARE(s.feelSortMode(), QStringLiteral("name"));
+        QCOMPARE(s.feelOcrEnabled(), true);
+        QCOMPARE(s.feelDirectDelete(), false);
+        QCOMPARE(s.feelShortcuts(), QStringList());
+
+        s.setFeelSeekStepSec(99);
+        s.setFeelVolumeStepPct(0);
+        s.setFeelVolume(120);
+        s.setFeelPlayMode(QStringLiteral("bogus"));
+        s.setFeelSpeed(1.33);
+        s.setFeelSortMode(QStringLiteral("time_desc"));
+        s.setFeelOcrEnabled(false);
+        s.setFeelDirectDelete(true);
+        s.setFeelShortcuts({QStringLiteral("play.drawer=J")});
+
+        QCOMPARE(s.feelSeekStepSec(), 30);
+        QCOMPARE(s.feelVolumeStepPct(), 1);
+        QCOMPARE(s.feelVolume(), 100);
+        QCOMPARE(s.feelPlayMode(), QStringLiteral("list"));
+        QCOMPARE(s.feelSpeed(), 1.0);
+        QCOMPARE(s.feelSortMode(), QStringLiteral("time_desc"));
+        QCOMPARE(s.feelOcrEnabled(), false);
+        QCOMPARE(s.feelDirectDelete(), true);
+    }
+    {
+        Settings s2;
+        QCOMPARE(s2.feelSeekStepSec(), 30);
+        QCOMPARE(s2.feelSortMode(), QStringLiteral("time_desc"));
+        QCOMPARE(s2.feelDirectDelete(), true);
+        QCOMPARE(s2.feelShortcuts(), (QStringList{QStringLiteral("play.drawer=J")}));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 QTEST_MAIN(TestCore)

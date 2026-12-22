@@ -48,6 +48,7 @@ class UsageService;
 class CaptureService;
 class NearbyTransferService;
 class AwayService;
+class FeelService;
 class FileManagerService;
 class FilePickerService;
 class FileTransferService;
@@ -179,6 +180,7 @@ public:
     CaptureService *captureService() const { return m_capture; }
     NearbyTransferService *nearbyService() const { return m_nearby; }
     AwayService *awayService() const { return m_away; }
+    FeelService *feelService() const { return m_feel; }
     void requestCapture(bool windowMode);
     void beginCapturePreview(const QString &mode, const QImage &image);
     void showCaptureOverlays();
@@ -405,6 +407,9 @@ public:
     Q_INVOKABLE void clearNotificationHistory();
     Q_INVOKABLE void closePage();
     Q_INVOKABLE void pageBack();
+    Q_INVOKABLE void openFeel(const QString &path = QString());
+    Q_INVOKABLE void closeFeelWindow(QObject *window = nullptr);
+    Q_INVOKABLE void finishCloseFeelWindow(QObject *window = nullptr);
     Q_INVOKABLE void finishPageBack();
     Q_INVOKABLE void setAccent(const QString &name);
     Q_INVOKABLE void setThemeMode(const QString &mode);
@@ -606,6 +611,7 @@ private:
         QQmlContext *context = nullptr;
     };
     void wireFileService(FileManagerService *svc);
+    void ensureFeelWindow();
     void updateFileWindowTitleForService(FileManagerService *svc);
     FileWindowEntry *fileWindowEntryFor(QObject *windowObj);
     FileWindowEntry *fileWindowEntryForService(FileManagerService *svc) const;
@@ -673,6 +679,10 @@ private:
     CaptureService *m_capture = nullptr;
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
+    FeelService *m_feel = nullptr;
+    QQuickWindow *m_feelWindow = nullptr;
+    quintptr m_feelWindowHwnd = 0;
+    QRect m_feelNormalGeometry;
     QList<QQuickWindow *> m_captureOverlays;
     QList<QQuickWindow *> m_captureFrames;
     int m_captureToastSerial = 0;

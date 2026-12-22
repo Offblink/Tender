@@ -142,6 +142,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | [TongQue（铜雀）](https://github.com/Offblink/TongQue) | 应用锁原项目与配置导入来源：6 位 PIN / 密保 / 恢复码、PBKDF2-SHA256、解锁会话、前台切换监听与全屏遮罩、规则管理；首次启动导入旧铜雀 `%LOCALAPPDATA%\TongQue\settings.json` |
 | [Dyn](https://github.com/Offblink/Dyn) | 动态壁纸原项目：GIF 动图播放、预览选区裁切与按屏幕比例自动成形；Tender 作为常驻子系统原生实现为 D3D11 + DirectComposition，挂在图标层与壁纸层之间，并同时支持静态图片 |
 | [Unlock](https://github.com/Offblink/Unlock) | 文件解锁原项目：扫描占用进程（Restart Manager + 句柄表）、强制删除 / 重命名 / 移动与重启队列；Tender 原生实现文件解锁窗口（冲突时自动弹出；右键 Unlock 菜单已移除） |
+| [Feel](https://github.com/Offblink/Feel) | 本地媒体查看器原项目，已并入 Tender 为内置页面（原生 C++/QML 重写，见 `docs/SPEC-FEEL.md`）；旧版 PySide6 独立应用已 EOL |
 | [颜心 ColorHeart](https://github.com/Offblink/ColorHeart) | 状态/心情记录与月历统计参考：每日心情上色、月度分布与统计 |
 | [Flow / TaskFlow](https://github.com/Offblink/Flow) | 任务卡片列表交互参考：完成语义、手动排序/置顶、删除确认与状态展示 |
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
@@ -153,7 +154,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 
 | 项目 | 简介 |
 |---|---|
-| [Feel](https://github.com/Offblink/Feel) | 本地音视频 / 图片查看器（PySide6 + PySide6-Fluent-Widgets）：自动加载同目录媒体、播放与倍速、缩放旋转与拖动、卡片墙与目录浏览、OCR 与文件名搜索、收藏与书签、可改键快捷键 |
+| [MDPad](https://github.com/Offblink/MDPad) | 独立 Markdown 编辑器（PySide6 + Fluent）：实时预览与导出、字体颜色标记、Mermaid / KaTeX、划线笔记、字体设置与文件关联 |
 
 ## 已知限制
 

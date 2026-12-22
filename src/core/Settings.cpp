@@ -20,7 +20,7 @@ QStringList normalizeStartCardOrder(const QStringList &input)
         QStringLiteral("clock"), QStringLiteral("reminder"),
         QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
         QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
-        QStringLiteral("help")
+        QStringLiteral("feel"), QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -58,7 +58,7 @@ QStringList normalizeStartCardLayout(const QStringList &input)
         QStringLiteral("clock"), QStringLiteral("reminder"),
         QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
         QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
-        QStringLiteral("help")
+        QStringLiteral("feel"), QStringLiteral("help")
     };
     QStringList out;
     QSet<QString> seen;
@@ -1345,4 +1345,111 @@ void Settings::setSwitcherThumbnails(bool value)
         return;
     m_settings.setValue(QStringLiteral("switcher.thumbnails"), value);
     emit switcherThumbnailsChanged();
+}
+
+int Settings::feelSeekStepSec() const
+{
+    return qBound(1, m_settings.value(QStringLiteral("feel.seekStepSec"), 5).toInt(), 30);
+}
+
+void Settings::setFeelSeekStepSec(int value)
+{
+    m_settings.setValue(QStringLiteral("feel.seekStepSec"), qBound(1, value, 30));
+}
+
+int Settings::feelVolumeStepPct() const
+{
+    return qBound(1, m_settings.value(QStringLiteral("feel.volumeStepPct"), 5).toInt(), 25);
+}
+
+void Settings::setFeelVolumeStepPct(int value)
+{
+    m_settings.setValue(QStringLiteral("feel.volumeStepPct"), qBound(1, value, 25));
+}
+
+int Settings::feelVolume() const
+{
+    return qBound(0, m_settings.value(QStringLiteral("feel.volume"), 80).toInt(), 100);
+}
+
+void Settings::setFeelVolume(int value)
+{
+    m_settings.setValue(QStringLiteral("feel.volume"), qBound(0, value, 100));
+}
+
+QString Settings::feelPlayMode() const
+{
+    const QString v = m_settings.value(QStringLiteral("feel.playMode"), QStringLiteral("list")).toString();
+    if (v == QStringLiteral("once") || v == QStringLiteral("one") || v == QStringLiteral("shuffle"))
+        return v;
+    return QStringLiteral("list");
+}
+
+void Settings::setFeelPlayMode(const QString &value)
+{
+    const QString v = (value == QStringLiteral("once") || value == QStringLiteral("one")
+                       || value == QStringLiteral("shuffle"))
+        ? value : QStringLiteral("list");
+    m_settings.setValue(QStringLiteral("feel.playMode"), v);
+}
+
+double Settings::feelSpeed() const
+{
+    static const QList<double> allowed = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+    const double v = m_settings.value(QStringLiteral("feel.speed"), 1.0).toDouble();
+    for (double a : allowed) {
+        if (qAbs(a - v) < 0.001)
+            return a;
+    }
+    return 1.0;
+}
+
+void Settings::setFeelSpeed(double value)
+{
+    m_settings.setValue(QStringLiteral("feel.speed"), value);
+}
+
+QString Settings::feelSortMode() const
+{
+    const QString v = m_settings.value(QStringLiteral("feel.sortMode"), QStringLiteral("name")).toString();
+    if (v == QStringLiteral("time_desc") || v == QStringLiteral("time_asc"))
+        return v;
+    return QStringLiteral("name");
+}
+
+void Settings::setFeelSortMode(const QString &value)
+{
+    const QString v = (value == QStringLiteral("time_desc") || value == QStringLiteral("time_asc"))
+        ? value : QStringLiteral("name");
+    m_settings.setValue(QStringLiteral("feel.sortMode"), v);
+}
+
+bool Settings::feelOcrEnabled() const
+{
+    return m_settings.value(QStringLiteral("feel.ocrEnabled"), true).toBool();
+}
+
+void Settings::setFeelOcrEnabled(bool value)
+{
+    m_settings.setValue(QStringLiteral("feel.ocrEnabled"), value);
+}
+
+bool Settings::feelDirectDelete() const
+{
+    return m_settings.value(QStringLiteral("feel.directDelete"), false).toBool();
+}
+
+void Settings::setFeelDirectDelete(bool value)
+{
+    m_settings.setValue(QStringLiteral("feel.directDelete"), value);
+}
+
+QStringList Settings::feelShortcuts() const
+{
+    return m_settings.value(QStringLiteral("feel.shortcuts")).toStringList();
+}
+
+void Settings::setFeelShortcuts(const QStringList &entries)
+{
+    m_settings.setValue(QStringLiteral("feel.shortcuts"), entries);
 }

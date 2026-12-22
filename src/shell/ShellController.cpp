@@ -15,6 +15,7 @@
 #include "core/CaptureService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
+#include "core/FeelService.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
@@ -339,6 +340,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    m_feel = new FeelService(m_settings, this);
+    connect(m_feel, &FeelService::pickerRequested, this,
+            [this](const QString &mode, const QString &filter, const QString &startDir,
+                   const QString &requester) {
+                openPicker(mode, filter, startDir, requester);
+            });
     m_nearby->setHotspotBusyChecker([this]() {
         return m_away && (m_away->enabled() || m_away->listening() || m_away->hotspotActive());
     });
@@ -672,10 +679,45 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                 }
             }
         }
+        if (!target && m_feelWindow && m_feelWindow->isVisible()
+            && !(m_feelWindow->windowState() & Qt::WindowMinimized)) {
+            const HWND fh = reinterpret_cast<HWND>(m_feelWindow->winId());
+            if (m_feelWindow->isActive() || (fg && fh && (fg == fh || GetAncestor(fg, GA_ROOT) == fh)))
+                target = m_feelWindow;
+        }
+        if (!target && m_feelWindow && m_feelWindow->isVisible()
+            && !(m_feelWindow->windowState() & Qt::WindowMinimized)) {
+            bool anyFileVisible = false;
+            for (const FileWindowEntry &e : m_fileWindows) {
+                if (e.window && e.window->isVisible()
+                    && !(e.window->windowState() & Qt::WindowMinimized)) {
+                    anyFileVisible = true;
+                    break;
+                }
+            }
+            if (!anyFileVisible)
+                target = m_feelWindow;
+        }
         if (!target && m_pickerWindow && m_pickerWindow->isVisible() && m_pickerWindow->isActive())
             target = m_pickerWindow;
         if (!target)
             return;
+        if (target == m_feelWindow) {
+            QVariant snapResult;
+            const bool called = QMetaObject::invokeMethod(
+                target, "snapWindow", Q_RETURN_ARG(QVariant, snapResult),
+                Q_ARG(QVariant, direction));
+            const QString snappedSide = called ? snapResult.toString() : QString();
+            if (snappedSide == QStringLiteral("left") || snappedSide == QStringLiteral("right")) {
+                QPointer<QQuickWindow> source = target;
+                const QString dir = snappedSide;
+                QTimer::singleShot(150, this, [this, source, dir]() {
+                    if (source && source->isVisible())
+                        showSnapAssist(source, dir);
+                });
+            }
+            return;
+        }
         if (fileServiceForWindow(target)) {
             QVariant snapResult;
             const bool called = QMetaObject::invokeMethod(
@@ -911,6 +953,12 @@ QQuickWindow *ShellController::findQmlWindow(const QString &objectName) const
                 firstMatch = e.window;
         }
     }
+    if (m_feelWindow && m_feelWindow->objectName() == objectName) {
+        if (m_feelWindow->isVisible())
+            return m_feelWindow;
+        if (!firstMatch)
+            firstMatch = m_feelWindow;
+    }
     return firstMatch;
 }
 
@@ -919,7 +967,8 @@ bool ShellController::filterNativeMessage(void *message, qintptr *result)
     MSG *msg = static_cast<MSG *>(message);
     if (!msg || !msg->hwnd || msg->message != WM_NCCALCSIZE)
         return false;
-    if (!m_fileWindowHwnds.contains(reinterpret_cast<quintptr>(msg->hwnd)))
+    if (!m_fileWindowHwnds.contains(reinterpret_cast<quintptr>(msg->hwnd))
+        && reinterpret_cast<quintptr>(msg->hwnd) != m_feelWindowHwnd)
         return false;
     // Keep the QML surface edge-to-edge: no native caption/border inset.
     *result = 0;
@@ -2055,6 +2104,11 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
             m_away->setReceiveDir(QDir::toNativeSeparators(path));
         return;
     }
+    if (requester == QStringLiteral("feel.openFile") || requester == QStringLiteral("feel.openFolder")) {
+        if (accepted && !path.isEmpty() && m_feel)
+            m_feel->openPath(path);
+        return;
+    }
     FileManagerService *file = originFile ? originFile.data() : activeFileService();
     if (accepted && requester == QStringLiteral("file.icon") && !context.isEmpty()) {
         if (file) {
@@ -2612,6 +2666,12 @@ void ShellController::updateSnapAvailability()
                 break;
             }
         }
+    }
+    if (!fileActive && m_feelWindow && m_feelWindow->isVisible()
+        && !(m_feelWindow->windowState() & Qt::WindowMinimized)) {
+        const HWND h = reinterpret_cast<HWND>(m_feelWindow->winId());
+        if (m_feelWindow->isActive() || (fg && h && (fg == h || GetAncestor(fg, GA_ROOT) == h)))
+            fileActive = true;
     }
     m_hook->setWindowSnapEnabled(fileActive);
     const bool desktopActive = m_desktopWindow && m_desktopWindow->isVisible()
@@ -4021,8 +4081,132 @@ void ShellController::presentPage()
     }
 }
 
+void ShellController::ensureFeelWindow()
+{
+    if (m_feelWindow || !m_engine)
+        return;
+    QQmlComponent component(m_engine, QUrl(QStringLiteral("qrc:/qt/qml/Tender/qml/FeelWindow.qml")));
+    QObject *obj = component.create(m_engine->rootContext());
+    auto *win = qobject_cast<QQuickWindow *>(obj);
+    if (!win) {
+        qWarning("Tender: failed to create FeelWindow instance: %s", qPrintable(component.errorString()));
+        if (obj)
+            delete obj;
+        return;
+    }
+    QQmlEngine::setObjectOwnership(win, QQmlEngine::CppOwnership);
+    m_feelWindow = win;
+
+    const QRect avail = primaryGeometry();
+    QRect target = m_feelNormalGeometry;
+    if (!target.isValid()) {
+        const int w = qMin(1180, qMax(760, avail.width() - 80));
+        const int h = qMin(780, qMax(520, avail.height() - 80));
+        target = QRect(avail.x() + (avail.width() - w) / 2,
+                       avail.y() + (avail.height() - h) / 2, w, h);
+    }
+    cancelWindowGeometryAnimation(win);
+    win->setGeometry(target);
+    win->setProperty("maximized", false);
+    win->setProperty("snapped", false);
+    win->setProperty("fullscreen", false);
+    win->setProperty("maxAnimating", false);
+    win->setProperty("normalGeometry", QRectF(target));
+    win->setIcon(makeTenderWindowIcon());
+    win->setColor(QColor(0, 0, 0, 0));
+
+    connect(win, &QQuickWindow::activeChanged, this, [this]() { updateSnapAvailability(); });
+    connect(win, &QQuickWindow::visibleChanged, this, [this, win]() { updateSnapAvailability(); });
+    connect(win, &QWindow::windowStateChanged, this, [this](Qt::WindowState) { updateSnapAvailability(); });
+    connect(win, &QObject::destroyed, this, [this, win]() {
+        if (m_feelWindow == win) {
+            m_feelWindow = nullptr;
+            m_feelWindowHwnd = 0;
+        }
+        updateSnapAvailability();
+    });
+}
+
+void ShellController::openFeel(const QString &path)
+{
+    if (lockActive())
+        return;
+    ensureFeelWindow();
+    if (!m_feelWindow)
+        return;
+    const QString clean = FeelService::normalizePath(path);
+    if (m_feel && !clean.isEmpty())
+        m_feel->openPath(clean);
+    if (m_pageWindow && m_pageWindow->isVisible())
+        closePage();
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        hideCharms(false);
+    if (!m_feelWindow->isVisible()) {
+        m_feelWindow->show();
+        const HWND hwnd = reinterpret_cast<HWND>(m_feelWindow->winId());
+        m_feelWindowHwnd = reinterpret_cast<quintptr>(hwnd);
+        const DWORD cornerPref = 1; // DWMWCP_DONOTROUND
+        DwmSetWindowAttribute(hwnd, 33, &cornerPref, sizeof(cornerPref));
+        const DWORD borderColor = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd, 34, &borderColor, sizeof(borderColor));
+        enableNativeSnapStyles(m_feelWindow);
+        m_feelWindow->setColor(QColor(0, 0, 0, 0));
+        if (m_tracker)
+            m_tracker->registerOwnWindow(hwnd, m_feelWindow->title(), QStringLiteral("glyph:tender"));
+    }
+    forceForeground(m_feelWindow);
+    updateSnapAvailability();
+}
+
+void ShellController::closeFeelWindow(QObject *windowObj)
+{
+    QQuickWindow *win = windowObj ? qobject_cast<QQuickWindow *>(windowObj) : m_feelWindow;
+    if (!win || win != m_feelWindow || !win->isVisible())
+        return;
+    if (reducedMotion() || !win->property("closingRequested").isValid()) {
+        finishCloseFeelWindow(win);
+        return;
+    }
+    win->setProperty("closingRequested", true);
+}
+
+void ShellController::finishCloseFeelWindow(QObject *windowObj)
+{
+    QQuickWindow *win = windowObj ? qobject_cast<QQuickWindow *>(windowObj) : m_feelWindow;
+    if (!win || win != m_feelWindow)
+        return;
+    if (win->property("closingRequested").toBool())
+        win->setProperty("closingRequested", false);
+    if (win->isVisible()) {
+        QRect g = win->geometry();
+        if (win->property("maximized").toBool() || win->property("fullscreen").toBool()) {
+            const QRect normal = win->property("normalGeometry").toRect();
+            if (normal.isValid() && normal.width() >= 760 && normal.height() >= 520)
+                g = normal;
+        }
+        m_feelNormalGeometry = g;
+    }
+    if (win->isVisible())
+        win->hide();
+    win->setProperty("maximized", false);
+    win->setProperty("snapped", false);
+    win->setProperty("fullscreen", false);
+    win->setProperty("maxAnimating", false);
+    const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+    if (m_tracker)
+        m_tracker->unregisterOwnWindow(hwnd);
+    m_feelWindowHwnd = 0;
+    updateSnapAvailability();
+}
+
 void ShellController::openPage(const QString &name)
 {
+    if (name == QStringLiteral("feel")) {
+        openFeel(QString());
+        return;
+    }
     if (!m_pageWindow || lockActive() || m_pageCoverActive)
         return;
     m_pageBackPending = false;
@@ -4069,6 +4253,10 @@ void ShellController::openPage(const QString &name)
 void ShellController::openPageFromCover(const QString &name, qreal x, qreal y, qreal w, qreal h,
                                        qreal radius, const QColor &color, const QString &title)
 {
+    if (name == QStringLiteral("feel")) {
+        openFeel(QString());
+        return;
+    }
     if (!m_pageWindow || lockActive())
         return;
     if (m_pageWindow->isVisible() || !m_startWindow || !m_startWindow->isVisible()
@@ -5105,7 +5293,7 @@ void ShellController::showSnapAssist(QObject *sourceObject, const QString &direc
         return;
     if (direction != QStringLiteral("left") && direction != QStringLiteral("right"))
         return;
-    if (!fileServiceForWindow(source))
+    if (!fileServiceForWindow(source) && source != m_feelWindow)
         return;
     if (source->windowState() & Qt::WindowMinimized)
         return;
@@ -5466,7 +5654,7 @@ void ShellController::onHotkeyShowDesktop()
             QQuickWindow *managed[] = {m_startWindow, m_charmsWindow, m_switcherWindow,
                                        m_pageWindow, m_flyoutWindow, m_trayMenuWindow,
                                        m_notificationCenterWindow, m_runWindow, m_unlockWindow,
-                                       m_pickerWindow, m_transferWindow};
+                                       m_pickerWindow, m_transferWindow, m_feelWindow};
             for (QQuickWindow *w : managed) {
                 if (!w || !w->isVisible())
                     continue;
@@ -5666,6 +5854,9 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
         }
         if (ownFileWin)
             QMetaObject::invokeMethod(ownFileWin, "playMinimize");
+        else if (m_feelWindow && m_feelWindow->isVisible()
+                 && hwnd == reinterpret_cast<HWND>(m_feelWindow->winId()))
+            QMetaObject::invokeMethod(m_feelWindow, "playMinimize");
         else
             WindowTracker::minimizeWindow(hwnd);
     } else {
@@ -6732,6 +6923,8 @@ void ShellController::updateLockWindowState()
         }
         if (m_transferWindow && m_transferWindow->isVisible())
             m_transferWindow->hide();
+        if (m_feelWindow && m_feelWindow->isVisible())
+            m_feelWindow->hide();
         for (const FileWindowEntry &e : m_fileWindows) {
             if (!e.window || !e.window->isVisible())
                 continue;
@@ -6817,6 +7010,15 @@ void ShellController::shutdown()
     unregisterSnapAssistThumbnails();
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
+    if (m_feelWindow) {
+        const HWND fh = reinterpret_cast<HWND>(m_feelWindow->winId());
+        if (m_tracker && fh)
+            m_tracker->unregisterOwnWindow(fh);
+        m_feelWindow->hide();
+        delete m_feelWindow;
+        m_feelWindow = nullptr;
+        m_feelWindowHwnd = 0;
+    }
     while (!m_fileWindows.isEmpty()) {
         const FileWindowEntry e = m_fileWindows.takeLast();
         if (e.window) {
@@ -6875,6 +7077,11 @@ void ShellController::handleSecondInstance(const QString &command)
     if (command.startsWith(QStringLiteral("open-folder:"))) {
         const QString path = command.mid(12).trimmed();
         openFileWindow(path);
+        return;
+    }
+    if (command.startsWith(QStringLiteral("feel-open:"))) {
+        const QString path = command.mid(10).trimmed();
+        openFeel(path);
         return;
     }
     if (command.startsWith(QStringLiteral("unlock:"))) {

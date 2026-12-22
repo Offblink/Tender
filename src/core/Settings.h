@@ -226,6 +226,26 @@ public:
     QString awayLastPeerId() const;
     void setAwayLastPeerId(const QString &value);
 
+    // Media viewer (Feel)
+    int feelSeekStepSec() const;
+    void setFeelSeekStepSec(int value);
+    int feelVolumeStepPct() const;
+    void setFeelVolumeStepPct(int value);
+    int feelVolume() const;
+    void setFeelVolume(int value);
+    QString feelPlayMode() const;
+    void setFeelPlayMode(const QString &value);
+    double feelSpeed() const;
+    void setFeelSpeed(double value);
+    QString feelSortMode() const;
+    void setFeelSortMode(const QString &value);
+    bool feelOcrEnabled() const;
+    void setFeelOcrEnabled(bool value);
+    bool feelDirectDelete() const;
+    void setFeelDirectDelete(bool value);
+    QStringList feelShortcuts() const;
+    void setFeelShortcuts(const QStringList &entries);
+
 signals:
     void voiceChanged();
     void captureChanged();

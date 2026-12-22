@@ -982,6 +982,85 @@ Rectangle {
                 }
             }
 
+            // Media viewer (Feel) entry.
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: feelRowMouse.containsMouse
+                    ? Expressive.surfaceContainerHighLight
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: feelRowMouse.containsMouse
+                    ? Expressive.withAlpha(App.accentColor, 0.5)
+                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                scale: feelRowMouse.pressed ? 0.997 : (feelRowMouse.containsMouse ? 1.004 : 1.0)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on border.color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on scale {
+                    enabled: !App.reducedMotion
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 72
+                    spacing: 2
+                    Text {
+                        text: "媒体查看器 · Feel"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        text: "内置图片 / 视频 / 音频查看与播放"
+                        width: parent.width
+                        elide: Text.ElideRight
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: feelRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                    transform: Translate {
+                        x: feelRowMouse.containsMouse ? 4 : 0
+                        Behavior on x {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
+                }
+                MouseArea {
+                    id: feelRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        page.leavingSettings = true
+                        App.settingsScrollY = flick.contentY
+                        App.openPage("feel")
+                    }
+                }
+            }
+
             // Nearby transfer switches (communication UI lives on the start-screen card / nearby page).
             Text {
                 text: "附近传输"

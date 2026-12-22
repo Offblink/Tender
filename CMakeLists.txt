@@ -55,6 +55,8 @@ set(APP_SOURCES
     src/core/FileTransferService.cpp
     src/core/FeelProbe.h
     src/core/FeelProbe.cpp
+    src/core/FeelService.h
+    src/core/FeelService.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
@@ -185,6 +187,7 @@ set(QML_FILES
     qml/CaptureFrameOverlay.qml
     qml/VoiceHud.qml
     qml/FileWindow.qml
+    qml/FeelWindow.qml
     qml/DesktopLayer.qml
     qml/FilePickerWindow.qml
     qml/TransferWindow.qml
@@ -228,6 +231,7 @@ set(QML_FILES
     qml/pages/HelpPage.qml
     qml/pages/NearbyPage.qml
     qml/pages/AwayPage.qml
+    qml/pages/FeelPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -303,6 +307,7 @@ if(BUILD_TESTING)
         src/core/FileContextMenuClient.h src/core/FileContextMenuClient.cpp
         src/core/FilePickerService.h src/core/FilePickerService.cpp
         src/core/FileTransferService.h src/core/FileTransferService.cpp
+        src/core/FeelService.h src/core/FeelService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp

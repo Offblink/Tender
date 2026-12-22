@@ -450,7 +450,8 @@ Window {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: win.visible && App.page !== "" && !win.animating
+        // FeelPage owns Esc (fullscreen / drawer / rebindable action).
+        enabled: win.visible && App.page !== "" && App.page !== "feel" && !win.animating
         onActivated: App.pageBack()
     }
 
