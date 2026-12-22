@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPoint>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
@@ -194,6 +195,8 @@ public:
     void setCaptureOcrLanguage(const QString &value);
     QString captureColor(const QString &tool) const;
     void setCaptureColor(const QString &tool, const QString &hex);
+    QPoint captureRecBarPos() const;
+    void setCaptureRecBarPos(const QPoint &pos);
 
     // Nearby transfer
     bool nearbyEnabled() const;

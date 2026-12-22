@@ -63,6 +63,11 @@ class CaptureService : public QObject
     Q_PROPERTY(bool recSystemAudioAvailable READ recSystemAudioAvailable NOTIFY recordingChanged)
     Q_PROPERTY(qint64 recElapsedMs READ recElapsedMs NOTIFY recordingChanged)
     Q_PROPERTY(QString recError READ recError NOTIFY recordingChanged)
+    Q_PROPERTY(int recordingShotCount READ recordingShotCount NOTIFY recordingChanged)
+    Q_PROPERTY(bool recOcrBusy READ recOcrBusy NOTIFY recordingChanged)
+    Q_PROPERTY(QString recOcrText READ recOcrText NOTIFY recordingChanged)
+    Q_PROPERTY(QString recOcrError READ recOcrError NOTIFY recordingChanged)
+    Q_PROPERTY(QPoint recordBarPos READ recordBarPos WRITE setRecordBarPos NOTIFY recordBarPosChanged)
     Q_PROPERTY(bool toastVisible READ toastVisible NOTIFY toastChanged)
     Q_PROPERTY(QString toastText READ toastText NOTIFY toastChanged)
     Q_PROPERTY(QString toastFolder READ toastFolder NOTIFY toastChanged)
@@ -118,6 +123,12 @@ public:
     bool recSystemAudioAvailable() const { return m_recSystemAudioAvailable; }
     qint64 recElapsedMs() const { return m_recElapsedMs; }
     QString recError() const { return m_recError; }
+    int recordingShotCount() const { return m_recordingShotCount; }
+    bool recOcrBusy() const { return m_ocrDuringRecording; }
+    QString recOcrText() const { return m_recOcrText; }
+    QString recOcrError() const { return m_recOcrError; }
+    QPoint recordBarPos() const;
+    void setRecordBarPos(const QPoint &pos);
     bool toastVisible() const { return m_toastVisible; }
     QString toastText() const { return m_toastText; }
     QString toastFolder() const { return m_toastFolder; }
@@ -209,6 +220,8 @@ public:
     Q_INVOKABLE void toggleSystemAudio();
     Q_INVOKABLE void setMicEnabled(bool enabled);
     Q_INVOKABLE void setSystemAudioEnabled(bool enabled);
+    Q_INVOKABLE void recordingScreenshot();
+    Q_INVOKABLE void recordingOcr();
 
     // CLI probe helpers
     bool hasActiveOverlay() const { return m_state != QStringLiteral("idle"); }
@@ -232,6 +245,7 @@ signals:
     void recordingChanged();
     void toastChanged();
     void previewPopoverChanged();
+    void recordBarPosChanged();
     void lastErrorChanged();
     void overlayShowRequested();
     void overlayHideRequested();
@@ -268,6 +282,7 @@ private:
     bool writeImage(const QString &path, const QImage &image, QString *errorOut) const;
     static void setClipboardImage(const QImage &image);
     QString uniquePath(const QString &dir, const QString &baseName, const QString &ext) const;
+    QImage liveSelectionImage() const;
     QPoint screenshotDir() const;
 
     Settings *m_settings = nullptr;
@@ -318,6 +333,10 @@ private:
     QString m_recError;
     bool m_discarding = false;
     QString m_recordingPath;
+    int m_recordingShotCount = 0;
+    QString m_recOcrText;
+    QString m_recOcrError;
+    bool m_ocrDuringRecording = false;
 
     bool m_ocrBusy = false;
     QString m_ocrText;

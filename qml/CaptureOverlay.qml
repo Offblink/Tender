@@ -231,11 +231,26 @@ Window {
         if (bw < 80 || bh < 24)
             return
         var sx = win.physX / win.overlayDpr
+        var sy = win.physY / win.overlayDpr
         var sw = win.physW / win.overlayDpr
+        var sh = win.physH / win.overlayDpr
+        var maxX = Math.round(sx + Math.max(0, sw - bw))
+        var maxY = Math.round(sy + Math.max(0, sh - bh))
+        var x = Math.round(sx + (sw - bw) / 2)
+        var y = Math.round(sy + 20)
+        var saved = Capture.recordBarPos
+        if (saved && saved.x > -90000 && saved.y > -90000) {
+            x = Math.min(Math.max(Math.round(saved.x), Math.round(sx)), maxX)
+            y = Math.min(Math.max(Math.round(saved.y), Math.round(sy)), maxY)
+        }
+        win.minimumWidth = bw
+        win.maximumWidth = bw
+        win.minimumHeight = bh
+        win.maximumHeight = bh
         win.width = bw
         win.height = bh
-        win.x = Math.round(sx + (sw - bw) / 2)
-        win.y = Math.round(win.physY / win.overlayDpr + 20)
+        win.x = x
+        win.y = y
     }
 
     readonly property bool hasSelection: Capture.hasSelection
@@ -2030,16 +2045,41 @@ Window {
             y: win.isRecording ? 0 : 20
             width: recRow.implicitWidth + 20
             height: recRow.implicitHeight + 16
+            onWidthChanged: if (win.isRecording && win.isPrimary) Qt.callLater(win.fitToRecordingBar)
+            onHeightChanged: if (win.isRecording && win.isPrimary) Qt.callLater(win.fitToRecordingBar)
             radius: 22
             color: Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.97)
             border.width: 1
             border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
             z: 9
 
+            MouseArea {
+                id: recDrag
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: recDrag.pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                onPressed: App.beginCaptureBarDrag()
+                onPositionChanged: {
+                    if (recDrag.pressed)
+                        App.dragCaptureBarToCursor()
+                }
+                onReleased: App.endCaptureBarDrag()
+                onCanceled: App.endCaptureBarDrag()
+            }
+
             Row {
                 id: recRow
                 anchors.centerIn: parent
                 spacing: 8
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\uE784"
+                    color: Expressive.withAlpha(Expressive.contentVariant, 0.8)
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 13
+                }
                 OverlayButton {
                     label: Capture.recPaused ? "继续" : "暂停"
                     active: Capture.recPaused
@@ -2072,6 +2112,19 @@ Window {
                     active: Capture.recSystemAudioOn
                     enabled: Capture.recSystemAudioAvailable
                     onClicked: Capture.toggleSystemAudio()
+                }
+                Rectangle {
+                    width: 1; height: 24
+                    color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+                }
+                OverlayButton {
+                    label: "截屏"
+                    onClicked: Capture.recordingScreenshot()
+                }
+                OverlayButton {
+                    label: Capture.recOcrBusy ? "识别中…" : "OCR"
+                    enabled: !Capture.recOcrBusy
+                    onClicked: Capture.recordingOcr()
                 }
                 Rectangle {
                     width: 1; height: 24

@@ -44,6 +44,7 @@
 #include <QVariantAnimation>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -1109,6 +1110,14 @@ void ShellController::requestCapture(bool windowMode)
         m_capture->cancelCountdown();
         return;
     }
+    if (state == QStringLiteral("recording")) {
+        // PrtSc = in-recording screenshot; Alt+PrtSc = in-recording OCR.
+        if (windowMode)
+            m_capture->recordingOcr();
+        else
+            m_capture->recordingScreenshot();
+        return;
+    }
     if (state != QStringLiteral("idle"))
         return;
     m_capture->setExcludedWindowHwnds(captureExcludedWindowHwnds());
@@ -1225,6 +1234,10 @@ void ShellController::showCaptureOverlays()
         win->setProperty("physW", sc.value(QStringLiteral("physW")).toInt());
         win->setProperty("physH", sc.value(QStringLiteral("physH")).toInt());
         win->setProperty("overlayDpr", sc.value(QStringLiteral("dpr")).toDouble());
+        // fitToRecordingBar() pins min/max size to the bar; release it before
+        // restoring the full-screen selection overlay.
+        win->setMinimumSize(QSize(0, 0));
+        win->setMaximumSize(QSize(16777215, 16777215));
         win->setGeometry(sc.value(QStringLiteral("logicalX")).toInt(),
                          sc.value(QStringLiteral("logicalY")).toInt(),
                          sc.value(QStringLiteral("logicalW")).toInt(),
@@ -1266,6 +1279,54 @@ void ShellController::updateCaptureFrameWindows()
         if (QQuickWindow *bar = m_captureOverlays.value(activeIndex))
             bar->raise();
     }
+}
+
+void ShellController::beginCaptureBarDrag()
+{
+    if (!m_capture)
+        return;
+    QQuickWindow *win = m_captureOverlays.value(m_capture->primaryScreenIndex());
+    if (!win || !win->isVisible())
+        return;
+    const QPoint cursor = QCursor::pos();
+    m_captureBarDragOffset = cursor - QPoint(win->x(), win->y());
+    m_captureBarDragging = true;
+}
+
+void ShellController::dragCaptureBarToCursor()
+{
+    if (!m_captureBarDragging || !m_capture)
+        return;
+    QQuickWindow *win = m_captureOverlays.value(m_capture->primaryScreenIndex());
+    if (!win || !win->isVisible())
+        return;
+    const QPoint cursor = QCursor::pos();
+    QScreen *screen = QGuiApplication::screenAt(cursor);
+    if (!screen)
+        screen = win->screen();
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    const QRect avail = screen->availableGeometry();
+    const int maxX = qMax(avail.x(), avail.x() + avail.width() - win->width());
+    const int maxY = qMax(avail.y(), avail.y() + avail.height() - win->height());
+    const int x = qBound(avail.x(), cursor.x() - m_captureBarDragOffset.x(), maxX);
+    const int y = qBound(avail.y(), cursor.y() - m_captureBarDragOffset.y(), maxY);
+    if (win->x() != x || win->y() != y)
+        win->setPosition(x, y);
+}
+
+void ShellController::endCaptureBarDrag()
+{
+    if (!m_captureBarDragging)
+        return;
+    m_captureBarDragging = false;
+    if (!m_capture)
+        return;
+    QQuickWindow *win = m_captureOverlays.value(m_capture->primaryScreenIndex());
+    if (win && win->isVisible())
+        m_capture->setRecordBarPos(QPoint(win->x(), win->y()));
 }
 
 void ShellController::hideCaptureOverlays()

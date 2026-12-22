@@ -6986,6 +6986,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#FFFFFF"));
         QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#FFFFFF"));
         QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+        QVERIFY(s.captureRecBarPos().x() < -90000);
 
         s.setCapturePrtsc(false);
         s.setCaptureLastMode(QStringLiteral("record"));
@@ -6999,6 +7000,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         s.setCaptureRecordMic(true);
         s.setCaptureOcrLanguage(QStringLiteral("zh-Hans-CN"));
         s.setCaptureColor(QStringLiteral("text"), QStringLiteral("#123456"));
+        s.setCaptureRecBarPos(QPoint(320, 48));
     }
     {
         Settings s;
@@ -7013,6 +7015,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureOcrLanguage(), QStringLiteral("zh-Hans-CN"));
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#123456"));
         QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+        QCOMPARE(s.captureRecBarPos(), QPoint(320, 48));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }

@@ -1077,6 +1077,31 @@ void Settings::setCaptureColor(const QString &tool, const QString &hex)
     emit captureChanged();
 }
 
+QPoint Settings::captureRecBarPos() const
+{
+    const QString raw = m_settings.value(QStringLiteral("capture.recBarPos"), QString()).toString();
+    const QStringList parts = raw.split(QLatin1Char(','));
+    if (parts.size() != 2)
+        return QPoint(-100000, -100000);
+    bool okX = false;
+    bool okY = false;
+    const int x = parts.at(0).trimmed().toInt(&okX);
+    const int y = parts.at(1).trimmed().toInt(&okY);
+    if (!okX || !okY)
+        return QPoint(-100000, -100000);
+    return QPoint(x, y);
+}
+
+void Settings::setCaptureRecBarPos(const QPoint &pos)
+{
+    if (captureRecBarPos() == pos)
+        return;
+    m_settings.setValue(QStringLiteral("capture.recBarPos"),
+                        QStringLiteral("%1,%2").arg(pos.x()).arg(pos.y()));
+    m_settings.sync();
+    emit captureChanged();
+}
+
 bool Settings::nearbyEnabled() const
 {
     return m_settings.value(QStringLiteral("nearby.enabled"), false).toBool();

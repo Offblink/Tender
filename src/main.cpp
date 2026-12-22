@@ -1747,6 +1747,13 @@ int main(int argc, char **argv)
                 root.insert(QStringLiteral("toastFolder"), cap->toastFolder());
                 root.insert(QStringLiteral("toastFileName"), cap->toastFileName());
                 root.insert(QStringLiteral("toastError"), cap->toastError());
+                root.insert(QStringLiteral("recordingShotCount"), cap->recordingShotCount());
+                root.insert(QStringLiteral("recOcrBusy"), cap->recOcrBusy());
+                root.insert(QStringLiteral("recOcrText"), cap->recOcrText());
+                root.insert(QStringLiteral("recOcrError"), cap->recOcrError());
+                const QPoint recordBarPos = cap->recordBarPos();
+                root.insert(QStringLiteral("recordBarPosSaved"),
+                            recordBarPos.x() > -90000 && recordBarPos.y() > -90000);
                 QJsonArray winTitles;
                 const QVariantList capWindows = cap->windowList();
                 for (const QVariant &value : capWindows) {

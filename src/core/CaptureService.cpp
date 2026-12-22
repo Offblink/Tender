@@ -212,6 +212,54 @@ QString CaptureService::defaultSavePath() const
     return QDir(defaultDirectory()).filePath(defaultFileName());
 }
 
+QPoint CaptureService::recordBarPos() const
+{
+    return m_settings ? m_settings->captureRecBarPos() : QPoint(-100000, -100000);
+}
+
+void CaptureService::setRecordBarPos(const QPoint &pos)
+{
+    if (!m_settings)
+        return;
+    if (recordBarPos() == pos)
+        return;
+    m_settings->setCaptureRecBarPos(pos);
+    emit recordBarPosChanged();
+}
+
+QImage CaptureService::liveSelectionImage() const
+{
+    if (!hasSelection())
+        return QImage();
+    // Recording keeps running against the live desktop; snapshot now and crop
+    // to the recorded selection. Overlay windows are WDA_EXCLUDEFROMCAPTURE so
+    // the control bar and frame never enter the shot.
+    QRect desktopRect;
+    const QImage desktop = ScreenSnapshot::captureVirtualDesktop(&desktopRect);
+    if (!desktop.isNull()) {
+        const QRect local = m_selection.translated(-desktopRect.topLeft());
+        const QRect clipped = local.intersected(desktop.rect());
+        if (!clipped.isEmpty()) {
+            QImage crop = desktop.copy(clipped);
+            if (crop.size() != m_selection.size()) {
+                crop = crop.scaled(m_selection.size(), Qt::IgnoreAspectRatio,
+                                   Qt::SmoothTransformation);
+            }
+            return crop;
+        }
+    }
+    if (m_windowSelection && m_selectedHwnd) {
+        QImage win = ScreenSnapshot::captureWindowImage(m_selectedHwnd, m_selection, QImage(),
+                                                        QPoint());
+        if (!win.isNull() && win.size() != m_selection.size()) {
+            win = win.scaled(m_selection.size(), Qt::IgnoreAspectRatio,
+                             Qt::SmoothTransformation);
+        }
+        return win;
+    }
+    return QImage();
+}
+
 QImage CaptureService::screenImage(int screenIndex)
 {
     if (m_sessionToken <= 0)
@@ -334,6 +382,10 @@ void CaptureService::begin(bool windowMode)
     m_ocrLines.clear();
     m_ocrError.clear();
     m_ocrFromEditor = false;
+    m_ocrDuringRecording = false;
+    m_recordingShotCount = 0;
+    m_recOcrText.clear();
+    m_recOcrError.clear();
     dismissToast();
     setError(QString());
     emit selectionChanged();
@@ -438,6 +490,7 @@ void CaptureService::abortCapture()
     if (m_ocr)
         m_ocr->cancel();
     m_ocrBusy = false;
+    m_ocrDuringRecording = false;
     m_selection = QRect();
     m_selDragActive = false;
     m_eraseBatchActive = false;
@@ -467,6 +520,10 @@ void CaptureService::finishSession()
     m_countdownTimer.stop();
     m_countdownValue = 0;
     m_elapsedTimer.stop();
+    if (m_ocrDuringRecording && m_ocr)
+        m_ocr->cancel();
+    m_ocrDuringRecording = false;
+    m_ocrBusy = false;
     m_selection = QRect();
     m_selDragActive = false;
     m_eraseBatchActive = false;
@@ -1437,6 +1494,36 @@ void CaptureService::startOcrFromEditor()
 
 void CaptureService::onOcrFinished(const QVariantMap &result)
 {
+    if (m_ocrDuringRecording) {
+        m_ocrDuringRecording = false;
+        m_ocrBusy = false;
+        if (m_state != QStringLiteral("recording")) {
+            emit ocrChanged();
+            emit recordingChanged();
+            return;
+        }
+        if (result.value(QStringLiteral("ok")).toBool()) {
+            m_recOcrText = result.value(QStringLiteral("text")).toString();
+            m_recOcrError.clear();
+            if (!m_recOcrText.isEmpty()) {
+                if (QClipboard *clipboard = QGuiApplication::clipboard())
+                    clipboard->setText(m_recOcrText);
+                showToast(QStringLiteral("识别到 %1 字，已复制").arg(m_recOcrText.size()),
+                          QString(), QString(), false);
+            } else {
+                showToast(QStringLiteral("未识别到文字"), QString(), QString(), false);
+            }
+        } else {
+            m_recOcrError = result.value(QStringLiteral("error")).toString();
+            if (m_recOcrError.isEmpty())
+                m_recOcrError = QStringLiteral("识别失败");
+            m_recOcrText.clear();
+            showToast(QStringLiteral("识别失败：%1").arg(m_recOcrError), QString(), QString(), true);
+        }
+        emit ocrChanged();
+        emit recordingChanged();
+        return;
+    }
     if (m_state != QStringLiteral("ocrRunning"))
         return;
     m_ocrBusy = false;
@@ -1553,6 +1640,10 @@ void CaptureService::startRecording()
     m_recError.clear();
     m_discarding = false;
     m_recordingPath = path;
+    m_recordingShotCount = 0;
+    m_recOcrText.clear();
+    m_recOcrError.clear();
+    m_ocrDuringRecording = false;
 
     QString error;
     if (!m_recorder->begin(request, &error)) {
@@ -1587,6 +1678,12 @@ void CaptureService::onRecordingElapsed()
 void CaptureService::onRecorderFinished(bool ok, const QString &path)
 {
     m_elapsedTimer.stop();
+    if (m_ocrDuringRecording) {
+        if (m_ocr)
+            m_ocr->cancel();
+        m_ocrDuringRecording = false;
+        m_ocrBusy = false;
+    }
     const bool discarding = m_discarding;
     m_discarding = false;
     const QString error = m_recorder ? m_recorder->lastError() : QString();
@@ -1688,4 +1785,49 @@ void CaptureService::setSystemAudioEnabled(bool enabled)
     m_recSystemAudioOn = enabled;
     m_recorder->setSystemAudioEnabled(enabled);
     emit recordingChanged();
+}
+
+void CaptureService::recordingScreenshot()
+{
+    if (m_state != QStringLiteral("recording"))
+        return;
+    const QImage image = liveSelectionImage();
+    if (image.isNull()) {
+        showToast(QStringLiteral("截屏失败：无法读取选区"), QString(), QString(), true);
+        return;
+    }
+    const QString dir = defaultDirectory();
+    QDir().mkpath(dir);
+    const QString path = uniquePath(dir, QStringLiteral("Screenshot_") + timestamp(),
+                                    QStringLiteral(".png"));
+    QString error;
+    if (!writeImage(path, image, &error)) {
+        setError(error);
+        showToast(QStringLiteral("截屏失败：%1").arg(error), QString(), QString(), true);
+        return;
+    }
+    setClipboardImage(image);
+    ++m_recordingShotCount;
+    showToast(QStringLiteral("截图已保存"), dir, QFileInfo(path).fileName(), false);
+    emit recordingChanged();
+}
+
+void CaptureService::recordingOcr()
+{
+    if (m_state != QStringLiteral("recording") || m_ocrDuringRecording || m_ocrBusy)
+        return;
+    const QImage image = liveSelectionImage();
+    if (image.isNull()) {
+        m_recOcrError = QStringLiteral("无法读取选区图像");
+        showToast(QStringLiteral("识别失败：无法读取选区"), QString(), QString(), true);
+        emit recordingChanged();
+        return;
+    }
+    m_ocrDuringRecording = true;
+    m_ocrBusy = true;
+    m_recOcrText.clear();
+    m_recOcrError.clear();
+    emit ocrChanged();
+    emit recordingChanged();
+    m_ocr->recognize(image, m_settings ? m_settings->captureOcrLanguage() : QStringLiteral("auto"));
 }

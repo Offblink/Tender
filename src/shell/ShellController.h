@@ -187,6 +187,9 @@ public:
     QSet<quintptr> captureExcludedWindowHwnds() const;
     Q_INVOKABLE void pickCaptureDir(const QString &kind);
     Q_INVOKABLE void pickCaptureSaveDir();
+    Q_INVOKABLE void beginCaptureBarDrag();
+    Q_INVOKABLE void dragCaptureBarToCursor();
+    Q_INVOKABLE void endCaptureBarDrag();
     bool capturePrtscEnabled() const;
     void setCapturePrtscEnabled(bool enabled);
     QString captureScreenshotDir() const;
@@ -671,6 +674,8 @@ private:
     QList<QQuickWindow *> m_captureOverlays;
     QList<QQuickWindow *> m_captureFrames;
     int m_captureToastSerial = 0;
+    bool m_captureBarDragging = false;
+    QPoint m_captureBarDragOffset;
     FileManagerService *m_file = nullptr; // fallback for the global `File` context before any window exists
     FileManagerService *m_desktopUndo = nullptr; // desktop-initiated task undo stack (Ctrl+Z on desktop)
     QPointer<FileManagerService> m_activeFile; // service of the active/last active file window
