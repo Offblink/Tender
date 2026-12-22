@@ -65,6 +65,7 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPointer>
+#include <QPolygonF>
 #include <QPropertyAnimation>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -1047,6 +1048,8 @@ void ShellController::initWindows(bool galleryOnly)
                 &ShellController::updateSnapAvailability);
     }
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
+    if (m_transferWindow)
+        m_transferWindow->setIcon(makeTransferWindowIcon());
     m_desktopWindow = findWindow(QStringLiteral("desktopLayer"));
     if (m_desktopWindow) {
         connect(m_desktopWindow, &QQuickWindow::activeChanged, this,
@@ -2301,7 +2304,7 @@ void ShellController::registerTransferOwnWindow()
     if (!hwnd)
         return;
     m_transferOwnTitle = transferOwnWindowTitle();
-    m_tracker->registerOwnWindow(hwnd, m_transferOwnTitle, QStringLiteral("glyph:tender"));
+    m_tracker->registerOwnWindow(hwnd, m_transferOwnTitle, QStringLiteral("glyph:transfer"));
     m_transferOwnRegistered = true;
 }
 
@@ -2329,7 +2332,7 @@ void ShellController::updateTransferOwnWindowTitle()
     if (!hwnd)
         return;
     m_transferOwnTitle = title;
-    m_tracker->registerOwnWindow(hwnd, title, QStringLiteral("glyph:tender"));
+    m_tracker->registerOwnWindow(hwnd, title, QStringLiteral("glyph:transfer"));
 }
 
 QVariantMap ShellController::transferNoticeItem() const
@@ -6427,15 +6430,62 @@ QIcon ShellController::makeTenderWindowIcon() const
     return icon;
 }
 
+QIcon ShellController::makeTransferWindowIcon() const
+{
+    // Native window icon matching FileGlyph "transfer": accent rounded square
+    // with two opposing arrows, so transfer surfaces never fall back to the
+    // Tender.exe app mark.
+    const QColor accent(accentColor());
+    const QColor onAccent(onAccentColor());
+    QIcon icon;
+    const int sizes[] = {16, 20, 24, 32, 40, 48, 64, 128, 256};
+    for (int size : sizes) {
+        QPixmap pm(size, size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        const qreal s = size;
+        p.setBrush(accent);
+        p.drawRoundedRect(QRectF(2.8 / 24.0 * s, 2.8 / 24.0 * s,
+                                18.4 / 24.0 * s, 18.4 / 24.0 * s),
+                          6.0 / 24.0 * s, 6.0 / 24.0 * s);
+        p.setPen(QPen(onAccent, 2.0 / 24.0 * s, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(6.4 / 24.0 * s, 9.4 / 24.0 * s),
+                   QPointF(16.4 / 24.0 * s, 9.4 / 24.0 * s));
+        p.setPen(Qt::NoPen);
+        p.setBrush(onAccent);
+        QPolygonF rightArrow;
+        rightArrow << QPointF(18.2 / 24.0 * s, 9.4 / 24.0 * s)
+                   << QPointF(14.6 / 24.0 * s, 6.9 / 24.0 * s)
+                   << QPointF(14.6 / 24.0 * s, 11.9 / 24.0 * s);
+        p.drawPolygon(rightArrow);
+        p.setPen(QPen(onAccent, 2.0 / 24.0 * s, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(17.6 / 24.0 * s, 14.6 / 24.0 * s),
+                   QPointF(7.6 / 24.0 * s, 14.6 / 24.0 * s));
+        p.setPen(Qt::NoPen);
+        QPolygonF leftArrow;
+        leftArrow << QPointF(5.8 / 24.0 * s, 14.6 / 24.0 * s)
+                  << QPointF(9.4 / 24.0 * s, 12.1 / 24.0 * s)
+                  << QPointF(9.4 / 24.0 * s, 17.1 / 24.0 * s);
+        p.drawPolygon(leftArrow);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
 void ShellController::applyTenderWindowIcons()
 {
     const QIcon icon = makeTenderWindowIcon();
     QGuiApplication::setWindowIcon(icon);
     const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
     for (QWindow *window : windows) {
-        if (window)
+        if (window && window != m_transferWindow)
             window->setIcon(icon);
     }
+    if (m_transferWindow)
+        m_transferWindow->setIcon(makeTransferWindowIcon());
 }
 
 void ShellController::updateTrayIcon()

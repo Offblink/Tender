@@ -220,8 +220,6 @@ WifiSnapshot queryWifi()
             }
             WlanFreeMemory(list);
         }
-    } else {
-        snap.message = QStringLiteral("Wi-Fi 已关闭");
     }
 
     WlanFreeMemory(interfaces);
@@ -766,7 +764,7 @@ void SystemStatus::setWifiEnabled(bool enabled)
     } else {
         QVariantList empty;
         const auto conn = queryConnectivity();
-        applyWifi(false, false, QString(), QStringLiteral("Wi-Fi 已关闭"), empty,
+        applyWifi(false, false, QString(), QString(), empty,
                   conn ? conn->network : false, conn ? conn->internet : false);
     }
 }

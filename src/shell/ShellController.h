@@ -646,6 +646,7 @@ private:
     void updateTrayIcon();
     QIcon makeTrayIcon() const;
     QIcon makeTenderWindowIcon() const;
+    QIcon makeTransferWindowIcon() const;
     void applyTenderWindowIcons();
     void requestLockTrayAction(const QString &action);
     static int switcherSlots(int count, int screenHeight);

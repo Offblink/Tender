@@ -195,6 +195,32 @@ Item {
         ctx.fill()
     }
 
+    function drawTransfer(ctx) {
+        var accent = root.accentColor
+        roundRect(ctx, 2.8, 2.8, 18.4, 18.4, 6.0)
+        ctx.fillStyle = root.rgba(accent, 1.0)
+        ctx.fill()
+        var ink = root.rgba(root.surfaceColor, 1.0)
+        // Upper arrow pointing right.
+        line(ctx, 6.4, 9.4, 16.4, 9.4, ink, 2.0)
+        ctx.beginPath()
+        ctx.moveTo(18.2, 9.4)
+        ctx.lineTo(14.6, 6.9)
+        ctx.lineTo(14.6, 11.9)
+        ctx.closePath()
+        ctx.fillStyle = ink
+        ctx.fill()
+        // Lower arrow pointing left.
+        line(ctx, 17.6, 14.6, 7.6, 14.6, ink, 2.0)
+        ctx.beginPath()
+        ctx.moveTo(5.8, 14.6)
+        ctx.lineTo(9.4, 12.1)
+        ctx.lineTo(9.4, 17.1)
+        ctx.closePath()
+        ctx.fillStyle = ink
+        ctx.fill()
+    }
+
     function drawImage(ctx) {
         var accent = root.accentColor
         roundRect(ctx, 3.2, 4.8, 17.6, 14.4, 2.8)
@@ -392,6 +418,7 @@ Item {
             case "recycle": root.drawRecycle(ctx); break
             case "drive": root.drawDrive(ctx); break
             case "tender": root.drawTender(ctx); break
+            case "transfer": root.drawTransfer(ctx); break
             case "image": root.drawImage(ctx); break
             case "video": root.drawVideo(ctx); break
             case "audio": root.drawAudio(ctx); break

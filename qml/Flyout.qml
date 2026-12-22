@@ -479,7 +479,7 @@ Window {
                 x: 12
                 y: wifiHeader.y + wifiHeader.height + 12
                 width: parent.width - 24
-                height: parent.height - y - 72
+                height: Math.max(0, (wifiStatusText.visible ? wifiStatusText.y : wifiButtons.y) - y - 8)
                 clip: true
                 spacing: 2
                 model: Status.wifiNetworks
@@ -572,25 +572,18 @@ Window {
             }
 
             Text {
-                visible: Status.wifiEnabled && !Status.wifiBusy && Status.wifiNetworks.length === 0
+                visible: Status.wifiEnabled && Status.wifiNetworks.length === 0
                 anchors.centerIn: wifiList
-                text: "未找到可用网络"
+                width: wifiList.width - 24
+                horizontalAlignment: Text.AlignHCenter
+                text: Status.wifiBusy ? "正在扫描…" : "未找到可用网络"
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             Text {
-                visible: Status.wifiBusy
-                anchors.centerIn: wifiList
-                text: "正在扫描…"
-                color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
-            }
-
-            Text {
-                id: wifiMessage
+                id: wifiStatusText
                 visible: text.length > 0
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -598,7 +591,9 @@ Window {
                 anchors.bottomMargin: 8
                 anchors.leftMargin: 20
                 anchors.rightMargin: 20
-                text: Status.wifiMessage
+                text: Status.wifiMessage.length > 0
+                      ? Status.wifiMessage
+                      : ((Status.wifiBusy && Status.wifiNetworks.length > 0) ? "正在扫描…" : "")
                 wrapMode: Text.Wrap
                 elide: Text.ElideRight
                 maximumLineCount: 2

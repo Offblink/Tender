@@ -5,7 +5,7 @@ import Tender
 Window {
     id: win
     objectName: "pickerWindow"
-    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visibility: Window.Hidden
     width: 920
