@@ -1042,9 +1042,12 @@ struct ScreenRecorder::Impl {
             setError(QStringLiteral("设置硬件转码属性失败：%1").arg(hrHex(hr)));
             return false;
         }
-        hr = attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+        // Keep SinkWriter throttling enabled so WriteSample applies backpressure
+        // and encoded samples are flushed to disk while recording, instead of
+        // buffering the whole MP4 in memory until Finalize (0-byte .part.mp4).
+        hr = attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, FALSE);
         if (FAILED(hr)) {
-            setError(QStringLiteral("设置不节流属性失败：%1").arg(hrHex(hr)));
+            setError(QStringLiteral("设置节流属性失败：%1").arg(hrHex(hr)));
             return false;
         }
 
