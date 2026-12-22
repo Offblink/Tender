@@ -2122,8 +2122,7 @@ Window {
                     onClicked: Capture.recordingScreenshot()
                 }
                 OverlayButton {
-                    label: Capture.recOcrBusy ? "识别中…" : "OCR"
-                    enabled: !Capture.recOcrBusy
+                    label: "OCR"
                     onClicked: Capture.recordingOcr()
                 }
                 Rectangle {

@@ -354,6 +354,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::hideCaptureOverlays);
     connect(m_capture, &CaptureService::stateChanged, this,
             &ShellController::updateCaptureFrameWindows);
+    connect(m_capture, &CaptureService::stateChanged, this,
+            &ShellController::updateCaptureWindowExclusions);
+    connect(m_capture, &CaptureService::recordingChanged, this,
+            &ShellController::updateCaptureWindowExclusions);
+    connect(m_capture, &CaptureService::toastChanged, this,
+            &ShellController::updateCaptureWindowExclusions);
     connect(m_capture, &CaptureService::overlayFocusRequested, this, [this]() {
         if (!m_capture)
             return;
@@ -1004,6 +1010,10 @@ void ShellController::initWindows(bool galleryOnly)
     m_flyoutWindow = findWindow(QStringLiteral("flyoutWindow"));
     m_trayMenuWindow = findWindow(QStringLiteral("trayMenuWindow"));
     m_notifyWindow = findWindow(QStringLiteral("notificationToastWindow"));
+    if (m_notifyWindow) {
+        connect(m_notifyWindow, &QQuickWindow::visibleChanged, this,
+                [this]() { updateCaptureWindowExclusions(); });
+    }
     m_notificationCenterWindow = findWindow(QStringLiteral("notificationCenterWindow"));
     // The global WH_MOUSE_LL hook is only needed while one of these popups is
     // visible; keep it uninstalled at idle so mouse input never waits on the
@@ -1046,6 +1056,8 @@ void ShellController::initWindows(bool galleryOnly)
                 &ShellController::updateSnapAvailability);
         connect(m_pickerWindow, &QQuickWindow::visibleChanged, this,
                 &ShellController::updateSnapAvailability);
+        connect(m_pickerWindow, &QQuickWindow::visibleChanged, this,
+                [this]() { updateCaptureWindowExclusions(); });
     }
     m_transferWindow = findWindow(QStringLiteral("transferWindow"));
     if (m_transferWindow)
@@ -1330,6 +1342,23 @@ void ShellController::endCaptureBarDrag()
     QQuickWindow *win = m_captureOverlays.value(m_capture->primaryScreenIndex());
     if (win && win->isVisible())
         m_capture->setRecordBarPos(QPoint(win->x(), win->y()));
+}
+
+void ShellController::updateCaptureWindowExclusions()
+{
+    // During recording, capture-workflow UI (save-as picker, capture toast)
+    // must never appear in the video; overlay/frame windows already carry
+    // WDA_EXCLUDEFROMCAPTURE from showCaptureOverlays/updateCaptureFrameWindows.
+    const bool recording = m_capture && m_capture->recorderRunning();
+    auto apply = [recording](QQuickWindow *w) {
+        if (!w)
+            return;
+        const HWND hwnd = reinterpret_cast<HWND>(w->winId());
+        if (hwnd)
+            SetWindowDisplayAffinity(hwnd, recording ? 0x11 : 0x0);
+    };
+    apply(m_pickerWindow);
+    apply(m_notifyWindow);
 }
 
 void ShellController::hideCaptureOverlays()

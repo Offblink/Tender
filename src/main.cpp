@@ -1747,10 +1747,10 @@ int main(int argc, char **argv)
                 root.insert(QStringLiteral("toastFolder"), cap->toastFolder());
                 root.insert(QStringLiteral("toastFileName"), cap->toastFileName());
                 root.insert(QStringLiteral("toastError"), cap->toastError());
-                root.insert(QStringLiteral("recordingShotCount"), cap->recordingShotCount());
-                root.insert(QStringLiteral("recOcrBusy"), cap->recOcrBusy());
-                root.insert(QStringLiteral("recOcrText"), cap->recOcrText());
-                root.insert(QStringLiteral("recOcrError"), cap->recOcrError());
+                root.insert(QStringLiteral("nestedCapture"), cap->recordingNested());
+                root.insert(QStringLiteral("ocrBusy"), cap->ocrBusy());
+                root.insert(QStringLiteral("ocrText"), cap->ocrText());
+                root.insert(QStringLiteral("ocrError"), cap->ocrError());
                 const QPoint recordBarPos = cap->recordBarPos();
                 root.insert(QStringLiteral("recordBarPosSaved"),
                             recordBarPos.x() > -90000 && recordBarPos.y() > -90000);

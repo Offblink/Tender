@@ -184,6 +184,7 @@ public:
     void showCaptureOverlays();
     void hideCaptureOverlays();
     void updateCaptureFrameWindows();
+    void updateCaptureWindowExclusions();
     QSet<quintptr> captureExcludedWindowHwnds() const;
     Q_INVOKABLE void pickCaptureDir(const QString &kind);
     Q_INVOKABLE void pickCaptureSaveDir();
