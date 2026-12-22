@@ -2747,12 +2747,16 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
     // Same-time one-shot routines sort by date ascending (earlier date first).
     {
         RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-sort.json")));
+        const QDate base = QDate::currentDate();
+        const auto dayText = [base](int offset) {
+            return base.addDays(offset).toString(QStringLiteral("yyyy-MM-dd"));
+        };
         QVERIFY(service.addRoutine(QStringLiteral("以后"), QStringLiteral("10:00"),
-                                   QStringLiteral("once"), QStringLiteral("2027-12-25"), {}));
+                                   QStringLiteral("once"), dayText(30), {}));
         QVERIFY(service.addRoutine(QStringLiteral("更以后"), QStringLiteral("10:00"),
-                                   QStringLiteral("once"), QStringLiteral("2027-12-22"), {}));
+                                   QStringLiteral("once"), dayText(27), {}));
         QVERIFY(service.addRoutine(QStringLiteral("最近"), QStringLiteral("10:00"),
-                                   QStringLiteral("once"), QStringLiteral("2027-12-18"), {}));
+                                   QStringLiteral("once"), dayText(23), {}));
         const QVariantList rows = service.routines();
         QCOMPARE(rows.size(), 3);
         QCOMPARE(rows.at(0).toMap().value(QStringLiteral("title")).toString(), QStringLiteral("最近"));
@@ -2764,7 +2768,11 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
     {
         const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-once.json"));
         RoutineService service(path);
-        service.tick(QDateTime(QDate(2026, 12, 17), QTime(7, 0)));
+        // addRoutine validates once dates against the wall clock, so derive the
+        // scheduled day from today instead of pinning a calendar date.
+        const QDate dueDay = QDate::currentDate().addDays(2);
+        const QString dueText = dueDay.toString(QStringLiteral("yyyy-MM-dd"));
+        service.tick(QDateTime(dueDay.addDays(-1), QTime(7, 0)));
         auto byTitle = [](const QVariantList &list, const QString &title) {
             for (const QVariant &v : list) {
                 const QVariantMap m = v.toMap();
@@ -2774,19 +2782,19 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
             return QVariantMap();
         };
         QVERIFY(service.addRoutine(QStringLiteral("单次"), QStringLiteral("09:00"),
-                                   QStringLiteral("once"), QStringLiteral("2026-12-20"), {}, true));
+                                   QStringLiteral("once"), dueText, {}, true));
         const QString id = byTitle(service.routines(), QStringLiteral("单次"))
                                .value(QStringLiteral("id")).toString();
         QVERIFY(!byTitle(service.routines(), QStringLiteral("单次"))
                      .value(QStringLiteral("skipNext")).toBool());
         QVERIFY(!service.skipNextReminder(id));
-        service.tick(QDateTime(QDate(2026, 12, 20), QTime(9, 0, 10)));
+        service.tick(QDateTime(dueDay, QTime(9, 0, 10)));
         QCOMPARE(service.activeReminders().size(), 1);
         QVERIFY(service.completeReminder(id));
         QCOMPARE(byTitle(service.routines(), QStringLiteral("单次"))
                      .value(QStringLiteral("completed")).toBool(),
                  true);
-        service.tick(QDateTime(QDate(2026, 12, 21), QTime(9, 0, 10)));
+        service.tick(QDateTime(dueDay.addDays(1), QTime(9, 0, 10)));
         QVERIFY(service.activeReminders().isEmpty());
         RoutineService reloaded(path);
         QCOMPARE(reloaded.routines().size(), 1);

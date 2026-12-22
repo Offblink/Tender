@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Shapes
 import Tender
 
 // Animated vector glyphs for the taskbar, flyout and search rows.
@@ -186,6 +187,51 @@ Item {
         }
     }
 
+    // Sweep band polygon for the charging bolt: the bolt path clipped to the
+    // horizontal strip [bandY, bandY + 3.2] (band x range -8..8 covers the
+    // whole bolt), emitted as an SVG path in item pixel coordinates.
+    readonly property string chargeSweepPath: {
+        if (root.kind !== "charging" || root.reduced)
+            return ""
+        var bandY = -12 + 24 * root.phase
+        var poly = [[1.5, -9.5], [-5.2, -0.5], [-0.6, -0.5], [-2.2, 9.5], [5.5, -1.2], [0.7, -1.2]]
+        poly = clipY(poly, bandY, true)
+        if (poly.length < 3)
+            return ""
+        poly = clipY(poly, bandY + 3.2, false)
+        if (poly.length < 3)
+            return ""
+        var s = Math.min(root.width, root.height) / 24
+        var cx = root.width / 2
+        var cy = root.height / 2
+        var out = ""
+        for (var i = 0; i < poly.length; ++i) {
+            var x = cx + poly[i][0] * s
+            var y = cy + poly[i][1] * s
+            out += (i === 0 ? "M " : " L ") + x.toFixed(3) + " " + y.toFixed(3)
+        }
+        return out + " Z"
+    }
+
+    function clipY(pts, limit, keepGreater) {
+        // keepGreater: keep points with y >= limit; otherwise keep y <= limit.
+        var out = []
+        var n = pts.length
+        for (var i = 0; i < n; ++i) {
+            var a = pts[i]
+            var b = pts[(i + 1) % n]
+            var aIn = keepGreater ? (a[1] >= limit) : (a[1] <= limit)
+            var bIn = keepGreater ? (b[1] >= limit) : (b[1] <= limit)
+            if (aIn)
+                out.push(a)
+            if (aIn !== bIn) {
+                var t = (limit - a[1]) / (b[1] - a[1])
+                out.push([a[0] + (b[0] - a[0]) * t, limit])
+            }
+        }
+        return out
+    }
+
     function triggerPulse() {
         if (root.reduced) {
             root.pulse = 1
@@ -256,13 +302,17 @@ Item {
     onWinSpinAmtChanged: canvas.requestPaint()
     onWinMergeAmtChanged: canvas.requestPaint()
     onMuteAmtChanged: canvas.requestPaint()
-    onHoverAmtChanged: canvas.requestPaint()
+    onHoverAmtChanged: {
+        // Charging scales its content item on hover; the Canvas stays static.
+        if (root.kind !== "charging")
+            canvas.requestPaint()
+    }
     onRippleChanged: canvas.requestPaint()
     onPulseChanged: canvas.requestPaint()
     onLaunchChanged: canvas.requestPaint()
     onPhaseChanged: {
-        // The battery glyph's sweep is a QML overlay, not Canvas drawing.
-        if (root.kind !== "battery")
+        // Battery and charging sweeps are QML overlays, not Canvas drawing.
+        if (root.kind !== "battery" && root.kind !== "charging")
             canvas.requestPaint()
     }
     onBatteryFillChanged: canvas.requestPaint()
@@ -273,19 +323,57 @@ Item {
     onHeightChanged: canvas.requestPaint()
     onKindChanged: canvas.requestPaint()
 
-    Canvas {
-        id: canvas
+    // Charging lightning breathing/hover boost is a GPU transform on this
+    // container; every other glyph keeps scale 1.
+    Item {
+        id: glyphContent
         anchors.fill: parent
-        antialiasing: true
-        onPaint: {
-            var ctx = getContext("2d")
-            ctx.save()
-            ctx.setTransform(1, 0, 0, 1, 0, 0)
-            ctx.clearRect(0, 0, width * 2, height * 2)
-            ctx.restore()
-            ctx.save()
-            root.paint(ctx)
-            ctx.restore()
+        transformOrigin: Item.Center
+        scale: {
+            if (root.kind !== "charging")
+                return 1
+            var hoverBoost = 1 + 0.10 * Math.max(0, Math.min(1, root.hoverAmt))
+            if (root.reduced)
+                return hoverBoost
+            var breathe = 1 + 0.08 * (0.5 - 0.5 * Math.cos(root.phase * Math.PI * 2))
+            return breathe * hoverBoost
+        }
+
+        Canvas {
+            id: canvas
+            anchors.fill: parent
+            antialiasing: true
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.save()
+                ctx.setTransform(1, 0, 0, 1, 0, 0)
+                ctx.clearRect(0, 0, width * 2, height * 2)
+                ctx.restore()
+                ctx.save()
+                root.paint(ctx)
+                ctx.restore()
+            }
+        }
+
+        // Charging lightning sweep: the static Canvas only draws the bolt; the
+        // travelling band is a GPU Shape whose polygon is the bolt clipped to
+        // the band strip, so there is no per-frame Canvas repaint.
+        Shape {
+            id: chargingSweep
+            anchors.fill: parent
+            visible: root.kind === "charging" && !root.reduced
+                     && root.chargeSweepPath.length > 0
+
+            ShapePath {
+                strokeWidth: 0
+                strokeColor: "transparent"
+                fillColor: Qt.rgba(root.color.r, root.color.g, root.color.b,
+                                   root.color.a * 0.55)
+                fillRule: ShapePath.WindingFill
+                PathSvg {
+                    path: root.chargeSweepPath
+                }
+            }
         }
     }
 
@@ -872,23 +960,11 @@ Item {
     }
 
     function drawCharging(ctx) {
-        var breathe = root.reduced ? 1 : (1 + 0.08 * (0.5 - 0.5 * Math.cos(root.phase * Math.PI * 2)))
-        var hoverBoost = 1 + 0.10 * clamp(root.hoverAmt, 0, 1)
-        ctx.save()
-        ctx.scale(breathe * hoverBoost, breathe * hoverBoost)
+        // Static bolt only: breathing/hover scaling is a GPU transform on
+        // glyphContent and the sweep band is the chargingSweep Shape overlay.
         boltPath(ctx)
         ctx.fillStyle = paintColor(root.accentColor, 1)
         ctx.fill()
-        if (!root.reduced) {
-            ctx.save()
-            boltPath(ctx)
-            ctx.clip()
-            var bandY = -12 + 24 * root.phase
-            ctx.fillStyle = paintColor(root.color, 0.55)
-            ctx.fillRect(-8, bandY, 16, 3.2)
-            ctx.restore()
-        }
-        ctx.restore()
     }
 
     function drawWebsearch(ctx) {
