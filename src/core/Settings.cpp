@@ -18,8 +18,9 @@ QStringList normalizeStartCardOrder(const QStringList &input)
 {
     static const QStringList defaults = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("nearby"), QStringLiteral("weather"), QStringLiteral("state"),
-        QStringLiteral("lock"), QStringLiteral("usage"), QStringLiteral("help")
+        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
+        QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
+        QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -55,8 +56,9 @@ QStringList normalizeStartCardLayout(const QStringList &input)
 {
     static const QStringList allowed = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("nearby"), QStringLiteral("weather"), QStringLiteral("state"),
-        QStringLiteral("lock"), QStringLiteral("usage"), QStringLiteral("help")
+        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
+        QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
+        QStringLiteral("help")
     };
     QStringList out;
     QSet<QString> seen;
@@ -1148,6 +1150,94 @@ void Settings::setNearbyLastDir(const QString &value)
     m_settings.setValue(QStringLiteral("nearby.lastDir"), value);
     m_settings.sync();
     emit nearbyChanged();
+}
+
+bool Settings::awayEnabled() const
+{
+    return m_settings.value(QStringLiteral("away.enabled"), false).toBool();
+}
+
+void Settings::setAwayEnabled(bool value)
+{
+    if (awayEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("away.enabled"), value);
+    m_settings.sync();
+    emit awayChanged();
+}
+
+QString Settings::awayApiUrl() const
+{
+    return m_settings.value(QStringLiteral("away.apiUrl"), QString()).toString();
+}
+
+void Settings::setAwayApiUrl(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (awayApiUrl() == trimmed)
+        return;
+    m_settings.setValue(QStringLiteral("away.apiUrl"), trimmed);
+    m_settings.sync();
+    emit awayChanged();
+}
+
+QString Settings::awayModel() const
+{
+    return m_settings.value(QStringLiteral("away.model"), QString()).toString();
+}
+
+void Settings::setAwayModel(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (awayModel() == trimmed)
+        return;
+    m_settings.setValue(QStringLiteral("away.model"), trimmed);
+    m_settings.sync();
+    emit awayChanged();
+}
+
+bool Settings::awayBackupBeforeWrite() const
+{
+    return m_settings.value(QStringLiteral("away.backupBeforeWrite"), true).toBool();
+}
+
+void Settings::setAwayBackupBeforeWrite(bool value)
+{
+    if (awayBackupBeforeWrite() == value)
+        return;
+    m_settings.setValue(QStringLiteral("away.backupBeforeWrite"), value);
+    m_settings.sync();
+    emit awayChanged();
+}
+
+QString Settings::awayReceiveDir() const
+{
+    return m_settings.value(QStringLiteral("away.receiveDir"), QString()).toString();
+}
+
+void Settings::setAwayReceiveDir(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (awayReceiveDir() == trimmed)
+        return;
+    m_settings.setValue(QStringLiteral("away.receiveDir"), trimmed);
+    m_settings.sync();
+    emit awayChanged();
+}
+
+QString Settings::awayLastPeerId() const
+{
+    return m_settings.value(QStringLiteral("away.lastPeerId"), QString()).toString();
+}
+
+void Settings::setAwayLastPeerId(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    if (awayLastPeerId() == trimmed)
+        return;
+    m_settings.setValue(QStringLiteral("away.lastPeerId"), trimmed);
+    m_settings.sync();
+    emit awayChanged();
 }
 
 void Settings::writeAutostartRegistry(bool enabled)

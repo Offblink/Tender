@@ -225,6 +225,7 @@ set(QML_FILES
     qml/pages/StateStatsPage.qml
     qml/pages/HelpPage.qml
     qml/pages/NearbyPage.qml
+    qml/pages/AwayPage.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)

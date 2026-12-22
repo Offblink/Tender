@@ -28,12 +28,16 @@ class AwayService : public QObject
     Q_PROPERTY(QString apiUrl READ apiUrl WRITE setApiUrl NOTIFY configChanged)
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY configChanged)
     Q_PROPERTY(bool apiConfigured READ apiConfigured NOTIFY configChanged)
+    Q_PROPERTY(bool apiKeySaved READ apiKeySaved NOTIFY configChanged)
+    Q_PROPERTY(QString testStatus READ testStatus NOTIFY configChanged)
+    Q_PROPERTY(bool testing READ testing NOTIFY configChanged)
     Q_PROPERTY(bool backupBeforeWrite READ backupBeforeWrite WRITE setBackupBeforeWrite NOTIFY configChanged)
     Q_PROPERTY(QString receiveDir READ receiveDir WRITE setReceiveDir NOTIFY configChanged)
     Q_PROPERTY(QString lastPeerId READ lastPeerId WRITE setLastPeerId NOTIFY configChanged)
     Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
     Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY exchangesChanged)
+    Q_PROPERTY(int unread READ unread NOTIFY exchangesChanged)
     Q_PROPERTY(QString activePeer READ activePeer NOTIFY stateChanged)
     Q_PROPERTY(bool listening READ listening NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
@@ -55,6 +59,9 @@ public:
     QString model() const;
     void setModel(const QString &value);
     bool apiConfigured() const;
+    bool apiKeySaved() const;
+    QString testStatus() const { return m_testStatus; }
+    bool testing() const { return m_testing.load(); }
     bool backupBeforeWrite() const;
     void setBackupBeforeWrite(bool value);
     QString receiveDir() const;
@@ -64,6 +71,7 @@ public:
     QVariantList trustedPeers() const;
     QVariantList exchanges() const;
     QString lastSummary() const;
+    int unread() const { return m_unread; }
     QString activePeer() const { return m_activePeer; }
     bool listening() const { return m_listening; }
     bool busy() const { return m_requestBusy.load(); }
@@ -73,6 +81,10 @@ public:
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void testConnection();
+    Q_INVOKABLE void markRead();
+    Q_INVOKABLE void stopAndCancel();
+    Q_INVOKABLE void refresh();
     void shutdown();
 
     static QString defaultReceiveDir();
@@ -112,11 +124,16 @@ private:
     AwayStore m_store;
     std::thread m_listenThread;
     std::thread m_requestThread;
+    std::thread m_testThread;
     std::atomic<bool> m_listenStop{false};
     std::atomic<bool> m_requestBusy{false};
+    std::atomic<bool> m_requestCancel{false};
+    std::atomic<bool> m_testing{false};
     QString m_state = QStringLiteral("idle");
     QString m_status;
     QString m_error;
+    QString m_testStatus;
     QString m_activePeer;
+    int m_unread = 0;
     bool m_listening = false;
 };

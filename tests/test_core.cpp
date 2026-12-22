@@ -561,6 +561,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("nearby"),
+                                                  QStringLiteral("away"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
                                                   QStringLiteral("lock"),
@@ -592,12 +593,27 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
+        QCOMPARE(s.awayEnabled(), false);
+        QCOMPARE(s.awayApiUrl(), QString());
+        QCOMPARE(s.awayModel(), QString());
+        QCOMPARE(s.awayBackupBeforeWrite(), true);
+        QCOMPARE(s.awayReceiveDir(), QString());
+        QCOMPARE(s.awayLastPeerId(), QString());
+
         s.setStartCardOrder({QStringLiteral("state"), QStringLiteral("weather")});
         s.setStartCardLayout({QStringLiteral("clock:0:0"), QStringLiteral("usage:100:200"),
+                              QStringLiteral("away:30:40"),
                               QStringLiteral("bogus:1:2"), QStringLiteral("clock:5:5"),
                               QStringLiteral("weather:10")});
         QCOMPARE(s.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
-                                                   QStringLiteral("usage:100:200")}));
+                                                   QStringLiteral("usage:100:200"),
+                                                   QStringLiteral("away:30:40")}));
+        s.setAwayEnabled(true);
+        s.setAwayApiUrl(QStringLiteral("  http://127.0.0.1:8080/v1/chat/completions  "));
+        s.setAwayModel(QStringLiteral("  demo-model  "));
+        s.setAwayBackupBeforeWrite(false);
+        s.setAwayReceiveDir(QStringLiteral("  C:\\AwayIn  "));
+        s.setAwayLastPeerId(QStringLiteral("  peer-1  "));
         s.setStartAppOrder({QStringLiteral("b"), QStringLiteral("a"),
                             QStringLiteral("b"), QStringLiteral(" ")});
         QCOMPARE(s.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
@@ -613,6 +629,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("nearby"),
+                                                  QStringLiteral("away"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
                                                   QStringLiteral("help")}));
@@ -641,8 +658,15 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.startPinnedAppIds(),
                  (QStringList{QStringLiteral("start:1"), QStringLiteral("start:2")}));
         QCOMPARE(s2.usageEnabled(), false);
+        QCOMPARE(s2.awayEnabled(), true);
+        QCOMPARE(s2.awayApiUrl(), QStringLiteral("http://127.0.0.1:8080/v1/chat/completions"));
+        QCOMPARE(s2.awayModel(), QStringLiteral("demo-model"));
+        QCOMPARE(s2.awayBackupBeforeWrite(), false);
+        QCOMPARE(s2.awayReceiveDir(), QStringLiteral("C:\\AwayIn"));
+        QCOMPARE(s2.awayLastPeerId(), QStringLiteral("peer-1"));
         QCOMPARE(s2.startCardLayout(), (QStringList{QStringLiteral("clock:0:0"),
-                                                    QStringLiteral("usage:100:200")}));
+                                                    QStringLiteral("usage:100:200"),
+                                                    QStringLiteral("away:30:40")}));
         QCOMPARE(s2.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
         QCOMPARE(s2.trayOrder(), (QStringList{QStringLiteral("battery"),
                                               QStringLiteral("volume"),
@@ -653,6 +677,7 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("clock"),
                                                    QStringLiteral("reminder"),
                                                    QStringLiteral("nearby"),
+                                                   QStringLiteral("away"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
                                                    QStringLiteral("help")}));

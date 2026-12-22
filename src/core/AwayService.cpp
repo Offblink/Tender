@@ -458,6 +458,8 @@ QString AwayService::defaultReceiveDir()
 
 bool AwayService::enabled() const
 {
+    if (m_settings)
+        return m_settings->awayEnabled();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
     return ini.value(QStringLiteral("away.enabled"), false).toBool();
 }
@@ -485,16 +487,25 @@ void AwayService::setEnabled(bool value)
             emit stateChanged();
             return;
         }
-        QSettings ini(Settings::configFile(), QSettings::IniFormat);
-        ini.setValue(QStringLiteral("away.enabled"), true);
-        ini.sync();
+        if (m_settings)
+            m_settings->setAwayEnabled(true);
+        else {
+            QSettings ini(Settings::configFile(), QSettings::IniFormat);
+            ini.setValue(QStringLiteral("away.enabled"), true);
+            ini.sync();
+        }
         m_error.clear();
         startListening();
     } else {
+        m_requestCancel.store(true);
         stopListening();
-        QSettings ini(Settings::configFile(), QSettings::IniFormat);
-        ini.setValue(QStringLiteral("away.enabled"), false);
-        ini.sync();
+        if (m_settings)
+            m_settings->setAwayEnabled(false);
+        else {
+            QSettings ini(Settings::configFile(), QSettings::IniFormat);
+            ini.setValue(QStringLiteral("away.enabled"), false);
+            ini.sync();
+        }
         m_state = QStringLiteral("stopped");
         m_status = QStringLiteral("已关闭");
         m_listening = false;
@@ -505,29 +516,41 @@ void AwayService::setEnabled(bool value)
 
 QString AwayService::apiUrl() const
 {
+    if (m_settings)
+        return m_settings->awayApiUrl();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
     return ini.value(QStringLiteral("away.apiUrl")).toString();
 }
 
 void AwayService::setApiUrl(const QString &value)
 {
-    QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    ini.setValue(QStringLiteral("away.apiUrl"), value.trimmed());
-    ini.sync();
+    if (m_settings)
+        m_settings->setAwayApiUrl(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.apiUrl"), value.trimmed());
+        ini.sync();
+    }
     emit configChanged();
 }
 
 QString AwayService::model() const
 {
+    if (m_settings)
+        return m_settings->awayModel();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
     return ini.value(QStringLiteral("away.model")).toString();
 }
 
 void AwayService::setModel(const QString &value)
 {
-    QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    ini.setValue(QStringLiteral("away.model"), value.trimmed());
-    ini.sync();
+    if (m_settings)
+        m_settings->setAwayModel(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.model"), value.trimmed());
+        ini.sync();
+    }
     emit configChanged();
 }
 
@@ -536,46 +559,71 @@ bool AwayService::apiConfigured() const
     return !apiUrl().trimmed().isEmpty() && !model().trimmed().isEmpty() && m_store.hasApiKey();
 }
 
+bool AwayService::apiKeySaved() const
+{
+    return m_store.hasApiKey();
+}
+
 bool AwayService::backupBeforeWrite() const
 {
+    if (m_settings)
+        return m_settings->awayBackupBeforeWrite();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
     return ini.value(QStringLiteral("away.backupBeforeWrite"), true).toBool();
 }
 
 void AwayService::setBackupBeforeWrite(bool value)
 {
-    QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    ini.setValue(QStringLiteral("away.backupBeforeWrite"), value);
-    ini.sync();
+    if (m_settings)
+        m_settings->setAwayBackupBeforeWrite(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.backupBeforeWrite"), value);
+        ini.sync();
+    }
     emit configChanged();
 }
 
 QString AwayService::receiveDir() const
 {
-    const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    const QString configured = ini.value(QStringLiteral("away.receiveDir")).toString().trimmed();
+    const QString configured = m_settings
+        ? m_settings->awayReceiveDir()
+        : QSettings(Settings::configFile(), QSettings::IniFormat)
+              .value(QStringLiteral("away.receiveDir"))
+              .toString()
+              .trimmed();
     return configured.isEmpty() ? defaultReceiveDir() : configured;
 }
 
 void AwayService::setReceiveDir(const QString &value)
 {
-    QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    ini.setValue(QStringLiteral("away.receiveDir"), value.trimmed());
-    ini.sync();
+    if (m_settings)
+        m_settings->setAwayReceiveDir(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.receiveDir"), value.trimmed());
+        ini.sync();
+    }
     emit configChanged();
 }
 
 QString AwayService::lastPeerId() const
 {
+    if (m_settings)
+        return m_settings->awayLastPeerId();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
     return ini.value(QStringLiteral("away.lastPeerId")).toString();
 }
 
 void AwayService::setLastPeerId(const QString &value)
 {
-    QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    ini.setValue(QStringLiteral("away.lastPeerId"), value.trimmed());
-    ini.sync();
+    if (m_settings)
+        m_settings->setAwayLastPeerId(value);
+    else {
+        QSettings ini(Settings::configFile(), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.lastPeerId"), value.trimmed());
+        ini.sync();
+    }
     emit configChanged();
 }
 
@@ -664,11 +712,13 @@ bool AwayService::saveApiKey(const QString &key)
     if (!m_store.setApiKey(key, &error)) {
         m_error = error.isEmpty() ? QStringLiteral("保存 API Key 失败") : error;
         emit stateChanged();
+        emit configChanged();
         return false;
     }
     if (!m_store.save(&error)) {
         m_error = error;
         emit stateChanged();
+        emit configChanged();
         return false;
     }
     m_error.clear();
@@ -689,6 +739,7 @@ void AwayService::clearHistory()
 {
     m_store.clearExchanges();
     m_store.save();
+    m_unread = 0;
     emit exchangesChanged();
 }
 
@@ -698,7 +749,15 @@ void AwayService::clearError()
     emit stateChanged();
 }
 
-void AwayService::reloadStores()
+void AwayService::markRead()
+{
+    if (m_unread == 0)
+        return;
+    m_unread = 0;
+    emit exchangesChanged();
+}
+
+void AwayService::refresh()
 {
     QString warning;
     m_nearbyStore.load(&warning);
@@ -707,12 +766,79 @@ void AwayService::reloadStores()
     emit exchangesChanged();
 }
 
+void AwayService::testConnection()
+{
+    if (m_testing.exchange(true))
+        return;
+    m_testStatus = QStringLiteral("正在测试连接…");
+    emit configChanged();
+    if (m_testThread.joinable())
+        m_testThread.join();
+    m_testThread = std::thread([this]() {
+        AwayAgentConfig config = AwayAgent::loadConfig(Settings::configDir());
+        config.timeoutMs = 10000;
+        config.maxRetries = 0;
+        QString error;
+        QString status;
+        if (!AwayAgent::isConfigured(config, &error)) {
+            status = error;
+        } else {
+            QJsonObject body;
+            body.insert(QStringLiteral("model"), config.model);
+            QJsonArray messages;
+            QJsonObject message;
+            message.insert(QStringLiteral("role"), QStringLiteral("user"));
+            message.insert(QStringLiteral("content"), QStringLiteral("ping"));
+            messages.append(message);
+            body.insert(QStringLiteral("messages"), messages);
+            body.insert(QStringLiteral("stream"), false);
+            body.insert(QStringLiteral("max_tokens"), 16);
+            const AwayLlmResponse response = AwayAgent::callLlm(config, body);
+            if (response.ok) {
+                status = QStringLiteral("连接成功（HTTP %1，%2 ms）")
+                             .arg(response.httpStatus)
+                             .arg(response.elapsedMs);
+            } else {
+                status = response.errorMessage.isEmpty() ? QStringLiteral("连接失败")
+                                                         : QStringLiteral("连接失败：%1").arg(response.errorMessage);
+            }
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, status]() {
+                m_testing.store(false);
+                m_testStatus = status;
+                emit configChanged();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void AwayService::stopAndCancel()
+{
+    m_requestCancel.store(true);
+    if (enabled())
+        setEnabled(false);
+    else {
+        stopListening();
+        m_state = QStringLiteral("stopped");
+        m_status = QStringLiteral("已关闭");
+        m_listening = false;
+        m_activePeer.clear();
+        emit stateChanged();
+    }
+}
+
 void AwayService::shutdown()
 {
+    m_requestCancel.store(true);
     stopListening();
     if (m_requestThread.joinable())
         m_requestThread.join();
     m_requestBusy.store(false);
+    if (m_testThread.joinable())
+        m_testThread.join();
+    m_testing.store(false);
 }
 
 void AwayService::postState(const QString &state, const QString &status, const QString &error)
@@ -761,7 +887,12 @@ void AwayService::listenWorker()
     if (store.markOpenExchangesInterrupted() > 0)
         store.save();
 
-    const QString recvDir = receiveDir();
+    const QString configuredRecv =
+        QSettings(Settings::configFile(), QSettings::IniFormat)
+            .value(QStringLiteral("away.receiveDir"))
+            .toString()
+            .trimmed();
+    const QString recvDir = configuredRecv.isEmpty() ? defaultReceiveDir() : configuredRecv;
     QDir().mkpath(recvDir);
 
     QTcpServer server;
@@ -788,30 +919,83 @@ void AwayService::listenWorker()
         AwaySessionOptions options;
         options.receiveDir = recvDir;
         options.autoAcceptFiles = true;
-        AwaySession session(nearby, options);
+        options.cancel = &m_listenStop;
+        AwaySession *sessionPtr = nullptr;
+        AwaySessionCallbacks callbacks;
+        callbacks.onState = [this, &sessionPtr](const QString &state) {
+            if (!sessionPtr)
+                return;
+            const QString peer = sessionPtr->peerName().isEmpty() ? sessionPtr->peerDeviceId()
+                                                                 : sessionPtr->peerName();
+            QString phase;
+            if (state == QLatin1String("awaiting_request"))
+                phase = QStringLiteral("已连接");
+            else if (state == QLatin1String("handling_request"))
+                phase = QStringLiteral("执行中");
+            else if (state == QLatin1String("waiting_result"))
+                phase = QStringLiteral("等待结果");
+            if (phase.isEmpty())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, peer, phase]() {
+                    m_activePeer = peer;
+                    m_status = QStringLiteral("处理中 · %1 · %2").arg(peer, phase);
+                    emit stateChanged();
+                },
+                Qt::QueuedConnection);
+        };
+        callbacks.onProgress = [this](const AwayProtocol::Envelope &envelope) {
+            const QString text =
+                envelope.body.value(QStringLiteral("text")).toString().left(60);
+            if (text.isEmpty())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, text]() {
+                    const QString peer =
+                        m_activePeer.isEmpty() ? QStringLiteral("对端") : m_activePeer;
+                    m_status = QStringLiteral("处理中 · %1 · %2").arg(peer, text);
+                    emit stateChanged();
+                },
+                Qt::QueuedConnection);
+        };
+        AwaySession session(nearby, options, callbacks);
+        sessionPtr = &session;
         AwayListenOutcome outcome;
         const AwayAgentConfig agentConfig = AwayAgent::loadConfig(configDir);
         const bool ok = session.runExecutor(
             socket, makeAgentHandler(agentConfig, configDir), &outcome);
+        sessionPtr = nullptr;
         delete socket;
-        if (ok && outcome.handledCount > 0) {
+        const bool recorded = ok && outcome.handledCount > 0;
+        QString summary;
+        QString peer;
+        if (recorded) {
             const AwayExchange exchange =
                 makeExchangeRecord(outcome.request, QStringLiteral("executor"), agentConfig);
             saveExchangeRecord(store, exchange);
-            const QString summary = exchange.summary;
-            const QString peer = exchange.peerName.isEmpty() ? exchange.peerDeviceId : exchange.peerName;
-            QMetaObject::invokeMethod(
-                this,
-                [this, summary, peer]() {
-                    m_activePeer.clear();
-                    m_status = QStringLiteral("已开启 · 最后：%1 · %2").arg(peer, summary);
-                    QString w;
-                    m_store.load(&w);
-                    emit exchangesChanged();
-                    emit stateChanged();
-                },
-                Qt::QueuedConnection);
+            summary = exchange.summary;
+            peer = exchange.peerName.isEmpty() ? exchange.peerDeviceId : exchange.peerName;
         }
+        const bool stopped = m_listenStop.load();
+        QMetaObject::invokeMethod(
+            this,
+            [this, recorded, stopped, summary, peer]() {
+                m_activePeer.clear();
+                QString w;
+                m_store.load(&w);
+                if (recorded) {
+                    ++m_unread;
+                    if (!stopped)
+                        m_status = QStringLiteral("已开启 · 最后：%1 · %2").arg(peer, summary);
+                } else if (!stopped && m_state == QLatin1String("listening")) {
+                    m_status = QStringLiteral("已开启 · 等待已信任设备");
+                }
+                emit exchangesChanged();
+                emit stateChanged();
+            },
+            Qt::QueuedConnection);
     }
     responder.stop();
     server.close();
@@ -829,8 +1013,10 @@ void AwayService::sendRequest(const QString &peerIdOrName, const QString &text)
     }
     if (m_requestThread.joinable())
         m_requestThread.join();
+    m_requestCancel.store(false);
     m_error.clear();
     m_activePeer = peerIdOrName;
+    m_status = QStringLiteral("请求中 · %1").arg(peerIdOrName);
     emit stateChanged();
     m_requestThread = std::thread([this, peerIdOrName, text]() {
         requestWorker(peerIdOrName, text);
@@ -839,17 +1025,21 @@ void AwayService::sendRequest(const QString &peerIdOrName, const QString &text)
 
 void AwayService::requestWorker(QString peer, QString text)
 {
-    auto finish = [this](bool ok, const QString &error, const QString &summary) {
+    auto finish = [this](bool ok, const QString &error, const QString &summary,
+                         bool recorded) {
         QMetaObject::invokeMethod(
             this,
-            [this, ok, error, summary]() {
+            [this, ok, error, summary, recorded]() {
                 m_requestBusy.store(false);
                 m_activePeer.clear();
                 m_error = error;
-                if (ok)
-                    m_status = summary;
+                m_status = ok
+                    ? summary
+                    : (error.isEmpty() ? QStringLiteral("请求失败") : error);
                 QString w;
                 m_store.load(&w);
+                if (recorded)
+                    ++m_unread;
                 emit exchangesChanged();
                 emit stateChanged();
             },
@@ -921,11 +1111,50 @@ void AwayService::requestWorker(QString peer, QString text)
             return;
         }
         AwaySessionOptions options;
-        options.receiveDir = receiveDir();
+        const QSettings recvIni(Settings::configFile(), QSettings::IniFormat);
+        const QString configuredRecvDir =
+            recvIni.value(QStringLiteral("away.receiveDir")).toString().trimmed();
+        options.receiveDir =
+            configuredRecvDir.isEmpty() ? defaultReceiveDir() : configuredRecvDir;
         QDir().mkpath(options.receiveDir);
         options.autoAcceptFiles = true;
         options.connectTimeoutMs = 8000;
-        AwaySession session(nearby, options);
+        options.cancel = &m_requestCancel;
+        AwaySessionCallbacks callbacks;
+        callbacks.onState = [this, requested](const QString &state) {
+            QString phase;
+            if (state == QLatin1String("waiting_result"))
+                phase = QStringLiteral("等待结果");
+            else if (state == QLatin1String("handling_request"))
+                phase = QStringLiteral("对端执行中");
+            if (phase.isEmpty())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, requested, phase]() {
+                    if (!m_requestBusy.load())
+                        return;
+                    m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, phase);
+                    emit stateChanged();
+                },
+                Qt::QueuedConnection);
+        };
+        callbacks.onProgress = [this, requested](const AwayProtocol::Envelope &envelope) {
+            const QString text =
+                envelope.body.value(QStringLiteral("text")).toString().left(60);
+            if (text.isEmpty())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, requested, text]() {
+                    if (!m_requestBusy.load())
+                        return;
+                    m_status = QStringLiteral("请求中 · %1 · %2").arg(requested, text);
+                    emit stateChanged();
+                },
+                Qt::QueuedConnection);
+        };
+        AwaySession session(nearby, options, callbacks);
         AwayRequestOutcome localOutcome;
         const bool ran =
             session.runRequester(&socket, requestText, QJsonArray(), QStringList(), &localOutcome);
@@ -949,6 +1178,7 @@ void AwayService::requestWorker(QString peer, QString text)
     };
 
     if (AwayAgent::isConfigured(agentConfig, nullptr)) {
+        bool recordedAny = false;
         const AwayAgent::AskPeerCallback askPeer =
             [&](const QString &peerArg, const QString &requestText) -> AwayRequestOutcome {
             AwayRequestOutcome outcome;
@@ -956,6 +1186,8 @@ void AwayService::requestWorker(QString peer, QString text)
             QString error;
             QString code;
             performRequest(peerArg, requestText, &outcome, &ran, &error, &code);
+            if (ran)
+                recordedAny = true;
             if (!ran) {
                 outcome.ok = false;
                 outcome.error = error;
@@ -969,9 +1201,9 @@ void AwayService::requestWorker(QString peer, QString text)
             if (!turn.ok)
                 finish(false,
                        turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error,
-                       QString());
+                       QString(), false);
             else
-                finish(true, QString(), turn.reply);
+                finish(true, QString(), turn.reply, false);
             return;
         }
         const bool ok = turn.ok && turn.outcome.ok;
@@ -985,7 +1217,7 @@ void AwayService::requestWorker(QString peer, QString text)
                 error = turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error;
             }
         }
-        finish(ok, error, turn.outcome.summary);
+        finish(ok, error, turn.outcome.summary, recordedAny);
         return;
     }
 
@@ -995,17 +1227,16 @@ void AwayService::requestWorker(QString peer, QString text)
     QString code;
     performRequest(peer, text, &outcome, &ran, &error, &code);
     if (!ran) {
-        finish(false, error.isEmpty() ? QStringLiteral("请求失败") : error, QString());
+        finish(false, error.isEmpty() ? QStringLiteral("请求失败") : error, QString(), false);
         return;
     }
     const bool ok = outcome.ok;
     finish(ok, ok ? QString() : (outcome.error.isEmpty() ? QStringLiteral("请求失败") : outcome.error),
-           outcome.summary);
+           outcome.summary, true);
 }
 
 QJsonObject AwayService::probeJson(Settings &settings)
 {
-    Q_UNUSED(settings);
     const QString configDir = Settings::configDir();
     NearbyStore nearby(configDir);
     QString warning;
@@ -1013,11 +1244,10 @@ QJsonObject AwayService::probeJson(Settings &settings)
     AwayStore store(configDir);
     store.load(&warning);
     QJsonObject root = store.probeJson();
-    const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    const QString apiUrl = ini.value(QStringLiteral("away.apiUrl")).toString();
-    const QString model = ini.value(QStringLiteral("away.model")).toString();
-    const QString configuredDir = ini.value(QStringLiteral("away.receiveDir")).toString();
-    root.insert(QStringLiteral("enabled"), ini.value(QStringLiteral("away.enabled"), false).toBool());
+    const QString apiUrl = settings.awayApiUrl();
+    const QString model = settings.awayModel();
+    const QString configuredDir = settings.awayReceiveDir().trimmed();
+    root.insert(QStringLiteral("enabled"), settings.awayEnabled());
     root.insert(QStringLiteral("listening"), false);
     root.insert(QStringLiteral("activePeer"), QString());
     root.insert(QStringLiteral("apiUrl"), apiUrl);
@@ -1025,9 +1255,8 @@ QJsonObject AwayService::probeJson(Settings &settings)
     root.insert(QStringLiteral("apiConfigured"),
                 !apiUrl.trimmed().isEmpty() && !model.trimmed().isEmpty() && store.hasApiKey());
     root.insert(QStringLiteral("receiveDir"),
-                configuredDir.trimmed().isEmpty() ? defaultReceiveDir() : configuredDir);
-    root.insert(QStringLiteral("backupBeforeWrite"),
-                ini.value(QStringLiteral("away.backupBeforeWrite"), true).toBool());
+                configuredDir.isEmpty() ? defaultReceiveDir() : configuredDir);
+    root.insert(QStringLiteral("backupBeforeWrite"), settings.awayBackupBeforeWrite());
     QJsonArray peers;
     for (const NearbyPeer &peer : nearby.trustedPeers()) {
         QJsonObject item;

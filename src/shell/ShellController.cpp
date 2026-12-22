@@ -337,6 +337,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    connect(m_nearby, &NearbyTransferService::peersChanged, m_away, [this]() {
+        if (m_away)
+            m_away->refresh();
+    });
     connect(m_capture, &CaptureService::overlayShowRequested, this,
             &ShellController::showCaptureOverlays);
     connect(m_capture, &CaptureService::overlayHideRequested, this,
@@ -1935,6 +1939,11 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     if (requester == QStringLiteral("nearby.dir")) {
         if (accepted && !path.isEmpty() && m_nearby)
             m_nearby->setReceiveDir(path);
+        return;
+    }
+    if (requester == QStringLiteral("away.dir")) {
+        if (accepted && !path.isEmpty() && m_away)
+            m_away->setReceiveDir(QDir::toNativeSeparators(path));
         return;
     }
     FileManagerService *file = originFile ? originFile.data() : activeFileService();

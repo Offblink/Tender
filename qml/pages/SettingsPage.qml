@@ -124,6 +124,14 @@ Rectangle {
         scrollRestored = true
     }
 
+    function saveAwayApiKey() {
+        var key = awayApiKeyField.text.trim()
+        if (key.length === 0)
+            return
+        if (Away.saveApiKey(key))
+            awayApiKeyField.clear()
+    }
+
     Timer {
         interval: 250
         running: true
@@ -136,7 +144,10 @@ Rectangle {
         }
     }
 
-    Component.onCompleted: Qt.callLater(applyRestore)
+    Component.onCompleted: {
+        Qt.callLater(applyRestore)
+        Away.refresh()
+    }
 
     Flickable {
         id: flick
@@ -1009,6 +1020,252 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
+            // Away file agent config (enable switch and full transcript live on the away card / page).
+            Text {
+                text: "离开一下（Away）"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "设备链路只走局域网 / 热点直连，不跨互联网；模型请求会发往下面填写的 API 端点（可填本地端点完全离线）。开启后已信任设备可读写、删除本机文件；默认写前备份、删除进回收站并记录审计。开关、请求与完整对话在开始页「离开一下」卡片和「离开一下」页面中。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Column {
+                width: parent.width
+                spacing: 6
+
+                Text {
+                    text: "API 地址（OpenAI 兼容完整端点，直接 POST 到此地址）"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+                InputField {
+                    id: awayApiUrlField
+                    width: parent.width
+                    maxLength: 512
+                    text: Away.apiUrl
+                    placeholderText: "https://api.example.com/v1/chat/completions"
+                    onAccepted: Away.apiUrl = text
+                    onEdited: (value) => Away.apiUrl = value
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 6
+
+                Text {
+                    text: "模型"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+                InputField {
+                    id: awayModelField
+                    width: parent.width
+                    maxLength: 128
+                    text: Away.model
+                    placeholderText: "例如 deepseek-chat / local-model"
+                    onAccepted: Away.model = text
+                    onEdited: (value) => Away.model = value
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: 6
+
+                Text {
+                    text: "API Key（使用 Windows DPAPI 加密保存，界面与日志不回显）"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    InputField {
+                        id: awayApiKeyField
+                        width: parent.width - awayKeySaveBtn.width - awayKeyClearBtn.width - 16
+                        maxLength: 512
+                        echoMode: TextInput.Password
+                        placeholderText: Away.apiKeySaved ? "已保存（输入新 Key 覆盖）" : "输入 API Key"
+                        onAccepted: page.saveAwayApiKey()
+                    }
+                    Button {
+                        id: awayKeySaveBtn
+                        text: "保存"
+                        buttonRole: 1
+                        enabled: awayApiKeyField.text.trim().length > 0
+                        onClicked: page.saveAwayApiKey()
+                    }
+                    Button {
+                        id: awayKeyClearBtn
+                        text: "清除"
+                        buttonRole: 2
+                        enabled: Away.apiKeySaved
+                        onClicked: {
+                            Away.clearApiKey()
+                            awayApiKeyField.clear()
+                        }
+                    }
+                }
+                Text {
+                    text: Away.apiKeySaved ? "API Key 已保存" : "未保存 API Key"
+                    color: Away.apiKeySaved ? Expressive.primaryLight : Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 10
+
+                Button {
+                    id: awayTestBtn
+                    text: Away.testing ? "测试中…" : "测试连接"
+                    buttonRole: 2
+                    enabled: !Away.testing
+                    onClicked: Away.testConnection()
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - awayTestBtn.width - 10
+                    wrapMode: Text.Wrap
+                    text: Away.testStatus.length > 0
+                          ? Away.testStatus
+                          : "用当前配置发送一次最小请求（无工具、10 秒超时），不会输出 API Key。"
+                    color: Away.testStatus.indexOf("连接成功") === 0
+                           ? Expressive.primaryLight : Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
+            Text {
+                visible: Away.error.length > 0
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: Away.error
+                color: Expressive.error
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            ToggleRow {
+                label: "写前备份（覆盖、追加、永久删除前先备份；备份失败则中止操作）"
+                checked: Away.backupBeforeWrite
+                onToggled: (c) => Away.backupBeforeWrite = c
+            }
+
+            DirRow {
+                label: "接收目录（已信任设备发来的文件保存到此）"
+                value: Away.receiveDir
+                placeholder: "Downloads\\TenderAway"
+                onBrowse: App.openPicker("pickFolder", "", Away.receiveDir, "away.dir")
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: awayPeersMouse.containsMouse
+                    ? Expressive.surfaceContainerHighLight
+                    : Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: awayPeersMouse.containsMouse
+                    ? Expressive.withAlpha(App.accentColor, 0.5)
+                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Behavior on color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+                Behavior on border.color {
+                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                }
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.right: parent.right
+                    anchors.rightMargin: 44
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        text: "已信任设备管理"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.body.size
+                        font.weight: 500
+                    }
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: "已信任 " + (Away.trustedPeers || []).length
+                              + " 台 · 去「附近传输」页配对 / 忘记设备"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u203A"
+                    color: awayPeersMouse.containsMouse ? Expressive.primaryLight
+                                                        : Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 20
+                }
+                MouseArea {
+                    id: awayPeersMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        page.leavingSettings = true
+                        App.settingsScrollY = flick.contentY
+                        App.openPage("nearby")
+                    }
+                }
+            }
+
+            Row {
+                width: parent.width
+                spacing: 12
+
+                Button {
+                    text: "清空对话记录"
+                    buttonRole: 2
+                    enabled: Away.exchanges.length > 0
+                    onClicked: awayClearDialog.show("清空对话记录",
+                        "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
+                        "清空", "取消")
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "共 " + Away.exchanges.length + " 条 · 不影响审计与备份"
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
+            Item { width: 1; height: 12 }
+
             // Sub-options: TongQue app lock.
             Rectangle {
                 width: parent.width
@@ -1138,5 +1395,12 @@ Rectangle {
         id: desktopConfirmDialog
         anchors.fill: parent
         onAccepted: App.restoreNativeDesktop()
+    }
+
+    Dialog {
+        id: awayClearDialog
+        anchors.fill: parent
+        hasCancel: true
+        onAccepted: Away.clearHistory()
     }
 }

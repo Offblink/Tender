@@ -191,7 +191,7 @@ int main(int argc, char **argv)
                                    QStringLiteral("Show switcher on launch (alt|win)"),
                                    QStringLiteral("mode"));
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
-                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby)"),
+                               QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby|away)"),
                                QStringLiteral("page"));
     QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
                                      QStringLiteral("Open a folder in the Tender file window"),

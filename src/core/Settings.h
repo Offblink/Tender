@@ -207,10 +207,25 @@ public:
     QString nearbyLastDir() const;
     void setNearbyLastDir(const QString &value);
 
+    // Away file agent
+    bool awayEnabled() const;
+    void setAwayEnabled(bool value);
+    QString awayApiUrl() const;
+    void setAwayApiUrl(const QString &value);
+    QString awayModel() const;
+    void setAwayModel(const QString &value);
+    bool awayBackupBeforeWrite() const;
+    void setAwayBackupBeforeWrite(bool value);
+    QString awayReceiveDir() const;
+    void setAwayReceiveDir(const QString &value);
+    QString awayLastPeerId() const;
+    void setAwayLastPeerId(const QString &value);
+
 signals:
     void voiceChanged();
     void captureChanged();
     void nearbyChanged();
+    void awayChanged();
     void accentChanged();
     void themeModeChanged();
     void reducedMotionChanged();

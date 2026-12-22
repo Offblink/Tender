@@ -17,6 +17,57 @@ Window {
     readonly property color foregroundColor: Expressive.contrastColor(Expressive.surface)
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
 
+    function formatAwayTime(iso) {
+        if (!iso || String(iso).length === 0)
+            return ""
+        var d = new Date(iso)
+        if (isNaN(d.getTime()))
+            return String(iso)
+        var now = new Date()
+        var hh = d.getHours() < 10 ? "0" + d.getHours() : "" + d.getHours()
+        var mm = d.getMinutes() < 10 ? "0" + d.getMinutes() : "" + d.getMinutes()
+        if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
+                && d.getDate() === now.getDate())
+            return hh + ":" + mm
+        var mo = d.getMonth() + 1 < 10 ? "0" + (d.getMonth() + 1) : "" + (d.getMonth() + 1)
+        var dd = d.getDate() < 10 ? "0" + d.getDate() : "" + d.getDate()
+        return mo + "-" + dd + " " + hh + ":" + mm
+    }
+
+    function awayStatusText() {
+        if (Away.error.length > 0 && !Away.busy)
+            return Away.error
+        if (!Away.apiConfigured)
+            return "未配置 API · 去设置"
+        if ((Away.trustedPeers || []).length === 0)
+            return "需要先配对信任设备"
+        if (Away.busy || Away.activePeer.length > 0)
+            return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
+        if (!Away.enabled)
+            return "已关闭 · 点击查看对话"
+        if (Away.listening)
+            return "已开启 · 等待已信任设备"
+        return Away.statusText.length > 0 ? Away.statusText : "已开启"
+    }
+
+    function requestAwayToggle(enable) {
+        if (!enable) {
+            Away.enabled = false
+            return
+        }
+        if (!Away.apiConfigured) {
+            App.openPage("settings")
+            return
+        }
+        if ((Away.trustedPeers || []).length === 0) {
+            App.openPage("nearby")
+            return
+        }
+        awayEnableDialog.show("开启离开一下？",
+            "开启后，已信任设备可以通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。可随时在卡片或「离开一下」页面中关闭。",
+            "开启", "取消")
+    }
+
     // Entrance choreography: the sheet springs up from the taskbar start
     // button (bottom-left), then cards / app grid / chrome fade+lift in a
     // short cascade. Reduced motion snaps every property to its final value.
@@ -1162,7 +1213,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "nearby", "weather", "state", "lock", "usage", "help"]
+                        var defaults = ["clock", "reminder", "nearby", "away", "weather", "state", "lock", "usage", "help"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -1198,6 +1249,8 @@ Window {
                             return Expressive.grid.tileWide
                         if (id === "nearby")
                             return nearbyCard.naturalWidth
+                        if (id === "away")
+                            return awayCard.naturalWidth
                         if (id === "weather")
                             return weatherCard.naturalWidth
                         if (id === "state")
@@ -3048,6 +3101,299 @@ Window {
                         }
                     }
 
+                    // Away file agent card: enable switch + recent summaries, opens AwayPage.
+                    Rectangle {
+                        id: awayCard
+                        readonly property bool hovered: awayCardMouse.containsMouse
+                            && startCards.dragId === ""
+                        readonly property var recent: {
+                            var out = []
+                            var list = Away.exchanges || []
+                            for (var i = 0; i < list.length && out.length < 3; ++i) {
+                                var e = list[i]
+                                if (e.summary && e.summary.length > 0 && e.status !== "open")
+                                    out.push(e)
+                            }
+                            return out
+                        }
+                        readonly property real naturalWidth: Math.max(272, Math.min(340,
+                            Math.max(awayTitle.implicitWidth, awaySubtitle.implicitWidth,
+                                     awayRecentLabel.implicitWidth, 180) + 40))
+                        x: startCards.dragId === "away"
+                            ? startCards.dragX("away")
+                            : startCards.visualSlotX("away")
+                        y: startCards.dragId === "away"
+                            ? startCards.dragY("away")
+                            : startCards.visualSlotY("away")
+                        width: startCards.fittedWidth("away")
+                        visible: width >= 200
+                        height: Expressive.grid.tileLarge
+                        z: startCards.dragId === "away" ? 20 : (hovered ? 5 : 0)
+                        radius: Expressive.shapeXl
+                        color: Expressive.surfaceContainerHigh
+                        clip: true
+                        scale: hovered ? 1.014 : 1.0
+
+                        Behavior on scale {
+                            enabled: !App.reducedMotion
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
+
+                        transform: Translate {
+                            y: awayCard.hovered ? -2 : 0
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
+
+                        Behavior on x {
+                            enabled: startCards.dragId !== "away" && (startCards.shiftAnim || startCards.settleId === "away")
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        Behavior on y {
+                            enabled: startCards.dragId !== "away" && (startCards.shiftAnim || startCards.settleId === "away")
+                            NumberAnimation {
+                                duration: App.reducedMotion ? 1 : 180
+                                easing.type: Easing.OutBack
+                                easing.overshoot: 1.04
+                            }
+                        }
+
+                        MouseArea {
+                            id: awayCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton
+                            preventStealing: true
+                            property bool dragged: false
+
+                            onPressed: (mouse) => {
+                                dragged = false
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.beginDrag("away", p)
+                            }
+                            onPositionChanged: (mouse) => {
+                                if (!pressed)
+                                    return
+                                var p = mapToItem(startCards, mouse.x, mouse.y)
+                                startCards.updateDrag("away", p)
+                                if (startCards.didDrag)
+                                    dragged = true
+                            }
+                            onReleased: (mouse) => {
+                                if (startCards.didDrag)
+                                    dragged = true
+                                startCards.endDrag("away")
+                                if (!dragged) {
+                                    var origin = awayCard.mapToItem(win.contentItem, 0, 0)
+                                    App.openPageFromCover("away", win.x + origin.x, win.y + origin.y,
+                                                          awayCard.width, awayCard.height,
+                                                          awayCard.radius, awayCard.color, "离开一下")
+                                }
+                                dragged = false
+                            }
+                            onCanceled: {
+                                startCards.endDrag("away")
+                                dragged = false
+                            }
+                        }
+
+                        CardHoverTint { hovered: awayCard.hovered }
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 20
+
+                            Text {
+                                id: awayTitle
+                                width: parent.width - 60
+                                elide: Text.ElideRight
+                                text: "离开一下"
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.titleMedium.size
+                                font.weight: Expressive.type.titleMedium.weight
+                            }
+
+                            Toggle {
+                                id: awayToggle
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.topMargin: -4
+                                checked: Away.enabled
+                                onToggled: (c) => win.requestAwayToggle(c)
+                            }
+
+                            Text {
+                                id: awaySubtitle
+                                anchors.top: awayTitle.bottom
+                                anchors.topMargin: 2
+                                width: parent.width - 56
+                                elide: Text.ElideRight
+                                text: win.awayStatusText()
+                                color: (Away.error.length > 0 && !Away.busy)
+                                       ? Expressive.error
+                                       : (Away.busy || Away.activePeer.length > 0
+                                          ? Expressive.primaryLight
+                                          : Expressive.withAlpha(Expressive.content, 0.78))
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.labelMedium.size
+                            }
+
+                            // Clicking "去设置" when unconfigured jumps to settings.
+                            MouseArea {
+                                visible: !Away.apiConfigured
+                                anchors.fill: awaySubtitle
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                preventStealing: true
+                                onClicked: App.openPage("settings")
+                            }
+
+                            Text {
+                                id: awayRecentLabel
+                                anchors.top: awaySubtitle.bottom
+                                anchors.topMargin: 10
+                                visible: awayCard.recent.length > 0
+                                text: "最近对话"
+                                color: Expressive.withAlpha(Expressive.content, 0.6)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+
+                            Rectangle {
+                                visible: awayRecentLabel.visible && Away.unread > 0
+                                anchors.left: awayRecentLabel.right
+                                anchors.leftMargin: 6
+                                anchors.verticalCenter: awayRecentLabel.verticalCenter
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: Expressive.primaryLight
+                            }
+
+                            Column {
+                                id: awayRecentCol
+                                anchors.top: awayRecentLabel.bottom
+                                anchors.topMargin: 2
+                                width: parent.width
+                                spacing: 4
+                                Repeater {
+                                    model: awayCard.recent
+                                    delegate: Item {
+                                        width: awayRecentCol.width
+                                        height: 40
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: Expressive.shapeMd
+                                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                                        }
+
+                                        Text {
+                                            id: awayRoleIcon
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 8
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 4
+                                            text: modelData.role === "requester" ? "→" : "←"
+                                            color: modelData.status === "closed"
+                                                   ? Expressive.primaryLight
+                                                   : Expressive.error
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+
+                                        Rectangle {
+                                            visible: index === 0 && Away.unread > 0
+                                            anchors.left: awayRoleIcon.right
+                                            anchors.leftMargin: 3
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 9
+                                            width: 6
+                                            height: 6
+                                            radius: 3
+                                            color: Expressive.primaryLight
+                                        }
+
+                                        Text {
+                                            anchors.left: awayRoleIcon.right
+                                            anchors.leftMargin: (index === 0 && Away.unread > 0) ? 14 : 6
+                                            anchors.right: awayTimeText.left
+                                            anchors.rightMargin: 6
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 3
+                                            elide: Text.ElideRight
+                                            text: (modelData.peerName && modelData.peerName.length > 0
+                                                   ? modelData.peerName : modelData.peerDeviceId)
+                                                  + (modelData.role === "requester" ? " · 我请求" : " · 请求我")
+                                            color: Expressive.withAlpha(Expressive.content, 0.75)
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+
+                                        Text {
+                                            id: awayTimeText
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 8
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 3
+                                            text: win.formatAwayTime(modelData.closedAt)
+                                            color: Expressive.withAlpha(Expressive.content, 0.55)
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+
+                                        Text {
+                                            anchors.left: awayRoleIcon.right
+                                            anchors.leftMargin: 6
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 8
+                                            anchors.top: parent.top
+                                            anchors.topMargin: 20
+                                            elide: Text.ElideRight
+                                            text: modelData.summary
+                                            color: Expressive.content
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                id: awayEmptyText
+                                visible: awayCard.recent.length === 0
+                                anchors.top: awaySubtitle.bottom
+                                anchors.topMargin: 14
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: Away.error.length > 0 && !Away.busy
+                                      ? Away.error
+                                      : (!Away.apiConfigured
+                                         ? "在设置中填写 API 地址、模型和 API Key 后即可启用。"
+                                         : ((Away.trustedPeers || []).length === 0
+                                            ? "需要先在「附近传输」配对并信任至少一台设备。"
+                                            : (Away.enabled
+                                               ? "已开启，等待已信任设备发来请求。处理过程和总结会显示在这里。"
+                                               : "已关闭。开启后，已信任设备可请求本机文件操作。")))
+                                color: (Away.error.length > 0 && !Away.busy)
+                                       ? Expressive.error
+                                       : Expressive.withAlpha(Expressive.content, 0.72)
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+                        }
+                    }
+
                     // Help card: opens the beginner-friendly quick-start guide.
                     Rectangle {
                         id: helpCard
@@ -4582,6 +4928,13 @@ Window {
             anchors.fill: parent
             hasCancel: true
             onAccepted: App.powerAction(win.powerActionName)
+        }
+
+        Dialog {
+            id: awayEnableDialog
+            anchors.fill: parent
+            hasCancel: true
+            onAccepted: Away.enabled = true
         }
     }
 
