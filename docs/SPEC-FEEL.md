@@ -1,7 +1,7 @@
 # Tender 内置媒体查看器 Feel（原生重写）SPEC
 
 - 日期：2026-12-23
-- 状态：设计定稿，M0 已通过（见 §6.4），M1 已落地（独立窗口 + 图片查看）。（2026-12-23 用户定：Feel 是独立窗口，对齐资源管理器，不是 PageWindow 页面）
+- 状态：设计定稿；M0 已通过（§6.4）；M1 已提交（`40ac1f4`）；2026-12-23 第二轮 UI 反馈改动在工作区（卡片网格/缩略图/删除/独立图标/页间动效/工具栏去重），进度与未提交清单见 `docs/HANDOFF-FEEL.md`。（用户定：Feel 是独立窗口，对齐资源管理器，不是 PageWindow 页面）
 - 范围：把独立 PySide6 应用 Feel 的全部功能迁入 Tender，成为 Tender 内置独立窗口与系统媒体入口。
 - 非范围：图片编辑、视频剪辑、在线流媒体、字幕、HEIC、云 OCR、扫码/投屏；不恢复 Feel 历史上已删除的「撤销/重做」与「拖拽移入」。
 
@@ -40,7 +40,8 @@ Tender.exe (C++20 / Qt Quick)
 
 - 服务在 `ShellController` 构造时创建，注册到 `main.cpp` 根 context：`Feel`。
 - 窗口：`ShellController::openFeel(path)` 惰性创建并显示 `qml/FeelWindow.qml`（`objectName: "feelWindow"`，`Qt.Window | Qt.FramelessWindowHint`，DWM 角/边框处理与 `enableNativeSnapStyles` 同 FileWindow）；不放进 PageWindow。`openPage("feel")` / `openPageFromCover("feel", …)` 重定向到 `openFeel`。窗口标题栏拖动、贴边到半屏/四角/最大化、双击标题栏最大化、Win+方向键（`ShellController` 的 `windowSnapRequested` 识别 feelWindow 并调用其 `snapWindow`，左右贴边可选 SnapAssist）、8 向 resize。几何动画统一 `App.animateWindowGeometry`（与 FileWindow 同一 120ms curveMain 曲线 + surface scale settle）；`F` 全屏=窗口几何动画到当前屏幕可用区并隐藏标题栏/工具栏，`Esc` 依次退出全屏 → 关播放列表 → 关闭窗口。
-- 导航：开始屏「Feel」卡片 + 设置页「扩展工具 · 媒体查看器」入口 + `App.openPage("feel")` → `openFeel("")`（打开独立窗口，隐藏开始屏/关闭当前 page）。`CMakeLists.txt` `QML_FILES` 添加 FeelWindow/FeelPage；`APP_SOURCES` 添加 FeelService。
+- 导航：仅设置页「扩展工具 · 媒体查看器」入口（**不放开始屏卡片**）+ `App.openPage("feel")` → `openFeel("")`（打开独立窗口，隐藏开始屏/关闭当前 page）。
+- 图标：媒体查看器使用独立图标（accent 圆角方块 + 播放三角：`makeFeelWindowIcon()` / `FileGlyph kind:"feel"` / taskbar `glyph:feel`），不复用资源管理器 Tender "T" 图标。`CMakeLists.txt` `QML_FILES` 添加 FeelWindow/FeelPage；`APP_SOURCES` 添加 FeelService。
 - 文件入口：`Tender.exe --feel-open <path>` 以及 `Tender.exe <path>`（文件或目录，兼容现有 `openWith` 只传一个带引号路径的调用方式）。目录入口行为与 Feel CLI 一致：扫描并打开排序首项（空目录给出提示，不切换空播放页）。
 - 复用现有「打开方式」：Tender 文件窗口右键「打开方式…」→ 在 exe 选择器里选 `Tender.exe`（记入 `fileManager.openWithHistory`）→ `FileManagerService::openWithExecutable` 以 `"<path>"` 启动 → 单实例已存在时走现有 `Tender.SingleInstance` `QLocalServer`，新增消息 `feel-open:<path>\n`（`handleSecondInstance` 分发到 `ShellController`）→ 打开 `FeelPage` 并加载该文件/目录。不新增注册表关联、不弹 Windows 默认应用对话框、不碰 `SetUserFta`。
 - `Tender.exe` 被选作打开方式时可能无参数启动竞态：单实例探测 200ms 失败才 listen，转发失败按现有 `show` 回退路径处理；路径含空格/中文按现有 `openWithArguments` 引号规则。
@@ -48,6 +49,9 @@ Tender.exe (C++20 / Qt Quick)
 ## 3. 主题与视觉
 
 - 所有控件用 Tender `Expressive` 色彩/形状/字号/动效 token；禁止引入 Fluent/QSS。
+- 页间切换（播放/资料库/设置/帮助）：`sectionIndex/prevSectionIndex/sectionDir` + 淡入淡出 180ms/220ms `Expressive.curveMain` 水平滑入（旧页 -24、新页 dir*36），240ms 后隐藏旧页；`reducedMotion` 关闭。
+- 按钮/工具栏：图片工具栏在独立 `playToolbar` strip（不叠在图片上）；资料库排序下拉在标题行右侧（像资源管理器），不放设置页；顶部栏只出现一次「打开文件夹」，刷新在顶栏（仅资料库）。**待办：效仿 Feel 图标设计，把文字按钮换成图标按钮**。
+- 空态：播放与资料库共用 `StageEmptyState`（标题 + 可选副标题 + 主/次两按钮，无灰底边框，上下左右居中）；不放不可点击的信息卡。
 - 主题来源唯一：`App.darkTheme`（`Settings.themeMode()`，默认 `system`）。「跟随系统」由 Tender 现有 `darkTheme()` 读注册表 + 5s 轮询实现，Feel 页面不另设主题开关、不缓存颜色值。
 - 动效尊重 `App.reducedMotion`；页面切换沿用 `PageWindow` 现有 160ms 滑动；播放区内的浮层（音量 OSD、预览、书签框）用 `Expressive` 圆角与阴影，不使用 Feel 的径向主题过渡。
 - 布局基线 1180×780 起，窗口缩放自适应；资料库网格列宽等分（见 §5.3）。
@@ -141,13 +145,16 @@ rotation(path TEXT PRIMARY KEY, degrees INTEGER);
 - 顶栏：打开文件夹（`Ctrl+Shift+O`）、刷新 F5（重扫 + 强制 OCR）、选择模式开关。
 - 地址栏行：返回/前进（`Alt+←/→`，历史 ≤50，失效路径跳过并告警）+ 可点击面包屑（过长从左侧截断为「…」，不可点；无目录显示「未打开文件夹」；宽度不能被内容撑开）。
 - 筛选行：分类 chips `全部 / 图片 / 视频 / 音频 / 收藏`；扩展名下拉；排序下拉 `名称（自然序）/ 时间新→旧 / 时间旧→新`；搜索框（`Ctrl+F`，`ocrEnabled=false` 时整行隐藏且不跑 OCR；搜索 = OCR 文本 ∪ 文件名 ∪ 目录名，大小写不敏感）。
+  - **当前状态（2026-12-23）**：排序下拉已做（在资料库标题行右侧，设置页不重复）；分类 chips / 扩展名下拉 / 搜索框 **未做**。
 - 当前目录是资料库权威状态（D9）：只有显式导航入口（面包屑、文件夹卡、返回/前进、打开文件夹、CLI、打开文件跟随父目录）能改目录；播放队列变化不得把资料库拽回别的目录。
 - 网格：文件夹卡恒在前（一级子目录，跳过隐藏属性 `0x2`，与媒体同排序规则），媒体卡在后；列数按视口宽度算，可用宽度按列均分（余数逐列 +1px），基准 184×168、间距 12；大目录走资源管理器同款路线（§5.3.1）：worker 线程扫描 → 主线程一次性灌入 `QAbstractListModel` → `GridView` 虚拟化只实例化可见 delegate（不做 60/批的逐卡构建），期间只显示 loading，不重叠、不产生顶层窗口；滚动区 `contentHeight` 按行数算。
 - 卡片：缩略图（图片；视频首帧；音频固定音符图）；右上 ♥ 常驻（实心/描边）；悬停左上重命名/删除；悬停/选中描边；文件名省略；悬停提示含快捷键。
+  - **当前状态（2026-12-23 工作区）**：GridView 卡片网格 + 图片异步缩略图（`modelData.url`、`sourceSize 320x180`、`cache:true`）、hover/当前描边、hover 右上 ✕ 删除已做；视频/音频仅 glyph 占位（首帧/缓存未做）；♥ 收藏、悬停重命名未做。
 - 卡片交互：单击打开（进入播放页，队列 = 当前筛选结果，按排序；若打开文件不在筛选结果则退回全目录）；右键菜单（媒体：打开/移入/重命名/删除；文件夹：重命名/删除）；悬停重命名（内联输入，Enter/失焦提交，Esc 取消，校验重名）；♥ 切换收藏；删除走确认与回收站。
 - 选择模式：顶部显示 `已选 N │ 全选/取消全选 │ 移入 │ 删除 │ 取消`；单击卡片切换选中（Ctrl+单击无选择模式时也可选）；涂抹多选：按下格为锚，已选起笔=取消笔否则加选笔，按一维顺序取区间，回拖自动缩回；选择模式下点文件夹卡立即导航；全选是开关；F2 重命名单个、Del 删除选中、Enter 打开选中；选择模式内的选中集合包含文件夹。
 - 移入（`F7` / 右键）：目录选择框 → 移动文件/文件夹；同名自动 `name (2).ext`；同目录跳过；禁止移入自身/子孙目录；跨盘移动；迁移 Store 数据；不提供撤销（不要恢复）。
 - 删除：回收站（`SHFileOperationW` + `FOF_ALLOWUNDO`），失败 InfoBar；删除当前播放媒体先释放句柄；删除后选相邻项或清空舞台。
+  - **当前状态**：`FeelService::deleteFile/deleteCurrent` + `moveToRecycleBin` 已实现；删除确认弹层（`directDelete` 跳过）、播放页 Del/顶栏删除、资料库卡片 hover ✕ 已接；多选删除/选择模式未做。
 - 改名：重名拒绝；成功迁移 `feel.db` 四表；当前播放媒体先释放句柄再改，失败回滚重开；播放队列与资料库按归属刷新（不要用改名后的路径错误改锚队列）。
 - 打开文件夹：导航资料库（空目录也导航），不跳播放页、不自动播放、不设当前项；仅当目录有媒体时才加载播放队列。
 - 空态四态：「未打开文件夹」提示 / 「此文件夹为空」/ 「此文件夹没有图片 / 音频 / 视频」/ 「没有匹配的项目」；有文件夹卡时不出空态。
@@ -267,7 +274,8 @@ rotation(path TEXT PRIMARY KEY, degrees INTEGER);
 - OCR 调度与缓存、搜索并入 OCR 文本、F5 强制；帮助页、键帽改绑、冲突判定、全部 tooltip 刷新；日志；CLI/单实例 `feel-open:` 消息/现有打开方式接入；所有 §5 条目逐项勾完。
 
 ### M5 验收与切换
-- 单测（scanner/queue/store/filemove/actions/快捷键冲突/设置持久化/OCR 缓存），CLI 探针，`--show-page feel` + `--grab-window` 截图验收；完整回归清单；README/帮助更新；不删 Feel 独立项目。现有「打开方式」选中 `Tender.exe` 打开媒体文件的链路作为验收项（无注册表改动）。
+- 单测（scanner/queue/store/filemove/actions/快捷键冲突/设置持久化/OCR 缓存），CLI 探针，`--show-page feel` + `--grab-window feelWindow`/隔离配置截图验收；完整回归清单；README/帮助更新；不删 Feel 独立项目。现有「打开方式」选中 `Tender.exe` 打开媒体文件的链路作为验收项（无注册表改动）。
+- 进度台账与下一步顺序：见 `docs/HANDOFF-FEEL.md`（§0 仓库状态 / §2 未做清单 / §5 验证顺序）。
 
 ## 9. 验收清单（必须全绿）
 
