@@ -165,8 +165,10 @@ void FileShellWatcher::onWinEvent(HWND hwnd)
     QTimer::singleShot(60, this, [this, hwnd]() { handleCandidate(hwnd, 0); });
 }
 
-QString FileShellWatcher::resolveExplorerWindowPath(HWND hwnd)
+QString FileShellWatcher::resolveExplorerWindowPath(HWND hwnd, QString *selectedOut)
 {
+    if (selectedOut)
+        selectedOut->clear();
     if (!hwnd)
         return {};
     const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -221,6 +223,38 @@ QString FileShellWatcher::resolveExplorerWindowPath(HWND hwnd)
                         PIDLIST_ABSOLUTE pidl = nullptr;
                         if (SUCCEEDED(persist->GetCurFolder(&pidl)) && pidl) {
                             result = shellPathFromPidl(pidl);
+                            if (selectedOut) {
+                                IEnumIDList *selection = nullptr;
+                                if (SUCCEEDED(folderView->Items(
+                                        SVGIO_SELECTION, IID_IEnumIDList,
+                                        reinterpret_cast<void **>(&selection)))
+                                    && selection) {
+                                    QString single;
+                                    int count = 0;
+                                    PIDLIST_RELATIVE child = nullptr;
+                                    while (selection->Next(1, &child, nullptr) == S_OK
+                                           && child) {
+                                        ++count;
+                                        if (count == 1) {
+                                            PIDLIST_ABSOLUTE absolute =
+                                                ILCombine(pidl, child);
+                                            if (absolute) {
+                                                wchar_t nameBuf[MAX_PATH * 2] = {};
+                                                if (SHGetPathFromIDListW(absolute, nameBuf)) {
+                                                    single = QFileInfo(QString::fromWCharArray(
+                                                        nameBuf)).fileName();
+                                                }
+                                                CoTaskMemFree(absolute);
+                                            }
+                                        }
+                                        CoTaskMemFree(child);
+                                        child = nullptr;
+                                    }
+                                    selection->Release();
+                                    if (count == 1)
+                                        *selectedOut = single;
+                                }
+                            }
                             CoTaskMemFree(pidl);
                         }
                         persist->Release();
@@ -295,7 +329,8 @@ void FileShellWatcher::handleCandidate(HWND hwnd, int attempt)
 {
     if (!hwnd || !IsWindow(hwnd))
         return;
-    const QString path = resolveExplorerWindowPath(hwnd);
+    QString select;
+    const QString path = resolveExplorerWindowPath(hwnd, &select);
     if (path.isEmpty()) {
         if (attempt < 10) {
             QTimer::singleShot(80, this,
@@ -313,7 +348,7 @@ void FileShellWatcher::handleCandidate(HWND hwnd, int attempt)
             ShowWindow(hwnd, SW_SHOW);
         return;
     }
-    const bool accepted = m_handler && m_handler(path);
+    const bool accepted = m_handler && m_handler(path, select);
     if (!accepted) {
         if (IsWindow(hwnd))
             ShowWindow(hwnd, SW_SHOW);

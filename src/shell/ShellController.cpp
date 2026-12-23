@@ -434,10 +434,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         nullptr, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
         FolderAssociation::defaultBackupFile());
     m_shellWatcher = new FileShellWatcher(this);
-    m_shellWatcher->setRedirectHandler([this](const QString &path) -> bool {
+    m_shellWatcher->setRedirectHandler([this](const QString &path, const QString &select) -> bool {
         if (lockActive())
             return false;
-        openFileWindow(path);
+        openFileWindow(path, select);
         return true;
     });
     m_shellChange = new ShellChangeWatcher(this);

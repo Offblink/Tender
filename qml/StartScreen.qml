@@ -4095,6 +4095,7 @@ Window {
                             anchors.rightMargin: 12
                             verticalAlignment: TextInput.AlignVCenter
                             text: win.routineFormTitle
+                            clip: true
                             color: Expressive.contentLight
                             selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
                             selectedTextColor: Expressive.contentLight

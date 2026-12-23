@@ -26,7 +26,7 @@ class FileShellWatcher : public QObject
 {
     Q_OBJECT
 public:
-    using RedirectHandler = std::function<bool(const QString &path)>;
+    using RedirectHandler = std::function<bool(const QString &path, const QString &select)>;
 
     explicit FileShellWatcher(QObject *parent = nullptr);
     ~FileShellWatcher() override;
@@ -44,7 +44,10 @@ public:
     void closeNewExplorerWindows();
 
     static bool isExplorerWindowClass(const QString &className);
-    static QString resolveExplorerWindowPath(HWND hwnd);
+    /// Resolves the folder shown by an Explorer window; when `selectedOut` is
+    /// non-null, fills it with the file name of the single selected item
+    /// (Explorer /select,<file> jumps into the folder with the file selected).
+    static QString resolveExplorerWindowPath(HWND hwnd, QString *selectedOut = nullptr);
     static QString normalizePathKey(const QString &path);
     static QString recycleBinPath();
 

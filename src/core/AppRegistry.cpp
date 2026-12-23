@@ -483,7 +483,13 @@ bool AppRegistry::openLocation(const QString &appId)
         const auto it = m_byId.constFind(appId);
         if (it == m_byId.constEnd() || it->kind != QStringLiteral("lnk"))
             return false;
-        target = it->launchTarget;
+        // Explorer semantics: "打开文件所在的位置" on a shortcut jumps to the
+        // folder containing the shortcut's target, not the Start Menu .lnk.
+        target = winutil::resolveShortcutTarget(it->launchTarget);
+        if (target.isEmpty())
+            target = it->exeTarget;
+        if (target.isEmpty())
+            target = it->launchTarget;
     }
     const QString native = QDir::toNativeSeparators(target);
     const QString params = QStringLiteral("/select,\"%1\"").arg(native);
