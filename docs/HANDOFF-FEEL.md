@@ -17,8 +17,27 @@
 - **全屏可见退出**：全屏时右上角显示退出全屏按钮（保留 F/Esc/双击）。
 - **Toast 上移**：播放态底部偏移避开 mediaBar（122）/ imageBar（76）。
 - **资源管理器 WebP 缩略图**：`FileManagerService` 对 `thumbnailEligible` 但 Qt 不能解码的图片（webp/tif 等）不再直接 `iconFile`（Qt 无 qwebp 插件），改走与视频相同的异步 `shellThumbnail` → `IconStore` 路径（自定义图标恢复路径同步）。已在隔离配置抓图确认 `photo.webp` 卡片显示缩略图。
-- **后续热修（06:5x，未前台验证）**：重命名输入焦点逻辑原挂在 TextInput 自己的 `onVisibleChanged` 上（TextInput 自身 `visible` 从不变化 → 从未 `forceActiveFocus`，回车/点空白无响应、`renameInputItem` 为空/陈旧）；改为挂在包裹 Rectangle（`cardRenameBox` / `titleRenameBox`）的 `onVisibleChanged` 上（与资源管理器一致），隐藏时清理 `renameInputItem`；`renameCancelArea` 命中检测加 try/catch；播放页标题改名的点击提交遮罩从 page 根 z90 移入 playSection z15（低于 drawer z30，不再吞抽屉 tab 点击）；抽屉滚轮吞掉从 `acceptedButtons: Qt.NoButton` MouseArea 改为 `WheelHandler`；卡片点击/marquee 按下兜底先提交改名。dist sha256 = `FC37EC24D5A3CB7ED4B8560613B1CC7AA7FC680B22FEEB71FF83BC051BAADAC4`（PID 4668）。
+- **后续热修（06:5x，未前台验证；用户复测仍无效 → 见下方「⚠️ 未解决」）**：重命名输入焦点逻辑原挂在 TextInput 自己的 `onVisibleChanged` 上（TextInput 自身 `visible` 从不变化 → 从未 `forceActiveFocus`，回车/点空白无响应、`renameInputItem` 为空/陈旧）；改为挂在包裹 Rectangle（`cardRenameBox` / `titleRenameBox`）的 `onVisibleChanged` 上（与资源管理器一致），隐藏时清理 `renameInputItem`；`renameCancelArea` 命中检测加 try/catch；播放页标题改名的点击提交遮罩从 page 根 z90 移入 playSection z15（低于 drawer z30，不再吞抽屉 tab 点击）；抽屉滚轮吞掉从 `acceptedButtons: Qt.NoButton` MouseArea 改为 `WheelHandler`；卡片点击/marquee 按下兜底先提交改名。dist sha256 = `FC37EC24D5A3CB7ED4B8560613B1CC7AA7FC680B22FEEB71FF83BC051BAADAC4`（PID 4668）。
 - **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`；提交 `fd96500` 已推 origin/main。
+
+## ⚠️ 未解决（2026-12-24 第七轮反馈：用户实测仍坏，下次用户不在时自己做 e2e）
+
+**状态：第七轮两次修复均未生效（6ff/hotfix `7a02934` 后用户复测：问题照旧）。不要再按旧假设改；下一轮必须先在本机真的驱动界面复现。**
+
+1. **重命名：回车无响应 + 点空白无反应**
+   - 用户截图：文件夹卡内联重命名框（`IQDiary`，居中紫色边框），按回车不提交，点空白处也不退出编辑。
+   - 已尝试但无效：① 把自动聚焦/选中主文件名从 `TextInput.onVisibleChanged` 移到包裹 Rectangle（`cardRenameBox` / `titleRenameBox`）的 `onVisibleChanged`；② `renameCancelArea` 命中检测加 try/catch；③ 卡片点击/marquee 按下兜底 `commitRename()`；④ Enter/Esc 改用 `Keys.onReturnPressed/onEnterPressed/onEscapePressed`。
+   - 待验证的疑点（都未证实）：焦点是否真的落在 `cardRenameInput`（`activeFocus` / `Window.activeFocusItem`）；全局 `Shortcut`（`lib.open`=Enter）是否仍拦截；`renameCancelArea` z200 是否真收到 press（或 GridView/委托层吃掉）；`page.renameInputItem` 是否被 GridView 复用/销毁成悬挂对象；是否 QML 编译产物与源码不一致。
+   - 复现材料：`C:/tmp/scratch/feel-verify/` 下任意含文件夹的目录（如 `media3`、`webp-media`），`Tender.exe --allow-multiple --no-hook --feel-open <dir> --feel-section library`；卡片 hover 重命名按钮 → 改字 → Enter / 点空白。
+   - **硬要求**：下次用户不在时自己 e2e（允许临时开窗口/`computer`/`SendInput`/写 QTest/加诊断日志/放宽 `--feel-*` 探针参数），拿到焦点/命中/事件链证据后再改，不能只靠静态推断标完成。
+
+2. **抽屉 tab 点击无响应（播放列表 / 书签 / 文件信息）**
+   - 用户截图：抽屉顶部三 tab，`书签` 高亮，点击其余 tab 不切换。
+   - 已尝试但无效：① 把播放页标题改名遮罩从 page 根 z90 移入 `playSection` z15（低于 drawer z30）；② 抽屉滚轮吞掉由 `acceptedButtons: Qt.NoButton` MouseArea 改 `WheelHandler`；③ 修 `tabMouse` 重复 id（drawer 改 `drawerTabMouse`）。
+   - 待验证疑点：是否有全页/局部 MouseArea 仍盖住抽屉；drawer 内 `Column` 与 tab 的 MouseArea 是否真收到 click；`page.drawerTab` 赋值或 `visible` 绑定是否被 JS 错误打断；是否整窗鼠标事件异常（与问题 1 同源）。
+   - **硬要求**：同上，自己 e2e 取证（可先打印/探针确认 Pointer 命中对象）后再修。
+
+**注意**：工作区有他人未跟踪文件（`docs/SPEC-MOUSE-LAYER.md`、`assets/cursors/*` 等，属鼠标层任务），不要动/不要提交。
 
 ## 上一轮反馈清单（2026-12-24 第五轮，已在第六轮完成；留档）
 
