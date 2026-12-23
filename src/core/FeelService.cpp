@@ -9,14 +9,18 @@
 
 #include "core/FeelService.h"
 
+#include "core/FileManagerService.h"
 #include "core/FeelStore.h"
 #include "core/Settings.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImage>
+#include <QPainter>
 #include <QKeySequence>
 #include <QSet>
 #include <QMetaObject>
@@ -165,6 +169,8 @@ FeelService::FeelService(Settings *settings, QObject *parent)
     , m_alive(std::make_shared<std::atomic<bool>>(true))
 {
     const QString configDir = Settings::configDir();
+    m_thumbDir = QDir(configDir).filePath(QStringLiteral("feel-thumbs"));
+    QDir().mkpath(m_thumbDir);
     const QString dbPath = QDir(configDir).filePath(QStringLiteral("feel.db"));
     const bool dbExisted = QFileInfo::exists(dbPath);
     m_store = std::make_unique<FeelStore>(dbPath);
@@ -1575,6 +1581,92 @@ void FeelService::pushLibraryHistory(const QString &dir)
     emit historyChanged();
 }
 
+void FeelService::startVideoThumbnails(int generation, const QVariantList &media)
+{
+    if (media.isEmpty() || m_thumbDir.isEmpty())
+        return;
+    QVariantList jobs;
+    for (const QVariant &raw : media) {
+        const QVariantMap item = raw.toMap();
+        if (item.value(QStringLiteral("kind")).toString() != QStringLiteral("video"))
+            continue;
+        const QString path = item.value(QStringLiteral("path")).toString();
+        const QFileInfo fi(path);
+        const QString sig = path.toLower() + QLatin1Char('|')
+            + QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
+            + QString::number(fi.size()) + QStringLiteral("|320x180");
+        const QString key = QString::fromLatin1(
+            QCryptographicHash::hash(sig.toUtf8(), QCryptographicHash::Sha1).toHex());
+        const QString cachePath = QDir(m_thumbDir).filePath(key + QStringLiteral(".png"));
+        QVariantMap job;
+        job.insert(QStringLiteral("path"), path);
+        job.insert(QStringLiteral("cache"), cachePath);
+        job.insert(QStringLiteral("url"), QUrl::fromLocalFile(cachePath).toString());
+        jobs.append(job);
+    }
+    if (jobs.isEmpty())
+        return;
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    QThreadPool::globalInstance()->start([this, alive, generation, jobs]() {
+        QVariantList updates;
+        for (const QVariant &v : jobs) {
+            if (!alive || !alive->load())
+                return;
+            const QVariantMap job = v.toMap();
+            const QString cachePath = job.value(QStringLiteral("cache")).toString();
+            if (!QFileInfo::exists(cachePath)) {
+                const QImage source = FileManagerService::shellThumbnail(
+                    job.value(QStringLiteral("path")).toString(), 320);
+                if (source.isNull())
+                    continue;
+                const QImage scaled = source.scaled(320, 180, Qt::KeepAspectRatioByExpanding,
+                                                    Qt::SmoothTransformation);
+                QImage out(320, 180, QImage::Format_ARGB32_Premultiplied);
+                out.fill(Qt::transparent);
+                QPainter p(&out);
+                p.drawImage((320 - scaled.width()) / 2, (180 - scaled.height()) / 2, scaled);
+                p.end();
+                if (!out.save(cachePath, "PNG"))
+                    continue;
+            }
+            QVariantMap upd;
+            upd.insert(QStringLiteral("path"), job.value(QStringLiteral("path")));
+            upd.insert(QStringLiteral("url"), job.value(QStringLiteral("url")));
+            updates.append(upd);
+        }
+        if (!alive || !alive->load() || updates.isEmpty())
+            return;
+        QMetaObject::invokeMethod(
+            this,
+            [this, alive, generation, updates]() {
+                if (!alive || !alive->load() || generation != m_requestId)
+                    return;
+                bool changed = false;
+                for (const QVariant &v : updates) {
+                    const QVariantMap upd = v.toMap();
+                    for (int i = 0; i < m_allMedia.size(); ++i) {
+                        QVariantMap item = m_allMedia.at(i).toMap();
+                        if (!pathsEqual(item.value(QStringLiteral("path")).toString(),
+                                        upd.value(QStringLiteral("path")).toString()))
+                            continue;
+                        if (item.value(QStringLiteral("thumb")).toBool()
+                            && item.value(QStringLiteral("url")).toString()
+                                == upd.value(QStringLiteral("url")).toString())
+                            continue;
+                        item.insert(QStringLiteral("url"), upd.value(QStringLiteral("url")));
+                        item.insert(QStringLiteral("thumb"), true);
+                        m_allMedia[i] = item;
+                        changed = true;
+                        break;
+                    }
+                }
+                if (changed)
+                    rebuildLibrary();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void FeelService::startScan(const QString &dir, const QString &selectPath, bool openFirst,
                             bool keepCurrent, bool navigateLibrary, bool pushHistory)
 {
@@ -1644,6 +1736,7 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
         emit playlistChanged();
     }
     rebuildLibrary();
+    startVideoThumbnails(generation, media);
     setError(QString());
 
     if (!selectPath.isEmpty()) {

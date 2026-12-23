@@ -213,6 +213,7 @@ private:
                          bool openFirst, bool keepCurrent, bool navigateLibrary, bool pushHistory,
                          const QVariantMap &result);
     void pushLibraryHistory(const QString &dir);
+    void startVideoThumbnails(int generation, const QVariantList &media);
     bool isPathFavorite(const QString &path) const;
     bool isPathSelected(const QString &path) const;
     void pruneSelection();
@@ -235,6 +236,7 @@ private:
     QVariantList m_folders;
     QVariantList m_libraryItems;
     QString m_libraryPath;
+    QString m_thumbDir;
     QStringList m_history;
     int m_historyIndex = -1;
     bool m_selectionMode = false;

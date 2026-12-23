@@ -1871,7 +1871,10 @@ Rectangle {
                         Image {
                             anchors.fill: parent
                             visible: modelData.kind === "image"
-                            source: modelData.kind === "image" ? modelData.url : ""
+                                     || (modelData.kind === "video" && modelData.thumb === true)
+                            source: modelData.kind === "image"
+                                    ? modelData.url
+                                    : (modelData.kind === "video" && modelData.thumb === true ? modelData.url : "")
                             asynchronous: true
                             cache: true
                             sourceSize.width: 320
@@ -1890,6 +1893,7 @@ Rectangle {
 
                         Column {
                             visible: modelData.kind !== "image" && modelData.kind !== "folder"
+                                     && !(modelData.kind === "video" && modelData.thumb === true)
                             anchors.centerIn: parent
                             spacing: 4
                             Text {
