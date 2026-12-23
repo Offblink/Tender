@@ -30,6 +30,7 @@
    - 待验证的疑点（都未证实）：焦点是否真的落在 `cardRenameInput`（`activeFocus` / `Window.activeFocusItem`）；全局 `Shortcut`（`lib.open`=Enter）是否仍拦截；`renameCancelArea` z200 是否真收到 press（或 GridView/委托层吃掉）；`page.renameInputItem` 是否被 GridView 复用/销毁成悬挂对象；是否 QML 编译产物与源码不一致。
    - 复现材料：`C:/tmp/scratch/feel-verify/` 下任意含文件夹的目录（如 `media3`、`webp-media`），`Tender.exe --allow-multiple --no-hook --feel-open <dir> --feel-section library`；卡片 hover 重命名按钮 → 改字 → Enter / 点空白。
    - **硬要求**：下次用户不在时自己 e2e（允许临时开窗口/`computer`/`SendInput`/写 QTest/加诊断日志/放宽 `--feel-*` 探针参数），拿到焦点/命中/事件链证据后再改，不能只靠静态推断标完成。
+   - **用户 2026-12-24 指示**：e2e 重点就放在「重命名」与下面「抽屉 tab」这两个地方，先加好调试日志/探针方便定位（例如打印 activeFocus、mouse 命中对象、drawerTab 赋值与事件是否到达）。
 
 2. **抽屉 tab 点击无响应（播放列表 / 书签 / 文件信息）**
    - 用户截图：抽屉顶部三 tab，`书签` 高亮，点击其余 tab 不切换。
@@ -55,7 +56,7 @@
 10. **音量图标滚轮直接调音量**（IMG23）：悬停音量图标滚轮 ±volumeStepPct 并显示 OSD；调音量解除静音。
 11. **全屏退出不只 Esc**（IMG12）：加可见退出按钮/移到边缘显示按钮或双击/F 切换等（保留 Esc）。
 12. **Toast 上移**（IMG16）：收藏等 toast 再上移一点，别压 `1 / 1259` 底部文本。
-13. 备注：临时测试热键已改为 `Win+F` 打开 Feel（原 Win+Shift+F；第五轮可移除）；`Win+Shift+L` 为 Tender 待机切换。
+13. 备注：临时测试热键 `Win+F` 打开 Feel（原 Win+Shift+F；用户 2026-12-24 确认**保留不移除**）；`Win+Shift+L` 为 Tender 待机切换。
 
 ## 0. 仓库与工作区状态（先读）
 
@@ -115,7 +116,7 @@
    - 地址栏行 `z:6` 修 tooltip 被 chips 压住；图片工具栏左侧加返回/前进目录按钮；`lib.back/forward` context 改 `global`（播放页也响应 Alt+←/→）。
    - **滚轮缩放根因**：QML 调 `Feel.setZoom(...)`（Q_PROPERTY WRITE setter 非 Q_INVOKABLE）失败；改为 `Feel.zoomIn()/zoomOut()`（图片/视频两处）。
 4. **验证**：`cmake --build --preset windows-msvc-release --target Tender` 成功；`TenderTests` 成功；`ctest -R core` → 131 passed，1 failed = 已知环境项 `fileManagerF5Actions()`（CutRole 剪贴板）。Standby 窗口可见→鼠标移动退出已实测；其它 UI 未前台目检（用户要求）。
-5. 临时测试热键：打开 Feel 已由 `Win+Shift+F` 改为 **`Win+F`**（`HotkeyState`/`HotkeyHook`/`ShellController`），下一轮可移除。
+5. 临时测试热键：打开 Feel 已由 `Win+Shift+F` 改为 **`Win+F`**（`HotkeyState`/`HotkeyHook`/`ShellController`），用户 2026-12-24 确认保留不移除。
 
 ## 2. 已实现功能（对照 SPEC，截至当前 WIP）
 
@@ -127,10 +128,11 @@
 
 ## 3. 任务 8 剩余缺口 / 未完成 parity
 
-- 播放交互细节：进度条悬停视频预览帧（70ms 防抖 180×132）、长按 ←/→ 临时 0.5×/2×（280ms + GetAsyncKeyState）、倍速/模式下拉菜单（当前点按钮循环 + toast）、音量按钮悬停竖向滑块（当前底栏内联滑块）、书签刻度在进度条上、点击/双击/拖拽阈值精调、`once` 首帧黑帧确认（FIRSTFRAMEREADY + 泵帧）、图片滚轮复验。
+- 播放交互细节：**进度条悬停视频预览帧（70ms 防抖 180×132）——用户 2026-12-24：旧 Feel 实现后段帧是黑的，必须优化取帧方案（seek 后等 FIRSTFRAMEREADY/泵帧取帧、不复用旧帧/黑帧；不能照抄旧 Feel）**、长按 ←/→ 临时 0.5×/2×（280ms + GetAsyncKeyState）、书签刻度在进度条上、点击/双击/拖拽阈值精调、`once` 首帧黑帧确认（FIRSTFRAMEREADY + 泵帧）。
+  - 已完成/已拍板：倍速/模式上弹列表已做；**底栏内联滑块用户确认保留（不做悬停竖向滑块）**；图片滚轮缩放已复验通过；临时热键 `Win+F` **保留不移除**。
 - 视频旋转渲染：rotation 作用在 videoHolder（QML transform）需实测；音频无视频输出。
 - OCR：中文/空格路径已测中文图；空格路径未单独测；OcrService 本身对 webp 不支持（QImage.load 失败）——若要 OCR webp 需走 WIC 解码。
-- 日志：`logs/feel.log` 1MiB×3 轮转 + 设置页「打开日志文件/目录」按钮未做。
+- 日志：`logs/feel.log` 1MiB×3 轮转 + 设置页「打开日志文件/目录」按钮未做。用户 2026-12-24 指示：e2e 时先把调试重点放在重命名与抽屉 tab 两处（加日志方便调试）。
 - 帮助页已知限制/鼠标触摸板说明可补全；改绑捕获键名映射（`=`/`-`/`[`/`]`）需实测 `QKeySequence::PortableText` 往返。
 - 右键菜单（媒体：打开/移入/重命名/删除；文件夹：重命名/删除）未做。
 - 打开方式链路（openWithExecutable → 第二实例 `feel-open:`）真机端到端未验。
