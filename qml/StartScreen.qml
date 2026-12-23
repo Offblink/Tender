@@ -69,30 +69,130 @@ Window {
             "开启", "取消")
     }
 
-    // Open/close are instantaneous: the sheet is already fully painted in the
-    // window's last frame, so re-showing it never presents a transparent or
-    // half-built frame (which read as a flash of the native desktop behind).
-    property real cardsReveal: 1
-    property real gridReveal: 1
-    property real chromeReveal: 1
+    // Entrance choreography: the sheet springs up from the taskbar start
+    // button (bottom-left), then cards / app grid / chrome fade+lift in a
+    // short cascade. The window itself stays opaque from the first frame so
+    // the native desktop never flashes through; only the sheet scales/fades.
+    // Reduced motion snaps every property to its final value.
+    property real shellOpacity: 1
+    property real shellScale: 0.9
+    property real cardsReveal: 0
+    property real gridReveal: 0
+    property real chromeReveal: 0
 
     function stopOpenAnimations() {
+        openScale.stop()
+        openCards.stop()
+        openGrid.stop()
+        openChrome.stop()
+        closeGroup.stop()
     }
 
     function resetOpenState() {
-        win.cardsReveal = 1
-        win.gridReveal = 1
-        win.chromeReveal = 1
+        win.shellOpacity = 1
+        win.shellScale = 0.9
+        win.cardsReveal = 0
+        win.gridReveal = 0
+        win.chromeReveal = 0
     }
 
     function playOpen(reset) {
-        win.cardsReveal = 1
-        win.gridReveal = 1
-        win.chromeReveal = 1
+        stopOpenAnimations()
+        if (App.reducedMotion) {
+            win.shellOpacity = 1
+            win.shellScale = 1
+            win.cardsReveal = 1
+            win.gridReveal = 1
+            win.chromeReveal = 1
+            return
+        }
+        if (reset !== false)
+            resetOpenState()
+        openScale.restart()
+        openCards.restart()
+        openGrid.restart()
+        openChrome.restart()
     }
 
     function playClose() {
-        App.finishHideStart()
+        stopOpenAnimations()
+        if (App.reducedMotion) {
+            win.shellOpacity = 0
+            win.shellScale = 0.94
+            App.finishHideStart()
+            return
+        }
+        closeGroup.restart()
+    }
+
+    NumberAnimation {
+        id: openScale
+        target: win
+        property: "shellScale"
+        to: 1
+        duration: 260
+        easing.type: Easing.OutCubic
+    }
+
+    SequentialAnimation {
+        id: openCards
+        PauseAnimation { duration: 20 }
+        NumberAnimation {
+            target: win
+            property: "cardsReveal"
+            to: 1
+            duration: 200
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    SequentialAnimation {
+        id: openGrid
+        PauseAnimation { duration: 70 }
+        NumberAnimation {
+            target: win
+            property: "gridReveal"
+            to: 1
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    SequentialAnimation {
+        id: openChrome
+        PauseAnimation { duration: 90 }
+        NumberAnimation {
+            target: win
+            property: "chromeReveal"
+            to: 1
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+    }
+
+    ParallelAnimation {
+        id: closeGroup
+        NumberAnimation {
+            target: win
+            property: "shellOpacity"
+            to: 0
+            duration: 140
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        NumberAnimation {
+            target: win
+            property: "shellScale"
+            to: 0.94
+            duration: 150
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: win.bellEase
+        }
+        onFinished: if (App.startClosing)
+            App.finishHideStart()
     }
 
     property string query: ""
@@ -795,6 +895,9 @@ Window {
         color: win.startBg
         focus: true
         radius: Expressive.shapeXlInc
+        opacity: win.shellOpacity
+        scale: win.shellScale
+        transformOrigin: Item.BottomLeft
 
         Keys.onPressed: (event) => {
             if (win.routineEditorOpen) {
