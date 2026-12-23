@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QHash>
+#include <QPair>
 #include <QSqlDatabase>
 #include <QString>
 #include <QStringList>
@@ -29,6 +31,10 @@ public:
     qint64 addBookmark(const QString &path, qint64 posMs, const QString &label);
     bool removeBookmark(qint64 id);
 
+    bool hasOcrEntry(const QString &path, qint64 mtimeMs, qint64 size) const;
+    /// Bulk snapshot of ocr_cache stamps (lower-cased path -> mtime,size) so
+    /// directory scans don't issue one SQLite query per image on the UI thread.
+    QHash<QString, QPair<qint64, qint64>> ocrEntries() const;
     QString ocrText(const QString &path, qint64 mtimeMs, qint64 size) const;
     bool setOcrText(const QString &path, qint64 mtimeMs, qint64 size, const QString &text);
     bool clearOcrCache();

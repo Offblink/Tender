@@ -246,6 +246,10 @@ public:
     QStringList feelShortcuts() const;
     void setFeelShortcuts(const QStringList &entries);
 
+    // Tender standby (screen saver replacement)
+    bool standbyEnabled() const;
+    int standbyTimeoutSec() const;
+
 signals:
     void voiceChanged();
     void captureChanged();

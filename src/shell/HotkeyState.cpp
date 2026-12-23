@@ -380,6 +380,28 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
+    // TEMP: Win+F opens Feel (temporary test entry).
+    if (m_winDown && !m_shiftDown && !m_altDown && !m_ctrlDown && vk == KeyF) {
+        r.swallow = true;
+        if (down && !m_swallowUps.contains(KeyF)) {
+            m_swallowUps.insert(KeyF);
+            m_winCombo = true;
+            r.action = QStringLiteral("feel");
+        }
+        return r;
+    }
+
+    // Win+Shift+L -> Tender standby toggle (handled, not forwarded).
+    if (m_winDown && m_shiftDown && !m_altDown && !m_ctrlDown && vk == KeyL) {
+        r.swallow = true;
+        if (down && !m_swallowUps.contains(KeyL)) {
+            m_swallowUps.insert(KeyL);
+            m_winCombo = true;
+            r.action = QStringLiteral("standby");
+        }
+        return r;
+    }
+
     // Win+Arrow -> Tender file window snap (only while the file window is
     // active; otherwise the generic forwarding below injects Win+Arrow so
     // other applications keep their native snap behavior).

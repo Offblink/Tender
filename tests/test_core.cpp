@@ -325,6 +325,7 @@ private slots:
     void feelServiceOpenQueueAndViewState();
     void feelShortcutsRegistryAndConflict();
     void feelSettingsDefaultsAndPersistence();
+    void feelMediaEngineSwitchProbe();
 };
 
 namespace {
@@ -11519,16 +11520,22 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QCOMPARE(feel.playlist().size(), 3);
     QCOMPARE(feel.currentIndex(), -1);
     QVERIFY(FeelService::pathsEqual(feel.filePath(), a10renamed));
-    feel.goBack();
+    // Page history: visited pages include library folders; back/forward walk them.
+    feel.navigateLibrary(media.path());
     QTRY_VERIFY(!feel.loading());
     QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
     QCOMPARE(feel.libraryItems().size(), 4);
+    QVERIFY(feel.canGoBack());
+    feel.goBack();
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), albumPath);
     QVERIFY(feel.canGoForward());
     feel.goForward();
     QTRY_VERIFY(!feel.loading());
-    QCOMPARE(feel.libraryPath(), albumPath);
+    QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
     feel.goBack();
     QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), albumPath);
     feel.openLibraryIndex(0);
     QTRY_VERIFY(!feel.loading());
     QCOMPARE(feel.libraryPath(), albumPath);
@@ -11603,7 +11610,8 @@ void TestCore::feelShortcutsRegistryAndConflict()
         QVERIFY(feel.shortcuts().size() >= 30);
         QCOMPARE(feel.sequenceFor(QStringLiteral("global.openFile")), QStringLiteral("Ctrl+O"));
         QVERIFY(feel.isImplemented(QStringLiteral("global.openFile")));
-        QVERIFY(!feel.isImplemented(QStringLiteral("play.toggle")));
+        QVERIFY(feel.isImplemented(QStringLiteral("play.toggle")));
+        QVERIFY(feel.isImplemented(QStringLiteral("play.bookmark")));
 
         const QString originalFolder = feel.sequenceFor(QStringLiteral("global.openFolder"));
         QVERIFY(!feel.rebindAction(QStringLiteral("global.openFolder"), QStringLiteral("Ctrl+O")));
@@ -11674,6 +11682,36 @@ void TestCore::feelSettingsDefaultsAndPersistence()
         QCOMPARE(s2.feelSortMode(), QStringLiteral("time_desc"));
         QCOMPARE(s2.feelDirectDelete(), true);
         QCOMPARE(s2.feelShortcuts(), (QStringList{QStringLiteral("play.drawer=J")}));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelMediaEngineSwitchProbe()
+{
+    const QString dirPath = qEnvironmentVariable("FEEL_SWITCH_PROBE_MEDIA");
+    if (dirPath.isEmpty())
+        QSKIP("set FEEL_SWITCH_PROBE_MEDIA to a directory with videos");
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    Settings settings;
+    FeelService feel(&settings);
+    feel.openDirectory(dirPath);
+    QTRY_VERIFY_WITH_TIMEOUT(!feel.loading(), 15000);
+    qInfo() << "opened" << feel.fileName() << "count" << feel.playlist().size();
+    for (int i = 0; i < 12; ++i) {
+        qInfo() << "switch" << i << "from" << feel.fileName();
+        feel.next();
+        qInfo() << "now" << feel.fileName() << "kind" << feel.mediaKind();
+        QTest::qWait(500);
+        qInfo() << "pos" << feel.positionMs() << "dur" << feel.durationMs() << "playing" << feel.playing();
+    }
+    qInfo() << "auto-advance test";
+    feel.next();
+    qInfo() << "auto start" << feel.fileName();
+    for (int i = 0; i < 24; ++i) {
+        QTest::qWait(500);
+        qInfo() << "t" << i << feel.fileName() << "pos" << feel.positionMs() << "dur" << feel.durationMs() << "playing" << feel.playing();
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }

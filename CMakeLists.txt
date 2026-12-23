@@ -59,6 +59,10 @@ set(APP_SOURCES
     src/core/FeelService.cpp
     src/core/FeelStore.h
     src/core/FeelStore.cpp
+    src/core/FeelMediaEngine.h
+    src/core/FeelMediaEngine.cpp
+    src/shell/FeelVideoItem.h
+    src/shell/FeelVideoItem.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
@@ -185,6 +189,7 @@ set(QML_FILES
     qml/NotificationCenter.qml
     qml/RunWindow.qml
     qml/UnlockWindow.qml
+    qml/StandbyWindow.qml
     qml/CaptureOverlay.qml
     qml/CaptureFrameOverlay.qml
     qml/VoiceHud.qml
@@ -312,6 +317,7 @@ if(BUILD_TESTING)
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FeelService.h src/core/FeelService.cpp
         src/core/FeelStore.h src/core/FeelStore.cpp
+        src/core/FeelMediaEngine.h src/core/FeelMediaEngine.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp

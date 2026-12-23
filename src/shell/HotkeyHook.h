@@ -52,6 +52,8 @@ signals:
     void settingsTapped();
     void runTapped();
     void taskMgrTapped();
+    void feelTapped();
+    void standbyTapped();
     void notificationsTapped();
     void volumeUpTapped();
     void volumeDownTapped();

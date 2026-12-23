@@ -27,6 +27,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImageReader>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QJsonArray>
@@ -164,6 +166,33 @@ bool thumbnailEligible(const FileEntry &e)
     if (ext.isEmpty())
         ext = QFileInfo(e.path).suffix().toLower();
     return thumbExts.contains(ext);
+}
+
+// Qt 6.8.3 on this box ships without the qwebp/qti imageformat plugins;
+// those formats must go through the Windows Shell thumbnail factory (WIC).
+bool qtCanDecodeImageExt(const QString &rawExt)
+{
+    static const QSet<QString> supported = [] {
+        QSet<QString> out;
+        const QList<QByteArray> formats = QImageReader::supportedImageFormats();
+        for (const QByteArray &f : formats)
+            out.insert(QString::fromLatin1(f).toLower());
+        return out;
+    }();
+    QString ext = rawExt.trimmed().toLower();
+    if (ext.startsWith(QLatin1Char('.')))
+        ext.remove(0, 1);
+    return supported.contains(ext);
+}
+
+QString entryExtensionForThumb(const FileEntry &e)
+{
+    QString ext = e.extension.trimmed().toLower();
+    if (ext.startsWith(QLatin1Char('.')))
+        ext.remove(0, 1);
+    if (ext.isEmpty() && !e.path.isEmpty())
+        ext = QFileInfo(e.path).suffix().toLower();
+    return ext;
 }
 
 class SizeRunnable : public QRunnable
@@ -724,7 +753,7 @@ void FileManagerService::applyCustomIconsToEntries(const Settings *settings,
                 e.iconKind = value;
             continue;
         }
-        if (thumbnailEligible(e))
+        if (thumbnailEligible(e) && qtCanDecodeImageExt(entryExtensionForThumb(e)))
             e.iconFile = e.path;
     }
 }
@@ -895,12 +924,8 @@ void FileManagerService::applyVideoThumbnails(QVector<FileEntry> &entries)
     for (FileEntry &e : entries) {
         if (e.isDir || e.customIcon || !e.iconFile.isEmpty())
             continue;
-        QString ext = e.extension.trimmed().toLower();
-        if (ext.startsWith(QLatin1Char('.')))
-            ext.remove(0, 1);
-        if (ext.isEmpty())
-            ext = QFileInfo(e.path).suffix().toLower();
-        if (!isVideoExtension(ext))
+        const QString ext = entryExtensionForThumb(e);
+        if (!isVideoExtension(ext) && !(thumbnailEligible(e) && !qtCanDecodeImageExt(ext)))
             continue;
         const QString key = videoThumbnailKey(e.path, e.modified, e.size);
         if (m_icons->contains(key)) {
@@ -3018,7 +3043,7 @@ void FileManagerService::setCustomIcon(const QString &path, const QString &kind)
         } else {
             nextKind = FileIconTheme::kindFor(e.name, e.isDir, e.extension,
                                               e.extension == QStringLiteral("lnk"));
-            if (thumbnailEligible(e))
+            if (thumbnailEligible(e) && qtCanDecodeImageExt(entryExtensionForThumb(e)))
                 nextFile = e.path;
         }
         e.customIcon = !chosen.isEmpty();

@@ -476,6 +476,10 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit runTapped();
     else if (action == QStringLiteral("taskMgr"))
         emit taskMgrTapped();
+    else if (action == QStringLiteral("feel"))
+        emit feelTapped();
+    else if (action == QStringLiteral("standby"))
+        emit standbyTapped();
     else if (action == QStringLiteral("notifications"))
         emit notificationsTapped();
     else if (action == QStringLiteral("volumeUp"))

@@ -743,6 +743,13 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         hideContextMenu();
         openPage(QStringLiteral("taskmgr"));
     });
+    connect(m_hook, &HotkeyHook::feelTapped, this, [this]() { openFeel(QString()); });
+    connect(m_hook, &HotkeyHook::standbyTapped, this, [this]() {
+        if (m_standbyVisible)
+            exitStandby();
+        else
+            enterStandby();
+    });
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);
@@ -752,6 +759,11 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_flyoutAutoHideTimer.setSingleShot(true);
     m_flyoutAutoHideTimer.setInterval(1800);
     connect(&m_flyoutAutoHideTimer, &QTimer::timeout, this, &ShellController::closeFlyout);
+
+    m_standbyIdleTimer.setInterval(1000);
+    connect(&m_standbyIdleTimer, &QTimer::timeout, this, &ShellController::onStandbyIdleTick);
+    m_standbyWakeTimer.setInterval(30);
+    connect(&m_standbyWakeTimer, &QTimer::timeout, this, &ShellController::onStandbyWakeTick);
 
     m_fullscreenTimer.setInterval(500);
     connect(&m_fullscreenTimer, &QTimer::timeout, this,
@@ -1089,6 +1101,7 @@ void ShellController::initWindows(bool galleryOnly)
         }
     }
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
+    m_standbyWindow = findWindow(QStringLiteral("standbyWindow"));
     if (m_unlockWindow) {
         auto saveUnlockPos = [this]() {
             if (m_unlockWindow && m_unlockWindow->isVisible()) {
@@ -6766,6 +6779,7 @@ void ShellController::createTray()
     auto *menu = new QMenu();
     menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
     menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
+    menu->addAction(QStringLiteral("进入待机"), this, [this]() { enterStandby(); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("退出"), this, [this]() {
         if (m_lock && m_lock->configured())
@@ -6831,9 +6845,134 @@ void ShellController::start(bool enableHookAndTray)
     }
     updateDialogWatcher();
     ensureDialogShieldWindow();
+    disableWindowsScreensaver();
+    if (m_settings && m_settings->standbyEnabled())
+        m_standbyIdleTimer.start();
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
+
+void ShellController::disableWindowsScreensaver()
+{
+    if (m_savedScreenSaverActive)
+        return;
+    BOOL active = FALSE;
+    if (SystemParametersInfoW(SPI_GETSCREENSAVEACTIVE, 0, &active, 0)) {
+        m_prevScreenSaverActive = active;
+        m_savedScreenSaverActive = true;
+        if (active
+            && !SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, FALSE, nullptr,
+                                      SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) {
+            QSettings reg(QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\Desktop"),
+                          QSettings::NativeFormat);
+            reg.setValue(QStringLiteral("ScreenSaveActive"), QStringLiteral("0"));
+        }
+    }
+}
+
+void ShellController::restoreWindowsScreensaver()
+{
+    if (!m_savedScreenSaverActive)
+        return;
+    m_savedScreenSaverActive = false;
+    if (m_prevScreenSaverActive
+        && !SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, TRUE, nullptr,
+                                  SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) {
+        QSettings reg(QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\Desktop"),
+                      QSettings::NativeFormat);
+        reg.setValue(QStringLiteral("ScreenSaveActive"), QStringLiteral("1"));
+    }
+}
+
+void ShellController::enterStandby()
+{
+    if (m_shutdown || m_standbyVisible || lockActive())
+        return;
+    if (!m_standbyWindow)
+        return;
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(lii);
+    if (GetLastInputInfo(&lii))
+        m_standbyInputTick = lii.dwTime;
+    GetCursorPos(&m_standbyCursorPos);
+    m_standbyEnterMs = static_cast<qint64>(GetTickCount64());
+    m_standbyVisible = true;
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        m_standbyWindow->setGeometry(screen->geometry());
+    // Keep the display and system awake while the black standby curtain is up:
+    // waking is then pure overlay-hide (instant) instead of monitor/SoC resume.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    m_standbyWindow->show();
+    if (HWND hwnd = reinterpret_cast<HWND>(m_standbyWindow->winId())) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+    m_standbyWakeTimer.start();
+}
+
+void ShellController::exitStandby()
+{
+    if (!m_standbyVisible)
+        return;
+    m_standbyVisible = false;
+    m_standbyWakeTimer.stop();
+    if (m_standbyWindow)
+        m_standbyWindow->hide();
+    SetThreadExecutionState(ES_CONTINUOUS);
+}
+
+void ShellController::onStandbyIdleTick()
+{
+    if (m_shutdown || m_standbyVisible || !m_settings || !m_settings->standbyEnabled())
+        return;
+    if (lockActive())
+        return;
+    if (m_capture && m_capture->hasActiveOverlay())
+        return;
+    if (m_away && (m_away->enabled() || m_away->listening()))
+        return;
+    const HWND fg = GetForegroundWindow();
+    if (fg) {
+        const QString cls = winutil::windowClass(fg);
+        if (cls != QStringLiteral("Progman") && cls != QStringLiteral("WorkerW")
+            && cls != QStringLiteral("Shell_TrayWnd")) {
+            const HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            if (isFullscreenOnMonitor(fg, mon))
+                return;
+        }
+    }
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(lii);
+    if (!GetLastInputInfo(&lii))
+        return;
+    const DWORD idleMs = GetTickCount() - lii.dwTime;
+    const DWORD timeoutMs = static_cast<DWORD>(m_settings->standbyTimeoutSec()) * 1000u;
+    if (idleMs >= timeoutMs)
+        enterStandby();
+}
+
+void ShellController::onStandbyWakeTick()
+{
+    if (!m_standbyVisible)
+        return;
+    // Swallowed hotkey releases (Win/Shift/L) still bump the system input
+    // tick; ignore them briefly so entering standby does not immediately exit.
+    if (static_cast<qint64>(GetTickCount64()) - m_standbyEnterMs < 400)
+        return;
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(lii);
+    if (GetLastInputInfo(&lii) && lii.dwTime != m_standbyInputTick) {
+        exitStandby();
+        return;
+    }
+    POINT pt{};
+    if (GetCursorPos(&pt)) {
+        const int dx = pt.x - m_standbyCursorPos.x;
+        const int dy = pt.y - m_standbyCursorPos.y;
+        if (dx * dx + dy * dy >= 16)
+            exitStandby();
+    }
+}
 
 void ShellController::updateClickAwayHook()
 {
@@ -7003,6 +7142,10 @@ void ShellController::shutdown()
     if (m_shutdown)
         return;
     m_shutdown = true;
+    m_standbyIdleTimer.stop();
+    m_standbyWakeTimer.stop();
+    exitStandby();
+    restoreWindowsScreensaver();
     if (m_nearby)
         m_nearby->shutdown();
     if (m_away)

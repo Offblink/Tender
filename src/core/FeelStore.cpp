@@ -234,6 +234,34 @@ bool FeelStore::removeBookmark(qint64 id)
     return q.exec();
 }
 
+QHash<QString, QPair<qint64, qint64>> FeelStore::ocrEntries() const
+{
+    QHash<QString, QPair<qint64, qint64>> out;
+    if (!m_db.isOpen())
+        return out;
+    QSqlQuery q(m_db);
+    if (q.exec(QStringLiteral("SELECT path, mtime, size FROM ocr_cache"))) {
+        while (q.next())
+            out.insert(q.value(0).toString().toLower(),
+                       qMakePair(q.value(1).toLongLong(), q.value(2).toLongLong()));
+    }
+    return out;
+}
+
+bool FeelStore::hasOcrEntry(const QString &path, qint64 mtimeMs, qint64 size) const
+{
+    const QString key = keyFor(path);
+    if (!m_db.isOpen() || key.isEmpty())
+        return false;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral(
+        "SELECT 1 FROM ocr_cache WHERE path = ? COLLATE NOCASE AND mtime = ? AND size = ? LIMIT 1"));
+    q.addBindValue(key);
+    q.addBindValue(mtimeMs);
+    q.addBindValue(size);
+    return q.exec() && q.next();
+}
+
 QString FeelStore::ocrText(const QString &path, qint64 mtimeMs, qint64 size) const
 {
     const QString key = keyFor(path);

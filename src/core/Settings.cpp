@@ -1453,3 +1453,14 @@ void Settings::setFeelShortcuts(const QStringList &entries)
 {
     m_settings.setValue(QStringLiteral("feel.shortcuts"), entries);
 }
+
+bool Settings::standbyEnabled() const
+{
+    return m_settings.value(QStringLiteral("standby.enabled"), true).toBool();
+}
+
+int Settings::standbyTimeoutSec() const
+{
+    const int v = m_settings.value(QStringLiteral("standby.timeoutSec"), 180).toInt();
+    return qBound(10, v, 3600);
+}

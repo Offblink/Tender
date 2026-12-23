@@ -23,6 +23,8 @@ public:
     static constexpr int KeyC = 0x43;
     static constexpr int KeyD = 0x44;
     static constexpr int KeyE = 0x45;
+    static constexpr int KeyF = 0x46;
+    static constexpr int KeyL = 0x4C;
     static constexpr int KeyS = 0x53;
     static constexpr int KeyR = 0x52;
     static constexpr int KeyT = 0x54;

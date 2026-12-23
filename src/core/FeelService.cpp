@@ -10,7 +10,9 @@
 #include "core/FeelService.h"
 
 #include "core/FileManagerService.h"
+#include "core/FeelMediaEngine.h"
 #include "core/FeelStore.h"
+#include "core/OcrService.h"
 #include "core/Settings.h"
 
 #include <QCryptographicHash>
@@ -20,8 +22,10 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QImage>
+#include <QImageReader>
 #include <QPainter>
 #include <QKeySequence>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QMetaObject>
 #include <QThreadPool>
@@ -58,6 +62,33 @@ const QStringList &audioExtensions()
         QStringLiteral("ogg"), QStringLiteral("opus"), QStringLiteral("aiff")
     };
     return list;
+}
+
+const QSet<QString> &qtImageFormats()
+{
+    static const QSet<QString> formats = []() {
+        QSet<QString> out;
+        for (const QByteArray &format : QImageReader::supportedImageFormats())
+            out.insert(QString::fromLatin1(format).toLower());
+        return out;
+    }();
+    return formats;
+}
+
+bool qtCanDecodeImage(const QString &path)
+{
+    return qtImageFormats().contains(QFileInfo(path).suffix().toLower());
+}
+
+QString compactForSearch(const QString &text)
+{
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (!c.isSpace())
+            out.append(c);
+    }
+    return out;
 }
 
 QString normalizeSequence(const QString &raw)
@@ -168,6 +199,7 @@ FeelService::FeelService(Settings *settings, QObject *parent)
     , m_settings(settings)
     , m_alive(std::make_shared<std::atomic<bool>>(true))
 {
+    m_ocrPool.setMaxThreadCount(1);
     const QString configDir = Settings::configDir();
     m_thumbDir = QDir(configDir).filePath(QStringLiteral("feel-thumbs"));
     QDir().mkpath(m_thumbDir);
@@ -186,6 +218,48 @@ FeelService::FeelService(Settings *settings, QObject *parent)
             m_store->importLegacyIfNeeded(legacy, marker);
         }
     }
+    m_engine = new FeelMediaEngine(this);
+    connect(m_engine, &FeelMediaEngine::frameChanged, this, &FeelService::frameImageChanged);
+    connect(m_engine, &FeelMediaEngine::positionChanged, this, &FeelService::positionChanged);
+    connect(m_engine, &FeelMediaEngine::durationChanged, this, &FeelService::durationChanged);
+    connect(m_engine, &FeelMediaEngine::durationChanged, this, [this]() {
+        if (!m_currentInfo.isEmpty() && pathsEqual(m_currentInfoPath, m_filePath)) {
+            const qint64 dur = durationMs();
+            bool changed = false;
+            if (m_currentInfo.value(QStringLiteral("durationMs")).toLongLong() != dur) {
+                m_currentInfo.insert(QStringLiteral("durationMs"), dur);
+                changed = true;
+            }
+            const QSize vs = m_engine ? m_engine->videoSize() : QSize();
+            if (vs.isValid()) {
+                const QString res = QStringLiteral("%1 × %2").arg(vs.width()).arg(vs.height());
+                if (m_currentInfo.value(QStringLiteral("resolution")).toString() != res) {
+                    m_currentInfo.insert(QStringLiteral("resolution"), res);
+                    changed = true;
+                }
+            }
+            if (changed)
+                emit currentInfoChanged();
+        }
+    });
+    connect(m_engine, &FeelMediaEngine::stateChanged, this, &FeelService::playbackStateChanged);
+    connect(m_engine, &FeelMediaEngine::stateChanged, this, [this]() {
+        if (!m_engine || m_currentInfo.isEmpty()
+            || !pathsEqual(m_currentInfoPath, m_filePath))
+            return;
+        const QSize vs = m_engine->videoSize();
+        if (!vs.isValid())
+            return;
+        const QString res = QStringLiteral("%1 × %2").arg(vs.width()).arg(vs.height());
+        if (m_currentInfo.value(QStringLiteral("resolution")).toString() == res)
+            return;
+        m_currentInfo.insert(QStringLiteral("resolution"), res);
+        emit currentInfoChanged();
+    });
+    connect(m_engine, &FeelMediaEngine::ended, this, &FeelService::onMediaEnded);
+    connect(m_engine, &FeelMediaEngine::errorOccurred, this, [this](const QString &message) {
+        setError(message);
+    });
     reloadFavorites();
     buildActions();
     loadShortcutOverrides();
@@ -395,7 +469,7 @@ QUrl FeelService::imageUrl() const
 {
     if (m_filePath.isEmpty() || m_mediaKind != QStringLiteral("image"))
         return QUrl();
-    return QUrl::fromLocalFile(m_filePath);
+    return QUrl::fromLocalFile(m_imageFallbackPath.isEmpty() ? m_filePath : m_imageFallbackPath);
 }
 
 void FeelService::setZoom(qreal value)
@@ -584,8 +658,17 @@ void FeelService::rebuildLibrary()
             continue;
         if (!m_searchQuery.isEmpty()) {
             const QString name = item.value(QStringLiteral("name")).toString();
-            if (!name.contains(m_searchQuery, Qt::CaseInsensitive)
-                && !folderName.contains(m_searchQuery, Qt::CaseInsensitive))
+            bool match = name.contains(m_searchQuery, Qt::CaseInsensitive)
+                || folderName.contains(m_searchQuery, Qt::CaseInsensitive);
+            if (!match && m_store) {
+                const QString ocr = m_store->ocrText(
+                    item.value(QStringLiteral("path")).toString(),
+                    item.value(QStringLiteral("mtimeMs")).toLongLong(),
+                    item.value(QStringLiteral("size")).toLongLong());
+                match = compactForSearch(ocr).contains(compactForSearch(m_searchQuery),
+                                                       Qt::CaseInsensitive);
+            }
+            if (!match)
                 continue;
         }
         filtered.append(raw);
@@ -624,10 +707,15 @@ void FeelService::setOcrEnabled(bool value)
         return;
     m_settings->setFeelOcrEnabled(value);
     emit settingsChanged();
-    if (!value && !m_searchQuery.isEmpty()) {
-        m_searchQuery.clear();
-        emit filterChanged();
-        rebuildLibrary();
+    if (!value) {
+        ++m_ocrGeneration;
+        if (!m_searchQuery.isEmpty()) {
+            m_searchQuery.clear();
+            emit filterChanged();
+            rebuildLibrary();
+        }
+    } else {
+        startOcr(m_requestId, m_allMedia, false);
     }
 }
 
@@ -663,12 +751,92 @@ void FeelService::setCurrentFile(const QString &path)
     const int oldRotation = m_rotation;
     m_zoom = 1.0;
     m_rotation = (m_store && !norm.isEmpty()) ? m_store->rotation(norm) : 0;
+    m_imageFallbackPath.clear();
+    if (m_mediaKind == QStringLiteral("image") && !norm.isEmpty() && !qtCanDecodeImage(norm)) {
+        const QFileInfo fi(norm);
+        const QString sig = norm.toLower() + QLatin1Char('|')
+            + QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
+            + QString::number(fi.size()) + QStringLiteral("|view1920");
+        const QString key = QString::fromLatin1(
+            QCryptographicHash::hash(sig.toUtf8(), QCryptographicHash::Sha1).toHex());
+        const QString cachePath = QDir(m_thumbDir).filePath(key + QStringLiteral(".png"));
+        if (QFileInfo::exists(cachePath)) {
+            m_imageFallbackPath = cachePath;
+        } else {
+            const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+            const QString target = norm;
+            QThreadPool::globalInstance()->start([this, alive, target, cachePath]() {
+                const QImage source = FileManagerService::shellThumbnail(target, 1920);
+                if (source.isNull())
+                    return;
+                if (!source.save(cachePath, "PNG"))
+                    return;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, alive, target, cachePath]() {
+                        if (!alive || !alive->load() || !pathsEqual(m_filePath, target))
+                            return;
+                        m_imageFallbackPath = cachePath;
+                        emit currentChanged();
+                    },
+                    Qt::QueuedConnection);
+            });
+        }
+    }
+    if (m_engine) {
+        if (m_mediaKind == QStringLiteral("video") || m_mediaKind == QStringLiteral("audio")) {
+            m_engine->setVolume(mediaVolume());
+            m_engine->setMuted(m_muted);
+            m_engine->setRate(playbackRate());
+            m_engine->open(norm, m_mediaKind == QStringLiteral("video"));
+        } else {
+            m_engine->close();
+        }
+    }
+    reloadBookmarks();
     emit currentChanged();
     if (hadZoom)
         emit zoomChanged();
     if (oldRotation != m_rotation)
         emit rotationChanged();
     emit currentFavoriteChanged();
+    updateCurrentInfoBase();
+    emit currentInfoChanged();
+    if (!norm.isEmpty() && m_mediaKind == QStringLiteral("image")) {
+        const int infoReq = ++m_infoRequestId;
+        const QString target = norm;
+        const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+        QThreadPool::globalInstance()->start([this, alive, infoReq, target]() {
+            QSize size;
+            const QImageReader reader(target);
+            if (reader.canRead())
+                size = reader.size();
+            if (!size.isValid()) {
+                const QImage img = QImage(target);
+                if (!img.isNull())
+                    size = img.size();
+            }
+            if (!size.isValid()) {
+                const QImage thumb = FileManagerService::shellThumbnail(target, 1600);
+                if (!thumb.isNull())
+                    size = thumb.size();
+            }
+            if (!alive || !alive->load() || !size.isValid())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, alive, infoReq, target, size]() {
+                    if (!alive || !alive->load() || infoReq != m_infoRequestId
+                        || !pathsEqual(m_filePath, target))
+                        return;
+                    updateCurrentInfoResolution(target, size);
+                },
+                Qt::QueuedConnection);
+        });
+    }
+    emit playbackStateChanged();
+    emit positionChanged();
+    emit durationChanged();
 }
 
 void FeelService::openPath(const QString &raw)
@@ -904,8 +1072,10 @@ bool FeelService::renameFile(const QString &rawPath, const QString &rawNewName)
             m_libraryPath = newLib;
             emit libraryPathChanged();
         }
-        for (int i = 0; i < m_history.size(); ++i)
-            m_history[i] = rewrite(m_history.at(i));
+        for (HistoryEntry &entry : m_history) {
+            if (!entry.path.isEmpty())
+                entry.path = rewrite(entry.path);
+        }
         const QString newFolder = rewrite(m_folderPath);
         if (newFolder != m_folderPath) {
             m_folderPath = newFolder;
@@ -1344,7 +1514,304 @@ QString FeelService::openSelected()
     return QString();
 }
 
+qint64 FeelService::positionMs() const
+{
+    return m_engine ? m_engine->position() : 0;
+}
+
+qint64 FeelService::durationMs() const
+{
+    return m_engine ? m_engine->duration() : 0;
+}
+
+bool FeelService::playing() const
+{
+    return m_engine && m_engine->playing();
+}
+
+int FeelService::mediaVolume() const
+{
+    return m_settings ? m_settings->feelVolume() : 80;
+}
+
+void FeelService::setMediaVolume(int value)
+{
+    const int v = qBound(0, value, 100);
+    if (m_settings)
+        m_settings->setFeelVolume(v);
+    if (m_engine) {
+        m_engine->setVolume(v);
+        if (v > 0 && m_muted) {
+            m_muted = false;
+            m_engine->setMuted(false);
+            emit mutedChanged();
+        }
+    }
+    emit volumeChanged();
+    emit settingsChanged();
+}
+
+void FeelService::setMediaMuted(bool value)
+{
+    if (m_muted == value)
+        return;
+    m_muted = value;
+    if (m_engine)
+        m_engine->setMuted(value);
+    emit mutedChanged();
+}
+
+double FeelService::playbackRate() const
+{
+    return m_settings ? m_settings->feelSpeed() : 1.0;
+}
+
+void FeelService::setPlaybackRate(double value)
+{
+    const double v = qBound(0.5, value, 2.0);
+    if (m_settings)
+        m_settings->setFeelSpeed(v);
+    if (m_engine)
+        m_engine->setRate(v);
+    emit rateChanged();
+    emit settingsChanged();
+}
+
+QVariantMap FeelService::currentInfo() const
+{
+    return m_currentInfo;
+}
+
+void FeelService::updateCurrentInfoBase()
+{
+    m_currentInfoPath = m_filePath;
+    if (m_filePath.isEmpty()) {
+        m_currentInfo = QVariantMap();
+        return;
+    }
+    const QFileInfo fi(m_filePath);
+    QVariantMap out;
+    out.insert(QStringLiteral("name"), fi.fileName());
+    out.insert(QStringLiteral("path"), QDir::toNativeSeparators(m_filePath));
+    out.insert(QStringLiteral("folder"), QDir::toNativeSeparators(fi.absolutePath()));
+    out.insert(QStringLiteral("size"), static_cast<qlonglong>(fi.size()));
+    out.insert(QStringLiteral("extension"), fi.suffix().toLower());
+    out.insert(QStringLiteral("kind"), m_mediaKind);
+    out.insert(QStringLiteral("modified"), fi.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
+    if (m_engine && m_mediaKind == QStringLiteral("video")) {
+        const QSize vs = m_engine->videoSize();
+        if (vs.isValid())
+            out.insert(QStringLiteral("resolution"),
+                       QStringLiteral("%1 × %2").arg(vs.width()).arg(vs.height()));
+    }
+    m_currentInfo = out;
+}
+
+void FeelService::updateCurrentInfoResolution(const QString &path, const QSize &size)
+{
+    if (!pathsEqual(path, m_filePath) || !size.isValid())
+        return;
+    const QString res = QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
+    if (m_currentInfo.value(QStringLiteral("resolution")).toString() == res)
+        return;
+    m_currentInfo.insert(QStringLiteral("resolution"), res);
+    emit currentInfoChanged();
+}
+
+void FeelService::refreshCurrentInfo()
+{
+    if (m_filePath.isEmpty()) {
+        m_currentInfo = QVariantMap();
+        emit currentInfoChanged();
+        return;
+    }
+    // Avoid touching the media engine from a QML binding: info is served from
+    // the cached map, refreshed asynchronously here.
+    updateCurrentInfoBase();
+    if (m_engine && m_mediaKind != QStringLiteral("image")) {
+        const qint64 dur = durationMs();
+        if (dur > 0)
+            m_currentInfo.insert(QStringLiteral("durationMs"), dur);
+        const QSize vs = m_engine->videoSize();
+        if (vs.isValid()) {
+            m_currentInfo.insert(QStringLiteral("resolution"),
+                                 QStringLiteral("%1 × %2").arg(vs.width()).arg(vs.height()));
+        }
+    }
+    emit currentInfoChanged();
+    if (m_mediaKind == QStringLiteral("image")) {
+        const QString target = m_filePath;
+        const int infoReq = ++m_infoRequestId;
+        const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+        QThreadPool::globalInstance()->start([this, alive, infoReq, target]() {
+            QSize size;
+            const QImageReader reader(target);
+            if (reader.canRead())
+                size = reader.size();
+            if (!size.isValid()) {
+                const QImage img = QImage(target);
+                if (!img.isNull())
+                    size = img.size();
+            }
+            if (!size.isValid()) {
+                const QImage thumb = FileManagerService::shellThumbnail(target, 1600);
+                if (!thumb.isNull())
+                    size = thumb.size();
+            }
+            if (!alive || !alive->load() || !size.isValid())
+                return;
+            QMetaObject::invokeMethod(
+                this,
+                [this, alive, infoReq, target, size]() {
+                    if (!alive || !alive->load() || infoReq != m_infoRequestId
+                        || !pathsEqual(m_filePath, target))
+                        return;
+                    updateCurrentInfoResolution(target, size);
+                },
+                Qt::QueuedConnection);
+        });
+    }
+}
+
+QImage FeelService::frameImage() const
+{
+    return m_engine ? m_engine->currentFrame() : QImage();
+}
+
+void FeelService::togglePlayback()
+{
+    if (!m_engine)
+        return;
+    m_engine->toggle();
+}
+
+void FeelService::seekTo(qint64 ms)
+{
+    if (!m_engine)
+        return;
+    m_engine->seek(ms);
+    emit positionChanged();
+}
+
+void FeelService::cyclePlayMode()
+{
+    const QString cur = playMode();
+    QString next = QStringLiteral("list");
+    if (cur == QStringLiteral("list"))
+        next = QStringLiteral("once");
+    else if (cur == QStringLiteral("once"))
+        next = QStringLiteral("one");
+    else if (cur == QStringLiteral("one"))
+        next = QStringLiteral("shuffle");
+    setPlayMode(next);
+    emit actionTriggered(QStringLiteral("play.mode"));
+}
+
+void FeelService::cyclePlaybackRate(int direction)
+{
+    static const double rates[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
+    const double cur = playbackRate();
+    int idx = 2;
+    for (int i = 0; i < 6; ++i) {
+        if (qAbs(rates[i] - cur) < 0.001)
+            idx = i;
+    }
+    const int step = direction >= 0 ? 1 : -1;
+    for (int tries = 0; tries < 6; ++tries) {
+        idx = (idx + step + 6) % 6;
+        if (m_engine && m_engine->isOpen() && !m_engine->isRateSupported(rates[idx]))
+            continue;
+        setPlaybackRate(rates[idx]);
+        break;
+    }
+    emit actionTriggered(QStringLiteral("play.speed"));
+}
+
+bool FeelService::isRateSupported(double rate) const
+{
+    if (!m_engine || !m_engine->isOpen())
+        return true;
+    return m_engine->isRateSupported(rate);
+}
+
+void FeelService::addBookmark(qint64 posMs, const QString &label)
+{
+    if (!m_store || m_filePath.isEmpty())
+        return;
+    m_store->addBookmark(m_filePath, qMax<qint64>(0, posMs), label);
+    reloadBookmarks();
+    emit actionTriggered(QStringLiteral("play.bookmarkAdded"));
+}
+
+void FeelService::removeBookmark(qint64 id)
+{
+    if (!m_store)
+        return;
+    m_store->removeBookmark(id);
+    reloadBookmarks();
+}
+
+void FeelService::jumpBookmark(qint64 posMs)
+{
+    seekTo(posMs);
+}
+
+void FeelService::reloadBookmarks()
+{
+    m_bookmarks = (m_store && !m_filePath.isEmpty()) ? m_store->bookmarks(m_filePath) : QVariantList();
+    emit bookmarksChanged();
+}
+
+void FeelService::onMediaEnded()
+{
+    const QString mode = playMode();
+    if (mode == QStringLiteral("once")) {
+        if (m_engine) {
+            m_engine->seek(0);
+            m_engine->pause();
+        }
+        emit playbackStateChanged();
+        return;
+    }
+    if (mode == QStringLiteral("one")) {
+        if (m_engine) {
+            m_engine->seek(0);
+            m_engine->play();
+        }
+        return;
+    }
+    if (mode == QStringLiteral("shuffle") && m_playlist.size() > 1) {
+        int idx = m_currentIndex;
+        for (int tries = 0; tries < 20; ++tries) {
+            const int cand = QRandomGenerator::global()->bounded(m_playlist.size());
+            if (cand != m_currentIndex) {
+                idx = cand;
+                break;
+            }
+        }
+        openIndex(idx);
+        if (m_engine)
+            m_engine->play();
+        return;
+    }
+    if (m_playlist.size() > 1) {
+        next();
+        if (m_engine)
+            m_engine->play();
+        return;
+    }
+    if (m_engine) {
+        m_engine->seek(0);
+        m_engine->play();
+    }
+}
+
 void FeelService::openFile(const QString &raw)
+{
+    openFileInternal(raw, true, true);
+}
+
+void FeelService::openFileInternal(const QString &raw, bool pushHistoryEntry, bool navigateLibrary)
 {
     const QString path = normalizePath(raw);
     const QFileInfo fi(path);
@@ -1359,7 +1826,11 @@ void FeelService::openFile(const QString &raw)
     setError(QString());
     m_currentIndex = -1;
     setCurrentFile(path);
-    startScan(fi.absolutePath(), path, false, true, true, true);
+    if (m_engine && (m_mediaKind == QStringLiteral("video") || m_mediaKind == QStringLiteral("audio")))
+        m_engine->play();
+    if (pushHistoryEntry)
+        pushPageHistory(QStringLiteral("play"), path);
+    startScan(fi.absolutePath(), path, false, true, navigateLibrary, false);
 }
 
 void FeelService::openDirectory(const QString &raw)
@@ -1391,10 +1862,41 @@ void FeelService::navigateLibrary(const QString &raw)
     startScan(fi.absoluteFilePath(), QString(), false, true, true, true);
 }
 
+bool FeelService::historyEntryAlive(const QString &section, const QString &path) const
+{
+    if (section == QStringLiteral("library"))
+        return path.isEmpty() ? true : QFileInfo(path).isDir();
+    if (section == QStringLiteral("play"))
+        return !path.isEmpty() && QFileInfo(path).isFile();
+    return true;
+}
+
+void FeelService::pushPageHistory(const QString &section, const QString &path)
+{
+    const QString sec = section.trimmed().toLower();
+    const QString norm =
+        (sec == QStringLiteral("library") || sec == QStringLiteral("play")) && !path.isEmpty()
+            ? normalizePath(path)
+            : QString();
+    if (m_historyIndex >= 0 && m_historyIndex < m_history.size()) {
+        const HistoryEntry &cur = m_history.at(m_historyIndex);
+        if (cur.section == sec && (norm.isEmpty() || pathsEqual(cur.path, norm)))
+            return;
+    }
+    while (m_history.size() > m_historyIndex + 1)
+        m_history.removeLast();
+    m_history.append(HistoryEntry{sec, norm});
+    while (m_history.size() > 50)
+        m_history.removeFirst();
+    m_historyIndex = m_history.size() - 1;
+    emit historyChanged();
+}
+
 bool FeelService::canGoBack() const
 {
     for (int i = m_historyIndex - 1; i >= 0; --i) {
-        if (QFileInfo(m_history.at(i)).isDir())
+        const HistoryEntry &entry = m_history.at(i);
+        if (historyEntryAlive(entry.section, entry.path))
             return true;
     }
     return false;
@@ -1403,7 +1905,8 @@ bool FeelService::canGoBack() const
 bool FeelService::canGoForward() const
 {
     for (int i = m_historyIndex + 1; i < m_history.size(); ++i) {
-        if (QFileInfo(m_history.at(i)).isDir())
+        const HistoryEntry &entry = m_history.at(i);
+        if (historyEntryAlive(entry.section, entry.path))
             return true;
     }
     return false;
@@ -1412,27 +1915,65 @@ bool FeelService::canGoForward() const
 void FeelService::goBack()
 {
     int i = m_historyIndex - 1;
-    while (i >= 0 && !QFileInfo(m_history.at(i)).isDir())
+    while (i >= 0 && !historyEntryAlive(m_history.at(i).section, m_history.at(i).path))
         --i;
     if (i < 0)
         return;
     m_historyIndex = i;
     emit historyChanged();
     setError(QString());
-    startScan(m_history.at(i), QString(), false, true, true, false);
+    const HistoryEntry entry = m_history.at(i);
+    applyHistoryEntry(entry.section, entry.path);
 }
 
 void FeelService::goForward()
 {
     int i = m_historyIndex + 1;
-    while (i < m_history.size() && !QFileInfo(m_history.at(i)).isDir())
+    while (i < m_history.size()
+           && !historyEntryAlive(m_history.at(i).section, m_history.at(i).path))
         ++i;
     if (i >= m_history.size())
         return;
     m_historyIndex = i;
     emit historyChanged();
     setError(QString());
-    startScan(m_history.at(i), QString(), false, true, true, false);
+    const HistoryEntry entry = m_history.at(i);
+    applyHistoryEntry(entry.section, entry.path);
+}
+
+void FeelService::applyHistoryEntry(const QString &section, const QString &path)
+{
+    if (section == QStringLiteral("library")) {
+        emit sectionRequested(section);
+        if (!path.isEmpty() && QFileInfo(path).isDir())
+            startScan(path, QString(), false, true, true, false);
+        return;
+    }
+    if (section == QStringLiteral("play")) {
+        emit sectionRequested(section);
+        if (!path.isEmpty() && QFileInfo(path).isFile() && isMediaPath(path)) {
+            if (!pathsEqual(path, m_filePath)) {
+                openFileInternal(path, false, false);
+            } else if (m_engine
+                       && (m_mediaKind == QStringLiteral("video")
+                           || m_mediaKind == QStringLiteral("audio"))) {
+                m_engine->play();
+            }
+        }
+        return;
+    }
+    emit sectionRequested(section);
+}
+
+void FeelService::recordSectionChange(const QString &section)
+{
+    const QString sec = section.trimmed().toLower();
+    if (sec == QStringLiteral("play"))
+        pushPageHistory(sec, m_filePath);
+    else if (sec == QStringLiteral("library"))
+        pushPageHistory(sec, m_libraryPath.isEmpty() ? m_folderPath : m_libraryPath);
+    else if (sec == QStringLiteral("settings") || sec == QStringLiteral("help"))
+        pushPageHistory(sec, QString());
 }
 
 void FeelService::requestOpenFile()
@@ -1458,6 +1999,9 @@ void FeelService::refresh()
         setError(QStringLiteral("尚未打开文件夹"));
         return;
     }
+    if (m_store)
+        m_store->clearOcrCache();
+    m_forceOcrPending = true;
     const bool sameAsPlayback = !m_folderPath.isEmpty() && pathsEqual(dir, m_folderPath);
     startScan(dir, sameAsPlayback ? m_filePath : QString(), false, true, false, false);
 }
@@ -1494,6 +2038,8 @@ void FeelService::openIndex(int index)
     m_currentIndex = index;
     setError(QString());
     setCurrentFile(path);
+    if (m_engine && (m_mediaKind == QStringLiteral("video") || m_mediaKind == QStringLiteral("audio")))
+        m_engine->play();
     emit currentChanged();
 }
 
@@ -1560,63 +2106,39 @@ void FeelService::openLibraryIndex(int index)
     m_currentIndex = idx;
     setError(QString());
     setCurrentFile(path);
+    pushPageHistory(QStringLiteral("play"), path);
+    if (m_engine && (m_mediaKind == QStringLiteral("video") || m_mediaKind == QStringLiteral("audio")))
+        m_engine->play();
     emit currentChanged();
-}
-
-void FeelService::pushLibraryHistory(const QString &dir)
-{
-    const QString norm = QDir::toNativeSeparators(QDir::cleanPath(dir));
-    if (norm.isEmpty())
-        return;
-    if (m_historyIndex >= 0 && m_historyIndex < m_history.size()
-        && pathsEqual(m_history.at(m_historyIndex), norm)) {
-        return;
-    }
-    while (m_history.size() > m_historyIndex + 1)
-        m_history.removeLast();
-    m_history.append(norm);
-    while (m_history.size() > 50)
-        m_history.removeFirst();
-    m_historyIndex = m_history.size() - 1;
-    emit historyChanged();
 }
 
 void FeelService::startVideoThumbnails(int generation, const QVariantList &media)
 {
     if (media.isEmpty() || m_thumbDir.isEmpty())
         return;
-    QVariantList jobs;
-    for (const QVariant &raw : media) {
-        const QVariantMap item = raw.toMap();
-        if (item.value(QStringLiteral("kind")).toString() != QStringLiteral("video"))
-            continue;
-        const QString path = item.value(QStringLiteral("path")).toString();
-        const QFileInfo fi(path);
-        const QString sig = path.toLower() + QLatin1Char('|')
-            + QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
-            + QString::number(fi.size()) + QStringLiteral("|320x180");
-        const QString key = QString::fromLatin1(
-            QCryptographicHash::hash(sig.toUtf8(), QCryptographicHash::Sha1).toHex());
-        const QString cachePath = QDir(m_thumbDir).filePath(key + QStringLiteral(".png"));
-        QVariantMap job;
-        job.insert(QStringLiteral("path"), path);
-        job.insert(QStringLiteral("cache"), cachePath);
-        job.insert(QStringLiteral("url"), QUrl::fromLocalFile(cachePath).toString());
-        jobs.append(job);
-    }
-    if (jobs.isEmpty())
-        return;
     const std::shared_ptr<std::atomic<bool>> alive = m_alive;
-    QThreadPool::globalInstance()->start([this, alive, generation, jobs]() {
+    const QString thumbDir = m_thumbDir;
+    QThreadPool::globalInstance()->start([this, alive, generation, media, thumbDir]() {
         QVariantList updates;
-        for (const QVariant &v : jobs) {
+        for (const QVariant &raw : media) {
             if (!alive || !alive->load())
                 return;
-            const QVariantMap job = v.toMap();
-            const QString cachePath = job.value(QStringLiteral("cache")).toString();
+            const QVariantMap item = raw.toMap();
+            const QString kind = item.value(QStringLiteral("kind")).toString();
+            const QString path = item.value(QStringLiteral("path")).toString();
+            const bool needsShell = kind == QStringLiteral("video")
+                || (kind == QStringLiteral("image") && !path.isEmpty() && !qtCanDecodeImage(path));
+            if (!needsShell)
+                continue;
+            const QFileInfo fi(path);
+            const QString sig = path.toLower() + QLatin1Char('|')
+                + QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
+                + QString::number(fi.size()) + QStringLiteral("|320x180");
+            const QString key = QString::fromLatin1(
+                QCryptographicHash::hash(sig.toUtf8(), QCryptographicHash::Sha1).toHex());
+            const QString cachePath = QDir(thumbDir).filePath(key + QStringLiteral(".png"));
             if (!QFileInfo::exists(cachePath)) {
-                const QImage source = FileManagerService::shellThumbnail(
-                    job.value(QStringLiteral("path")).toString(), 320);
+                const QImage source = FileManagerService::shellThumbnail(path, 320);
                 if (source.isNull())
                     continue;
                 const QImage scaled = source.scaled(320, 180, Qt::KeepAspectRatioByExpanding,
@@ -1630,8 +2152,8 @@ void FeelService::startVideoThumbnails(int generation, const QVariantList &media
                     continue;
             }
             QVariantMap upd;
-            upd.insert(QStringLiteral("path"), job.value(QStringLiteral("path")));
-            upd.insert(QStringLiteral("url"), job.value(QStringLiteral("url")));
+            upd.insert(QStringLiteral("path"), path);
+            upd.insert(QStringLiteral("url"), QUrl::fromLocalFile(cachePath).toString());
             updates.append(upd);
         }
         if (!alive || !alive->load() || updates.isEmpty())
@@ -1667,9 +2189,70 @@ void FeelService::startVideoThumbnails(int generation, const QVariantList &media
     });
 }
 
+void FeelService::startOcr(int generation, const QVariantList &media, bool force)
+{
+    const int ocrGen = ++m_ocrGeneration;
+    if (!ocrEnabled() || media.isEmpty())
+        return;
+    QHash<QString, QPair<qint64, qint64>> existing;
+    if (!force && m_store)
+        existing = m_store->ocrEntries();
+    QVariantList jobs;
+    for (const QVariant &raw : media) {
+        const QVariantMap item = raw.toMap();
+        if (item.value(QStringLiteral("kind")).toString() != QStringLiteral("image"))
+            continue;
+        const QString path = item.value(QStringLiteral("path")).toString();
+        const qint64 mtimeMs = item.value(QStringLiteral("mtimeMs")).toLongLong();
+        const qint64 size = item.value(QStringLiteral("size")).toLongLong();
+        if (!force && !existing.isEmpty()) {
+            const QString key = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath())).toLower();
+            const auto it = existing.constFind(key);
+            if (it != existing.constEnd() && it->first == mtimeMs && it->second == size)
+                continue;
+        }
+        QVariantMap job;
+        job.insert(QStringLiteral("path"), path);
+        job.insert(QStringLiteral("mtime"), mtimeMs);
+        job.insert(QStringLiteral("size"), size);
+        jobs.append(job);
+    }
+    if (jobs.isEmpty())
+        return;
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    m_ocrPool.start([this, alive, generation, ocrGen, jobs]() {
+        for (const QVariant &v : jobs) {
+            if (!alive || !alive->load() || ocrGen != m_ocrGeneration.load())
+                return;
+            const QVariantMap job = v.toMap();
+            const QString path = job.value(QStringLiteral("path")).toString();
+            const qint64 mtime = job.value(QStringLiteral("mtime")).toLongLong();
+            const qint64 size = job.value(QStringLiteral("size")).toLongLong();
+            const QVariantMap res = OcrService::recognizeFile(path, QStringLiteral("auto"));
+            const QString text =
+                res.value(QStringLiteral("ok")).toBool() ? res.value(QStringLiteral("text")).toString()
+                                                         : QString();
+            QMetaObject::invokeMethod(
+                this,
+                [this, alive, generation, ocrGen, path, mtime, size, text]() {
+                    if (!alive || !alive->load() || ocrGen != m_ocrGeneration.load()
+                        || generation != m_requestId)
+                        return;
+                    if (!m_store)
+                        return;
+                    m_store->setOcrText(path, mtime, size, text);
+                    if (!m_searchQuery.isEmpty())
+                        rebuildLibrary();
+                },
+                Qt::QueuedConnection);
+        }
+    });
+}
+
 void FeelService::startScan(const QString &dir, const QString &selectPath, bool openFirst,
                             bool keepCurrent, bool navigateLibrary, bool pushHistory)
 {
+    ++m_ocrGeneration;
     const int generation = ++m_requestId;
     setLoading(true);
     if (!keepCurrent)
@@ -1707,10 +2290,11 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
     const QVariantList media = result.value(QStringLiteral("media")).toList();
     const QString cleanDir = QDir::toNativeSeparators(QDir::cleanPath(dir));
     if (openFirst && media.isEmpty()) {
+        m_forceOcrPending = false;
         if (navigateLibrary) {
             m_libraryPath = cleanDir;
             if (pushHistory)
-                pushLibraryHistory(cleanDir);
+                pushPageHistory(QStringLiteral("library"), cleanDir);
             m_folders = folders;
             m_allMedia = media;
             emit libraryPathChanged();
@@ -1726,7 +2310,7 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
     if (navigateLibrary) {
         m_libraryPath = cleanDir;
         if (pushHistory)
-            pushLibraryHistory(cleanDir);
+            pushPageHistory(QStringLiteral("library"), cleanDir);
         emit libraryPathChanged();
     }
     const bool shouldLoadQueue =
@@ -1737,6 +2321,9 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
     }
     rebuildLibrary();
     startVideoThumbnails(generation, media);
+    const bool forceOcr = m_forceOcrPending;
+    m_forceOcrPending = false;
+    startOcr(generation, media, forceOcr);
     setError(QString());
 
     if (!selectPath.isEmpty()) {
@@ -1757,7 +2344,10 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
         }
     } else if (openFirst) {
         m_currentIndex = 0;
-        setCurrentFile(m_playlist.first().toMap().value(QStringLiteral("path")).toString());
+        const QString first = m_playlist.first().toMap().value(QStringLiteral("path")).toString();
+        setCurrentFile(first);
+        if (pushHistory)
+            pushPageHistory(QStringLiteral("play"), first);
     } else {
         m_currentIndex = -1;
         if (!keepCurrent)
@@ -1787,7 +2377,7 @@ void FeelService::buildActions()
          QStringLiteral("退出全屏 / 关闭浮层"), QStringLiteral("Esc"), true},
 
         {QStringLiteral("play.toggle"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("播放 / 暂停"), QStringLiteral("Space"), false},
+         QStringLiteral("播放 / 暂停"), QStringLiteral("Space"), true},
         {QStringLiteral("play.seekBack"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("快退（非视频为上一个）"), QStringLiteral("Left"), true},
         {QStringLiteral("play.seekForward"), QStringLiteral("播放"), QStringLiteral("play"),
@@ -1797,19 +2387,19 @@ void FeelService::buildActions()
         {QStringLiteral("play.next"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("下一个"), QStringLiteral("Ctrl+Right"), true},
         {QStringLiteral("play.volumeUp"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("音量 +"), QStringLiteral("Up"), false},
+         QStringLiteral("音量 +"), QStringLiteral("Up"), true},
         {QStringLiteral("play.volumeDown"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("音量 -"), QStringLiteral("Down"), false},
+         QStringLiteral("音量 -"), QStringLiteral("Down"), true},
         {QStringLiteral("play.mode"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("切换播放模式"), QStringLiteral("M"), false},
+         QStringLiteral("切换播放模式"), QStringLiteral("M"), true},
         {QStringLiteral("play.speedDown"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("减速"), QStringLiteral("["), false},
+         QStringLiteral("减速"), QStringLiteral("["), true},
         {QStringLiteral("play.speedUp"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("加速"), QStringLiteral("]"), false},
+         QStringLiteral("加速"), QStringLiteral("]"), true},
         {QStringLiteral("play.favorite"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("收藏"), QStringLiteral("E"), true},
         {QStringLiteral("play.bookmark"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("添加书签"), QStringLiteral("B"), false},
+         QStringLiteral("添加书签"), QStringLiteral("B"), true},
         {QStringLiteral("play.drawer"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("播放列表"), QStringLiteral("I"), true},
         {QStringLiteral("play.delete"), QStringLiteral("播放"), QStringLiteral("play"),
@@ -1827,10 +2417,10 @@ void FeelService::buildActions()
 
         {QStringLiteral("lib.refresh"), QStringLiteral("资料库"), QStringLiteral("library"),
          QStringLiteral("刷新"), QStringLiteral("F5"), true},
-        {QStringLiteral("lib.back"), QStringLiteral("资料库"), QStringLiteral("library"),
-         QStringLiteral("返回"), QStringLiteral("Alt+Left"), true},
-        {QStringLiteral("lib.forward"), QStringLiteral("资料库"), QStringLiteral("library"),
-         QStringLiteral("前进"), QStringLiteral("Alt+Right"), true},
+        {QStringLiteral("lib.back"), QStringLiteral("资料库"), QStringLiteral("global"),
+         QStringLiteral("上一页"), QStringLiteral("Alt+Left"), true},
+        {QStringLiteral("lib.forward"), QStringLiteral("资料库"), QStringLiteral("global"),
+         QStringLiteral("下一页"), QStringLiteral("Alt+Right"), true},
         {QStringLiteral("lib.move"), QStringLiteral("资料库"), QStringLiteral("library"),
          QStringLiteral("移入文件夹"), QStringLiteral("F7"), true},
         {QStringLiteral("lib.search"), QStringLiteral("资料库"), QStringLiteral("library"),
@@ -1978,9 +2568,13 @@ void FeelService::invokeAction(const QString &id)
         next();
         return;
     }
+    if (id == QStringLiteral("play.toggle")) {
+        togglePlayback();
+        return;
+    }
     if (id == QStringLiteral("play.seekBack")) {
         if (m_mediaKind == QStringLiteral("video")) {
-            emit actionTriggered(id);
+            seekTo(qMax<qint64>(0, positionMs() - seekStepSec() * 1000LL));
             return;
         }
         previous();
@@ -1988,10 +2582,41 @@ void FeelService::invokeAction(const QString &id)
     }
     if (id == QStringLiteral("play.seekForward")) {
         if (m_mediaKind == QStringLiteral("video")) {
-            emit actionTriggered(id);
+            const qint64 dur = durationMs();
+            qint64 target = positionMs() + seekStepSec() * 1000LL;
+            if (dur > 0)
+                target = qMin(target, dur);
+            seekTo(target);
             return;
         }
         next();
+        return;
+    }
+    if (id == QStringLiteral("play.volumeUp")) {
+        setMediaVolume(mediaVolume() + volumeStepPct());
+        emit actionTriggered(id);
+        return;
+    }
+    if (id == QStringLiteral("play.volumeDown")) {
+        setMediaVolume(mediaVolume() - volumeStepPct());
+        emit actionTriggered(id);
+        return;
+    }
+    if (id == QStringLiteral("play.mode")) {
+        cyclePlayMode();
+        return;
+    }
+    if (id == QStringLiteral("play.speedDown")) {
+        cyclePlaybackRate(-1);
+        return;
+    }
+    if (id == QStringLiteral("play.speedUp")) {
+        cyclePlaybackRate(1);
+        return;
+    }
+    if (id == QStringLiteral("play.bookmark")) {
+        if (m_filePath.length() > 0 && m_mediaKind != QStringLiteral("image"))
+            emit actionTriggered(id);
         return;
     }
     if (id == QStringLiteral("play.rotateLeft")) {

@@ -1,86 +1,172 @@
-# Feel 原生重写 · HANDOFF（2026-12-23 第二轮会话收尾）
+# Feel 原生重写 · HANDOFF（2026-12-24 第四轮：待机 / UI 反馈）
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
+## 2026-12-24 第六轮（已完成并部署，待提交）
+
+- **列表循环/手动切视频崩溃（最高优先）已修**：根因是共享 D3D11 设备未开多线程保护（`ID3D10Multithread::SetMultithreadProtected(TRUE)`）+ 频繁 `Shutdown`/重建 Media Engine 触发硬件解码线程崩溃（栈在 DXVA/ D3D 驱动，堆损坏 0xC0000374 / AV 0xC0000005）。修法：设备开多线程保护；`FeelMediaEngine::open` 复用同一 `IMFMediaEngine`（`SetSource` 换源，不再每次 Shutdown 重建）；事件带代次丢弃过期事件；`close()`/`tick()` 加 shuttingDown 守卫；`seenPlaying` 防过期 ENDED；补 `Load()`。验证：`TenderTests feelMediaEngineSwitchProbe`（env `FEEL_SWITCH_PROBE_MEDIA=<多视频目录>`）12 次手动切换 + 自动续播 6/6 轮通过。
+- **文件信息 tab 卡死**：`currentInfo` 改为缓存 map（不再在 QML binding 里调 MF `GetDuration`/阻塞），`refreshCurrentInfo()` 异步取分辨率（QImageReader/Shell 回退），时长/视频分辨率随信号更新；打开/切换 tab 不再卡。
+- **大目录返回慢**：缩略图准备（stat/哈希/shell）与缩略图生成整体移入 worker；OCR 缓存检查改为一次 `FeelStore::ocrEntries()` 查询（不再每张图一条 SQLite）；扫描仍 worker + requestId 丢弃过期结果。
+- **抽屉滚轮穿透**：drawer 背景加 `acceptedButtons: Qt.NoButton` 的 MouseArea 吞掉 wheel；列表自身仍可滚。
+- **上一页/下一页页面历史**：`FeelService` 历史改为统一 `{section, path}` 页面栈（≤50）：导航文件夹/打开文件/打开卡片/切 section 入栈；`goBack/goForward` 恢复页面并 `sectionRequested`；goback/goForward 跳过失效路径；资料库与播放页箭头 tooltip 改「上一页/下一页 (Alt+←/→)」；Alt+←/→ 统一走页面历史；`recordSectionChange` 由 QML `setSection` 调用（历史恢复不再入栈）。旧目录历史单测已改写为页面历史语义。
+- **重命名对齐资源管理器**：卡片与标题输入框居中 + `clip: true`（短名居中、长名不溢出）；Return/Enter 提交、Esc 取消（改用 `Keys.onReturnPressed/onEnterPressed/onEscapePressed`）；失焦或点空白/其他控件**提交**（不再丢弃编辑）；激活时选中主文件名（不含扩展名）；工具栏按钮点击也提交。`renameCancelArea` 保留但改为提交。
+- **卡片文件名溢出**：`Text.WrapAnywhere` + `clip: true`（两行省略）。
+- **tooltip 出界**：`FeelToolButton` tooltip 与排序 tooltip 按窗口边界 clamp，并自动上下翻转。
+- **模式/倍速改上弹列表**：点击弹列表选中（单次/列表/单曲/随机；0.5–2.0×，不支持的档位禁用）；`M`/`[`/`]` 保留；点外部关闭。
+- **音量图标滚轮**：`FeelToolButton` 新增 `wheeled(delta)`；音量按钮悬停滚轮 ±`volumeStepPct` 并显示 OSD，调音量自动解除静音。
+- **全屏可见退出**：全屏时右上角显示退出全屏按钮（保留 F/Esc/双击）。
+- **Toast 上移**：播放态底部偏移避开 mediaBar（122）/ imageBar（76）。
+- **资源管理器 WebP 缩略图**：`FileManagerService` 对 `thumbnailEligible` 但 Qt 不能解码的图片（webp/tif 等）不再直接 `iconFile`（Qt 无 qwebp 插件），改走与视频相同的异步 `shellThumbnail` → `IconStore` 路径（自定义图标恢复路径同步）。已在隔离配置抓图确认 `photo.webp` 卡片显示缩略图。
+- **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`。
+
+## 上一轮反馈清单（2026-12-24 第五轮，已在第六轮完成；留档）
+
+用户截图逐条反馈，下一轮第一优先做这些（按严重度）：
+
+1. **列表循环切下一个视频直接卡死**（稳定性最高优先）：`list` 模式自动/手动切下一项卡死；查 `FeelMediaEngine` 关闭旧源/打开新源 + MF 事件/帧泵线程死锁、`openIndex` 同步阻塞、`Shutdown`；连续切 10+ 视频真机验收。
+2. **抽屉 → 文件信息 一点就卡**（IMG11）：文件信息 tab 未真正可用/同步阻塞；改异步 stat/probe，不得卡主线程；文件名/路径/大小/类型/时间/分辨率/时长。
+3. **滚动事件穿透**（IMG24）：播放列表/书签/文件信息抽屉内滚轮不消费，滚动/缩放穿透到背后播放页；抽屉必须吞掉 wheel（`wheel.accepted=true`/拦截）。
+4. **返回/前进箭头语义改为「上一页 / 下一页」**（IMG13/14；资料库与播放页都改）：不是上一级目录/目录历史，而是浏览页历史；tooltip、Alt+←/→、`playToolbar` 两箭头一起改。
+5. **重命名输入溢出 + 点空白不退出**（IMG15）：超长文件名不得画出输入框圆角；点击输入框外空白必须取消重命名（用户实测仍不返回，查 overlay 命中与事件传播）。
+6. **资料库卡片文件名溢出**（IMG17）：长文件名溢出卡片圆角/边界；需省略/裁剪（含选中/hover）。
+7. **悬停 tooltip 出界/溢出全修**（IMG18/21/22）：资料库返回/前进、书签按钮、底部媒体控制条整行、图片工具栏返回/前进；统一按窗口边界 clamp 或改为上方显示，不挡/不被裁。
+8. **大目录返回加载慢**：参考旧 Feel 优化（worker 扫描 + requestId 丢过期结果、GridView 虚拟化、一次性灌 model、缩略图/OCR 异步增量、不在 UI 线程做 IO/stat）；1200+ 项返回目录不能冻结。
+9. **模式/倍速改上弹列表**（IMG19/20）：`单曲`、`1.0×` 点击不再循环切换，改弹出列表选中（不支持的倍速禁用）；`M`/`[`/`]` 保留。
+10. **音量图标滚轮直接调音量**（IMG23）：悬停音量图标滚轮 ±volumeStepPct 并显示 OSD；调音量解除静音。
+11. **全屏退出不只 Esc**（IMG12）：加可见退出按钮/移到边缘显示按钮或双击/F 切换等（保留 Esc）。
+12. **Toast 上移**（IMG16）：收藏等 toast 再上移一点，别压 `1 / 1259` 底部文本。
+13. 备注：临时测试热键已改为 `Win+F` 打开 Feel（原 Win+Shift+F；第五轮可移除）；`Win+Shift+L` 为 Tender 待机切换。
+
 ## 0. 仓库与工作区状态（先读）
 
-- 仓库：`C:/Users/37549/Desktop/Vibe Coding/useful/Tender`，`main` HEAD = `5c003a3385`（已推 origin/main）。
-- 本轮已提交并部署到 `dist` 的 5 个提交（均在 `3afad27` 之上）：
-  1. `a2ca7d6` 资料库卡片网格 + 缩略图、`StageEmptyState`、回收站删除/确认弹层、图片工具栏独立 strip、页间方向滑入动画、独立 Feel 图标、开始屏删 Feel 卡片；顶栏 tabs 重叠修复。
-  2. `058bc9c` 资料库筛选行（全部/图片/视频/音频/收藏 chips、扩展名下拉、搜索框 Ctrl+F）、`openLibraryIndex`（队列=筛选结果）、`FeelStore`（feel.db：favorites/bookmarks/rotation/ocr_cache + 旧 `%APPDATA%\Feel\feel.db` 一次性只读导入，TENDER_CONFIG_DIR 下跳过）、收藏（E/♥/收藏筛选）、旋转持久化、重命名（标题/卡片内联、校验、DB 路径迁移、当前文件重开、toast）；新增 `--feel-section` CLI。
-  3. `57fe964` `qml/components/FeelIcon.qml` 手绘 Canvas 图标集 + 顶栏/工具栏/排序/空态/卡片 hover 全部图标按钮（带 tooltip/键帽提示）。
-  4. `874d13e` 文件夹卡（一级子目录、跳过隐藏属性、同排序、恒在前、FileGlyph）、`libraryPath` 权威目录 + 历史栈(≤50) + 返回/前进(Alt+←/→) + 面包屑（左侧截断「…」不可点）、打开文件夹 picker 改为导航资料库、空态四态、选择模式（顶部已选 N/全选/移入/删除/取消、Ctrl+单击、1D 涂抹加选/减选/回拖缩回、Esc 退出）、多选回收站删除、移入 F7（同名 `name (2).ext`、同目录跳过、禁止移入子孙、跨盘 SHFileOperation 兜底、feel.db 前缀迁移）、快捷键按页面 context 门控；新增 `--feel-selection` CLI。
-  5. `5c003a3` 视频首帧缩略图（worker + `FileManagerService::shellThumbnail(320)`，磁盘缓存 `<config>/feel-thumbs/<sha1(path|mtime|size|320x180)>.png`；卡片视频显示缩略图、音频固定 ♪）。
-- 线上 `dist/Tender.exe` = 第 5 条（缩略图）的部署（sha256 `677F8F292EA7B2E929514A0E22289E722477AF878ECEAC1B9DC2E10751383037`），**不包含任务 8 WIP**。
-- 工作区未提交 WIP = **任务 8（feel.db OCR + 播放引擎 + 书签 + 改绑 UI）**，全部未验证/未部署：
-  - 新增：`src/core/FeelMediaEngine.{h,cpp}`、`src/shell/FeelVideoItem.{h,cpp}`
-  - 修改：`CMakeLists.txt`（加上述源 + TenderTests 加 FeelMediaEngine）、`src/main.cpp`（`qmlRegisterType<FeelVideoItem>("Tender",1,0,"FeelVideoItem")`）、`src/core/FeelStore.{h,cpp}`（`hasOcrEntry`）、`src/core/FeelService.{h,cpp}`（OCR 调度/缓存/搜索、播放引擎、书签、音量/静音/倍速、播放模式、currentInfo、自动播放、action 路由）、`qml/components/FeelIcon.qml`（+play/pause/volume/muted/bookmark）、`qml/pages/FeelPage.qml`（视频层 FeelVideoItem、音频舞台、底部 mediaBar 进度/播放/模式/倍速/书签/音量、书签弹窗、抽屉三 tab（播放列表/书签/文件信息）、音量 OSD、帮助页键帽点击改绑 + 捕获遮罩）。
-  - 验证状态：`TenderTests` 在加入引擎事件常量修复后编过、`feelServiceOpenQueueAndViewState` 通过；**加入播放方法/书签/OCR 后的 TenderTests 未重跑**；peer 的 10:38 构建日志显示 FeelMediaEngine/FeelVideoItem/FeelPage 均编译无错，但两次构建因工具 30 分钟超时被中断、未完成链接；`qmllint` 对 FeelPage/FeelIcon 无语法错误；**运行时播放/OCR/改绑全部未实测**。
-- **其他会话（agent pid 28924）在同一工作区有未提交改动，禁止动/禁止提交**：`qml/StartScreen.qml`、`src/core/AppRegistry.cpp`、`src/core/FileShellWatcher.{h,cpp}`、`src/shell/ShellController.cpp`（`setRedirectHandler` 相关）。提交时用 eval `commit` 的 `only()` 只选 Feel 文件；`src/shell/ShellController.cpp` 目前未提交部分属于对方（我们对其的 Feel 改动已在 `874d13e` 提交）。
-- 并发构建注意事项：机器上可能同时有 peer 的 cmake/cl 构建；共享 build 目录，别并行构建。peer 在 `C:\tmp\scratch\tender-todos\app` 跑的 Tender 实例与本项目 dist 无关；部署脚本 `C:/tmp/scratch/feel-verify/deploy.ps1` 已改为只杀 `dist\Tender.exe`（不再杀所有 Tender）。
-- 构建很慢的原因：`CMakeLists.txt` 或任何 qml 文件改动会触发全量 qmlcachegen/unity 编译（本机实测 15–26 分钟，工具默认超时会被杀）；`--target Tender` 与 `--target TenderTests` 分开跑，命令超时设 ≥1800s。只改 C++ 后端时先用 `--target TenderTests`（约 1 分钟）。
+- 仓库：`C:/Users/37549/Desktop/Vibe Coding/useful/Tender`。
+- `main` HEAD = `a5c1c59`（peer 已提交的 capture/start 修复链在 `0d00a21` 之上）。
+- **工作区未提交 WIP = 任务 8 全部 Feel 改动 + 2026-12-23 晚/24 轮修复待机与 UI**（均未 commit、未 push）：
+  - 新增：`src/core/FeelMediaEngine.{h,cpp}`、`src/shell/FeelVideoItem.{h,cpp}`、`qml/StandbyWindow.qml`。
+  - 修改：`CMakeLists.txt`、`src/main.cpp`、`qml/components/FeelIcon.qml`、`qml/pages/FeelPage.qml`、`src/core/FeelService.{h,cpp}`、`src/core/FeelStore.{h,cpp}`、`src/core/Settings.{h,cpp}`、`src/shell/HotkeyState.{h,cpp}`、`src/shell/HotkeyHook.{h,cpp}`、`src/shell/ShellController.{h,cpp}`、`tests/test_core.cpp`、`docs/HANDOFF-FEEL.md`、`docs/SPEC-FEEL.md`。
+- **dist 状态**：`dist/Tender.exe` 与 `build/release/Release/Tender.exe` 同 sha256 = `381f10f44bc7b89ff6a3d5ddcd20c867e70babcc54829fe1b4943c37abc6e17d`（本会话 deploy，PID 16000；含全部未提交 WIP + 待机 + 滚轮修正 + 测试热键改 Win+F；**未推远端**）。
+- 构建/部署前仍按旧规矩：先确认无 `cmake/cl.exe` 在跑，共享 build 目录不并行。
 
-## 1. 本轮已实现（对照 SPEC）
+## 1. 本轮验证与修复（2026-12-23 第三轮）
 
-- §5.3 资料库：网格/文件夹卡/面包屑/历史/筛选/排序/搜索（OCR∪文件名∪目录名）、收藏、重命名、删除（回收站，单/多选）、选择模式/涂抹多选、移入 F7、空态四态、右键菜单**未做**（菜单项：打开/移入/重命名/删除）。
+已完成并**实测**：
+
+1. **视频黑屏 / 时长 0:00（根因修复）**
+   - 现象：`FeelMediaEngine` 打开 clip.mp4 窗口全黑、时长 0:00（`FeelProbe` M0 对同一文件正常）。
+   - 根因：`FeelMediaEngine::Impl::ensureGraphics()` 缺 `MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)`（M0 `FeelProbe` 有）。
+   - 修复：`FeelMediaEngine.{h,cpp}` 加 `mfInit` 标志，`ensureGraphics` 调 `MFStartup`，析构 `MFShutdown()`。
+   - 验证：Scratch 打开 clip.mp4，视频出帧（蓝底白块）、进度 0:01/0:02、播放/暂停按钮正确；Space 暂停、Right 快进 seek、Down 音量（OSD 75%）、`]` 倍速（toast 1.25×）、`B` 书签弹窗均已实测。
+2. **资料库卡片 hover 按钮闪动 + 圆角裁切（用户反馈）**
+   - 根因：`visible: cardMouse.containsMouse` 在指针进入子按钮（renameMouse/deleteMouse）时父 MouseArea 失去 hover → Row 隐藏 → 指针又落回卡片 → 无限闪；卡片圆角半径 28，按钮边距 8 落在圆角外。
+   - 修复：`card.hovered` 合并 `cardMouse/renameMouse/deleteMouse/favMouse` 的 containsMouse；hover Row 与收藏按钮边距 8 → 12。
+   - 验证：真实指针悬停卡片→移入重命名按钮，1 秒后按钮仍显示（不闪），圆钮完整在圆角内。
+3. **资料库重命名 UI（用户反馈：“首先居中，其次只改下面”）**
+   - 修复：`qml/pages/FeelPage.qml` 标题栏输入框仅在 `page.section !== "library"` 显示；资料库下标题文本点击重命名禁用（`enabled: ... && page.section !== "library"`）；卡片内 `cardRenameInput` 改 `verticalAlignment: TextInput.AlignVCenter`。
+   - 验证：资料库点卡片重命名 → 标题栏保持普通文本 `clip.mp4`，仅卡片内联输入框出现且文字垂直居中。
+4. **OCR 中文搜索匹配**
+   - 现象：WinRT OCR（zh-Hans-CN）返回中文带字间空格（`测 试 图 片 你 好 世 界`），直接 `contains("测试图片")` 不命中。
+   - 修复：`FeelService.cpp` 加 `compactForSearch()`（去所有空白），OCR 匹配时对 OCR 文本与 query 都去空白后 `contains(..., Qt::CaseInsensitive)`。
+   - 验证：`--ocr-probe` 对 `C:/tmp/scratch/feel-verify/ocr-media/ocr_test.png` 识别成功（431ms，zh-Hans-CN）；Feel 资料库搜索“测试图片”保留该卡片、搜索“不存在xyz”→ 0/1 且“没有匹配的项目”。`feel.db` `ocr_cache` 确认写入 raw 文本。
+5. **WebP（用户指出没加待办）**
+   - 事实：本机 Qt 6.8.3 安装**没有 qwebp 插件**（`C:/Qt/6.8.3/msvc2022_64/plugins/imageformats` 仅 gif/ico/jpeg/svg，dist 同）；`QImage::load("photo.webp")` 失败；Windows WIC（WPF BitmapImage）可正常解码 webp。
+   - 修复：`FeelService.cpp` 用 `QImageReader::supportedImageFormats()` 判断 Qt 不支持的图片扩展名（webp/avif/heic/tif 等）：缩略图 worker 从“仅 video”扩展为“video + Qt 不可解码 image”，走 `FileManagerService::shellThumbnail(path, 320)` 写 `feel-thumbs/<sha1>.png`；播放页 `setCurrentFile` 对不可解码图片异步 `shellThumbnail(path, 1920)` 写 PNG 缓存，`imageUrl()` 返回该缓存路径（`m_imageFallbackPath`）。
+   - 验证：`webp-media/photo.webp`（PIL 生成）播放页正常显示蓝矩形+橙圆；资料库卡片显示缩略图。
+6. **播放页滚轮缩放（用户反馈“没响应鼠标滚轮”）**
+   - 现状代码：`canvasMouse`/`videoMouse` 的 `onWheel` 同时取 `angleDelta` 与 `pixelDelta`（先 y 后 x），并设 `wheel.accepted = true`。
+   - 实测：真实桌面点击激活 canvas 后滚轮 → 诊断 toast 显示 `wheel -120/0`，视频 `scale` 生效（已移除诊断 toast/console.log）。**注意**：`MouseArea.onWheel` 依赖真实 hover（`contains`）；合成 `WM_MOUSEWHEEL`/`scroll` 在窗口未激活/光标未进入时不会触发。最后对图片页做桌面注入的一次复测仍显示 100%（同一次会话窗口被用户同时操作/焦点竞争，未定论）→ 下轮先干净复验一次图片滚轮。
+   - 踩坑：把 `WheelHandler` 挂在 canvas 或 page root 都收不到（会被上方 MouseArea 吞 wheel）；不要改回该方案。
+7. **构建/测试**
+   - `cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8` 成功（最后一次全量 QML 编译 12:42，exe 12:47 仍在 build）。
+   - `ctest --preset windows-msvc-release -R core --output-on-failure`：在修复 `play.toggle` 断言后通过（1/1，60.58s，131 tests passed + 之前唯一失败项已修）。**webp/rename/wheel 改动之后只重新编译了 Tender/TenderTests，未再跑全量 ctest**；下轮提交前建议再跑一次。
+   - 已有失败项提醒：`fileManagerF5Actions` 在锁屏/无剪贴板会话可能失败（环境相关 pre-existing）。
+
+## 1-A. 2026-12-23 晚 ~ 12-24 轮：Tender 待机 + UI 修正（已完成、已 deploy，未提交）
+
+1. **Windows 黑屏/鼠标不恢复根因**：注册表 `HKCU\Control Panel\Desktop` 中 `ScreenSaveActive=1`、`ScreenSaveTimeOut=180`、`SCRNSAVE.EXE=scrnsave.scr`（纯黑旧屏保）。已手工关掉（`ScreenSaveActive=0`）；Tender 启动时 `disableWindowsScreensaver()` 关闭系统屏保、退出时按原值恢复。
+2. **Tender 自有待机 `StandbyWindow.qml`**（`standbyWindow`）：
+   - 自动进入：`ShellController::onStandbyIdleTick()` 每秒 `GetLastInputInfo`，闲置 ≥ `standby.timeoutSec`（默认 180，`config.ini` 可调；`standby.enabled` 可关）；全屏前台应用、录屏/截图 overlay、铜雀锁定、Away 活动时跳过。
+   - 手动：全局热键 `Win+Shift+L`（`HotkeyState`/`HotkeyHook` → `standbyTapped`）切换；托盘右键菜单「进入待机」。
+   - 退出：`Win+Shift+L` 或用时 30ms 轮询 `GetLastInputInfo` 与光标位移（≥4px）→ `exitStandby()`；点击表面同样退出；进入后 400ms 宽限防热键松键误退。
+   - 黑幕显示时钟/日期/提示，期间持 `ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED`（显示器和系统不真睡，恢复=瞬时隐藏窗口）。
+   - 实测：deploy 后闲置自动显示 `Tender 待机` 窗口；注入一次鼠标移动后 0.2s 内 `vis=False`。
+3. **Feel 上一轮 UI 修正（已 deploy）**：
+   - 资料库删「资料库」大标题，返回/前进+面包屑行移顶部；排序图标下移筛选行右侧，扩展名菜单并入排序菜单。
+   - 卡片重命名 `TextInput` 改 `anchors.verticalCenter`（不再 `anchors.fill` 依赖 `verticalAlignment`）；资料库 section 新增 `renameCancelArea`（z 200）点输入框外取消改名；卡片输入失焦改 `cancelRename()`。
+   - 地址栏行 `z:6` 修 tooltip 被 chips 压住；图片工具栏左侧加返回/前进目录按钮；`lib.back/forward` context 改 `global`（播放页也响应 Alt+←/→）。
+   - **滚轮缩放根因**：QML 调 `Feel.setZoom(...)`（Q_PROPERTY WRITE setter 非 Q_INVOKABLE）失败；改为 `Feel.zoomIn()/zoomOut()`（图片/视频两处）。
+4. **验证**：`cmake --build --preset windows-msvc-release --target Tender` 成功；`TenderTests` 成功；`ctest -R core` → 131 passed，1 failed = 已知环境项 `fileManagerF5Actions()`（CutRole 剪贴板）。Standby 窗口可见→鼠标移动退出已实测；其它 UI 未前台目检（用户要求）。
+5. 临时测试热键：打开 Feel 已由 `Win+Shift+F` 改为 **`Win+F`**（`HotkeyState`/`HotkeyHook`/`ShellController`），下一轮可移除。
+
+## 2. 已实现功能（对照 SPEC，截至当前 WIP）
+
+- §5.3 资料库：卡片网格+缩略图（含 webp 等 shell 回退）、文件夹卡、面包屑+历史栈（≤50）返回/前进 Alt+←/→、筛选行（chips/扩展名/搜索 Ctrl+F）、OCR∪文件名∪目录名搜索、收藏、重命名（仅卡片内联输入）、回收站删除（单/多选）、选择模式/涂抹多选、移入 F7、空态四态。右键菜单**未做**。
 - §5.4 设置：跳转步长/音量步长/默认播放模式/OCR 开关/直接删除；日志按钮**未做**。
-- §5.6 快捷键：`lib.back/forward/move/search/open/selectAll/rename/delete` 已 implemented；播放动作（toggle/seek/volume/mode/speed/favorite/bookmark）已 implemented；按 page context (`global`/`play`/`library`) 启用，编辑文本/弹窗/捕获态时只留 Esc。
-- §5.7 OCR：`OcrService::recognizeFile` 在 1 线程 OCR pool 串行跑（generation 取消）；只跑图片；缓存 `ocr_cache(path,mtime,size,text)`；search 匹配 OCR 文本；F5 清 `ocr_cache` 强制重跑；OCR 关闭时清空 search/取消任务。未实测 WinRT 中文识别。
-- §5.2 播放（WIP）：Media Foundation Media Engine frame-server（D3D11 + DXGI manager + TransferVideoFrame → QImage → `FeelVideoItem` QQuickPaintedItem）；打开音视频自动播放；Space 播放/暂停；视频 ←/→ seekStepSec；非视频 ←/→ 上/下一个；↑/↓ 音量；M 模式循环（once/list/one/shuffle，ended 逻辑在 `onMediaEnded`）；[ / ] 倍速（跳过 `IsPlaybackRateSupported=false` 的档位，FLAC >1x 自动跳过）；E 收藏；B 书签弹窗；滑块拖动 seek（拖动中不跟随旧 position）；音量/静音 + OSD；视频单击延迟 230ms 播放/暂停、双击全屏；滚轮/=/- 缩放、拖拽平移、旋转与缩放应用于视频 item；抽屉三 tab（播放列表/书签/文件信息）。
-- §5.5 帮助：分组快捷键表、键帽点击进入捕获（Esc 取消、修饰键不提交、冲突保持捕获并 toast 错误）、成功后 `feel.shortcuts` 持久化并刷新。
+- §5.6 快捷键：资料库/全局/播放动作均已 implemented，按 page context 门控；帮助页键帽点击改绑 + 捕获遮罩。
+- §5.7 OCR：1 线程 OCR pool 串行、generation 取消、只跑图片、`ocr_cache(path,mtime,size,text)`、F5 清缓存、关闭 OCR 清 search/取消任务、中文空白归一化搜索。WinRT 中文识别已实测。
+- §5.2 播放：MF Media Engine frame-server（33ms tick → TransferVideoFrame → QImage → FeelVideoItem），MFStartup 已修；自动播放、Space 暂停、视频 ←/→ seekStep、非视频 ←/→ 上下个、↑/↓ 音量、M 模式循环、[/] 倍速（跳不支持档）、E 收藏、B 书签弹窗、滑块 seek、音量/静音 OSD、视频单击 230ms 播放/暂停、双击全屏、滚轮/=/− 缩放、拖拽平移、旋转与缩放作用 videoHolder、抽屉三 tab（播放列表/书签/文件信息）、书签增删跳转。
 
-## 2. 任务 8 剩余缺口 / 未完成 parity
+## 3. 任务 8 剩余缺口 / 未完成 parity
 
-- 播放交互细节：进度条悬停视频预览帧（70ms 防抖 180×132）、长按 ←/→ 临时 0.5×/2×（280ms + GetAsyncKeyState）、倍速/模式下拉菜单（当前点按钮循环切换 + toast）、音量按钮悬停竖向滑块（当前是底栏内联滑块）、书签刻度在进度条上、点击/双击/拖拽阈值精调、`once` 首帧黑帧确认（依赖 FIRSTFRAMEREADY + 泵帧）。
-- 视频旋转渲染：当前 rotation 作用在 videoHolder（QML transform），需实测；音频无视频输出。
-- OCR：需要实测中文图片识别与结果写入/搜索；检查 `OcrService::recognizeFile` 对中文/空格路径。
+- 播放交互细节：进度条悬停视频预览帧（70ms 防抖 180×132）、长按 ←/→ 临时 0.5×/2×（280ms + GetAsyncKeyState）、倍速/模式下拉菜单（当前点按钮循环 + toast）、音量按钮悬停竖向滑块（当前底栏内联滑块）、书签刻度在进度条上、点击/双击/拖拽阈值精调、`once` 首帧黑帧确认（FIRSTFRAMEREADY + 泵帧）、图片滚轮复验。
+- 视频旋转渲染：rotation 作用在 videoHolder（QML transform）需实测；音频无视频输出。
+- OCR：中文/空格路径已测中文图；空格路径未单独测；OcrService 本身对 webp 不支持（QImage.load 失败）——若要 OCR webp 需走 WIC 解码。
 - 日志：`logs/feel.log` 1MiB×3 轮转 + 设置页「打开日志文件/目录」按钮未做。
-- 帮助页已知限制/鼠标触摸板说明可补全；改绑捕获的键名映射（含 `=`/`-`/`[`/`]`）需实测 `QKeySequence::PortableText` 往返。
+- 帮助页已知限制/鼠标触摸板说明可补全；改绑捕获键名映射（`=`/`-`/`[`/`]`）需实测 `QKeySequence::PortableText` 往返。
 - 右键菜单（媒体：打开/移入/重命名/删除；文件夹：重命名/删除）未做。
 - 打开方式链路（openWithExecutable → 第二实例 `feel-open:`）真机端到端未验。
 - README / SPEC 状态更新、M5 全量验收（媒体矩阵/性能/旧 feel.db 导入）未做。
 - 旧 Feel `config.json` 一次迁移（§4.2 键表）未做。
-- 内存 LRU 缩略图 provider/`FeelThumbProvider` 未做（当前 QML Image 缓存 + 磁盘缓存；视频缩略图 320×180 PNG）。
-- 视频/音频播放窗口释放：切文件/删除/重命名/移入前 `setCurrentFile("")` 会 `m_engine->close()`（Shutdown 释放句柄）；需实测占用释放。
+- 内存 LRU 缩略图 provider/`FeelThumbProvider` 未做（当前 QML Image 缓存 + 磁盘缓存；视频/webp 缩略图 320×180 PNG；webp 播放页回退 1920 PNG 缓存）。
+- 窗口释放/占用实测（切文件/删除/重命名/移入前 `setCurrentFile("")` → `m_engine->close()`）未验。
+- 本地库/图片 webp 回退缓存（`feel-thumbs/<sha1>.png` 与 view1920 缓存）无清理策略，旧文件会累积。
 
-## 3. 用户已拍板的 UI/架构规则（后续不要违反）
+## 4. 用户已拍板的 UI/架构规则（后续不要违反）
 
-1. 独立窗口 `FeelWindow`（对齐 FileWindow），不放进开始屏卡片，只保留设置页「扩展工具 · 媒体查看器 · Feel」入口。
-2. 标题栏拖动、8 向 resize、最小化/最大化/关闭、贴边吸附 + Snap Assist、Win+方向键、几何动画统一 `App.animateWindowGeometry(120ms, Expressive.curveMain)` + surface 0.97→1 settle；F 全屏（窗口动画到屏幕可用区、隐藏 chrome），Esc 退全屏 → 关浮层（书签/删除确认/选择模式/抽屉）→ 关窗。
-3. 图标：Feel 独立播放三角图标（`makeFeelWindowIcon` / `FileGlyph kind:"feel"` / taskbar `glyph:feel`）；按钮按 Feel 风格用 `FeelIcon` 图标按钮 + tooltip/键帽提示，不要纯文字按钮；空态用图标+文字 pill 按钮。
-4. 空态：`StageEmptyState` 统一（居中、无灰底边框、一主一次）；不要放不可点击信息卡。
-5. 工具栏：图片工具栏在独立 strip 不遮图；排序图标在资料库标题行右侧；筛选行 chips+扩展名+搜索；顶部打开文件夹只出现一次、刷新在顶栏。
-6. 页间切换：旧页淡出+左移 24，新页淡入+从方向侧 36 滑入，220ms curveMain，240ms 后隐藏旧页；reducedMotion 关闭。
+1. 独立窗口 `FeelWindow`（对齐 FileWindow），不放进开始屏卡片，只保留设置页入口。
+2. 标题栏拖动、8 向 resize、最小化/最大化/关闭、贴边吸附 + Snap Assist、Win+方向键、几何动画统一 `App.animateWindowGeometry(120ms, Expressive.curveMain)` + surface 0.97→1 settle；F 全屏，Esc 退全屏 → 关浮层 → 关窗。
+3. 图标：Feel 独立播放三角图标；按钮按 Feel 风格用 `FeelIcon` 图标按钮 + tooltip/键帽提示，不要纯文字按钮；空态用图标+文字 pill。
+4. 空态：`StageEmptyState` 统一（居中、无灰底边框、一主一次）。
+5. 工具栏：图片工具栏独立 strip 不遮图；排序图标在资料库标题行右侧；顶部打开文件夹只出现一次、刷新在顶栏。
+6. 页间切换：旧页淡出+左移 24，新页淡入+从方向侧 36 滑入，220ms curveMain；reducedMotion 关闭。
 7. 删除：回收站（`FOF_ALLOWUNDO`），`directDelete` 仅跳过确认；删除当前媒体先释放 QML/引擎源再删。
-8. 触控板缩放发出 `-`/`=` 键，`play.zoomIn="="`、`play.zoomOut="-"` 默认绑定必须保留。
-9. 资料库目录权威 = `Feel.libraryPath`（D9），播放队列/当前播放不拖回库目录；筛选/排序不改当前媒体/当前文件。
-10. 打开文件夹 picker = 导航资料库（不跳播放页、不自动播放）；CLI `--feel-open <dir>` = 扫描并打开首个媒体；文件入口跟随父目录并 push 历史。
+8. 触控板缩放发出 `-`/`=`，`play.zoomIn="="`、`play.zoomOut="-"` 默认绑定保留。
+9. 资料库目录权威 = `Feel.libraryPath`（D9），播放队列/当前播放不拖回库目录。
+10. 打开文件夹 picker = 导航资料库；CLI `--feel-open <dir>` = 扫描并打开首个媒体；文件入口跟随父目录并 push 历史。
 11. 下载/部署硬规矩：构建+ctest 通过后自动部署 dist（停 dist 进程 → 复制 exe → 恢复 Shell_TrayWnd → 清 env → Start-Process dist → 核 sha256）；SSH 443 推送 `ssh://git@ssh.github.com:443/Offblink/Tender.git main:main`，随后 fetch 更新 origin/main tracking。
+12. **用户 2026-12-23 反馈新增**：资料库卡片重命名只允许改卡片内联输入（居中），标题栏不要同时出现第二个输入框；卡片 hover 按钮不能闪动/被圆角切。
 
-## 4. 关键实现细节 / 本轮踩坑
+## 5. 关键实现细节 / 本轮踩坑
 
-- `SHFileOperationW`/`FO_MOVE`：`#define NOMINMAX`、`WIN32_LEAN_AND_MEAN` 后再 include `<windows.h>` + `<shellapi.h>`（源文件顶部已有）。
-- TextMetrics 没有 `advanceWidth(text)` 方法：设 `measure.text = t` 后读 `measure.advanceWidth` 属性。
-- QML 模块不含 QtQuick.Layouts 部署（dist 的 `qml/QtQuick/Layouts` 为空），不要 `import QtQuick.Layouts`；布局用 Row/Column/Item 手动算。
-- `edit` 工具 EBUSY：共享工作区有其他会话构建（cl.exe 读源文件）时会锁文件；等 `pidwait` 构建结束再编辑；绝不提交对方文件。
-- 测试 `fileManagerF5Actions` 在锁屏会话下失败（`CutRole` 依赖剪贴板）；与 Feel 改动无关的 pre-existing 环境失败。Feel 测试用 `TenderTests.exe feelServiceOpenQueueAndViewState` 单独跑。
-- 部署脚本 `C:/tmp/scratch/feel-verify/deploy.ps1`（只杀 dist Tender，保留 scratch 实例）；scratch app：`C:/tmp/scratch/feel-verify/app`（dist 拷贝 + 覆盖 build exe），`cfg` 用 `TENDER_CONFIG_DIR` 隔离，媒体目录含图片、`album/`、`clip.mp4`（来自 `C:/tmp/scratch/feel-phase10/media/clip.mp4`；更多样例在 `C:/tmp/scratch/feel-phase*/media/`）。
-- 截图验收：`Tender.exe --allow-multiple --no-hook --feel-open <path> --feel-section library|play|settings|help [--feel-selection] --grab-window feelWindow --grab-file out.png --grab-delay 2500`；锁屏下 computer 输入不可用，但 `--grab-window` 可用。
-- FeelMediaEngine：M0 实测规则写在 SPEC §6.4（必须 ~30fps 泵帧、首帧等 FIRSTFRAMEREADY=1009、暂停 seek 先 Play+SetCurrentTime 再延迟 Pause、FLAC 只支持 0.5/0.75 用 IsPlaybackRateSupported 跳过、ENDED 主动 Pause、Shutdown 释放句柄）。`MF_MEDIA_ENGINE_EVENT_PAUSED` 不存在，枚举是 `..._PAUSE`（9）/`PLAY`(8)/`PLAYING`(13)/`SEEKED`(17)/`DURATIONCHANGE`(21)。
-- 播放器轮询：`FeelMediaEngine::tick` 33ms 定时器，视频 `OnVideoStreamTick` + `TransferVideoFrame` → staging → QImage → `frameChanged` → `FeelVideoItem::update()`（QQuickPaintedItem 重绘取 `FeelService::frameImage()`）；`QImage` 读写有 mutex。
-- 书签：`bookmarks` 表 `(path,pos_ms)` upsert label/created_at；重命名/移入迁移 `bookmarks/favorites/rotation/ocr_cache`（文件夹用前缀迁移 `renamePathPrefix`）。
-- 重命名当前媒体：先 `setCurrentFile("")` 释放源（图片 QML 源 / 引擎 Shutdown）→ 改名 → 回滚或迁移 → 重开新路径；文件夹改名改写 libraryPath/history/列表/当前文件前缀。
-- 选择模式：`Feel.selectedPaths` 存完整路径（大小写不敏感比较），`beginMarquee/updateMarquee/endMarquee` 维护锚点与按下时基线；`rebuildLibrary()` 里 `pruneSelection()` 裁掉不可见项（marquee 期间跳过）。
-- 快捷键 Instantiator：`Shortcut.enabled = implemented && contextActive && (!editingText || id==="global.esc")`；contextActive 按 `context` 与 `page.section` 过滤。
+- `SHFileOperationW`/`FO_MOVE`：`#define NOMINMAX`、`WIN32_LEAN_AND_MEAN` 后再 include `<windows.h>` + `<shellapi.h>`。
+- TextMetrics 无 `advanceWidth(text)`：设 `measure.text` 读属性。
+- QML 模块不含 QtQuick.Layouts 部署，不要 `import QtQuick.Layouts`。
+- `edit` 工具 EBUSY：共享工作区有 cl.exe 构建时锁源文件；等构建结束再编辑；**peer 并发构建会撞 LNK1104（实测 FeelService.obj 被锁）**，先问 peer/等结束。
+- FeelMediaEngine：MF Media Engine frame-server；必须 `MFStartup`；`MF_MEDIA_ENGINE_EVENT_PAUSED` 不存在（用 `..._PAUSE`=9/PLAY=8/PLAYING=13/SEEKED=17/DURATIONCHANGE=21），FIRSTFRAMEREADY=1009；M0 细节见 SPEC §6.4。
+- 图片缩略图：Qt 自带 imageformats 无 qwebp；用 `QImageReader::supportedImageFormats()` 动态判断；shellThumbnail 走 Windows WIC 可解 webp。
+- OCR 中文 WinRT 输出带字间空格；搜索必须去空白比较。
+- 滚轮：MouseArea 在 hover 时会吞掉 wheel，根级 WheelHandler 收不到；必须用 MouseArea `onWheel` 且窗口真实激活/指针进入。合成 `WM_MOUSEWHEEL` 在未 hover 时 `contains=false` 会被忽略；`win.scroll` 在窗口未聚焦/被盖时也不可靠。验证滚轮前先 `AppActivate(pid)` + 真实 `computer.click` 命中 canvas。
+- 桌面自动化干扰：用户/peer 可能同时操作同一台桌面（关闭窗口、点 tab、抢焦点、Win 覆盖窗口）；用 `--grab-window` 自抓或尽快在单次 eval 内完成，勿把 scratch 窗口当独占测试台。`console.log` 在 Windows GUI 子进程默认进 OutputDebugString（需要 `QT_ASSUME_STDERR_HAS_CONSOLE=1` 才进 stderr）。
+- 测试 `fileManagerF5Actions` 锁屏下因 CutRole/剪贴板失败（既有环境失败）；Feel 单测单独跑需 PATH 加 `C:/Qt/6.8.3/msvc2022_64/bin`（或走 ctest）。
+- Scratch 资源：`C:/tmp/scratch/feel-verify/`（app/、cfg*/、media/、media2/、media3/、ocr-media/ocr_test.png、webp-media/photo.webp、deploy.ps1、截图 smoke_video*.png/webp_play.png/webp_lib.png）；`media2/clip.mp4` 2 秒 320×240；`media3` 40 张 png + clip；`ocr-media/ocr_test.png` 是中文“测试图片 你好世界 / Feel 媒体查看器 OCR 测试”。
+- `--feel-probe` 是 M0 独立引擎探针（不受 FeelService 影响）；`--ocr-probe <image> <out.json>` 的 positional 第一个是输出 JSON（别把输出写在图片位置）。
+- **QML 调 C++**：`Q_PROPERTY(... WRITE setZoom)` 的 setter 不能直接从 QML 当方法调（`Feel.setZoom(...)` 抛错静默无效）；要加 `Q_INVOKABLE` 或调现成 `Q_INVOKABLE`（`zoomIn()/zoomOut()`）。
+- **tooltip 被同级行压住**：QML 的 `z` 只在同一 parent 内比较；面包屑 Row 的 tooltip z=300 仍会被后绘制的 filterRow（z=2）盖住，必须提升外层 Row 的 z（已设 `z:6`）。
+- **旧屏保**：`HKCU\Control Panel\Desktop` 的 `ScreenSaveActive=1 / ScreenSaveTimeOut=180 / SCRNSAVE.EXE=scrnsave.scr` 会造成 3 分钟纯黑屏且用户报鼠标不恢复；Tender 启动时 `SPI_SETSCREENSAVEACTIVE` 关闭，退出恢复。Tender 待机用 `StandbyWindow` + `GetLastInputInfo`/`GetCursorPos` 30ms 轮询；Win+Shift+L 切换；`ES_DISPLAY_REQUIRED` 保持显示器不真睡。
+- 新增热键都在 `HotkeyState::onKey` 的 Win 组合分支（`KeyF` = 临时打开 Feel（Win+F，原 Win+Shift+F），`KeyL` = Win+Shift+L 待机），经 `HotkeyHook` 新信号转 `ShellController`；改共享 `HotkeyState`/`HotkeyHook` 后会触发 C++ 重编 + `TenderTests`。
 
-## 5. 恢复工作的验证顺序
+## 6. 恢复工作的验证顺序
 
-1. 先确认 peer（28924）构建/部署已结束、无人正在构建；`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8`（超时 ≥1800s；若 qmlcachegen 全量约 20-25 分钟；已缓存后增量约 1-3 分钟）。
-2. `TenderTests.exe feelServiceOpenQueueAndViewState`（+ 改完 OCR/播放后再跑 `ctest --preset windows-msvc-release --output-on-failure`；`fileManagerF5Actions` 锁屏环境失败属既有）。
-3. Scratch 运行时冒烟（`C:/tmp/scratch/feel-verify/app` 复制 dist + 覆盖 build exe）：
-   - 视频：`--allow-multiple --no-hook --feel-open C:/tmp/scratch/feel-verify/media/clip.mp4 --grab-window feelWindow --grab-file out.png --grab-delay 3000` → 确认 FeelVideoItem 出帧、mediaBar 时间/进度；Space 暂停/播放（需无锁屏/可用 input 时）；拖动进度条 seek；静音/音量 OSD；M 切换模式、[/] 倍速（FLAC 跳过）；B 书签弹窗 → 抽屉书签 tab 点击跳转/删除；抽屉文件信息 tab。
-   - 音频：mp3/flac 样例（`C:/tmp/scratch/feel-phase*/media/` 里有）；OSD 音量/静音。
-   - OCR：图片含中文文本 → 资料库搜索该文本命中；`F5` 清缓存重跑；关 OCR 搜索框隐藏、Ctrl+F 不生效。
-   - 帮助页：点键帽 → 捕获遮罩 → 按新键（如 `Ctrl+Alt+K`）提交 → 确认 `feel.shortcuts` 持久化与冲突提示；Esc 取消。
-4. 通过后按 `only()` 提交 Feel WIP（留 peer 文件在工作区）：`CMakeLists.txt`、`src/main.cpp`、`qml/components/FeelIcon.qml`、`qml/pages/FeelPage.qml`、`src/core/FeelService.{h,cpp}`、`src/core/FeelStore.{h,cpp}`、`src/core/FeelMediaEngine.{h,cpp}`、`src/shell/FeelVideoItem.{h,cpp}`（新文件需 take）；再部署 dist（`deploy.ps1`）并 SSH 443 推送。
-5. 收尾缺口按 §2 顺序：播放细节（悬停预览/长按变速/倍速与模式菜单）/右键菜单/日志/config.json 迁移/openWith 真机验收/SPEC 与 README 状态/M5 全量验收。
+1. 先确认无 peer 构建/部署；`git status` 看是否只有 Feel 文件。
+2. 提交前先 `ctest --preset windows-msvc-release -R core --output-on-failure`（本轮最后 QML/webp 改动后未重跑全量）；再增量构建 `Tender TenderTests`。
+3. 复验清单：
+   - 图片页真实滚轮缩放（AppActivate + 桌面 click canvas + scroll，看 100%→110%）。
+   - 视频控件：Space/←/→/↑/↓/[/]/B 书签/模式 M；bookmark 输入框用真实点击输入（之前用 `win.type` 无焦点导致字母触发快捷键）。
+   - OCR：搜索“测试图片”命中、“不存在xyz”过滤；F5 清缓存重跑。
+   - WebP：播放页与资料库缩略图（`--feel-open webp-media/photo.webp`，`--feel-open webp-media --feel-section library --grab-window feelWindow`）。
+   - 帮助页改绑（点击键帽→捕获→按新键→confirm `feel.shortcuts` 持久化与冲突提示）。
+4. 通过后只提交本会话文件，新文件需 take：`CMakeLists.txt`、`qml/components/FeelIcon.qml`、`qml/pages/FeelPage.qml`、`qml/StandbyWindow.qml`、`src/core/FeelService.{h,cpp}`、`src/core/FeelStore.{h,cpp}`、`src/core/FeelMediaEngine.{h,cpp}`、`src/core/Settings.{h,cpp}`、`src/shell/FeelVideoItem.{h,cpp}`、`src/shell/HotkeyState.{h,cpp}`、`src/shell/HotkeyHook.{h,cpp}`、`src/shell/ShellController.{h,cpp}`、`src/main.cpp`、`tests/test_core.cpp`、`docs/HANDOFF-FEEL.md`、`docs/SPEC-FEEL.md`；然后 deploy/verify sha256；SSH443 推送后更新 origin/main tracking。
+5. 剩余缺口按 **文首「下一轮优先完成（2026-12-24）」→ §3** 顺序推进；优先验证：列表循环切视频卡死、文件信息卡死、抽屉滚动穿透、返回/前进上一页语义、重命名溢出/点空白取消、卡片长文件名溢出、tooltip 出界、大目录返回速度、模式/倍速上弹列表、音量滚轮。
+
+## 7. 技能/流程参考
+
+- 技能 `tender-feel-native-rewrite`（同步更新本文件到 skill 描述即可）；`report-member-chapter-append`、`tender-filewindow-*` 等仅作窗口行为参考。

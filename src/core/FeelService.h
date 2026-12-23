@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -57,6 +59,14 @@ class FeelService : public QObject
     Q_PROPERTY(bool selectionMode READ selectionMode WRITE setSelectionMode NOTIFY selectionChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
+    Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
+    Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY playbackStateChanged)
+    Q_PROPERTY(int mediaVolume READ mediaVolume WRITE setMediaVolume NOTIFY volumeChanged)
+    Q_PROPERTY(bool mediaMuted READ mediaMuted WRITE setMediaMuted NOTIFY mutedChanged)
+    Q_PROPERTY(double playbackRate READ playbackRate WRITE setPlaybackRate NOTIFY rateChanged)
+    Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
+    Q_PROPERTY(QVariantMap currentInfo READ currentInfo NOTIFY currentInfoChanged)
 
 public:
     explicit FeelService(Settings *settings, QObject *parent = nullptr);
@@ -123,6 +133,18 @@ public:
     void setSelectionMode(bool on);
     int selectedCount() const { return m_selectedPaths.size(); }
     QStringList selectedPaths() const { return m_selectedPaths; }
+    qint64 positionMs() const;
+    qint64 durationMs() const;
+    bool playing() const;
+    int mediaVolume() const;
+    void setMediaVolume(int value);
+    bool mediaMuted() const { return m_muted; }
+    void setMediaMuted(bool value);
+    double playbackRate() const;
+    void setPlaybackRate(double value);
+    QVariantList bookmarks() const { return m_bookmarks; }
+    QVariantMap currentInfo() const;
+    QImage frameImage() const;
 
     Q_INVOKABLE void openPath(const QString &path);
     Q_INVOKABLE bool deleteFile(const QString &path);
@@ -140,12 +162,22 @@ public:
     Q_INVOKABLE void requestMoveTarget();
     Q_INVOKABLE bool moveSelectedTo(const QString &destDir);
     Q_INVOKABLE QString openSelected();
+    Q_INVOKABLE void togglePlayback();
+    Q_INVOKABLE void seekTo(qint64 ms);
+    Q_INVOKABLE void cyclePlayMode();
+    Q_INVOKABLE void cyclePlaybackRate(int direction);
+    Q_INVOKABLE bool isRateSupported(double rate) const;
+    Q_INVOKABLE void addBookmark(qint64 posMs, const QString &label);
+    Q_INVOKABLE void removeBookmark(qint64 id);
+    Q_INVOKABLE void jumpBookmark(qint64 posMs);
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void openDirectory(const QString &path);
     Q_INVOKABLE void browseFolder(const QString &path);
     Q_INVOKABLE void navigateLibrary(const QString &path);
     Q_INVOKABLE void goBack();
     Q_INVOKABLE void goForward();
+    Q_INVOKABLE void recordSectionChange(const QString &section);
+    Q_INVOKABLE void refreshCurrentInfo();
     Q_INVOKABLE void requestOpenFile();
     Q_INVOKABLE void requestOpenFolder();
     Q_INVOKABLE void refresh();
@@ -176,7 +208,17 @@ signals:
     void currentFavoriteChanged();
     void libraryPathChanged();
     void historyChanged();
+    void sectionRequested(const QString &section);
     void selectionChanged();
+    void positionChanged();
+    void durationChanged();
+    void playbackStateChanged();
+    void volumeChanged();
+    void mutedChanged();
+    void rateChanged();
+    void bookmarksChanged();
+    void currentInfoChanged();
+    void frameImageChanged();
     void rotationChanged();
     void zoomChanged();
     void shortcutsChanged();
@@ -207,13 +249,19 @@ private:
     void setZoomInternal(qreal value);
     void setRotationInternal(int degrees);
     void setCurrentFile(const QString &path);
+    void openFileInternal(const QString &raw, bool pushHistory, bool navigateLibrary);
+    void pushPageHistory(const QString &section, const QString &path);
+    void applyHistoryEntry(const QString &section, const QString &path);
+    bool historyEntryAlive(const QString &section, const QString &path) const;
+    void updateCurrentInfoBase();
+    void updateCurrentInfoResolution(const QString &path, const QSize &size);
     void startScan(const QString &dir, const QString &selectPath, bool openFirst, bool keepCurrent,
                    bool navigateLibrary, bool pushHistory);
     void applyScanResult(int generation, const QString &dir, const QString &selectPath,
                          bool openFirst, bool keepCurrent, bool navigateLibrary, bool pushHistory,
                          const QVariantMap &result);
-    void pushLibraryHistory(const QString &dir);
     void startVideoThumbnails(int generation, const QVariantList &media);
+    void startOcr(int generation, const QVariantList &media, bool force);
     bool isPathFavorite(const QString &path) const;
     bool isPathSelected(const QString &path) const;
     void pruneSelection();
@@ -223,8 +271,17 @@ private:
 
     Settings *m_settings = nullptr;
     std::unique_ptr<class FeelStore> m_store;
+    class FeelMediaEngine *m_engine = nullptr;
+    QVariantList m_bookmarks;
+    bool m_muted = false;
+    void onMediaEnded();
+    void reloadBookmarks();
     std::shared_ptr<std::atomic<bool>> m_alive;
+    QThreadPool m_ocrPool;
+    std::atomic<int> m_ocrGeneration{0};
+    bool m_forceOcrPending = false;
     int m_requestId = 0;
+    QString m_imageFallbackPath;
     QString m_filePath;
     QString m_mediaKind;
     QString m_folderPath;
@@ -237,7 +294,14 @@ private:
     QVariantList m_libraryItems;
     QString m_libraryPath;
     QString m_thumbDir;
-    QStringList m_history;
+    QVariantMap m_currentInfo;
+    QString m_currentInfoPath;
+    int m_infoRequestId = 0;
+    struct HistoryEntry {
+        QString section;
+        QString path;
+    };
+    QList<HistoryEntry> m_history;
     int m_historyIndex = -1;
     bool m_selectionMode = false;
     QStringList m_selectedPaths;

@@ -4,6 +4,7 @@
 #include "core/CaptureWindowList.h"
 #include "core/ContextMenuHost.h"
 #include "core/OcrService.h"
+#include "shell/FeelVideoItem.h"
 #include "core/ScreenRecorder.h"
 #include "core/ScreenSnapshot.h"
 #include "core/SelectionGeometry.h"
@@ -141,6 +142,7 @@ int main(int argc, char **argv)
     QCoreApplication::setOrganizationName(QStringLiteral("Tender"));
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    qmlRegisterType<FeelVideoItem>("Tender", 1, 0, "FeelVideoItem");
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Tender — Windows 11 expressive shell"));
@@ -1654,7 +1656,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
