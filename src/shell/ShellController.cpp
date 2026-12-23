@@ -13,6 +13,7 @@
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
 #include "core/CaptureService.h"
+#include "core/CursorService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
 #include "core/FeelService.h"
@@ -105,6 +106,23 @@ public:
 private:
     ShellController *m_controller = nullptr;
 };
+
+bool shellMouseButtonsDown()
+{
+    return (GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+        || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
+        || (GetAsyncKeyState(VK_MBUTTON) & 0x8000)
+        || (GetAsyncKeyState(VK_XBUTTON1) & 0x8000)
+        || (GetAsyncKeyState(VK_XBUTTON2) & 0x8000);
+}
+
+bool shellSystemAnimationsEnabled()
+{
+    BOOL enabled = TRUE;
+    if (SystemParametersInfoW(0x1042, 0, &enabled, 0))
+        return enabled != FALSE;
+    return true;
+}
 
 bool shellLaunchPath(const QString &file, const QString &params, DWORD *pidOut)
 {
@@ -336,6 +354,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_usage = new UsageService(m_settings, icons, this);
     m_capture = new CaptureService(m_settings, this);
     m_capture->setAccentColor(accentColor());
+    m_cursor = new CursorService(m_settings, this);
+    connect(m_cursor, &CursorService::locateRequested, this, &ShellController::locateCursor,
+            Qt::QueuedConnection);
     m_nearby = new NearbyTransferService(m_settings, this);
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
@@ -401,6 +422,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_capture, &CaptureService::toastDismissRequested, this,
             &ShellController::captureToastDismissRequested);
     connect(m_settings, &Settings::captureChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::cursorChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::accentChanged, this, [this]() {
         if (m_capture)
             m_capture->setAccentColor(accentColor());
@@ -418,6 +440,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                     m_taskFileOrigin.insert(id, m_desktopUndo);
             });
     m_activeFile = m_file;
+    m_cursorLocateTimer.setInterval(16);
+    connect(&m_cursorLocateTimer, &QTimer::timeout, this, &ShellController::onCursorLocateTick);
     m_dragOverlayTimer.setInterval(16);
     connect(&m_dragOverlayTimer, &QTimer::timeout, this, [this]() {
         if (m_dragOverlayMode == QStringLiteral("own")) {
@@ -977,7 +1001,14 @@ QQuickWindow *ShellController::findQmlWindow(const QString &objectName) const
 bool ShellController::filterNativeMessage(void *message, qintptr *result)
 {
     MSG *msg = static_cast<MSG *>(message);
-    if (!msg || !msg->hwnd || msg->message != WM_NCCALCSIZE)
+    if (!msg)
+        return false;
+    if (msg->message == WM_SETTINGCHANGE) {
+        if (m_cursor)
+            m_cursor->onSystemSettingChange();
+        return false;
+    }
+    if (!msg->hwnd || msg->message != WM_NCCALCSIZE)
         return false;
     if (!m_fileWindowHwnds.contains(reinterpret_cast<quintptr>(msg->hwnd))
         && reinterpret_cast<quintptr>(msg->hwnd) != m_feelWindowHwnd)
@@ -1132,6 +1163,12 @@ void ShellController::initWindows(bool galleryOnly)
                 &ShellController::updateSnapAvailability);
     }
     m_dragOverlayWindow = findWindow(QStringLiteral("dragOverlayWindow"));
+    m_cursorLocateWindow = findWindow(QStringLiteral("cursorLocateOverlay"));
+    if (m_cursorLocateWindow) {
+        const HWND ch = reinterpret_cast<HWND>(m_cursorLocateWindow->winId());
+        if (ch)
+            SetWindowDisplayAffinity(ch, 0x11); // WDA_EXCLUDEFROMCAPTURE
+    }
     m_snapPreviewWindow = findWindow(QStringLiteral("snapPreviewWindow"));
     if (m_transferWindow) {
         auto saveTransferPos = [this]() {
@@ -1238,6 +1275,7 @@ void ShellController::showCaptureOverlays()
 {
     if (!m_capture)
         return;
+    stopCursorLocate();
     const QVariantList screens = m_capture->screens();
     if (screens.isEmpty())
         return;
@@ -5094,6 +5132,219 @@ void ShellController::applyTheme()
     }
 }
 
+namespace {
+QScreen *cursorScreenForMonitor(HMONITOR monitor, MONITORINFOEXW *miOut, qreal *dprOut)
+{
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (monitor && GetMonitorInfoW(monitor, &mi)) {
+        const QString device = QString::fromWCharArray(mi.szDevice);
+        for (QScreen *screen : QGuiApplication::screens()) {
+            if (screen->name().compare(device, Qt::CaseInsensitive) == 0) {
+                if (miOut)
+                    *miOut = mi;
+                if (dprOut)
+                    *dprOut = screen->devicePixelRatio();
+                return screen;
+            }
+        }
+    }
+    QScreen *primary = QGuiApplication::primaryScreen();
+    if (primary) {
+        if (miOut) {
+            miOut->cbSize = sizeof(MONITORINFOEXW);
+            GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), miOut);
+        }
+        if (dprOut)
+            *dprOut = primary->devicePixelRatio();
+    }
+    return primary;
+}
+
+QPoint logicalCursorPoint(const QPoint &phys, QScreen *screen, const MONITORINFOEXW &mi, qreal dpr)
+{
+    if (screen && mi.rcMonitor.right > mi.rcMonitor.left && dpr > 0.0) {
+        const QPoint local(phys.x() - mi.rcMonitor.left, phys.y() - mi.rcMonitor.top);
+        return QPoint(qRound(screen->geometry().x() + local.x() / dpr),
+                      qRound(screen->geometry().y() + local.y() / dpr));
+    }
+    return QPoint(qRound(phys.x() / (dpr > 0.0 ? dpr : 1.0)),
+                  qRound(phys.y() / (dpr > 0.0 ? dpr : 1.0)));
+}
+} // namespace
+
+bool ShellController::cursorCustomEnabled() const
+{
+    return m_settings && m_settings->cursorCustom();
+}
+
+void ShellController::setCursorCustomEnabled(bool enabled)
+{
+    if (m_settings && m_settings->cursorCustom() != enabled)
+        m_settings->setCursorCustom(enabled);
+}
+
+bool ShellController::cursorShakeLocateEnabled() const
+{
+    return m_settings && m_settings->cursorShakeLocateEnabled();
+}
+
+void ShellController::setCursorShakeLocateEnabled(bool enabled)
+{
+    if (m_settings && m_settings->cursorShakeLocateEnabled() != enabled)
+        m_settings->setCursorShakeLocateEnabled(enabled);
+}
+
+bool ShellController::cursorLocateHotkeyEnabled() const
+{
+    return m_settings && m_settings->cursorLocateHotkey() != QStringLiteral("off");
+}
+
+void ShellController::setCursorLocateHotkeyEnabled(bool enabled)
+{
+    if (m_settings)
+        m_settings->setCursorLocateHotkey(enabled ? QStringLiteral("ctrl+alt+f")
+                                                  : QStringLiteral("off"));
+}
+
+void ShellController::restoreSystemCursors()
+{
+    if (m_cursor)
+        m_cursor->restoreSystemCursors(true);
+}
+
+void ShellController::setCursorLayerOptions(bool noApply, bool forceApplyTest, bool allowInput)
+{
+    m_noCursorLayer = noApply;
+    m_forceCursorApplyTest = forceApplyTest;
+    m_cursorInputAllowed = allowInput;
+}
+
+void ShellController::positionCursorLocateWindow(const QPoint &physPoint)
+{
+    if (!m_cursorLocateWindow)
+        return;
+    const HMONITOR monitor = MonitorFromPoint(POINT{physPoint.x(), physPoint.y()},
+                                             MONITOR_DEFAULTTONEAREST);
+    MONITORINFOEXW mi{};
+    qreal dpr = 1.0;
+    QScreen *screen = cursorScreenForMonitor(monitor, &mi, &dpr);
+    if (!screen)
+        return;
+    const QPoint logical = logicalCursorPoint(physPoint, screen, mi, dpr);
+    const int w = m_cursorLocateWindow->width() > 0 ? m_cursorLocateWindow->width() : 140;
+    const int h = m_cursorLocateWindow->height() > 0 ? m_cursorLocateWindow->height() : 140;
+    m_cursorLocateWindow->setPosition(logical.x() - w / 2, logical.y() - h / 2);
+}
+
+void ShellController::locateCursor()
+{
+    if (m_shutdown || m_standbyVisible || lockActive())
+        return;
+    if (m_capture && m_capture->hasActiveOverlay())
+        return;
+    if (!m_dragOverlayMode.isEmpty())
+        return;
+    if (m_cursorLocateActive)
+        return;
+    if (!m_cursorLocateWindow)
+        return;
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING))
+        return;
+    POINT pt{};
+    if (!GetCursorPos(&pt))
+        return;
+    if (shellMouseButtonsDown())
+        return;
+
+    const QString state = CursorService::stateNameForHandle(reinterpret_cast<quintptr>(ci.hCursor));
+    const int sysDpi = static_cast<int>(GetDpiForSystem());
+    int sysPx = GetSystemMetrics(SM_CXCURSOR);
+    if (sysPx <= 0)
+        sysPx = 32;
+    const qreal baseLogical = sysDpi > 0 ? (sysPx * 96.0 / sysDpi) : 32.0;
+    const qreal iconLogical = qBound(16.0, baseLogical, 96.0);
+    qreal hsX = 0.0;
+    qreal hsY = 0.0;
+    if (const CursorStateSpec *spec = CursorService::specForName(state)) {
+        hsX = qRound(spec->hotspot.x() * iconLogical / 32.0);
+        hsY = qRound(spec->hotspot.y() * iconLogical / 32.0);
+    }
+    const bool reduced = reducedMotion() || !shellSystemAnimationsEnabled();
+    const qreal durationMs = reduced ? CursorService::kLocateReducedDurationMs
+                                     : CursorService::kLocateDurationMs;
+
+    m_cursorLocateWindow->setProperty("cursorState", state);
+    m_cursorLocateWindow->setProperty("hotspotX", hsX);
+    m_cursorLocateWindow->setProperty("hotspotY", hsY);
+    m_cursorLocateWindow->setProperty("iconSize", iconLogical);
+    m_cursorLocateWindow->setProperty("reduced", reduced);
+    m_cursorLocateWindow->setProperty("progress", 0.0);
+    positionCursorLocateWindow(QPoint(pt.x, pt.y));
+
+    const HWND hwnd = reinterpret_cast<HWND>(m_cursorLocateWindow->winId());
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    const LONG_PTR want = ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        | WS_EX_TRANSPARENT;
+    if (want != ex)
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+    m_cursorLocateWindow->show();
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+    m_cursorLocateOrigin = QPoint(pt.x, pt.y);
+    m_cursorLocateStartMs = static_cast<qint64>(GetTickCount64());
+    m_cursorLocateDurationMs = static_cast<qint64>(durationMs);
+    m_cursorLocateActive = true;
+    m_cursorLocateTimer.start();
+}
+
+void ShellController::stopCursorLocate()
+{
+    m_cursorLocateActive = false;
+    m_cursorLocateTimer.stop();
+    if (m_cursorLocateWindow) {
+        m_cursorLocateWindow->setProperty("progress", 0.0);
+        if (m_cursorLocateWindow->isVisible())
+            m_cursorLocateWindow->hide();
+    }
+}
+
+void ShellController::onCursorLocateTick()
+{
+    if (!m_cursorLocateActive) {
+        m_cursorLocateTimer.stop();
+        return;
+    }
+    if (shellMouseButtonsDown()) {
+        stopCursorLocate();
+        return;
+    }
+    POINT pt{};
+    if (!GetCursorPos(&pt)) {
+        stopCursorLocate();
+        return;
+    }
+    const QPoint cur(pt.x, pt.y);
+    const QPoint delta = cur - m_cursorLocateOrigin;
+    if (delta.x() * delta.x() + delta.y() * delta.y() > 80 * 80) {
+        stopCursorLocate();
+        return;
+    }
+    const qint64 elapsed = static_cast<qint64>(GetTickCount64()) - m_cursorLocateStartMs;
+    if (elapsed >= m_cursorLocateDurationMs) {
+        stopCursorLocate();
+        return;
+    }
+    m_cursorLocateWindow->setProperty(
+        "progress", m_cursorLocateDurationMs > 0
+                        ? qBound(0.0, double(elapsed) / double(m_cursorLocateDurationMs), 1.0)
+                        : 1.0);
+    positionCursorLocateWindow(cur);
+}
+
 void ShellController::onSettingsChanged()
 {
     emit settingsChanged();
@@ -6812,6 +7063,8 @@ void ShellController::start(bool enableHookAndTray)
     }
     if (m_lock)
         m_lock->start();
+    if (m_cursor)
+        m_cursor->start(!m_noCursorLayer, m_forceCursorApplyTest, m_cursorInputAllowed);
     if (m_notifyService) {
         if (m_settings->notifyTakeover())
             m_notifyService->setEnabled(true);
@@ -6897,6 +7150,7 @@ void ShellController::enterStandby()
     GetCursorPos(&m_standbyCursorPos);
     m_standbyEnterMs = static_cast<qint64>(GetTickCount64());
     m_standbyVisible = true;
+    stopCursorLocate();
     if (QScreen *screen = QGuiApplication::primaryScreen())
         m_standbyWindow->setGeometry(screen->geometry());
     // Keep the display and system awake while the black standby curtain is up:
@@ -7072,6 +7326,7 @@ void ShellController::updateLockWindowState()
     if (!m_lock)
         return;
     if (m_lock->overlayVisible()) {
+        stopCursorLocate();
         if (m_capture)
             m_capture->abortCapture();
         if (m_startWindow && m_startWindow->isVisible())
@@ -7144,7 +7399,10 @@ void ShellController::shutdown()
     m_shutdown = true;
     m_standbyIdleTimer.stop();
     m_standbyWakeTimer.stop();
+    stopCursorLocate();
     exitStandby();
+    if (m_cursor)
+        m_cursor->shutdown();
     restoreWindowsScreensaver();
     if (m_nearby)
         m_nearby->shutdown();

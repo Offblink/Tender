@@ -931,6 +931,56 @@ void Settings::setVoiceAutoPunctuation(bool value)
     emit voiceChanged();
 }
 
+bool Settings::cursorCustom() const
+{
+    return m_settings.value(QStringLiteral("cursor.custom"), true).toBool();
+}
+
+void Settings::setCursorCustom(bool value)
+{
+    if (cursorCustom() == value)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.custom"), value);
+    m_settings.sync();
+    emit cursorChanged();
+}
+
+bool Settings::cursorShakeLocateEnabled() const
+{
+    return m_settings.value(QStringLiteral("cursor.locate.shake"), true).toBool();
+}
+
+void Settings::setCursorShakeLocateEnabled(bool value)
+{
+    if (cursorShakeLocateEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.locate.shake"), value);
+    m_settings.sync();
+    emit cursorChanged();
+}
+
+QString Settings::cursorLocateHotkey() const
+{
+    const QString value = m_settings.value(QStringLiteral("cursor.locate.hotkey"),
+                                           QStringLiteral("ctrl+alt+f"))
+                              .toString()
+                              .trimmed()
+                              .toLower();
+    return value == QStringLiteral("off") ? QStringLiteral("off") : QStringLiteral("ctrl+alt+f");
+}
+
+void Settings::setCursorLocateHotkey(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower() == QStringLiteral("off")
+        ? QStringLiteral("off")
+        : QStringLiteral("ctrl+alt+f");
+    if (cursorLocateHotkey() == normalized)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.locate.hotkey"), normalized);
+    m_settings.sync();
+    emit cursorChanged();
+}
+
 bool Settings::capturePrtsc() const
 {
     return m_settings.value(QStringLiteral("capture.prtsc"), true).toBool();

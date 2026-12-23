@@ -1401,8 +1401,7 @@ Rectangle {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
-                    cursorShape: page.dragging ? Qt.ClosedHandCursor
-                                               : (Feel.zoom > 1.001 ? Qt.OpenHandCursor : Qt.ArrowCursor)
+                    cursorShape: (page.dragging || Feel.zoom > 1.001) ? Qt.SizeAllCursor : Qt.ArrowCursor
                     property real pressX: 0
                     property real pressY: 0
                     property real panStartX: 0
@@ -1557,8 +1556,7 @@ Rectangle {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
-                    cursorShape: page.dragging ? Qt.ClosedHandCursor
-                                               : (Feel.zoom > 1.001 ? Qt.OpenHandCursor : Qt.ArrowCursor)
+                    cursorShape: (page.dragging || Feel.zoom > 1.001) ? Qt.SizeAllCursor : Qt.ArrowCursor
                     property real pressX: 0
                     property real pressY: 0
                     property real panStartX: 0

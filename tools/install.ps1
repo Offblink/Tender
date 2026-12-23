@@ -98,6 +98,14 @@ if ($srcHash -ne $dstHash) {
 }
 Write-Host ("Installed: {0} (SHA256 {1})" -f $targetExe, $dstHash)
 
+# If the previous Tender instance was force-stopped, its runtime cursor layer
+# may still be active. The newly installed exe can restore the Windows scheme.
+if (Test-Path -LiteralPath $targetExe -PathType Leaf) {
+    try {
+        Start-Process -FilePath $targetExe -ArgumentList "--restore-cursors" -WorkingDirectory $Target -WindowStyle Hidden -Wait | Out-Null
+    } catch { }
+}
+
 if (-not $NoStart) {
     $startArgs = @{ FilePath = $targetExe; WorkingDirectory = $Target }
     if ($AppArgs.Count -gt 0) { $startArgs.ArgumentList = $AppArgs }

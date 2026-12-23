@@ -61,7 +61,7 @@ public:
                     bool taskMgrEnabled = false, bool settingsEnabled = false,
                     bool notificationsEnabled = false, bool mediaKeysEnabled = true,
                     bool explorerEnabled = false, bool captureEnabled = true,
-                    bool voiceEnabled = false);
+                    bool voiceEnabled = false, bool locateCursorEnabled = false);
     /// True while Tender's voice HUD is listening: Esc cancels dictation.
     void setVoiceActive(bool active) { m_voiceActive = active; }
     /// When true, Win+Arrow is handled as Tender file-window snap actions
@@ -108,6 +108,7 @@ private:
     bool m_explorerEnabled = false;
     bool m_captureEnabled = true;
     bool m_voiceEnabled = false;
+    bool m_locateCursorEnabled = false;
     bool m_voiceActive = false;
     bool m_windowSnapEnabled = false;
     bool m_desktopPagingEnabled = false;

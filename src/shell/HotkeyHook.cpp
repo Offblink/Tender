@@ -73,6 +73,7 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::hotkeyExplorerChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::captureChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::voiceChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::cursorChanged, this, &HotkeyHook::updateEnabled);
 }
 
 HotkeyHook::~HotkeyHook()
@@ -104,7 +105,8 @@ void HotkeyHook::updateEnabled()
                            m_settings->mediaKeysEnabled(),
                            m_settings->hotkeyExplorer() == QStringLiteral("win+e"),
                            m_settings->capturePrtsc(),
-                           m_settings->voiceWinH());
+                           m_settings->voiceWinH(),
+                           m_settings->cursorLocateHotkey() == QStringLiteral("ctrl+alt+f"));
     }
     applyInjections(releases);
 }
@@ -496,6 +498,8 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit captureTapped(false);
     else if (action == QStringLiteral("captureWindow"))
         emit captureTapped(true);
+    else if (action == QStringLiteral("locateCursor"))
+        emit locateCursorTapped();
     else if (action == QStringLiteral("voice"))
         emit voiceTapped();
     else if (action == QStringLiteral("voiceCancel"))

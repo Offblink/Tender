@@ -405,7 +405,7 @@ Window {
             if (Capture.selectMode === "window")
                 return Qt.PointingHandCursor
             if (selDragMode === "move")
-                return Qt.ClosedHandCursor
+                return Qt.SizeAllCursor
             if (selDragMode !== "" && selDragMode !== "new")
                 return resizeCursorFor(selDragMode)
             var hit = Capture.selectionHitName(px, py)
@@ -419,13 +419,13 @@ Window {
             if (textEditing)
                 return Qt.IBeamCursor
             if (textDragIndex >= 0)
-                return Qt.ClosedHandCursor
+                return Qt.SizeAllCursor
             var tool = Capture.activeTool
             if (tool === "text")
                 return Qt.IBeamCursor
             if (tool === "none") {
                 if (selDragMode === "move")
-                    return Qt.ClosedHandCursor
+                    return Qt.SizeAllCursor
                 if (selDragMode !== "" && selDragMode !== "new"
                         && Capture.selectMode === "rect")
                     return resizeCursorFor(selDragMode)
@@ -2062,7 +2062,7 @@ Window {
                 acceptedButtons: Qt.LeftButton
                 hoverEnabled: true
                 preventStealing: true
-                cursorShape: recDrag.pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                cursorShape: Qt.SizeAllCursor
                 onPressed: App.beginCaptureBarDrag()
                 onPositionChanged: {
                     if (recDrag.pressed)

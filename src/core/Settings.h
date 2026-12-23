@@ -246,6 +246,14 @@ public:
     QStringList feelShortcuts() const;
     void setFeelShortcuts(const QStringList &entries);
 
+    // Mouse layer (custom cursor icons + shake-to-locate)
+    bool cursorCustom() const;
+    void setCursorCustom(bool value);
+    bool cursorShakeLocateEnabled() const;
+    void setCursorShakeLocateEnabled(bool value);
+    QString cursorLocateHotkey() const;
+    void setCursorLocateHotkey(const QString &value);
+
     // Tender standby (screen saver replacement)
     bool standbyEnabled() const;
     int standbyTimeoutSec() const;
@@ -281,6 +289,7 @@ signals:
     void weatherCityChanged();
     void notifyTakeoverChanged();
     void usageEnabledChanged();
+    void cursorChanged();
     void folderHandlerChanged();
     void redirectWindowsChanged();
     void takeoverFileDialogsChanged();

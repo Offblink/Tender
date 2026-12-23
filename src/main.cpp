@@ -1,6 +1,7 @@
 #include "core/AppRegistry.h"
 #include "core/CaptureModel.h"
 #include "core/CaptureService.h"
+#include "core/CursorService.h"
 #include "core/CaptureWindowList.h"
 #include "core/ContextMenuHost.h"
 #include "core/OcrService.h"
@@ -151,6 +152,17 @@ int main(int argc, char **argv)
 
     QCommandLineOption restoreOpt(QStringLiteral("restore-taskbar"),
                                   QStringLiteral("Restore the Windows taskbar and exit"));
+    QCommandLineOption restoreCursorsOpt(QStringLiteral("restore-cursors"),
+                                         QStringLiteral("Restore the Windows system cursors and exit"));
+    QCommandLineOption cursorProbeOpt(QStringLiteral("cursor-probe"),
+                                      QStringLiteral("Write cursor layer state JSON to a file and exit"),
+                                      QStringLiteral("file"));
+    QCommandLineOption cursorApplyTestOpt(QStringLiteral("cursor-apply-test"),
+                                          QStringLiteral("Apply custom cursors for scratch verification (requires --allow-multiple)"));
+    QCommandLineOption cursorLocateOpt(QStringLiteral("cursor-locate"),
+                                       QStringLiteral("Trigger the locate-cursor effect once on launch"));
+    QCommandLineOption noCursorLayerOpt(QStringLiteral("no-cursor-layer"),
+                                        QStringLiteral("Do not apply the custom cursor icons this run"));
     QCommandLineOption restoreDesktopOpt(QStringLiteral("restore-desktop"),
                                          QStringLiteral("Restore the native Windows desktop icons and exit"));
     QCommandLineOption desktopProbeOpt(QStringLiteral("desktop-probe"),
@@ -545,7 +557,9 @@ int main(int argc, char **argv)
                                         QStringLiteral("Run a voice session from a WAV file and inject text (probe)"),
                                         QStringLiteral("wav"));
 
-    parser.addOptions({restoreOpt, restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
+    parser.addOptions({restoreOpt, restoreCursorsOpt, cursorProbeOpt, cursorApplyTestOpt,
+                       cursorLocateOpt, noCursorLayerOpt,
+                       restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
                        showNotificationOpt,
                        showNotificationCenterOpt,
@@ -595,6 +609,14 @@ int main(int argc, char **argv)
         NativeTaskbar::restore();
         return 0;
     }
+
+    if (parser.isSet(restoreCursorsOpt)) {
+        CursorService::restoreSystemCursorsStatic();
+        return 0;
+    }
+
+    if (parser.isSet(cursorProbeOpt))
+        return CursorService::probeToFile(parser.value(cursorProbeOpt)) ? 0 : 1;
 
     if (parser.isSet(restoreDesktopOpt)) {
         DesktopShellHost::restoreDefView();
@@ -1582,6 +1604,7 @@ int main(int argc, char **argv)
     });
     QObject::connect(&hook, &HotkeyHook::muteTapped, &systemStatus, &SystemStatus::toggleMute);
     QObject::connect(&hook, &HotkeyHook::captureTapped, &controller, &ShellController::requestCapture);
+    QObject::connect(&hook, &HotkeyHook::locateCursorTapped, &controller, &ShellController::locateCursor);
 
     // Declared after the controller so QML windows are destroyed first.
     QQmlApplicationEngine engine;
@@ -1656,7 +1679,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "CursorLocateOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1672,6 +1695,11 @@ int main(int argc, char **argv)
         controller.setNoFolderRedirect(parser.isSet(noFolderRedirectOpt)
                                        || parser.isSet(redirectProbeOpt));
         controller.setNoDesktopLayer(parser.isSet(noDesktopLayerOpt));
+        const bool cursorApplyTest = parser.isSet(cursorApplyTestOpt) && parser.isSet(allowMultiOpt);
+        const bool cursorScratch = parser.isSet(allowMultiOpt) || parser.isSet(noHookOpt);
+        const bool cursorNoApply = parser.isSet(noCursorLayerOpt)
+            || (cursorScratch && !cursorApplyTest);
+        controller.setCursorLayerOptions(cursorNoApply, cursorApplyTest, !cursorScratch);
 
         // Windows logoff/shutdown: WM_QUERYENDSESSION/WM_ENDSESSION surface as
         // QGuiApplication session signals; drop the HKCU folder verb override
@@ -1699,6 +1727,8 @@ int main(int argc, char **argv)
         });
 
         controller.start(!parser.isSet(noHookOpt));
+        if (parser.isSet(cursorLocateOpt))
+            QTimer::singleShot(450, &controller, [&controller]() { controller.locateCursor(); });
         systemStatus.start();
         weatherService.start();
         registry.reloadAsync();

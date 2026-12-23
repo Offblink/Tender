@@ -117,6 +117,8 @@ set(APP_SOURCES
     src/core/ScreenRecorder.cpp
     src/core/CaptureService.h
     src/core/CaptureService.cpp
+    src/core/CursorService.h
+    src/core/CursorService.cpp
     src/core/VoicePunctuation.h
     src/core/VoicePunctuation.cpp
     src/core/VoiceService.h
@@ -199,6 +201,7 @@ set(QML_FILES
     qml/FilePickerWindow.qml
     qml/TransferWindow.qml
     qml/DragOverlay.qml
+    qml/CursorLocateOverlay.qml
     qml/SnapPreview.qml
     qml/PageWindow.qml
     qml/Gallery.qml
@@ -266,6 +269,34 @@ qt_add_resources(Tender "face_models"
         assets/models/face_recognition_sface_2021dec.onnx
 )
 
+set(CURSOR_PREVIEW_FILES
+    assets/cursors/preview/arrow.png
+    assets/cursors/preview/ibeam.png
+    assets/cursors/preview/wait.png
+    assets/cursors/preview/appstarting.png
+    assets/cursors/preview/cross.png
+    assets/cursors/preview/up.png
+    assets/cursors/preview/hand.png
+    assets/cursors/preview/no.png
+    assets/cursors/preview/sizeall.png
+    assets/cursors/preview/sizens.png
+    assets/cursors/preview/sizewe.png
+    assets/cursors/preview/sizenwse.png
+    assets/cursors/preview/sizenesw.png
+    assets/cursors/preview/help.png
+    assets/cursors/preview/pin.png
+    assets/cursors/preview/person.png
+)
+qt_add_resources(Tender "cursor_icons"
+    PREFIX "/cursoricons"
+    BASE "assets/cursors/preview"
+    FILES ${CURSOR_PREVIEW_FILES}
+)
+add_custom_command(TARGET Tender POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors"
+        "$<TARGET_FILE_DIR:Tender>/cursors")
+
 set(_winsdk_inc "C:/Program Files (x86)/Windows Kits/10/Include")
 if(NOT EXISTS "${_winsdk_inc}")
     set(_winsdk_inc "C:/Program Files/Windows Kits/10/Include")
@@ -318,6 +349,7 @@ if(BUILD_TESTING)
         src/core/FeelService.h src/core/FeelService.cpp
         src/core/FeelStore.h src/core/FeelStore.cpp
         src/core/FeelMediaEngine.h src/core/FeelMediaEngine.cpp
+        src/core/CursorService.h src/core/CursorService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp

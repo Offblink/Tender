@@ -27,6 +27,10 @@ try {
             Copy-Item -Force "$Sherpa/lib/$dll" "$Out/$dll"
         }
     }
+    if (Test-Path "assets/cursors") {
+        New-Item -ItemType Directory -Force -Path "$Out/cursors" | Out-Null
+        Copy-Item -Recurse -Force "assets/cursors/*" "$Out/cursors/"
+    }
     if (Test-Path "$VoiceModels/sensevoice/model.int8.onnx") {
         New-Item -ItemType Directory -Force -Path "$Out/models/voice" | Out-Null
         foreach ($sub in @("sensevoice", "punct", "vad")) {

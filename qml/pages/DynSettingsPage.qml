@@ -269,7 +269,7 @@ Rectangle {
                                 property bool moving: false
                                 property real moveOffsetX: 0
                                 property real moveOffsetY: 0
-                                cursorShape: moving ? Qt.ClosedHandCursor : Qt.CrossCursor
+                                cursorShape: moving ? Qt.SizeAllCursor : Qt.CrossCursor
                                 onPressed: (mouse) => {
                                     var mx = Math.max(0, Math.min(1, mouse.x / width))
                                     var my = Math.max(0, Math.min(1, mouse.y / height))
