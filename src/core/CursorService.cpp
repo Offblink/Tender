@@ -515,13 +515,12 @@ bool CursorService::applyNow(bool force)
     }
 
     if (applied == 0) {
+        // Never silently flip the user's setting off: a transient missing-assets
+        // state (e.g. a half-finished deploy) would otherwise stay disabled
+        // forever. Log, keep the preference, and retry on the next launch or
+        // settings change.
         qWarning("Tender cursor: no cursor assets applied (dir %s, missing %d, failed %d)",
                  qPrintable(dir), missing, failed);
-        if (!force && m_settings && m_settings->cursorCustom()) {
-            m_suppressSettingChange = true;
-            m_settings->setCursorCustom(false);
-            m_suppressSettingChange = false;
-        }
         releaseOwnership();
         return false;
     }

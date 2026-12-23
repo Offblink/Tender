@@ -1,7 +1,7 @@
 # Tender 鼠标层（自绘光标图标 + 摇晃定位）SPEC
 
 - 日期：2026-12-24
-- 状态：**已实现（M0–M2）**：`src/core/CursorService.{h,cpp}`、`qml/CursorLocateOverlay.qml`、`tools/gen_cursors.py` + `assets/cursors/`、`Settings` 三键与设置页「鼠标」区、`HotkeyState` Ctrl+Alt+F、CLI `--cursor-probe` / `--restore-cursors` / `--cursor-apply-test` / `--cursor-locate` 已落地；构建 + ctest（core/tokens 2/2）通过。未部署到 `dist`（按用户要求不做前台/干扰式真机验收）。
+- 状态：**已实现并部署（M0–M2，2026-12-24）**：`src/core/CursorService.{h,cpp}`、`qml/CursorLocateOverlay.qml`、`tools/gen_cursors.py` + `assets/cursors/`、`Settings` 三键与设置页「鼠标」区、`HotkeyState` Ctrl+Alt+F、CLI `--cursor-probe` / `--restore-cursors` / `--cursor-apply-test` / `--cursor-locate` 已落地；构建 + ctest（core/tokens 2/2）通过；`dist/Tender.exe` 已更新并随 `dist/cursors/` 部署，只读探针确认 `ownerActive=true`、marker pid 存活、16 状态已应用。真机 UI 细项（WGC 录屏光标、UAC/锁屏、独占全屏、混合 DPI、真实摇晃对齐）仍待人工验收。
 - 范围：替换当前会话的 Windows 系统光标为 Tender 自绘光标（覆盖全部可替换状态）；新增「摇晃鼠标 / 快捷键」定位效果，帮助找回鼠标。
 - 非范围：软件光标（隐藏系统指针后自绘跟随层）、移动真实鼠标热点、注入/修改第三方进程、修改注册表光标方案。
 
@@ -333,7 +333,7 @@ applySystemCursors():
 
 ### 7.3 默认值与首启
 
-- `cursor.custom` 默认 `true`（用户本需求）；首次应用成功写标记；若资源缺失/全部加载失败，自动回退为 `false` 并记日志，不弹窗。
+- `cursor.custom` 默认 `true`（用户本需求）；首次应用成功写标记；若资源缺失/全部加载失败，记日志并保留设置（不弹窗、不自动改 `false`，下次启动/设置变化重试——避免半完成部署等瞬时状态把功能永久关掉）。
 - 不做一次性迁移/提示弹窗；设置页按钮可一键恢复。
 
 ---
