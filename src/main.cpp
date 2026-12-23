@@ -208,6 +208,8 @@ int main(int argc, char **argv)
     QCommandLineOption feelSectionOpt(QStringLiteral("feel-section"),
                                       QStringLiteral("Initial Feel section: play|library|settings|help"),
                                       QStringLiteral("section"));
+    QCommandLineOption feelSelectionOpt(QStringLiteral("feel-selection"),
+                                        QStringLiteral("Start the Feel library in selection mode (probe)"));
     QCommandLineOption showFileWindowOpt(QStringLiteral("show-file-window"),
                                          QStringLiteral("Show the Tender file window on launch"));
     QCommandLineOption filePathOpt(QStringLiteral("file-path"),
@@ -566,7 +568,7 @@ int main(int argc, char **argv)
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
                        recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
                        captureCountdownMsOpt, recordProbeOutOpt, feelProbeOpt, captureProbeFileOpt, captureNowOpt,
-                       captureRebeginOpt, pickerNameOpt, feelOpenOpt, feelSectionOpt,
+                       captureRebeginOpt, pickerNameOpt, feelOpenOpt, feelSectionOpt, feelSelectionOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
                        nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
@@ -1702,6 +1704,8 @@ int main(int argc, char **argv)
             controller.feelService()->setInitialSection(parser.value(feelSectionOpt));
         if (!feelOpenPath.isEmpty())
             controller.openFeel(feelOpenPath);
+        if (parser.isSet(feelSelectionOpt) && controller.feelService())
+            controller.feelService()->setSelectionMode(true);
         if (parser.isSet(dragOverlayProbeOpt)) {
             const QString act = parser.value(dragOverlayProbeOpt).trimmed().toLower();
             controller.beginExternalDragHint(QStringLiteral("桌面"), act.isEmpty() ? QStringLiteral("copy") : act);

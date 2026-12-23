@@ -2104,9 +2104,19 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
             m_away->setReceiveDir(QDir::toNativeSeparators(path));
         return;
     }
-    if (requester == QStringLiteral("feel.openFile") || requester == QStringLiteral("feel.openFolder")) {
+    if (requester == QStringLiteral("feel.openFile")) {
         if (accepted && !path.isEmpty() && m_feel)
             m_feel->openPath(path);
+        return;
+    }
+    if (requester == QStringLiteral("feel.openFolder")) {
+        if (accepted && !path.isEmpty() && m_feel)
+            m_feel->navigateLibrary(path);
+        return;
+    }
+    if (requester == QStringLiteral("feel.moveTarget")) {
+        if (accepted && !path.isEmpty() && m_feel)
+            m_feel->moveSelectedTo(path);
         return;
     }
     FileManagerService *file = originFile ? originFile.data() : activeFileService();

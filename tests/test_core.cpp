@@ -11345,6 +11345,7 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QVERIFY(makeImage(QStringLiteral("a2.png"), Qt::red));
     QVERIFY(makeImage(QStringLiteral("a10.png"), Qt::green));
     QVERIFY(makeImage(QStringLiteral("b.jpg"), Qt::blue));
+    QVERIFY(d.mkdir(QStringLiteral("album")));
     QVERIFY(writeTestFile(d.filePath(QStringLiteral("readme.txt")), "x"));
 
     Settings settings;
@@ -11402,14 +11403,14 @@ void TestCore::feelServiceOpenQueueAndViewState()
     feel.openPath(d.filePath(QStringLiteral("missing.png")));
     QVERIFY(feel.error().contains(QStringLiteral("文件不存在")));
 
-    // Browse a folder: queue loaded without changing the current file.
+    // Browse a folder: library navigation keeps the current media, loads queue, no current index.
     feel.browseFolder(media.path());
     QTRY_VERIFY(!feel.loading());
     QTRY_COMPARE(feel.playlist().size(), 3);
     QCOMPARE(feel.currentIndex(), -1);
-    QVERIFY(feel.filePath().isEmpty());
-    QCOMPARE(feel.mediaKind(), QStringLiteral("none"));
+    QVERIFY(FeelService::pathsEqual(feel.filePath(), beforePath));
     QCOMPARE(feel.folderPath(), QDir::toNativeSeparators(media.path()));
+    QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
 
     // CLI directory behavior: first sorted item opens.
     feel.openDirectory(media.path());
@@ -11420,7 +11421,12 @@ void TestCore::feelServiceOpenQueueAndViewState()
 
     // Library filters: kind / extension / search, filtered queue on open, no current reset.
     QCOMPARE(feel.mediaCount(), 3);
-    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.folderCount(), 1);
+    QCOMPARE(feel.libraryItems().size(), 4);
+    QCOMPARE(feel.libraryItems().at(0).toMap().value(QStringLiteral("kind")).toString(),
+             QStringLiteral("folder"));
+    QCOMPARE(feel.libraryItems().at(0).toMap().value(QStringLiteral("name")).toString(),
+             QStringLiteral("album"));
     QCOMPARE(feel.extensionOptions(), (QStringList{QStringLiteral("jpg"), QStringLiteral("png")}));
     feel.setFilterExtension(QStringLiteral(".PNG"));
     QCOMPARE(feel.filterExtension(), QStringLiteral("png"));
@@ -11438,13 +11444,14 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QCOMPARE(feel.currentIndex(), 1);
     feel.setFilterKind(QStringLiteral("all"));
     feel.setFilterExtension(QString());
-    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.libraryItems().size(), 4);
     QCOMPARE(feel.playlist().size(), 2);
     QVERIFY(FeelService::pathsEqual(feel.filePath(), a10));
     feel.setSearchQuery(QStringLiteral("a2"));
+    QCOMPARE(feel.libraryItems().size(), 1);
     feel.setOcrEnabled(false);
     QVERIFY(feel.searchQuery().isEmpty());
-    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.libraryItems().size(), 4);
     feel.setOcrEnabled(true);
 
     // Favorites + rotation persistence (feel.db) and favorite filter.
@@ -11484,7 +11491,7 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QVERIFY(feel.currentFavorite());
     QVERIFY(feel.isFavorite(a10renamed));
     QCOMPARE(feel.rotation(), 90);
-    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.libraryItems().size(), 4);
     {
         Settings reloaded;
         FeelService third(&reloaded);
@@ -11494,6 +11501,90 @@ void TestCore::feelServiceOpenQueueAndViewState()
         QTRY_VERIFY(!third.loading());
         QCOMPARE(third.rotation(), 90);
     }
+
+    // Folder cards, library navigation and history.
+    const QString albumPath = FeelService::normalizePath(d.filePath(QStringLiteral("album")));
+    QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
+    feel.navigateLibrary(albumPath);
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), albumPath);
+    QCOMPARE(feel.folderCount(), 0);
+    QCOMPARE(feel.mediaCount(), 0);
+    QCOMPARE(feel.libraryItems().size(), 0);
+    QVERIFY(feel.canGoBack());
+    QVERIFY(!feel.canGoForward());
+    QCOMPARE(feel.playlist().size(), 3);
+    QCOMPARE(feel.currentIndex(), -1);
+    QVERIFY(FeelService::pathsEqual(feel.filePath(), a10renamed));
+    feel.goBack();
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
+    QCOMPARE(feel.libraryItems().size(), 4);
+    QVERIFY(feel.canGoForward());
+    feel.goForward();
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), albumPath);
+    feel.goBack();
+    QTRY_VERIFY(!feel.loading());
+    feel.openLibraryIndex(0);
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), albumPath);
+    QVERIFY(feel.renameFile(albumPath, QStringLiteral("album2")));
+    const QString album2Path = FeelService::normalizePath(d.filePath(QStringLiteral("album2")));
+    QVERIFY(QFileInfo::exists(album2Path));
+    QVERIFY(!QFileInfo::exists(albumPath));
+    QCOMPARE(feel.libraryPath(), album2Path);
+
+    // Selection mode, marquee range selection and move to subfolder.
+    feel.navigateLibrary(media.path());
+    QTRY_VERIFY(!feel.loading());
+    QCOMPARE(feel.libraryPath(), QDir::toNativeSeparators(media.path()));
+    QCOMPARE(feel.libraryItems().size(), 4);
+    QVERIFY(!feel.selectionMode());
+    QCOMPARE(feel.selectedCount(), 0);
+    feel.toggleSelectionAt(0);
+    QVERIFY(feel.selectionMode());
+    QCOMPARE(feel.selectedCount(), 1);
+    feel.toggleSelectionAt(0);
+    QCOMPARE(feel.selectedCount(), 0);
+    feel.toggleSelectAll();
+    QCOMPARE(feel.selectedCount(), 4);
+    feel.toggleSelectAll();
+    QCOMPARE(feel.selectedCount(), 0);
+    feel.beginMarquee(0);
+    feel.updateMarquee(2);
+    QCOMPARE(feel.selectedCount(), 3);
+    feel.updateMarquee(1);
+    QCOMPARE(feel.selectedCount(), 2);
+    feel.endMarquee();
+    feel.setSelectionMode(false);
+    QCOMPARE(feel.selectedCount(), 0);
+    int a2Idx = -1;
+    for (int i = 0; i < feel.libraryItems().size(); ++i) {
+        if (feel.libraryItems().at(i).toMap().value(QStringLiteral("name")).toString()
+            == QStringLiteral("a2.png"))
+            a2Idx = i;
+    }
+    QVERIFY(a2Idx >= 0);
+    feel.toggleSelectionAt(a2Idx);
+    QVERIFY(feel.moveSelectedTo(album2Path));
+    QTRY_VERIFY(!feel.loading());
+    QVERIFY(QFileInfo::exists(QDir(album2Path).filePath(QStringLiteral("a2.png"))));
+    QVERIFY(!QFileInfo::exists(d.filePath(QStringLiteral("a2.png"))));
+    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.selectedCount(), 0);
+    QVERIFY(!feel.selectionMode());
+    int album2Idx = -1;
+    for (int i = 0; i < feel.libraryItems().size(); ++i) {
+        if (feel.libraryItems().at(i).toMap().value(QStringLiteral("name")).toString()
+            == QStringLiteral("album2"))
+            album2Idx = i;
+    }
+    QVERIFY(album2Idx >= 0);
+    feel.toggleSelectionAt(album2Idx);
+    QVERIFY(!feel.moveSelectedTo(album2Path));
+    QVERIFY(!feel.lastError().isEmpty());
+    feel.setSelectionMode(false);
 
     qunsetenv("TENDER_CONFIG_DIR");
 }

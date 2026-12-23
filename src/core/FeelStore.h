@@ -34,6 +34,7 @@ public:
     bool clearOcrCache();
 
     bool renamePath(const QString &oldPath, const QString &newPath);
+    bool renamePathPrefix(const QString &oldDir, const QString &newDir);
     bool removePath(const QString &path);
 
     /// One-time import from the standalone Feel database (read-only source).

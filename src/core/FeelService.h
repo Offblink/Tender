@@ -50,6 +50,13 @@ class FeelService : public QObject
     Q_PROPERTY(QString initialSection READ initialSection WRITE setInitialSection)
     Q_PROPERTY(QStringList favoritePaths READ favoritePaths NOTIFY favoritesChanged)
     Q_PROPERTY(bool currentFavorite READ currentFavorite NOTIFY currentFavoriteChanged)
+    Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY libraryPathChanged)
+    Q_PROPERTY(int folderCount READ folderCount NOTIFY libraryChanged)
+    Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY historyChanged)
+    Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY historyChanged)
+    Q_PROPERTY(bool selectionMode READ selectionMode WRITE setSelectionMode NOTIFY selectionChanged)
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
 
 public:
     explicit FeelService(Settings *settings, QObject *parent = nullptr);
@@ -61,6 +68,7 @@ public:
     static QString normalizePath(const QString &input);
     static bool naturalLess(const QString &a, const QString &b);
     static QVariantList scanMediaDirectory(const QString &dir, const QString &sortMode = QStringLiteral("name"));
+    static QVariantMap scanDirectory(const QString &dir, const QString &sortMode = QStringLiteral("name"));
     static QString formatDuration(qint64 ms);
     static QString imageFilter();
     static QString mediaFilter();
@@ -107,6 +115,14 @@ public:
     void setInitialSection(const QString &value) { m_initialSection = value.trimmed().toLower(); }
     QStringList favoritePaths() const;
     bool currentFavorite() const { return !m_filePath.isEmpty() && isPathFavorite(m_filePath); }
+    QString libraryPath() const { return m_libraryPath; }
+    int folderCount() const { return m_folders.size(); }
+    bool canGoBack() const;
+    bool canGoForward() const;
+    bool selectionMode() const { return m_selectionMode; }
+    void setSelectionMode(bool on);
+    int selectedCount() const { return m_selectedPaths.size(); }
+    QStringList selectedPaths() const { return m_selectedPaths; }
 
     Q_INVOKABLE void openPath(const QString &path);
     Q_INVOKABLE bool deleteFile(const QString &path);
@@ -114,9 +130,22 @@ public:
     Q_INVOKABLE bool isFavorite(const QString &path) const;
     Q_INVOKABLE bool toggleFavorite(const QString &path);
     Q_INVOKABLE bool renameFile(const QString &path, const QString &newName);
+    Q_INVOKABLE void toggleSelectionAt(int index);
+    Q_INVOKABLE void toggleSelectAll();
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE void beginMarquee(int anchorIndex);
+    Q_INVOKABLE void updateMarquee(int currentIndex);
+    Q_INVOKABLE void endMarquee();
+    Q_INVOKABLE bool deleteSelected();
+    Q_INVOKABLE void requestMoveTarget();
+    Q_INVOKABLE bool moveSelectedTo(const QString &destDir);
+    Q_INVOKABLE QString openSelected();
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void openDirectory(const QString &path);
     Q_INVOKABLE void browseFolder(const QString &path);
+    Q_INVOKABLE void navigateLibrary(const QString &path);
+    Q_INVOKABLE void goBack();
+    Q_INVOKABLE void goForward();
     Q_INVOKABLE void requestOpenFile();
     Q_INVOKABLE void requestOpenFolder();
     Q_INVOKABLE void refresh();
@@ -145,6 +174,9 @@ signals:
     void filterChanged();
     void favoritesChanged();
     void currentFavoriteChanged();
+    void libraryPathChanged();
+    void historyChanged();
+    void selectionChanged();
     void rotationChanged();
     void zoomChanged();
     void shortcutsChanged();
@@ -175,10 +207,15 @@ private:
     void setZoomInternal(qreal value);
     void setRotationInternal(int degrees);
     void setCurrentFile(const QString &path);
-    void startScan(const QString &dir, const QString &selectPath, bool openFirst, bool keepCurrent);
+    void startScan(const QString &dir, const QString &selectPath, bool openFirst, bool keepCurrent,
+                   bool navigateLibrary, bool pushHistory);
     void applyScanResult(int generation, const QString &dir, const QString &selectPath,
-                         bool openFirst, bool keepCurrent, const QVariantList &list);
+                         bool openFirst, bool keepCurrent, bool navigateLibrary, bool pushHistory,
+                         const QVariantMap &result);
+    void pushLibraryHistory(const QString &dir);
     bool isPathFavorite(const QString &path) const;
+    bool isPathSelected(const QString &path) const;
+    void pruneSelection();
     void reloadFavorites();
     QString currentPathFromPlaylist() const;
     void rebuildLibrary();
@@ -195,7 +232,16 @@ private:
     bool m_loading = false;
     QVariantList m_playlist;
     QVariantList m_allMedia;
+    QVariantList m_folders;
     QVariantList m_libraryItems;
+    QString m_libraryPath;
+    QStringList m_history;
+    int m_historyIndex = -1;
+    bool m_selectionMode = false;
+    QStringList m_selectedPaths;
+    QStringList m_marqueeBase;
+    int m_marqueeAnchor = -1;
+    bool m_marqueeAdd = true;
     QStringList m_extensionOptions;
     QString m_filterKind = QStringLiteral("all");
     QString m_filterExtension;

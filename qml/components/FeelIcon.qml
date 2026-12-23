@@ -271,6 +271,37 @@ Item {
             ctx.lineTo(16, 12)
             ctx.lineTo(9, 19)
             ctx.stroke()
+        } else if (k === "select") {
+            ctx.strokeRect(4, 4, 16, 16)
+            ctx.beginPath()
+            ctx.moveTo(8, 12.2)
+            ctx.lineTo(11, 15.2)
+            ctx.lineTo(16.4, 9.2)
+            ctx.stroke()
+        } else if (k === "check") {
+            ctx.beginPath()
+            ctx.moveTo(5, 12.5)
+            ctx.lineTo(10, 17.5)
+            ctx.lineTo(19.5, 7)
+            ctx.stroke()
+        } else if (k === "move") {
+            ctx.beginPath()
+            ctx.moveTo(3, 18.5)
+            ctx.lineTo(3, 6.3)
+            ctx.quadraticCurveTo(3, 5.3, 4, 5.3)
+            ctx.lineTo(8.6, 5.3)
+            ctx.lineTo(10.8, 7.6)
+            ctx.lineTo(16, 7.6)
+            ctx.quadraticCurveTo(17, 7.6, 17, 8.6)
+            ctx.lineTo(17, 11)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(11.5, 15.5)
+            ctx.lineTo(20.5, 15.5)
+            ctx.moveTo(17.2, 12.2)
+            ctx.lineTo(20.5, 15.5)
+            ctx.lineTo(17.2, 18.8)
+            ctx.stroke()
         }
     }
 

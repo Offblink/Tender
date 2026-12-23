@@ -18,7 +18,7 @@ Rectangle {
     property int sectionDir: 1
     property bool fullscreenMode: false
     property bool drawerOpen: false
-    property string pendingDeletePath: ""
+    property var pendingDeletePaths: []
     property string pendingDeleteName: ""
     property string renamingPath: ""
     property string renameDraft: ""
@@ -71,21 +71,57 @@ Rectangle {
             Feel.deleteFile(path)
             return
         }
-        page.pendingDeletePath = path
+        page.pendingDeletePaths = [path]
         page.pendingDeleteName = name && name.length > 0 ? name : path
     }
 
+    function requestDeleteSelected() {
+        var arr = Feel.selectedPaths
+        if (!arr || arr.length === 0)
+            return
+        if (Feel.directDelete) {
+            Feel.deleteSelected()
+            return
+        }
+        var copy = []
+        for (var i = 0; i < arr.length; ++i)
+            copy.push(arr[i])
+        page.pendingDeletePaths = copy
+        page.pendingDeleteName = arr.length === 1 ? arr[0] : (arr.length + " 个项目")
+    }
+
     function confirmDelete() {
-        var target = page.pendingDeletePath
-        page.pendingDeletePath = ""
+        var paths = page.pendingDeletePaths
+        page.pendingDeletePaths = []
         page.pendingDeleteName = ""
-        if (target.length > 0)
-            Feel.deleteFile(target)
+        if (!paths || paths.length === 0)
+            return
+        if (paths.length > 1)
+            Feel.deleteSelected()
+        else
+            Feel.deleteFile(paths[0])
     }
 
     function cancelDelete() {
-        page.pendingDeletePath = ""
+        page.pendingDeletePaths = []
         page.pendingDeleteName = ""
+    }
+
+    function startRenameSelected() {
+        var arr = Feel.selectedPaths
+        if (!arr || arr.length !== 1)
+            return
+        var target = arr[0]
+        var name = ""
+        var items = Feel.libraryItems
+        for (var i = 0; i < items.length; ++i) {
+            if (items[i].path.toLowerCase() === target.toLowerCase()) {
+                name = items[i].name
+                break
+            }
+        }
+        if (name.length > 0)
+            page.startRename(target, name)
     }
 
     function showToast(message) {
@@ -135,7 +171,7 @@ Rectangle {
             page.forceActiveFocus()
             return
         }
-        if (page.pendingDeletePath.length > 0) {
+        if (page.pendingDeletePaths.length > 0) {
             page.cancelDelete()
             return
         }
@@ -145,6 +181,10 @@ Rectangle {
         }
         if (page.drawerOpen) {
             page.drawerOpen = false
+            return
+        }
+        if (page.section === "library" && Feel.selectionMode) {
+            Feel.setSelectionMode(false)
             return
         }
         App.closeFeelWindow(Window.window)
@@ -331,6 +371,142 @@ Rectangle {
         }
     }
 
+    component Breadcrumb: Item {
+        id: bc
+        property string path: ""
+        property var segments: []
+        property var shown: []
+        property bool truncated: false
+
+        function buildSegments(p) {
+            var out = []
+            if (!p)
+                return out
+            var s = p.replace(/\//g, "\\")
+            var start = 0
+            var acc = ""
+            if (/^[A-Za-z]:/.test(s)) {
+                acc = s.substring(0, 2) + "\\"
+                out.push({ label: s.substring(0, 2), path: acc })
+                start = 3
+            }
+            var parts = s.substring(start).split("\\")
+            for (var i = 0; i < parts.length; ++i) {
+                if (!parts[i])
+                    continue
+                if (acc.length > 0 && acc.charAt(acc.length - 1) !== "\\")
+                    acc += "\\"
+                acc += parts[i]
+                out.push({ label: parts[i], path: acc })
+            }
+            return out
+        }
+
+        function textWidth(t) {
+            measure.text = t
+            return measure.advanceWidth
+        }
+
+        function recompute() {
+            var segs = buildSegments(path)
+            segments = segs
+            if (segs.length === 0) {
+                shown = []
+                truncated = false
+                return
+            }
+            var avail = Math.max(0, width - 6)
+            var total = 0
+            for (var i = 0; i < segs.length; ++i)
+                total += textWidth(segs[i].label) + 26
+            if (total <= avail) {
+                shown = segs
+                truncated = false
+                return
+            }
+            var out = []
+            var used = textWidth("…") + 30
+            for (var j = segs.length - 1; j >= 0; --j) {
+                var w = textWidth(segs[j].label) + 26
+                if (used + w > avail && out.length > 0)
+                    break
+                out.unshift(segs[j])
+                used += w
+            }
+            shown = out
+            truncated = out.length < segs.length
+        }
+
+        onPathChanged: recompute()
+        onWidthChanged: recompute()
+
+        TextMetrics {
+            id: measure
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.bodyMedium.size
+        }
+
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            spacing: 2
+
+            Rectangle {
+                visible: bc.truncated
+                width: 26
+                height: 28
+                radius: Expressive.shapeMd
+                color: "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: "…"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+            }
+
+            Repeater {
+                model: bc.shown
+                delegate: Row {
+                    spacing: 2
+
+                    Rectangle {
+                        height: 28
+                        width: segLabel.implicitWidth + 16
+                        radius: Expressive.shapeMd
+                        color: segMouse.containsMouse ? Expressive.hover : "transparent"
+
+                        Text {
+                            id: segLabel
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: index === bc.shown.length - 1 ? Expressive.content : Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: index === bc.shown.length - 1 ? 600 : 400
+                        }
+                        MouseArea {
+                            id: segMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Feel.navigateLibrary(modelData.path)
+                        }
+                    }
+                    Text {
+                        visible: index < bc.shown.length - 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "›"
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                }
+            }
+        }
+    }
+
     component StageEmptyState: Column {
         id: emptyRoot
         property string title: ""
@@ -400,12 +576,22 @@ Rectangle {
             id: shortcutDelegate
             required property var modelData
             property bool textInputFocused: page.editingText
+            property bool contextActive: {
+                var ctx = shortcutDelegate.modelData.context
+                if (ctx === "global")
+                    return true
+                if (ctx === "play")
+                    return page.section === "play"
+                if (ctx === "library")
+                    return page.section === "library"
+                return true
+            }
             property var binding: Shortcut {
                 sequence: shortcutDelegate.modelData.sequence
                 enabled: shortcutDelegate.modelData.implemented
+                         && shortcutDelegate.contextActive
                          && (!shortcutDelegate.textInputFocused
-                             || shortcutDelegate.modelData.id === "global.esc"
-                             || shortcutDelegate.modelData.id === "lib.search")
+                             || shortcutDelegate.modelData.id === "global.esc")
                 onActivated: Feel.invokeAction(shortcutDelegate.modelData.id)
             }
         }
@@ -432,6 +618,41 @@ Rectangle {
             }
             else if (id === "play.favorite") {
                 page.showToast(Feel.currentFavorite ? "已收藏" : "已取消收藏")
+            }
+            else if (id === "lib.back") {
+                if (page.section === "library")
+                    Feel.goBack()
+            }
+            else if (id === "lib.forward") {
+                if (page.section === "library")
+                    Feel.goForward()
+            }
+            else if (id === "lib.selectAll") {
+                if (page.section === "library")
+                    Feel.toggleSelectAll()
+            }
+            else if (id === "lib.move") {
+                if (page.section === "library")
+                    Feel.requestMoveTarget()
+            }
+            else if (id === "lib.delete") {
+                if (page.section === "library") {
+                    if (Feel.selectedCount > 0)
+                        page.requestDeleteSelected()
+                    else if (Feel.filePath.length > 0)
+                        page.requestDelete(Feel.filePath, Feel.fileName)
+                }
+            }
+            else if (id === "lib.rename") {
+                if (page.section === "library")
+                    page.startRenameSelected()
+            }
+            else if (id === "lib.open") {
+                if (page.section === "library") {
+                    var opened = Feel.openSelected()
+                    if (opened === "media")
+                        page.setSection("play")
+                }
             }
             else if (id === "play.drawer") {
                 if (page.section === "play")
@@ -609,6 +830,13 @@ Rectangle {
                 icon: "openFolder"
                 tip: "打开文件夹 (Ctrl+Shift+O)"
                 onClicked: Feel.requestOpenFolder()
+            }
+            FeelToolButton {
+                visible: page.section === "library"
+                icon: "select"
+                tip: Feel.selectionMode ? "退出选择模式 (Esc)" : "选择模式"
+                active: Feel.selectionMode
+                onClicked: Feel.setSelectionMode(!Feel.selectionMode)
             }
             FeelToolButton {
                 visible: page.section === "library"
@@ -1104,8 +1332,8 @@ Rectangle {
         property bool sortMenuOpen: false
         property bool extMenuOpen: false
         readonly property bool filtersActive: Feel.searchQuery.length > 0 || Feel.filterExtension.length > 0
-        readonly property bool hasFolder: Feel.folderPath.length > 0
-        readonly property bool folderEmpty: hasFolder && Feel.mediaCount === 0
+        readonly property bool hasFolder: Feel.libraryPath.length > 0
+        readonly property bool folderEmpty: hasFolder && Feel.mediaCount === 0 && Feel.folderCount === 0
         function clearFilters() {
             Feel.filterKind = "all"
             Feel.filterExtension = ""
@@ -1282,18 +1510,98 @@ Rectangle {
                 }
             }
 
-            Text {
+            Row {
                 width: parent.width
-                elide: Text.ElideMiddle
-                text: Feel.folderPath.length > 0 ? Feel.folderPath
-                                                 : "未打开文件夹"
-                color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
+                height: 36
+                spacing: 4
+
+                FeelToolButton {
+                    icon: "prev"
+                    tip: "返回 (Alt+←)"
+                    enabled: Feel.canGoBack
+                    onClicked: Feel.goBack()
+                }
+                FeelToolButton {
+                    icon: "next"
+                    tip: "前进 (Alt+→)"
+                    enabled: Feel.canGoForward
+                    onClicked: Feel.goForward()
+                }
+                Breadcrumb {
+                    visible: Feel.libraryPath.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, parent.width - 88)
+                    height: 32
+                    path: Feel.libraryPath
+                }
+                Text {
+                    visible: Feel.libraryPath.length === 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "未打开文件夹"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                }
+            }
+
+            Item {
+                id: selectionBar
+                visible: Feel.selectionMode
+                z: 2
+                width: parent.width
+                height: 40
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "已选 " + Feel.selectedCount + " 项"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: 600
+                    }
+                    Rectangle {
+                        width: 1
+                        height: 18
+                        color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+                    }
+                    StageAction {
+                        text: (Feel.selectedCount > 0 && Feel.selectedCount === Feel.libraryItems.length)
+                              ? "取消全选" : "全选"
+                        icon: "check"
+                        role: 0
+                        onClicked: Feel.toggleSelectAll()
+                    }
+                    StageAction {
+                        text: "移入"
+                        icon: "move"
+                        role: 0
+                        enabled: Feel.selectedCount > 0
+                        onClicked: Feel.requestMoveTarget()
+                    }
+                    StageAction {
+                        text: "删除"
+                        icon: "delete"
+                        role: 0
+                        enabled: Feel.selectedCount > 0
+                        onClicked: page.requestDeleteSelected()
+                    }
+                    StageAction {
+                        text: "取消"
+                        icon: "close"
+                        role: 0
+                        onClicked: Feel.setSelectionMode(false)
+                    }
+                }
             }
 
             Item {
                 id: filterRow
+                visible: !Feel.selectionMode
                 z: 2
                 width: parent.width
                 height: 40
@@ -1443,13 +1751,17 @@ Rectangle {
             }
 
             Text {
-                visible: Feel.folderPath.length > 0
+                visible: Feel.libraryPath.length > 0
                 text: {
-                    if (Feel.mediaCount === 0)
-                        return "0 个媒体文件"
-                    if (Feel.libraryItems.length !== Feel.mediaCount)
-                        return Feel.libraryItems.length + " / " + Feel.mediaCount + " 个媒体文件"
-                    return Feel.mediaCount + " 个媒体文件"
+                    var parts = []
+                    if (Feel.folderCount > 0)
+                        parts.push(Feel.folderCount + " 个文件夹")
+                    if (Feel.libraryItems.length !== Feel.mediaCount + Feel.folderCount) {
+                        parts.push((Feel.libraryItems.length - Math.min(Feel.folderCount, Feel.libraryItems.length)) + " / " + Feel.mediaCount + " 个媒体文件")
+                    } else {
+                        parts.push(Feel.mediaCount + " 个媒体文件")
+                    }
+                    return parts.join(" · ")
                 }
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
@@ -1482,10 +1794,21 @@ Rectangle {
                 id: cardCell
                 readonly property bool isCurrent: modelData.path.toLowerCase() === Feel.filePath.toLowerCase()
                 readonly property bool fav: {
+                    if (modelData.kind === "folder")
+                        return false
                     var p = modelData.path.toLowerCase()
                     var arr = Feel.favoritePaths
                     for (var i = 0; i < arr.length; ++i) {
                         if (arr[i].toLowerCase() === p)
+                            return true
+                    }
+                    return false
+                }
+                readonly property bool selected: {
+                    var p = modelData.path.toLowerCase()
+                    var sel = Feel.selectedPaths
+                    for (var i = 0; i < sel.length; ++i) {
+                        if (sel[i].toLowerCase() === p)
                             return true
                     }
                     return false
@@ -1498,12 +1821,12 @@ Rectangle {
                     width: parent.width - libraryGrid.gap
                     height: libraryGrid.cardHeight
                     radius: Expressive.shapeXl
-                    color: cardCell.isCurrent
+                    color: cardCell.selected || cardCell.isCurrent
                            ? Expressive.secondaryContainer
                            : (cardMouse.containsMouse ? Expressive.surfaceContainerHigh
                                                       : Expressive.surfaceContainerLow)
-                    border.width: cardCell.isCurrent || cardMouse.containsMouse ? 1 : 0
-                    border.color: cardCell.isCurrent
+                    border.width: cardCell.selected || cardCell.isCurrent || cardMouse.containsMouse ? 1 : 0
+                    border.color: cardCell.selected || cardCell.isCurrent
                                   ? Expressive.primary
                                   : Expressive.withAlpha(Expressive.outlineVariant, 0.55)
                     clip: true
@@ -1513,9 +1836,22 @@ Rectangle {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            Feel.openLibraryIndex(index)
-                            page.setSection("play")
+                        onClicked: (mouse) => {
+                            var ctrl = (mouse.modifiers & Qt.ControlModifier) !== 0
+                            if (ctrl || Feel.selectionMode) {
+                                if (modelData.kind === "folder" && !ctrl) {
+                                    Feel.navigateLibrary(modelData.path)
+                                    return
+                                }
+                                Feel.toggleSelectionAt(index)
+                                return
+                            }
+                            if (modelData.kind === "folder") {
+                                Feel.navigateLibrary(modelData.path)
+                            } else {
+                                Feel.openLibraryIndex(index)
+                                page.setSection("play")
+                            }
                         }
                     }
 
@@ -1544,8 +1880,16 @@ Rectangle {
                             smooth: true
                         }
 
+                        FileGlyph {
+                            visible: modelData.kind === "folder"
+                            anchors.centerIn: parent
+                            width: 58
+                            height: 58
+                            kind: "folder"
+                        }
+
                         Column {
-                            visible: modelData.kind !== "image"
+                            visible: modelData.kind !== "image" && modelData.kind !== "folder"
                             anchors.centerIn: parent
                             spacing: 4
                             Text {
@@ -1630,6 +1974,7 @@ Rectangle {
 
                     // Persistent favorite toggle (top-right).
                     Rectangle {
+                        visible: modelData.kind !== "folder"
                         z: 6
                         anchors.top: parent.top
                         anchors.right: parent.right
@@ -1718,6 +2063,87 @@ Rectangle {
             }
         }
 
+        // Smudge/marquee selection in selection mode (1D range between anchor and current).
+        MouseArea {
+            id: marqueeArea
+            visible: Feel.selectionMode
+            enabled: Feel.selectionMode
+            z: 20
+            anchors.fill: libraryGrid
+            acceptedButtons: Qt.LeftButton
+            preventStealing: true
+
+            property bool pressed: false
+            property bool dragging: false
+            property int anchorIndex: -1
+            property real pressX: 0
+            property real pressY: 0
+
+            function indexAt(px, py) {
+                if (libraryGrid.count <= 0 || libraryGrid.cellWidth <= 0 || libraryGrid.cellHeight <= 0)
+                    return -1
+                var cx = px + libraryGrid.contentX
+                var cy = py + libraryGrid.contentY
+                var col = Math.max(0, Math.min(libraryGrid.cols - 1, Math.floor(cx / libraryGrid.cellWidth)))
+                var row = Math.max(0, Math.floor(cy / libraryGrid.cellHeight))
+                var idx = row * libraryGrid.cols + col
+                if (idx >= libraryGrid.count)
+                    idx = libraryGrid.count - 1
+                return Math.max(0, idx)
+            }
+
+            onPressed: (mouse) => {
+                pressed = true
+                dragging = false
+                pressX = mouse.x
+                pressY = mouse.y
+                anchorIndex = indexAt(mouse.x, mouse.y)
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return
+                if (!dragging) {
+                    var dx = mouse.x - pressX
+                    var dy = mouse.y - pressY
+                    if (Math.sqrt(dx * dx + dy * dy) > 6) {
+                        dragging = true
+                        Feel.beginMarquee(anchorIndex)
+                    }
+                }
+                if (dragging)
+                    Feel.updateMarquee(indexAt(mouse.x, mouse.y))
+            }
+            onReleased: (mouse) => {
+                if (!pressed)
+                    return
+                pressed = false
+                var wasDragging = dragging
+                dragging = false
+                if (wasDragging) {
+                    Feel.endMarquee()
+                    return
+                }
+                var idx = anchorIndex
+                if (idx < 0 || idx >= Feel.libraryItems.length)
+                    return
+                var item = Feel.libraryItems[idx]
+                if (item.kind === "folder" && (mouse.modifiers & Qt.ControlModifier) === 0)
+                    Feel.navigateLibrary(item.path)
+                else
+                    Feel.toggleSelectionAt(idx)
+            }
+            onCanceled: {
+                pressed = false
+                dragging = false
+                Feel.endMarquee()
+            }
+            onWheel: (wheel) => {
+                var maxY = Math.max(0, libraryGrid.contentHeight - libraryGrid.height)
+                libraryGrid.contentY = Math.max(0, Math.min(maxY, libraryGrid.contentY - wheel.angleDelta.y * 0.6))
+                wheel.accepted = true
+            }
+        }
+
         // Empty state: same StageEmptyState design as the play section.
         StageEmptyState {
             visible: Feel.libraryItems.length === 0
@@ -1744,7 +2170,7 @@ Rectangle {
                 if (!librarySection.hasFolder)
                     return "选择一个文件夹浏览图片、视频与音频"
                 if (librarySection.folderEmpty)
-                    return Feel.folderPath
+                    return Feel.libraryPath
                 if (librarySection.filtersActive)
                     return "清除筛选或搜索条件后重试"
                 return "可切换分类查看其他媒体"
@@ -2115,7 +2541,7 @@ Rectangle {
     // ---------------- Delete confirmation dialog ----------------
     Rectangle {
         id: deleteDialog
-        visible: page.pendingDeletePath.length > 0
+        visible: page.pendingDeletePaths.length > 0
         anchors.fill: parent
         z: 200
         color: Expressive.scrim
@@ -2142,7 +2568,9 @@ Rectangle {
                 spacing: 12
 
                 Text {
-                    text: "删除文件？"
+                    text: page.pendingDeletePaths.length > 1
+                          ? ("删除 " + page.pendingDeletePaths.length + " 个项目？")
+                          : "删除文件？"
                     color: Expressive.content
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.titleMedium.size

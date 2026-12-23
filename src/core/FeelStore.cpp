@@ -302,6 +302,33 @@ bool FeelStore::renamePath(const QString &oldPath, const QString &newPath)
     return ok;
 }
 
+bool FeelStore::renamePathPrefix(const QString &oldDir, const QString &newDir)
+{
+    const QString oldKey = keyFor(oldDir);
+    const QString newKey = keyFor(newDir);
+    if (!m_db.isOpen() || oldKey.isEmpty() || newKey.isEmpty())
+        return false;
+    QString escaped = oldKey;
+    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    escaped.replace(QLatin1Char('%'), QStringLiteral("\\%"));
+    escaped.replace(QLatin1Char('_'), QStringLiteral("\\_"));
+    const QString pattern = escaped + QStringLiteral("\\%");
+    QSqlQuery q(m_db);
+    bool ok = true;
+    for (const char *table : {"favorites", "rotation", "ocr_cache", "bookmarks"}) {
+        q.prepare(QStringLiteral(
+                      "UPDATE OR REPLACE %1 SET path = ? || substr(path, ?) "
+                      "WHERE path LIKE ? ESCAPE '\\' COLLATE NOCASE")
+                      .arg(QLatin1String(table)));
+        q.addBindValue(newKey);
+        q.addBindValue(oldKey.size() + 1);
+        q.addBindValue(pattern);
+        if (!q.exec())
+            ok = false;
+    }
+    return ok;
+}
+
 bool FeelStore::removePath(const QString &path)
 {
     const QString key = keyFor(path);
