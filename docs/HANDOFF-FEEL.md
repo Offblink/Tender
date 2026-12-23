@@ -2,7 +2,7 @@
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
-## 2026-12-24 第六轮（已完成并部署，待提交）
+## 2026-12-24 第六轮（已完成、已部署、已推送 `fd96500`）
 
 - **列表循环/手动切视频崩溃（最高优先）已修**：根因是共享 D3D11 设备未开多线程保护（`ID3D10Multithread::SetMultithreadProtected(TRUE)`）+ 频繁 `Shutdown`/重建 Media Engine 触发硬件解码线程崩溃（栈在 DXVA/ D3D 驱动，堆损坏 0xC0000374 / AV 0xC0000005）。修法：设备开多线程保护；`FeelMediaEngine::open` 复用同一 `IMFMediaEngine`（`SetSource` 换源，不再每次 Shutdown 重建）；事件带代次丢弃过期事件；`close()`/`tick()` 加 shuttingDown 守卫；`seenPlaying` 防过期 ENDED；补 `Load()`。验证：`TenderTests feelMediaEngineSwitchProbe`（env `FEEL_SWITCH_PROBE_MEDIA=<多视频目录>`）12 次手动切换 + 自动续播 6/6 轮通过。
 - **文件信息 tab 卡死**：`currentInfo` 改为缓存 map（不再在 QML binding 里调 MF `GetDuration`/阻塞），`refreshCurrentInfo()` 异步取分辨率（QImageReader/Shell 回退），时长/视频分辨率随信号更新；打开/切换 tab 不再卡。
@@ -17,7 +17,7 @@
 - **全屏可见退出**：全屏时右上角显示退出全屏按钮（保留 F/Esc/双击）。
 - **Toast 上移**：播放态底部偏移避开 mediaBar（122）/ imageBar（76）。
 - **资源管理器 WebP 缩略图**：`FileManagerService` 对 `thumbnailEligible` 但 Qt 不能解码的图片（webp/tif 等）不再直接 `iconFile`（Qt 无 qwebp 插件），改走与视频相同的异步 `shellThumbnail` → `IconStore` 路径（自定义图标恢复路径同步）。已在隔离配置抓图确认 `photo.webp` 卡片显示缩略图。
-- **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`。
+- **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`；提交 `fd96500` 已推 origin/main。
 
 ## 上一轮反馈清单（2026-12-24 第五轮，已在第六轮完成；留档）
 
