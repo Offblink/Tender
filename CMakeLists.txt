@@ -214,6 +214,7 @@ set(QML_FILES
     qml/components/InputField.qml
     qml/components/FileBreadcrumb.qml
     qml/components/FileGlyph.qml
+    qml/components/FeelIcon.qml
     qml/components/FileCard.qml
     qml/components/DesktopIconCard.qml
     qml/components/FileMenu.qml

@@ -209,6 +209,109 @@ Rectangle {
         }
     }
 
+    component FeelToolButton: Rectangle {
+        id: tb
+        property string icon: ""
+        property string tip: ""
+        property bool tipAbove: false
+        property bool active: false
+        property bool danger: false
+        signal clicked()
+        implicitWidth: 36
+        implicitHeight: 36
+        radius: Expressive.shapeFull
+        opacity: enabled ? 1.0 : 0.4
+        color: tb.active ? Expressive.secondaryContainer
+                         : (tbMouse.pressed ? Expressive.surfaceContainerHighest
+                            : (tbMouse.containsMouse ? Expressive.surfaceContainerHigh : "transparent"))
+        border.width: tb.active ? 1 : 0
+        border.color: Expressive.primary
+
+        FeelIcon {
+            anchors.centerIn: parent
+            width: 20
+            height: 20
+            kind: tb.icon
+            color: tb.danger ? Expressive.error
+                             : (tb.active ? Expressive.contentSecondaryContainer : Expressive.content)
+        }
+
+        MouseArea {
+            id: tbMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: tb.clicked()
+        }
+
+        Rectangle {
+            visible: tb.tip.length > 0 && tbMouse.containsMouse
+            z: 300
+            x: (tb.width - width) / 2
+            y: tb.tipAbove ? -height - 6 : tb.height + 6
+            width: tipLabel.implicitWidth + 18
+            height: 26
+            radius: 8
+            color: Expressive.surfaceContainerHighest
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+
+            Text {
+                id: tipLabel
+                anchors.centerIn: parent
+                text: tb.tip
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 11
+            }
+        }
+    }
+
+    component StageAction: Rectangle {
+        id: sa
+        property string text: ""
+        property string icon: ""
+        property int role: 0
+        signal clicked()
+        implicitWidth: saRow.implicitWidth + 32
+        implicitHeight: 40
+        radius: Expressive.shapeFull
+        opacity: enabled ? 1.0 : 0.4
+        color: sa.role === 1 ? App.accentColor
+                             : (saMouse.pressed ? Expressive.surfaceContainerHighest
+                                : (saMouse.containsMouse ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerLow))
+        border.width: sa.role === 1 ? 0 : 1
+        border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+
+        Row {
+            id: saRow
+            anchors.centerIn: parent
+            spacing: 8
+            FeelIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 18
+                height: 18
+                kind: sa.icon
+                color: sa.role === 1 ? App.onAccentColor : Expressive.content
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: sa.text
+                color: sa.role === 1 ? App.onAccentColor : Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.labelLarge.size
+                font.weight: 600
+            }
+        }
+        MouseArea {
+            id: saMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sa.clicked()
+        }
+    }
+
     component KeyCap: Rectangle {
         property string label: ""
         implicitWidth: keyLabel.implicitWidth + 18
@@ -234,6 +337,8 @@ Rectangle {
         property string subtitle: ""
         property string primaryText: "打开文件"
         property string secondaryText: "打开文件夹"
+        property string primaryIcon: "openFile"
+        property string secondaryIcon: "openFolder"
         signal primaryClicked()
         signal secondaryClicked()
         spacing: 14
@@ -259,14 +364,16 @@ Rectangle {
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 10
-            Button {
+            StageAction {
                 text: emptyRoot.primaryText
-                buttonRole: 1
+                icon: emptyRoot.primaryIcon
+                role: 1
                 onClicked: emptyRoot.primaryClicked()
             }
-            Button {
+            StageAction {
                 text: emptyRoot.secondaryText
-                buttonRole: 0
+                icon: emptyRoot.secondaryIcon
+                role: 0
                 onClicked: emptyRoot.secondaryClicked()
             }
         }
@@ -351,6 +458,7 @@ Rectangle {
     // ---------------- Top bar ----------------
     Rectangle {
         id: topBar
+        z: 100
         visible: !page.fullscreenMode
         anchors.left: parent.left
         anchors.right: parent.right
@@ -492,46 +600,49 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8
 
-            Button {
-                text: "打开文件"
-                buttonRole: 0
+            FeelToolButton {
+                icon: "openFile"
+                tip: "打开文件 (Ctrl+O)"
                 onClicked: Feel.requestOpenFile()
             }
-            Button {
-                text: "打开文件夹"
-                buttonRole: 0
+            FeelToolButton {
+                icon: "openFolder"
+                tip: "打开文件夹 (Ctrl+Shift+O)"
                 onClicked: Feel.requestOpenFolder()
             }
-            Button {
+            FeelToolButton {
                 visible: page.section === "library"
-                text: "刷新"
-                buttonRole: 0
+                icon: "refresh"
+                tip: "刷新 (F5)"
                 onClicked: Feel.refresh()
             }
-            Button {
+            FeelToolButton {
                 visible: page.section === "play"
-                text: page.drawerOpen ? "收起列表" : "播放列表"
-                buttonRole: 0
+                icon: "playlist"
+                tip: "播放列表 (I)"
+                active: page.drawerOpen
                 onClicked: page.drawerOpen = !page.drawerOpen
             }
-            Button {
+            FeelToolButton {
                 visible: Feel.filePath.length > 0
-                text: Feel.currentFavorite ? "♥ 已收藏" : "♡ 收藏"
-                buttonRole: 0
+                icon: Feel.currentFavorite ? "favoriteFilled" : "favorite"
+                tip: "收藏 (E)"
+                active: Feel.currentFavorite
                 onClicked: {
                     var now = Feel.toggleFavorite(Feel.filePath)
                     page.showToast(now ? "已收藏" : "已取消收藏")
                 }
             }
-            Button {
+            FeelToolButton {
                 visible: Feel.filePath.length > 0
-                text: "删除"
-                buttonRole: 0
+                icon: "delete"
+                tip: "删除当前文件 (Del)"
+                danger: true
                 onClicked: page.requestDelete(Feel.filePath, Feel.fileName)
             }
-            Button {
-                text: page.fullscreenMode ? "退出全屏" : "全屏"
-                buttonRole: 0
+            FeelToolButton {
+                icon: page.fullscreenMode ? "fullscreenExit" : "fullscreen"
+                tip: page.fullscreenMode ? "退出全屏 (Esc)" : "全屏 (F)"
                 onClicked: page.toggleFullscreen()
             }
         }
@@ -573,6 +684,7 @@ Rectangle {
         // Dedicated image toolbar strip (never overlays the picture).
         Rectangle {
             id: playToolbar
+            z: 20
             visible: Feel.mediaKind === "image" && !page.fullscreenMode
             anchors.left: parent.left
             anchors.right: parent.right
@@ -594,30 +706,29 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
 
-                Button {
-                    text: "⟲"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 32
+                FeelToolButton {
+                    icon: "rotateLeft"
+                    tip: "向左旋转 (Ctrl+L)"
                     onClicked: Feel.rotateLeft()
                 }
-                Button {
-                    text: "⟳"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 32
+                FeelToolButton {
+                    icon: "rotateRight"
+                    tip: "向右旋转 (Ctrl+R)"
                     onClicked: Feel.rotateRight()
                 }
-                Button {
-                    text: "−"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 32
+                Rectangle {
+                    width: 1
+                    height: 20
+                    color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+                }
+                FeelToolButton {
+                    icon: "zoomOut"
+                    tip: "缩小 (-)"
                     onClicked: Feel.zoomOut()
                 }
                 Rectangle {
                     width: 62
-                    height: 32
+                    height: 30
                     radius: Expressive.shapeFull
                     color: Expressive.surfaceContainerHigh
                     Text {
@@ -629,17 +740,14 @@ Rectangle {
                         font.weight: 600
                     }
                 }
-                Button {
-                    text: "+"
-                    buttonRole: 0
-                    implicitWidth: 40
-                    implicitHeight: 32
+                FeelToolButton {
+                    icon: "zoomIn"
+                    tip: "放大 (=)"
                     onClicked: Feel.zoomIn()
                 }
-                Button {
-                    text: "100%"
-                    buttonRole: 0
-                    implicitHeight: 32
+                FeelToolButton {
+                    icon: "zoomReset"
+                    tip: "重置缩放 (Ctrl+0)"
                     onClicked: Feel.resetZoom()
                 }
             }
@@ -835,11 +943,10 @@ Rectangle {
                 anchors.centerIn: parent
                 spacing: 14
 
-                Button {
-                    text: "◀"
-                    buttonRole: 3
-                    implicitWidth: 40
-                    implicitHeight: 34
+                FeelToolButton {
+                    icon: "prev"
+                    tipAbove: true
+                    tip: "上一个 (← / Ctrl+←)"
                     enabled: Feel.playlist.length > 1
                     onClicked: Feel.previous()
                 }
@@ -851,11 +958,10 @@ Rectangle {
                     font.pixelSize: Expressive.type.labelLarge.size
                     font.weight: 600
                 }
-                Button {
-                    text: "▶"
-                    buttonRole: 3
-                    implicitWidth: 40
-                    implicitHeight: 34
+                FeelToolButton {
+                    icon: "next"
+                    tipAbove: true
+                    tip: "下一个 (→ / Ctrl+→)"
                     enabled: Feel.playlist.length > 1
                     onClicked: Feel.next()
                 }
@@ -903,12 +1009,10 @@ Rectangle {
                         font.weight: 600
                     }
                     Item { width: parent.width - 140; height: 1 }
-                    Button {
+                    FeelToolButton {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "收起"
-                        buttonRole: 3
-                        implicitWidth: 64
-                        implicitHeight: 32
+                        icon: "close"
+                        tip: "收起 (I)"
                         onClicked: page.drawerOpen = false
                     }
                 }
@@ -1062,7 +1166,7 @@ Rectangle {
                     font.pixelSize: Expressive.type.title.size
                     font.weight: 500
                 }
-                Item { width: Math.max(0, parent.width - 120 - sortButton.width); height: 1 }
+                Item { width: Math.max(0, parent.width - 84 - sortButton.width); height: 1 }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
@@ -1070,32 +1174,20 @@ Rectangle {
                     // Sort dropdown lives in the library toolbar (same placement as the file manager).
                     Rectangle {
                         id: sortButton
-                        width: sortLabelRow.implicitWidth + 30
-                        height: 40
+                        width: 36
+                        height: 36
                         radius: Expressive.shapeFull
                         color: librarySection.sortMenuOpen || sortMouse.containsMouse
-                               ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerLow
-                        border.width: 1
-                        border.color: librarySection.sortMenuOpen
-                            ? Expressive.primary : Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+                               ? Expressive.surfaceContainerHigh : "transparent"
+                        border.width: librarySection.sortMenuOpen ? 1 : 0
+                        border.color: Expressive.primary
 
-                        Row {
-                            id: sortLabelRow
+                        FeelIcon {
                             anchors.centerIn: parent
-                            spacing: 6
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "排序：" + librarySection.sortLabel(Feel.sortMode)
-                                color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelLarge.size
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "▾"
-                                color: Expressive.contentVariant
-                                font.pixelSize: 12
-                            }
+                            width: 20
+                            height: 20
+                            kind: "sort"
+                            color: Expressive.content
                         }
 
                         MouseArea {
@@ -1104,6 +1196,27 @@ Rectangle {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: librarySection.sortMenuOpen = !librarySection.sortMenuOpen
+                        }
+
+                        Rectangle {
+                            visible: sortMouse.containsMouse && !librarySection.sortMenuOpen
+                            z: 300
+                            x: (sortButton.width - width) / 2
+                            y: sortButton.height + 6
+                            width: sortTip.implicitWidth + 18
+                            height: 26
+                            radius: 8
+                            color: Expressive.surfaceContainerHighest
+                            border.width: 1
+                            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+                            Text {
+                                id: sortTip
+                                anchors.centerIn: parent
+                                text: "排序：" + librarySection.sortLabel(Feel.sortMode)
+                                color: Expressive.content
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 11
+                            }
                         }
 
                         Rectangle {
@@ -1528,11 +1641,12 @@ Rectangle {
                         color: cardCell.fav ? Expressive.secondaryContainer
                                             : (favMouse.containsMouse ? Expressive.surfaceContainerHighest : "transparent")
 
-                        Text {
+                        FeelIcon {
                             anchors.centerIn: parent
-                            text: cardCell.fav ? "♥" : "♡"
+                            width: 17
+                            height: 17
+                            kind: cardCell.fav ? "favoriteFilled" : "favorite"
                             color: cardCell.fav ? Expressive.primary : Expressive.content
-                            font.pixelSize: 15
                         }
                         MouseArea {
                             id: favMouse
@@ -1562,11 +1676,12 @@ Rectangle {
                             radius: Expressive.shapeFull
                             color: renameMouse.containsMouse ? Expressive.secondaryContainer : Expressive.surfaceContainerHighest
 
-                            Text {
+                            FeelIcon {
                                 anchors.centerIn: parent
-                                text: "✎"
+                                width: 16
+                                height: 16
+                                kind: "rename"
                                 color: Expressive.content
-                                font.pixelSize: 13
                             }
                             MouseArea {
                                 id: renameMouse
@@ -1583,12 +1698,12 @@ Rectangle {
                             radius: Expressive.shapeFull
                             color: deleteMouse.containsMouse ? Expressive.error : Expressive.surfaceContainerHighest
 
-                            Text {
+                            FeelIcon {
                                 anchors.centerIn: parent
-                                text: "✕"
+                                width: 15
+                                height: 15
+                                kind: "close"
                                 color: deleteMouse.containsMouse ? Expressive.contentError : Expressive.content
-                                font.pixelSize: 12
-                                font.weight: 700
                             }
                             MouseArea {
                                 id: deleteMouse
@@ -1636,6 +1751,8 @@ Rectangle {
             }
             primaryText: librarySection.hasFolder && !librarySection.folderEmpty ? "显示全部" : "打开文件夹"
             secondaryText: librarySection.hasFolder && !librarySection.folderEmpty ? "打开文件夹" : "打开文件"
+            primaryIcon: librarySection.hasFolder && !librarySection.folderEmpty ? "grid" : "openFolder"
+            secondaryIcon: librarySection.hasFolder && !librarySection.folderEmpty ? "openFolder" : "openFile"
             onPrimaryClicked: {
                 if (librarySection.hasFolder && !librarySection.folderEmpty)
                     librarySection.clearFilters()
