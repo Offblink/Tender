@@ -521,6 +521,10 @@ void CaptureService::escape()
     if (m_state == QStringLiteral("selecting")) {
         abortCapture();
     } else if (m_state == QStringLiteral("editing")) {
+        if (m_activeTool != QStringLiteral("none")) {
+            setTool(QStringLiteral("none"));
+            return;
+        }
         discard();
     } else if (m_state == QStringLiteral("countdown")) {
         cancelCountdown();
@@ -1458,6 +1462,9 @@ void CaptureService::startOcrFromEditor()
 {
     if (m_state != QStringLiteral("editing"))
         return;
+    // OCR runs on the unannotated selection; returning to editing should land
+    // back in selection move/resize state rather than a stale annotation tool.
+    setTool(QStringLiteral("none"));
     m_ocrFromEditor = true;
     startOcr();
 }

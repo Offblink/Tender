@@ -800,3 +800,15 @@ runp() { # 例：抓编辑态+字号弹层
 - 需求口径：保存 / 另存 / 仅复制三者成功后都把「选区 + 标注合成位图」写入 `QClipboard::setImage`；「仅复制」的「仅」= 不写文件，复制为三者共有。
 - 实现：`CaptureService` 新增静态 helper `setClipboardImage(const QImage&)`；`save()` / `saveToPath()` 在 `writeImage` 成功后调用（写盘失败不改剪贴板）；`copyOnly()` 复用同一 helper。通知文案不变（保存/另存仍「截图已保存」，仅复制仍「已复制到剪贴板」）。
 - 验证：构建 `Tender` + `TenderTests`；单测；探针/脚本断言 保存、另存、仅复制三种路径后 `QClipboard::image()` 与合成图一致、写盘失败路径剪贴板不变。
+
+## 23. 2026-12-23 用户反馈修复（R28 选区态复位 + R29 capture toast 渐显）
+
+- **R28 选过标注工具后回到选区移动/缩放态**：
+  - 根因：entering editing 后选任何标注工具会隐藏选区把手（`showHandles` 要求 `activeTool === "none"`）并把拖动/拖动把手事件交给标注工具；此时 Esc 直接走 `CaptureService::escape()` 的 `editing → discard()` 丢弃整张截图；键盘快捷键 `T/P/A/E/R/Q` 再按同键只 `setTool()` 早退，没有「选择/移动」态入口；OCR 返回编辑也没有复位工具。
+  - 修法：`CaptureEscape::LayerState` 增加 `toolActive`、`Action::ExitTool`（editing 仍优先于 `DiscardEditing`）；`CaptureService::escape()` 在 editing 且 `m_activeTool != "none"` 时 `setTool("none")` 并返回（第二次 Esc 才丢弃）；`startOcrFromEditor()` 先 `setTool("none")`，OCR 返回编辑落在选区态；`CaptureOverlay.qml` 工具组新增「选择」按钮（`activeTool === "none"` 高亮，点击 `setTool("none")` + `resetToolDrag()`），快捷键 T/P/A/E/R/Q 改为再按同键切回 none，并新增 V → 选区态；工具条按钮再次点击当前工具仍切换回 none。
+  - 验证（进程内合成 QKeyEvent 探针 `--capture-preview-key`，不走系统输入）：`--capture-preview-tool pen|text` + Escape → `state=editing / activeTool=none / selection 保留 / overlay 仍可见`；无工具时 Escape → `state=idle / selection 清空 / overlay 隐藏`（原丢弃行为不变）；pen + P → none；pen + V → none；none + P → pen；pen + T → text。单测 `captureEscapeLayering` 补 `ExitTool` 断言，`core` / `tokens` ctest 通过。
+- **R29 capture toast 渐显**：
+  - 根因：`NotificationToast.qml` delegate `Component.onCompleted: appearAnim.start()` 在窗口真正显示/出首帧之前就启动 180ms 动画；窗口映射（show→首帧）本身可能耗时 100–180ms，动画在不可见期间就跑完，用户看到卡片直接全亮（只有淡出可见）。
+  - 修法：delegate 增加 `appearStarted` + `startAppear()`；窗口已可见时 `Qt.callLater(card.startAppear)`，否则等 `win.frameSwapped` 首帧呈现后再启动；`fadeOut()` 标记 `appearStarted=true` 防止淡出中重启渐显。C++ 淡出链不变。
+  - 验证（scratch 副本人 `app/Tender.exe`，`--capture-preview-key S` 进程内触发保存，`PrintWindow(PW_RENDERFULLCONTENT)` 逐帧读卡片亮度，不抢焦点）：渐显 `0 → 72.5 → 144.7 → 150.8`（约 220ms 后到满亮）；2.5s 后淡出 `74.7 → 10.4 → 0`，约 2.74s 窗口隐藏；写出 PNG 落在 scratch `shots/`，`toastText=截图已保存`。
+  - 探针新增：`--capture-probe-file` 增加 `activeTool`；新增 `--capture-preview-key <Escape|Return|Tab|A-Z>` 与 `--capture-preview-key-delay <ms>`（进程内向 capture overlay 发送合成 QKeyEvent，用于无鼠标/无抢焦点验证）。

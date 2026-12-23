@@ -18,6 +18,7 @@ enum class Action {
     CancelCountdown,
     CancelOcr,
     CloseOcrResult,
+    ExitTool,
     DiscardEditing,
     CloseOverlay
 };
@@ -27,6 +28,7 @@ struct LayerState {
     bool dragging = false;
     bool popoverOpen = false;
     bool hasSelection = false;
+    bool toolActive = false;
     QString state = QStringLiteral("idle");
     bool ocrFromEditor = false;
 };
@@ -49,8 +51,11 @@ inline Action resolve(const LayerState &s)
         return Action::CancelOcr;
     if (s.state == QStringLiteral("ocrResult"))
         return Action::CloseOcrResult;
-    if (s.state == QStringLiteral("editing"))
+    if (s.state == QStringLiteral("editing")) {
+        if (s.toolActive)
+            return Action::ExitTool;
         return Action::DiscardEditing;
+    }
     return Action::None;
 }
 

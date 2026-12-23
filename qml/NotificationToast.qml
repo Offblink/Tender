@@ -142,12 +142,22 @@ Window {
                 property bool dismissing: false
                 property var afterFade: null
 
+                property bool appearStarted: false
+
+                function startAppear() {
+                    if (card.appearStarted || card.dismissing)
+                        return
+                    card.appearStarted = true
+                    appearAnim.start()
+                }
+
                 function fadeOut(action) {
                     if (card.dismissing)
                         return
                     card.dismissing = true
                     autoHideTimer.stop()
                     appearAnim.stop()
+                    card.appearStarted = true
                     card.opacity = 1
                     card.afterFade = action
                     fadeOutAnim.restart()
@@ -165,7 +175,21 @@ Window {
                        : Expressive.glassBorder)
 
                 opacity: 0
-                Component.onCompleted: appearAnim.start()
+                // Mapping a newly shown window can take longer than the 180ms
+                // appear animation. Starting on component completion made the
+                // card show up already (nearly) opaque; wait for the window's
+                // first presented frame instead.
+                Component.onCompleted: {
+                    if (win.visible)
+                        Qt.callLater(card.startAppear)
+                }
+                Connections {
+                    target: win
+                    function onFrameSwapped() {
+                        if (!card.appearStarted && win.visible)
+                            card.startAppear()
+                    }
+                }
                 NumberAnimation {
                     id: appearAnim
                     target: card

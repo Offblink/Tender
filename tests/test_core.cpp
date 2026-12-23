@@ -7300,6 +7300,9 @@ void TestCore::captureEscapeLayering()
     s.state = QStringLiteral("ocrResult");
     QCOMPARE(resolve(s), Action::CloseOcrResult);
     s.state = QStringLiteral("editing");
+    s.toolActive = true;
+    QCOMPARE(resolve(s), Action::ExitTool);
+    s.toolActive = false;
     QCOMPARE(resolve(s), Action::DiscardEditing);
 }
 

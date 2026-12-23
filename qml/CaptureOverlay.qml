@@ -531,6 +531,7 @@ Window {
         add("saveAs", "另存")
         add("copy", "仅复制")
         sep()
+        add("select", "选择", { active: Capture.activeTool === "none" })
         add("text", "文字", { active: Capture.activeTool === "text" })
         add("pen", "画笔", { active: Capture.activeTool === "pen" })
         add("arrow", "箭头", { active: Capture.activeTool === "arrow" })
@@ -607,6 +608,7 @@ Window {
         case "save": Capture.save(); break
         case "saveAs": App.pickCaptureSaveDir(); break
         case "copy": Capture.copyOnly(); break
+        case "select": Capture.setTool("none"); resetToolDrag(); popover = ""; canvas.requestPaint(); rootItem.forceActiveFocus(); break
         case "text": Capture.setTool(Capture.activeTool === "text" ? "none" : "text"); popover = ""; rootItem.forceActiveFocus(); break
         case "pen": Capture.setTool(Capture.activeTool === "pen" ? "none" : "pen"); popover = ""; rootItem.forceActiveFocus(); break
         case "arrow": Capture.setTool(Capture.activeTool === "arrow" ? "none" : "arrow"); popover = ""; rootItem.forceActiveFocus(); break
@@ -718,12 +720,13 @@ Window {
             }
             if (event.key === Qt.Key_S) { Capture.save(); event.accepted = true; return }
             if (event.key === Qt.Key_C) { Capture.copyOnly(); event.accepted = true; return }
-            if (event.key === Qt.Key_T) { Capture.setTool("text"); event.accepted = true; return }
-            if (event.key === Qt.Key_P) { Capture.setTool("pen"); event.accepted = true; return }
-            if (event.key === Qt.Key_A) { Capture.setTool("arrow"); event.accepted = true; return }
-            if (event.key === Qt.Key_E) { Capture.setTool("eraser"); event.accepted = true; return }
-            if (event.key === Qt.Key_R) { Capture.setTool("rect"); event.accepted = true; return }
-            if (event.key === Qt.Key_Q) { Capture.setTool("ellipse"); event.accepted = true; return }
+            if (event.key === Qt.Key_V) { Capture.setTool("none"); event.accepted = true; return }
+            if (event.key === Qt.Key_T) { Capture.setTool(Capture.activeTool === "text" ? "none" : "text"); event.accepted = true; return }
+            if (event.key === Qt.Key_P) { Capture.setTool(Capture.activeTool === "pen" ? "none" : "pen"); event.accepted = true; return }
+            if (event.key === Qt.Key_A) { Capture.setTool(Capture.activeTool === "arrow" ? "none" : "arrow"); event.accepted = true; return }
+            if (event.key === Qt.Key_E) { Capture.setTool(Capture.activeTool === "eraser" ? "none" : "eraser"); event.accepted = true; return }
+            if (event.key === Qt.Key_R) { Capture.setTool(Capture.activeTool === "rect" ? "none" : "rect"); event.accepted = true; return }
+            if (event.key === Qt.Key_Q) { Capture.setTool(Capture.activeTool === "ellipse" ? "none" : "ellipse"); event.accepted = true; return }
             if (event.key === Qt.Key_O) { Capture.startOcrFromEditor(); event.accepted = true; return }
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 return

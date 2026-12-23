@@ -60,6 +60,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QKeyEvent>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QSessionManager>
@@ -398,6 +400,12 @@ int main(int argc, char **argv)
     QCommandLineOption capturePreviewPopoverDelayOpt(QStringLiteral("capture-preview-popover-delay"),
                                                      QStringLiteral("Delay preview popover opening by N ms"),
                                                      QStringLiteral("ms"));
+    QCommandLineOption capturePreviewKeyOpt(QStringLiteral("capture-preview-key"),
+                                            QStringLiteral("Send a synthetic key to the capture preview overlay"),
+                                            QStringLiteral("key"));
+    QCommandLineOption capturePreviewKeyDelayOpt(QStringLiteral("capture-preview-key-delay"),
+                                                 QStringLiteral("Delay before --capture-preview-key by N ms"),
+                                                 QStringLiteral("ms"));
     QCommandLineOption captureRenderProbeOpt(QStringLiteral("capture-render-probe"),
                                              QStringLiteral("Render annotation test canvas to PNG and exit"),
                                              QStringLiteral("out.png"));
@@ -563,6 +571,7 @@ int main(int argc, char **argv)
                        captureWindowListOpt, capturePreviewOpt, capturePreviewFileOpt,
                        capturePreviewStateOpt, capturePreviewSelectionOpt, capturePreviewToolOpt,
                        capturePreviewPopoverOpt, capturePreviewPopoverDelayOpt,
+                       capturePreviewKeyOpt, capturePreviewKeyDelayOpt,
                        captureRenderProbeOpt, captureSelectionProbeOpt,
                        ocrProbeOpt, ocrLanguageOpt,
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
@@ -1778,6 +1787,7 @@ int main(int argc, char **argv)
                 root.insert(QStringLiteral("state"), cap->state());
                 root.insert(QStringLiteral("mode"), cap->mode());
                 root.insert(QStringLiteral("selectMode"), cap->selectMode());
+                root.insert(QStringLiteral("activeTool"), cap->activeTool());
                 const QRect sel = cap->selection();
                 QJsonObject selObj;
                 selObj.insert(QStringLiteral("x"), sel.x());
@@ -1934,6 +1944,36 @@ int main(int argc, char **argv)
                 if (!popover.isEmpty() && popoverDelay > 0) {
                     QTimer::singleShot(popoverDelay, &controller,
                                        [cap, popover]() { cap->setPreviewPopover(popover); });
+                }
+                if (parser.isSet(capturePreviewKeyOpt)) {
+                    const QString keyName = parser.value(capturePreviewKeyOpt);
+                    Qt::Key key = Qt::Key_unknown;
+                    if (keyName.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0)
+                        key = Qt::Key_Escape;
+                    else if (keyName.compare(QStringLiteral("Return"), Qt::CaseInsensitive) == 0
+                             || keyName.compare(QStringLiteral("Enter"), Qt::CaseInsensitive) == 0)
+                        key = Qt::Key_Return;
+                    else if (keyName.compare(QStringLiteral("Tab"), Qt::CaseInsensitive) == 0)
+                        key = Qt::Key_Tab;
+                    else if (keyName.size() == 1 && keyName.at(0).isLetter())
+                        key = static_cast<Qt::Key>(keyName.at(0).toUpper().unicode());
+                    if (key != Qt::Key_unknown) {
+                        const int keyDelay = parser.isSet(capturePreviewKeyDelayOpt)
+                            ? qMax(0, parser.value(capturePreviewKeyDelayOpt).toInt()) : 350;
+                        QTimer::singleShot(keyDelay, &controller, [&controller, key]() {
+                            QQuickWindow *ov = controller.findQmlWindow(
+                                QStringLiteral("captureOverlayWindow"));
+                            if (!ov)
+                                return;
+                            if (auto *root = qobject_cast<QQuickItem *>(ov->findChild<QObject *>(
+                                    QStringLiteral("captureRootItem"))))
+                                root->forceActiveFocus();
+                            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                            QCoreApplication::sendEvent(ov, &press);
+                            QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+                            QCoreApplication::sendEvent(ov, &release);
+                        });
+                    }
                 }
             }
         }

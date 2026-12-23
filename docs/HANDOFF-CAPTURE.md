@@ -38,8 +38,8 @@
 - 真机手工验收：真 `PrtSc` 键完整遮罩、锁屏中断录制、多屏真实坐标、真实录屏文件画面无遮罩。
 - 系统/传输通知卡自带的 QML `autoHideTimer`（5s）在本机实测也从未触发（仅 capture 改为 C++ 驱动）；若用户再提“系统通知不自动消失”，照 capture 同款改成 C++ 驱动 + `fadeOut`。recBar 现固定屏幕顶部后，录屏态顶部胶囊/文字不再与选区关联。
 - Voice 并发模块仍未提交；提交 capture 时只选 capture 文件/行（见 §5）。
-- **【待修】选过截屏标注工具后回不到选区移动/缩放状态**（用户 2026-12-23）：在截屏遮罩里选择过任意标注工具（画笔、箭头、矩形、文字、OCR 等——注意不止画笔，用户特别强调「等」）之后，无法回到进入标注之前的「移动 / 缩放截取区域」状态；需要检查工具切换/退出路径（如 Esc 分层、再点当前工具或切换到选择态），保证能恢复拖动选区与拉把手缩放。
-- **【待修】截屏通知没有渐显**（用户 2026-12-23）：截屏保存/失败的 capture toast 卡片出现时没有渐显过渡（只有淡出），需检查 `NotificationToast.qml` 中 capture 卡片的进入动画（`appearAnim`/`fadeOutCapture` 的触发链与 C++ `showToast` 时序）。
+- **【已修 2026-12-23 · R28】选过截屏标注工具后回不到选区移动/缩放状态**：Esc 分层（`CaptureEscape::ExitTool`：编辑态有激活工具时第一下 Esc 只 `setTool("none")` 回选区态，第二下才丢弃）；工具组新增「选择」按钮；快捷键 T/P/A/E/R/Q 再按同键切回 none，新增 V → 选区态；`startOcrFromEditor()` 复位工具，OCR 返回编辑落在选区态。详见 spec §23。
+- **【已修 2026-12-23 · R29】截屏通知没有渐显**：`NotificationToast.qml` 卡片改为等 `win.frameSwapped` 首帧呈现后再启动 `appearAnim`（窗口已可见时 callLater），`fadeOut` 标记 `appearStarted`；PrintWindow 实测渐显 `0→72→145→151`、2.5s 后淡出 `75→10→0` 并隐藏。新增 `--capture-preview-key` 进程内合成键探针与 probe `activeTool`。详见 spec §23。
 
 ## 4. 收尾纪律（并发协作）
 
