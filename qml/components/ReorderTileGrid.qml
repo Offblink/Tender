@@ -23,8 +23,10 @@ Item {
     // of all of them. Tiles scrolled in are rebuilt from the same items model.
     readonly property int rowStep: cellSize + gap
     readonly property int rowCount: Math.max(1, Math.ceil(count / Math.max(1, columns)))
-    readonly property bool windowVisible: Window.window ? Window.window.visible : true
-    readonly property bool pageActive: windowVisible && (viewport ? viewport.visible : true)
+    // Keep the visible rows alive while the start screen is hidden: rebuilding
+    // them (and re-requesting icons) on every open made the start screen feel
+    // sluggish. Off-screen rows are still never instantiated.
+    readonly property bool pageActive: viewport ? viewport.visible : true
     readonly property real viewContentY: viewport ? viewport.contentY : 0
     readonly property real viewHeight: viewport ? viewport.height : 4000
     // Content-space y of this grid. Updated from layout signals instead of a

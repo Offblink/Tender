@@ -1545,7 +1545,9 @@ void ShellController::showStart()
     setTaskbarSuppressed(false);
     const QRect g = primaryGeometry();
     const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
-    m_startWindow->setGeometry(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
+    const QRect startRect(g.x(), g.y(), g.width(), qMax(200, g.height() - barH));
+    if (m_startWindow->geometry() != startRect)
+        m_startWindow->setGeometry(startRect);
     m_startWindow->show();
     forceForeground(m_startWindow);
 }
