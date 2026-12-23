@@ -17,6 +17,7 @@
 - **全屏可见退出**：全屏时右上角显示退出全屏按钮（保留 F/Esc/双击）。
 - **Toast 上移**：播放态底部偏移避开 mediaBar（122）/ imageBar（76）。
 - **资源管理器 WebP 缩略图**：`FileManagerService` 对 `thumbnailEligible` 但 Qt 不能解码的图片（webp/tif 等）不再直接 `iconFile`（Qt 无 qwebp 插件），改走与视频相同的异步 `shellThumbnail` → `IconStore` 路径（自定义图标恢复路径同步）。已在隔离配置抓图确认 `photo.webp` 卡片显示缩略图。
+- **后续热修（06:5x，未前台验证）**：重命名输入焦点逻辑原挂在 TextInput 自己的 `onVisibleChanged` 上（TextInput 自身 `visible` 从不变化 → 从未 `forceActiveFocus`，回车/点空白无响应、`renameInputItem` 为空/陈旧）；改为挂在包裹 Rectangle（`cardRenameBox` / `titleRenameBox`）的 `onVisibleChanged` 上（与资源管理器一致），隐藏时清理 `renameInputItem`；`renameCancelArea` 命中检测加 try/catch；播放页标题改名的点击提交遮罩从 page 根 z90 移入 playSection z15（低于 drawer z30，不再吞抽屉 tab 点击）；抽屉滚轮吞掉从 `acceptedButtons: Qt.NoButton` MouseArea 改为 `WheelHandler`；卡片点击/marquee 按下兜底先提交改名。dist sha256 = `FC37EC24D5A3CB7ED4B8560613B1CC7AA7FC680B22FEEB71FF83BC051BAADAC4`（PID 4668）。
 - **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`；提交 `fd96500` 已推 origin/main。
 
 ## 上一轮反馈清单（2026-12-24 第五轮，已在第六轮完成；留档）

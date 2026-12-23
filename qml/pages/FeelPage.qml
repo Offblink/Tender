@@ -1034,6 +1034,7 @@ Rectangle {
             }
 
             Rectangle {
+                id: titleRenameBox
                 visible: page.section !== "library"
                          && Feel.filePath.length > 0 && page.renamingPath === Feel.filePath
                 anchors.fill: parent
@@ -1041,6 +1042,22 @@ Rectangle {
                 color: Expressive.surfaceContainerHigh
                 border.width: 1
                 border.color: App.accentColor
+                clip: true
+
+                onVisibleChanged: {
+                    if (visible) {
+                        page.renameInputItem = titleRenameInput
+                        Qt.callLater(function() {
+                            if (page.renamingPath === Feel.filePath) {
+                                titleRenameInput.forceActiveFocus()
+                                var dot = page.renameDraft.lastIndexOf(".")
+                                titleRenameInput.select(0, dot > 0 ? dot : page.renameDraft.length)
+                            }
+                        })
+                    } else if (page.renameInputItem === titleRenameInput) {
+                        page.renameInputItem = null
+                    }
+                }
 
                 TextInput {
                     id: titleRenameInput
@@ -1058,14 +1075,6 @@ Rectangle {
                     font.pixelSize: Expressive.type.titleMedium.size
                     text: page.renameDraft
                     onTextEdited: (value) => { page.renameDraft = value }
-                    onVisibleChanged: if (visible)
-                        Qt.callLater(function() {
-                            if (page.renamingPath === Feel.filePath) {
-                                titleRenameInput.forceActiveFocus()
-                                var dot = page.renameDraft.lastIndexOf(".")
-                                titleRenameInput.select(0, dot > 0 ? dot : page.renameDraft.length)
-                            }
-                        })
                     onActiveFocusChanged: if (!activeFocus && page.renamingPath === Feel.filePath)
                         page.commitRename()
                     Keys.onReturnPressed: page.commitRename()
@@ -1233,6 +1242,20 @@ Rectangle {
                 page.modeMenuOpen = false
                 page.rateMenuOpen = false
             }
+        }
+
+        // Clicking the stage/toolbar area while the title rename editor is
+        // open commits the rename. Sits below the drawer (z 30) so drawer
+        // tabs and lists stay clickable.
+        MouseArea {
+            id: playTitleRenameArea
+            visible: page.section === "play" && page.renamingPath.length > 0
+                     && page.renamingPath === Feel.filePath
+            enabled: visible
+            anchors.fill: parent
+            z: 15
+            acceptedButtons: Qt.LeftButton
+            onPressed: page.commitRename()
         }
 
         // Dedicated image toolbar strip (never overlays the picture).
@@ -2017,11 +2040,9 @@ Rectangle {
             }
 
             // Swallow wheel events over the drawer background so they never
-            // scroll/zoom the playback stage underneath.
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                onWheel: (wheel) => { wheel.accepted = true }
+            // scroll/zoom the playback stage underneath (lists still scroll).
+            WheelHandler {
+                onWheel: (event) => { event.accepted = true }
             }
 
             Column {
@@ -2765,6 +2786,10 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: (mouse) => {
+                            if (page.renamingPath.length > 0) {
+                                page.commitRename()
+                                return
+                            }
                             var ctrl = (mouse.modifiers & Qt.ControlModifier) !== 0
                             if (ctrl || Feel.selectionMode) {
                                 if (modelData.kind === "folder" && !ctrl) {
@@ -2867,6 +2892,7 @@ Rectangle {
                         }
 
                         Rectangle {
+                            id: cardRenameBox
                             visible: page.renamingPath === modelData.path
                             anchors.fill: parent
                             radius: Expressive.shapeMd
@@ -2874,6 +2900,21 @@ Rectangle {
                             border.width: 1
                             border.color: App.accentColor
                             clip: true
+
+                            onVisibleChanged: {
+                                if (visible) {
+                                    page.renameInputItem = cardRenameInput
+                                    Qt.callLater(function() {
+                                        if (page.renamingPath === modelData.path) {
+                                            cardRenameInput.forceActiveFocus()
+                                            var dot = page.renameDraft.lastIndexOf(".")
+                                            cardRenameInput.select(0, dot > 0 ? dot : page.renameDraft.length)
+                                        }
+                                    })
+                                } else if (page.renameInputItem === cardRenameInput) {
+                                    page.renameInputItem = null
+                                }
+                            }
 
                             TextInput {
                                 id: cardRenameInput
@@ -2891,16 +2932,6 @@ Rectangle {
                                 font.pixelSize: Expressive.type.bodyMedium.size
                                 text: page.renameDraft
                                 onTextEdited: (value) => { page.renameDraft = value }
-                                onVisibleChanged: if (visible) {
-                                    page.renameInputItem = cardRenameInput
-                                    Qt.callLater(function() {
-                                        if (page.renamingPath === modelData.path) {
-                                            cardRenameInput.forceActiveFocus()
-                                            var dot = page.renameDraft.lastIndexOf(".")
-                                            cardRenameInput.select(0, dot > 0 ? dot : page.renameDraft.length)
-                                        }
-                                    })
-                                }
                                 onActiveFocusChanged: if (!activeFocus && page.renamingPath === modelData.path)
                                     page.commitRename()
                                 Keys.onReturnPressed: page.commitRename()
@@ -3031,6 +3062,10 @@ Rectangle {
             }
 
             onPressed: (mouse) => {
+                if (page.renamingPath.length > 0) {
+                    page.commitRename()
+                    return
+                }
                 pressed = true
                 dragging = false
                 pressX = mouse.x
@@ -3145,11 +3180,13 @@ Rectangle {
             onPressed: (mouse) => {
                 var input = page.renameInputItem
                 if (input) {
-                    var p = input.mapFromItem(renameCancelArea, mouse.x, mouse.y)
-                    if (p.x >= 0 && p.y >= 0 && p.x < input.width && p.y < input.height) {
-                        mouse.accepted = false
-                        return
-                    }
+                    try {
+                        var p = input.mapFromItem(renameCancelArea, mouse.x, mouse.y)
+                        if (p.x >= 0 && p.y >= 0 && p.x < input.width && p.y < input.height) {
+                            mouse.accepted = false
+                            return
+                        }
+                    } catch (e) {}
                 }
                 page.commitRename()
                 mouse.accepted = true
@@ -3479,17 +3516,6 @@ Rectangle {
         }
     }
 
-
-    // Clicking anywhere outside the play-page title rename editor commits it.
-    MouseArea {
-        visible: page.section === "play" && page.renamingPath.length > 0
-                 && page.renamingPath === Feel.filePath
-        enabled: visible
-        anchors.fill: parent
-        z: 90
-        acceptedButtons: Qt.LeftButton
-        onPressed: page.commitRename()
-    }
 
     // ---------------- Toast (InfoBar) ----------------
     Rectangle {
