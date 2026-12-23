@@ -28,6 +28,12 @@ class FeelService : public QObject
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QVariantList playlist READ playlist NOTIFY playlistChanged)
+    Q_PROPERTY(QVariantList libraryItems READ libraryItems NOTIFY libraryChanged)
+    Q_PROPERTY(int mediaCount READ mediaCount NOTIFY libraryChanged)
+    Q_PROPERTY(QString filterKind READ filterKind WRITE setFilterKind NOTIFY filterChanged)
+    Q_PROPERTY(QString filterExtension READ filterExtension WRITE setFilterExtension NOTIFY filterChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterChanged)
+    Q_PROPERTY(QStringList extensionOptions READ extensionOptions NOTIFY libraryChanged)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentChanged)
     Q_PROPERTY(QString currentLabel READ currentLabel NOTIFY currentChanged)
     Q_PROPERTY(QUrl imageUrl READ imageUrl NOTIFY currentChanged)
@@ -41,6 +47,9 @@ class FeelService : public QObject
     Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY settingsChanged)
     Q_PROPERTY(bool ocrEnabled READ ocrEnabled WRITE setOcrEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool directDelete READ directDelete WRITE setDirectDelete NOTIFY settingsChanged)
+    Q_PROPERTY(QString initialSection READ initialSection WRITE setInitialSection)
+    Q_PROPERTY(QStringList favoritePaths READ favoritePaths NOTIFY favoritesChanged)
+    Q_PROPERTY(bool currentFavorite READ currentFavorite NOTIFY currentFavoriteChanged)
 
 public:
     explicit FeelService(Settings *settings, QObject *parent = nullptr);
@@ -65,6 +74,15 @@ public:
     bool loading() const { return m_loading; }
     QString error() const { return m_error; }
     QVariantList playlist() const { return m_playlist; }
+    QVariantList libraryItems() const { return m_libraryItems; }
+    int mediaCount() const { return m_allMedia.size(); }
+    QString filterKind() const { return m_filterKind; }
+    void setFilterKind(const QString &value);
+    QString filterExtension() const { return m_filterExtension; }
+    void setFilterExtension(const QString &value);
+    QString searchQuery() const { return m_searchQuery; }
+    void setSearchQuery(const QString &value);
+    QStringList extensionOptions() const { return m_extensionOptions; }
     int currentIndex() const { return m_currentIndex; }
     QString currentLabel() const;
     QUrl imageUrl() const;
@@ -85,10 +103,17 @@ public:
     void setOcrEnabled(bool value);
     bool directDelete() const;
     void setDirectDelete(bool value);
+    QString initialSection() const { return m_initialSection; }
+    void setInitialSection(const QString &value) { m_initialSection = value.trimmed().toLower(); }
+    QStringList favoritePaths() const;
+    bool currentFavorite() const { return !m_filePath.isEmpty() && isPathFavorite(m_filePath); }
 
     Q_INVOKABLE void openPath(const QString &path);
     Q_INVOKABLE bool deleteFile(const QString &path);
     Q_INVOKABLE bool deleteCurrent();
+    Q_INVOKABLE bool isFavorite(const QString &path) const;
+    Q_INVOKABLE bool toggleFavorite(const QString &path);
+    Q_INVOKABLE bool renameFile(const QString &path, const QString &newName);
     Q_INVOKABLE void openFile(const QString &path);
     Q_INVOKABLE void openDirectory(const QString &path);
     Q_INVOKABLE void browseFolder(const QString &path);
@@ -98,6 +123,7 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void openIndex(int index);
+    Q_INVOKABLE void openLibraryIndex(int index);
     Q_INVOKABLE void zoomIn();
     Q_INVOKABLE void zoomOut();
     Q_INVOKABLE void resetZoom();
@@ -115,6 +141,10 @@ signals:
     void loadingChanged();
     void errorChanged();
     void playlistChanged();
+    void libraryChanged();
+    void filterChanged();
+    void favoritesChanged();
+    void currentFavoriteChanged();
     void rotationChanged();
     void zoomChanged();
     void shortcutsChanged();
@@ -148,9 +178,13 @@ private:
     void startScan(const QString &dir, const QString &selectPath, bool openFirst, bool keepCurrent);
     void applyScanResult(int generation, const QString &dir, const QString &selectPath,
                          bool openFirst, bool keepCurrent, const QVariantList &list);
+    bool isPathFavorite(const QString &path) const;
+    void reloadFavorites();
     QString currentPathFromPlaylist() const;
+    void rebuildLibrary();
 
     Settings *m_settings = nullptr;
+    std::unique_ptr<class FeelStore> m_store;
     std::shared_ptr<std::atomic<bool>> m_alive;
     int m_requestId = 0;
     QString m_filePath;
@@ -160,6 +194,14 @@ private:
     QString m_lastError;
     bool m_loading = false;
     QVariantList m_playlist;
+    QVariantList m_allMedia;
+    QVariantList m_libraryItems;
+    QStringList m_extensionOptions;
+    QString m_filterKind = QStringLiteral("all");
+    QString m_filterExtension;
+    QString m_searchQuery;
+    QString m_initialSection;
+    QStringList m_favoritePaths;
     int m_currentIndex = -1;
     int m_rotation = 0;
     qreal m_zoom = 1.0;

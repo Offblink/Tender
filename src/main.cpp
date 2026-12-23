@@ -205,6 +205,9 @@ int main(int argc, char **argv)
     QCommandLineOption feelOpenOpt(QStringLiteral("feel-open"),
                                    QStringLiteral("Open a media file or folder in the Feel page"),
                                    QStringLiteral("path"));
+    QCommandLineOption feelSectionOpt(QStringLiteral("feel-section"),
+                                      QStringLiteral("Initial Feel section: play|library|settings|help"),
+                                      QStringLiteral("section"));
     QCommandLineOption showFileWindowOpt(QStringLiteral("show-file-window"),
                                          QStringLiteral("Show the Tender file window on launch"));
     QCommandLineOption filePathOpt(QStringLiteral("file-path"),
@@ -563,7 +566,7 @@ int main(int argc, char **argv)
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
                        recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
                        captureCountdownMsOpt, recordProbeOutOpt, feelProbeOpt, captureProbeFileOpt, captureNowOpt,
-                       captureRebeginOpt, pickerNameOpt, feelOpenOpt,
+                       captureRebeginOpt, pickerNameOpt, feelOpenOpt, feelSectionOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
                        nearbyFailAtOpt, nearbyLoopbackOpt, nearbyLoopbackMbOpt,
@@ -1695,6 +1698,8 @@ int main(int argc, char **argv)
             controller.showSwitcher(parser.value(switcherOpt), false);
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
+        if (parser.isSet(feelSectionOpt) && controller.feelService())
+            controller.feelService()->setInitialSection(parser.value(feelSectionOpt));
         if (!feelOpenPath.isEmpty())
             controller.openFeel(feelOpenPath);
         if (parser.isSet(dragOverlayProbeOpt)) {

@@ -11418,6 +11418,83 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QCOMPARE(feel.fileName(), QStringLiteral("a2.png"));
     QVERIFY(feel.error().isEmpty());
 
+    // Library filters: kind / extension / search, filtered queue on open, no current reset.
+    QCOMPARE(feel.mediaCount(), 3);
+    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.extensionOptions(), (QStringList{QStringLiteral("jpg"), QStringLiteral("png")}));
+    feel.setFilterExtension(QStringLiteral(".PNG"));
+    QCOMPARE(feel.filterExtension(), QStringLiteral("png"));
+    QCOMPARE(feel.libraryItems().size(), 2);
+    feel.setSearchQuery(QStringLiteral("a2"));
+    QCOMPARE(feel.libraryItems().size(), 1);
+    feel.setSearchQuery(QString());
+    feel.setFilterKind(QStringLiteral("video"));
+    QCOMPARE(feel.libraryItems().size(), 0);
+    feel.setFilterKind(QStringLiteral("image"));
+    QCOMPARE(feel.libraryItems().size(), 2);
+    feel.openLibraryIndex(1);
+    QCOMPARE(feel.fileName(), QStringLiteral("a10.png"));
+    QCOMPARE(feel.playlist().size(), 2);
+    QCOMPARE(feel.currentIndex(), 1);
+    feel.setFilterKind(QStringLiteral("all"));
+    feel.setFilterExtension(QString());
+    QCOMPARE(feel.libraryItems().size(), 3);
+    QCOMPARE(feel.playlist().size(), 2);
+    QVERIFY(FeelService::pathsEqual(feel.filePath(), a10));
+    feel.setSearchQuery(QStringLiteral("a2"));
+    feel.setOcrEnabled(false);
+    QVERIFY(feel.searchQuery().isEmpty());
+    QCOMPARE(feel.libraryItems().size(), 3);
+    feel.setOcrEnabled(true);
+
+    // Favorites + rotation persistence (feel.db) and favorite filter.
+    feel.openFile(a10);
+    QTRY_VERIFY(!feel.loading());
+    QVERIFY(!feel.currentFavorite());
+    QVERIFY(feel.toggleFavorite(a10));
+    QVERIFY(feel.currentFavorite());
+    QCOMPARE(feel.favoritePaths().size(), 1);
+    feel.setFilterKind(QStringLiteral("favorite"));
+    QCOMPARE(feel.libraryItems().size(), 1);
+    QCOMPARE(feel.libraryItems().at(0).toMap().value(QStringLiteral("name")).toString(),
+             QStringLiteral("a10.png"));
+    feel.setFilterKind(QStringLiteral("all"));
+    feel.setRotation(90);
+    QCOMPARE(feel.rotation(), 90);
+    {
+        Settings reloaded;
+        FeelService second(&reloaded);
+        QVERIFY(second.isFavorite(a10));
+        QCOMPARE(second.favoritePaths().size(), 1);
+        second.openFile(a10);
+        QTRY_VERIFY(!second.loading());
+        QCOMPARE(second.rotation(), 90);
+        QVERIFY(second.currentFavorite());
+    }
+
+    // Rename: reject conflicts/invalid names, migrate store, keep current playing new path.
+    QVERIFY(!feel.renameFile(a10, QStringLiteral("bad/name.png")));
+    QVERIFY(!feel.renameFile(a10, QStringLiteral("a2.png")));
+    QVERIFY(!feel.renameFile(a10, QStringLiteral("noext")));
+    const QString a10renamed = FeelService::normalizePath(d.filePath(QStringLiteral("a10-renamed.png")));
+    QVERIFY(feel.renameFile(a10, QStringLiteral("a10-renamed.png")));
+    QVERIFY(QFileInfo::exists(a10renamed));
+    QVERIFY(!QFileInfo::exists(a10));
+    QVERIFY(FeelService::pathsEqual(feel.filePath(), a10renamed));
+    QVERIFY(feel.currentFavorite());
+    QVERIFY(feel.isFavorite(a10renamed));
+    QCOMPARE(feel.rotation(), 90);
+    QCOMPARE(feel.libraryItems().size(), 3);
+    {
+        Settings reloaded;
+        FeelService third(&reloaded);
+        QVERIFY(third.isFavorite(a10renamed));
+        QVERIFY(!third.isFavorite(a10));
+        third.openFile(a10renamed);
+        QTRY_VERIFY(!third.loading());
+        QCOMPARE(third.rotation(), 90);
+    }
+
     qunsetenv("TENDER_CONFIG_DIR");
 }
 

@@ -10,11 +10,22 @@ Rectangle {
     property string section: "play"
     property int sectionIndex: 0
     property int prevSectionIndex: -1
+
+    Component.onCompleted: {
+        if (Feel.initialSection.length > 0 && Feel.initialSection !== "play")
+            page.setSection(Feel.initialSection)
+    }
     property int sectionDir: 1
     property bool fullscreenMode: false
     property bool drawerOpen: false
     property string pendingDeletePath: ""
     property string pendingDeleteName: ""
+    property string renamingPath: ""
+    property string renameDraft: ""
+    property string renameOriginal: ""
+    property string toastText: ""
+    readonly property bool editingText: page.renamingPath.length > 0
+        || (librarySection.visible && searchBox.inputActiveFocus)
     signal fullscreenToggleRequested()
 
     readonly property var sectionOrder: ["play", "library", "settings", "help"]
@@ -77,7 +88,53 @@ Rectangle {
         page.pendingDeleteName = ""
     }
 
+    function showToast(message) {
+        page.toastText = message
+        toastTimer.restart()
+    }
+
+    function startRename(path, name) {
+        if (!path || path.length === 0)
+            return
+        page.renameOriginal = name
+        page.renameDraft = name
+        page.renamingPath = path
+    }
+
+    function commitRename() {
+        if (page.renamingPath.length === 0)
+            return
+        var target = page.renamingPath
+        var name = page.renameDraft.trimmed()
+        var original = page.renameOriginal
+        page.renamingPath = ""
+        page.renameDraft = ""
+        page.renameOriginal = ""
+        if (name.length === 0 || name === original)
+            return
+        if (Feel.renameFile(target, name))
+            page.showToast("已重命名为 " + name)
+        else
+            page.showToast("重命名失败：" + (Feel.lastError.length > 0 ? Feel.lastError : "未知错误"))
+    }
+
+    function cancelRename() {
+        page.renamingPath = ""
+        page.renameDraft = ""
+        page.renameOriginal = ""
+    }
+
     function handleEsc() {
+        if (librarySection.visible && searchBox.inputActiveFocus) {
+            searchBox.clear()
+            page.forceActiveFocus()
+            return
+        }
+        if (page.renamingPath.length > 0) {
+            page.cancelRename()
+            page.forceActiveFocus()
+            return
+        }
         if (page.pendingDeletePath.length > 0) {
             page.cancelDelete()
             return
@@ -222,15 +279,26 @@ Rectangle {
         onTriggered: page.prevSectionIndex = -1
     }
 
+    Timer {
+        id: toastTimer
+        interval: 1800
+        repeat: false
+        onTriggered: page.toastText = ""
+    }
+
     // Shortcut host driven by FeelService's action registry.
     Instantiator {
         model: Feel.shortcuts
         delegate: QtObject {
             id: shortcutDelegate
             required property var modelData
+            property bool textInputFocused: page.editingText
             property var binding: Shortcut {
                 sequence: shortcutDelegate.modelData.sequence
                 enabled: shortcutDelegate.modelData.implemented
+                         && (!shortcutDelegate.textInputFocused
+                             || shortcutDelegate.modelData.id === "global.esc"
+                             || shortcutDelegate.modelData.id === "lib.search")
                 onActivated: Feel.invokeAction(shortcutDelegate.modelData.id)
             }
         }
@@ -251,6 +319,13 @@ Rectangle {
                 page.toggleFullscreen()
             else if (id === "global.esc")
                 page.handleEsc()
+            else if (id === "lib.search") {
+                page.setSection("library")
+                Qt.callLater(function() { searchBox.forceFocus() })
+            }
+            else if (id === "play.favorite") {
+                page.showToast(Feel.currentFavorite ? "已收藏" : "已取消收藏")
+            }
             else if (id === "play.drawer") {
                 if (page.section === "play")
                     page.drawerOpen = !page.drawerOpen
@@ -291,23 +366,76 @@ Rectangle {
             color: Expressive.withAlpha(Expressive.outlineVariant, 0.4)
         }
 
-        Text {
-            id: titleText
+        Item {
+            id: titleBox
             anchors.left: parent.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, 220)
-            elide: Text.ElideRight
-            text: Feel.fileName.length > 0 ? Feel.fileName : "未打开文件"
-            color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: 500
+            width: 220
+            height: 34
+
+            Text {
+                id: titleText
+                anchors.fill: parent
+                verticalAlignment: Text.AlignVCenter
+                visible: page.renamingPath.length === 0 || page.renamingPath !== Feel.filePath
+                elide: Text.ElideRight
+                text: Feel.fileName.length > 0 ? Feel.fileName : "未打开文件"
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: 500
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.IBeamCursor
+                    enabled: Feel.filePath.length > 0
+                    onClicked: page.startRename(Feel.filePath, Feel.fileName)
+                }
+            }
+
+            Rectangle {
+                visible: Feel.filePath.length > 0 && page.renamingPath === Feel.filePath
+                anchors.fill: parent
+                radius: Expressive.shapeMd
+                color: Expressive.surfaceContainerHigh
+                border.width: 1
+                border.color: App.accentColor
+
+                TextInput {
+                    id: titleRenameInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    verticalAlignment: TextInput.AlignVCenter
+                    selectByMouse: true
+                    color: Expressive.content
+                    selectionColor: App.accentColor
+                    selectedTextColor: App.onAccentColor
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    text: page.renameDraft
+                    onTextEdited: (value) => { page.renameDraft = value }
+                    onVisibleChanged: if (visible)
+                        Qt.callLater(function() { titleRenameInput.forceActiveFocus(); titleRenameInput.selectAll() })
+                    onActiveFocusChanged: if (!activeFocus && page.renamingPath === Feel.filePath)
+                        page.commitRename()
+                    Keys.onPressed: (event) => {
+                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            page.commitRename()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            page.cancelRename()
+                            event.accepted = true
+                        }
+                    }
+                }
+            }
         }
 
         Item {
             id: tabsHost
-            anchors.left: titleText.right
+            anchors.left: titleBox.right
             anchors.leftMargin: 12
             anchors.right: rightBar.left
             anchors.rightMargin: 12
@@ -385,6 +513,15 @@ Rectangle {
                 text: page.drawerOpen ? "收起列表" : "播放列表"
                 buttonRole: 0
                 onClicked: page.drawerOpen = !page.drawerOpen
+            }
+            Button {
+                visible: Feel.filePath.length > 0
+                text: Feel.currentFavorite ? "♥ 已收藏" : "♡ 收藏"
+                buttonRole: 0
+                onClicked: {
+                    var now = Feel.toggleFavorite(Feel.filePath)
+                    page.showToast(now ? "已收藏" : "已取消收藏")
+                }
             }
             Button {
                 visible: Feel.filePath.length > 0
@@ -861,6 +998,16 @@ Rectangle {
         anchors.top: topBar.visible ? topBar.bottom : parent.top
         anchors.bottom: parent.bottom
         property bool sortMenuOpen: false
+        property bool extMenuOpen: false
+        readonly property bool filtersActive: Feel.searchQuery.length > 0 || Feel.filterExtension.length > 0
+        readonly property bool hasFolder: Feel.folderPath.length > 0
+        readonly property bool folderEmpty: hasFolder && Feel.mediaCount === 0
+        function clearFilters() {
+            Feel.filterKind = "all"
+            Feel.filterExtension = ""
+            Feel.searchQuery = ""
+            searchBox.clear()
+        }
         transform: Translate {
             x: page.sectionIndex === 1 ? 0
                : (page.prevSectionIndex === 1 ? -page.sectionDir * 24 : page.sectionDir * 36)
@@ -878,7 +1025,10 @@ Rectangle {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
 
-        onVisibleChanged: if (!visible) sortMenuOpen = false
+        onVisibleChanged: if (!visible) {
+            sortMenuOpen = false
+            extMenuOpen = false
+        }
 
         function sortLabel(mode) {
             if (mode === "time_desc")
@@ -900,6 +1050,7 @@ Rectangle {
             spacing: 10
 
             Row {
+                z: 3
                 width: parent.width
                 height: 46
 
@@ -1028,9 +1179,165 @@ Rectangle {
                 font.pixelSize: Expressive.type.bodyMedium.size
             }
 
+            Item {
+                id: filterRow
+                z: 2
+                width: parent.width
+                height: 40
+
+                Row {
+                    id: chipsRow
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Repeater {
+                        model: [
+                            { id: "all", label: "全部" },
+                            { id: "image", label: "图片" },
+                            { id: "video", label: "视频" },
+                            { id: "audio", label: "音频" },
+                            { id: "favorite", label: "收藏" }
+                        ]
+                        delegate: ChipButton {
+                            label: modelData.label
+                            selected: Feel.filterKind === modelData.id
+                            onClicked: Feel.filterKind = modelData.id
+                        }
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                Rectangle {
+                    id: extButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: extLabelRow.implicitWidth + 28
+                    height: 36
+                    radius: Expressive.shapeFull
+                    color: librarySection.extMenuOpen || extMouse.containsMouse
+                           ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerLow
+                    border.width: 1
+                    border.color: librarySection.extMenuOpen
+                        ? Expressive.primary : Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+
+                    Row {
+                        id: extLabelRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "扩展名：" + (Feel.filterExtension.length > 0 ? Feel.filterExtension.toUpperCase() : "全部")
+                            color: Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.labelMedium.size
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "▾"
+                            color: Expressive.contentVariant
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    MouseArea {
+                        id: extMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            librarySection.sortMenuOpen = false
+                            librarySection.extMenuOpen = !librarySection.extMenuOpen
+                        }
+                    }
+
+                    Rectangle {
+                        id: extMenu
+                        visible: librarySection.extMenuOpen
+                        z: 60
+                        x: extButton.width - width
+                        y: extButton.height + 6
+                        width: 200
+                        height: Math.min(extMenuCol.implicitHeight, 320) + 12
+                        radius: Expressive.shapeLg
+                        color: Expressive.surfaceContainerHigh
+                        border.width: 1
+                        border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+                        clip: true
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            contentHeight: extMenuCol.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Column {
+                                id: extMenuCol
+                                width: parent.width
+                                spacing: 2
+
+                                Repeater {
+                                    model: [""].concat(Feel.extensionOptions)
+                                    delegate: Rectangle {
+                                        width: extMenuCol.width
+                                        height: 38
+                                        radius: Expressive.shapeMd
+                                        color: modelData === Feel.filterExtension
+                                               ? Expressive.secondaryContainer
+                                               : (extOptMouse.containsMouse ? Expressive.hover : "transparent")
+                                        Text {
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData === "" ? "全部扩展名" : modelData.toUpperCase()
+                                            color: modelData === Feel.filterExtension
+                                                   ? Expressive.contentSecondaryContainer : Expressive.content
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.bodyMedium.size
+                                            font.weight: modelData === Feel.filterExtension ? 600 : 400
+                                        }
+                                        MouseArea {
+                                            id: extOptMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                Feel.filterExtension = modelData
+                                                librarySection.extMenuOpen = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SearchBox {
+                    id: searchBox
+                    visible: Feel.ocrEnabled
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 236
+                    height: 36
+                    placeholderText: "搜索（Ctrl+F）"
+                    onEdited: (value) => { Feel.searchQuery = value }
+                }
+                }
+            }
+
             Text {
                 visible: Feel.folderPath.length > 0
-                text: Feel.playlist.length + " 个媒体文件"
+                text: {
+                    if (Feel.mediaCount === 0)
+                        return "0 个媒体文件"
+                    if (Feel.libraryItems.length !== Feel.mediaCount)
+                        return Feel.libraryItems.length + " / " + Feel.mediaCount + " 个媒体文件"
+                    return Feel.mediaCount + " 个媒体文件"
+                }
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -1047,7 +1354,7 @@ Rectangle {
             anchors.rightMargin: 32
             anchors.topMargin: 12
             clip: true
-            model: Feel.playlist
+            model: Feel.libraryItems
             cacheBuffer: 300
             boundsBehavior: Flickable.StopAtBounds
 
@@ -1060,6 +1367,16 @@ Rectangle {
 
             delegate: Item {
                 id: cardCell
+                readonly property bool isCurrent: modelData.path.toLowerCase() === Feel.filePath.toLowerCase()
+                readonly property bool fav: {
+                    var p = modelData.path.toLowerCase()
+                    var arr = Feel.favoritePaths
+                    for (var i = 0; i < arr.length; ++i) {
+                        if (arr[i].toLowerCase() === p)
+                            return true
+                    }
+                    return false
+                }
                 width: libraryGrid.cellWidth
                 height: libraryGrid.cellHeight
 
@@ -1068,12 +1385,12 @@ Rectangle {
                     width: parent.width - libraryGrid.gap
                     height: libraryGrid.cardHeight
                     radius: Expressive.shapeXl
-                    color: index === Feel.currentIndex
+                    color: cardCell.isCurrent
                            ? Expressive.secondaryContainer
                            : (cardMouse.containsMouse ? Expressive.surfaceContainerHigh
                                                       : Expressive.surfaceContainerLow)
-                    border.width: index === Feel.currentIndex || cardMouse.containsMouse ? 1 : 0
-                    border.color: index === Feel.currentIndex
+                    border.width: cardCell.isCurrent || cardMouse.containsMouse ? 1 : 0
+                    border.color: cardCell.isCurrent
                                   ? Expressive.primary
                                   : Expressive.withAlpha(Expressive.outlineVariant, 0.55)
                     clip: true
@@ -1084,7 +1401,7 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            Feel.openIndex(index)
+                            Feel.openLibraryIndex(index)
                             page.setSection("play")
                         }
                     }
@@ -1134,7 +1451,7 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: thumb.bottom
@@ -1143,44 +1460,143 @@ Rectangle {
                         anchors.rightMargin: 12
                         anchors.topMargin: 8
                         anchors.bottomMargin: 8
-                        text: modelData.name
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignTop
-                        color: index === Feel.currentIndex
-                               ? Expressive.contentSecondaryContainer : Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                        font.weight: index === Feel.currentIndex ? 600 : 400
+
+                        Text {
+                            visible: page.renamingPath !== modelData.path
+                            anchors.fill: parent
+                            text: modelData.name
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignTop
+                            color: cardCell.isCurrent
+                                   ? Expressive.contentSecondaryContainer : Expressive.content
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: cardCell.isCurrent ? 600 : 400
+                        }
+
+                        Rectangle {
+                            visible: page.renamingPath === modelData.path
+                            anchors.fill: parent
+                            radius: Expressive.shapeMd
+                            color: Expressive.surfaceContainerHighest
+                            border.width: 1
+                            border.color: App.accentColor
+
+                            TextInput {
+                                id: cardRenameInput
+                                anchors.fill: parent
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                verticalAlignment: TextInput.AlignTop
+                                selectByMouse: true
+                                color: Expressive.content
+                                selectionColor: App.accentColor
+                                selectedTextColor: App.onAccentColor
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                                text: page.renameDraft
+                                onTextEdited: (value) => { page.renameDraft = value }
+                                onVisibleChanged: if (visible)
+                                    Qt.callLater(function() { cardRenameInput.forceActiveFocus(); cardRenameInput.selectAll() })
+                                onActiveFocusChanged: if (!activeFocus && page.renamingPath === modelData.path)
+                                    page.commitRename()
+                                Keys.onPressed: (event) => {
+                                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        page.commitRename()
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Escape) {
+                                        page.cancelRename()
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // Hover quick delete (top-right).
+                    // Persistent favorite toggle (top-right).
                     Rectangle {
-                        visible: cardMouse.containsMouse
-                        z: 5
+                        z: 6
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.topMargin: 14
-                        anchors.rightMargin: 14
+                        anchors.topMargin: 8
+                        anchors.rightMargin: 8
                         width: 28
                         height: 28
                         radius: Expressive.shapeFull
-                        color: deleteMouse.containsMouse ? Expressive.error : Expressive.surfaceContainerHighest
+                        color: cardCell.fav ? Expressive.secondaryContainer
+                                            : (favMouse.containsMouse ? Expressive.surfaceContainerHighest : "transparent")
 
                         Text {
                             anchors.centerIn: parent
-                            text: "✕"
-                            color: deleteMouse.containsMouse ? Expressive.contentError : Expressive.content
-                            font.pixelSize: 12
-                            font.weight: 700
+                            text: cardCell.fav ? "♥" : "♡"
+                            color: cardCell.fav ? Expressive.primary : Expressive.content
+                            font.pixelSize: 15
                         }
                         MouseArea {
-                            id: deleteMouse
+                            id: favMouse
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: page.requestDelete(modelData.path, modelData.name)
+                            onClicked: {
+                                var now = Feel.toggleFavorite(modelData.path)
+                                page.showToast(now ? "已收藏" : "已取消收藏")
+                            }
+                        }
+                    }
+
+                    // Hover actions: rename / delete (top-left).
+                    Row {
+                        visible: cardMouse.containsMouse
+                        z: 5
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.topMargin: 8
+                        anchors.leftMargin: 8
+                        spacing: 4
+
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: Expressive.shapeFull
+                            color: renameMouse.containsMouse ? Expressive.secondaryContainer : Expressive.surfaceContainerHighest
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "✎"
+                                color: Expressive.content
+                                font.pixelSize: 13
+                            }
+                            MouseArea {
+                                id: renameMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: page.startRename(modelData.path, modelData.name)
+                            }
+                        }
+
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: Expressive.shapeFull
+                            color: deleteMouse.containsMouse ? Expressive.error : Expressive.surfaceContainerHighest
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "✕"
+                                color: deleteMouse.containsMouse ? Expressive.contentError : Expressive.content
+                                font.pixelSize: 12
+                                font.weight: 700
+                            }
+                            MouseArea {
+                                id: deleteMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: page.requestDelete(modelData.path, modelData.name)
+                            }
                         }
                     }
                 }
@@ -1189,24 +1605,60 @@ Rectangle {
 
         // Empty state: same StageEmptyState design as the play section.
         StageEmptyState {
-            visible: Feel.playlist.length === 0
+            visible: Feel.libraryItems.length === 0
             anchors.horizontalCenter: libraryGrid.horizontalCenter
             anchors.verticalCenter: libraryGrid.verticalCenter
-            title: Feel.folderPath.length > 0 ? "此文件夹没有媒体文件" : "未打开文件夹"
-            subtitle: Feel.folderPath.length > 0 ? Feel.folderPath
-                                                : "选择一个文件夹浏览图片、视频与音频"
-            primaryText: "打开文件夹"
-            secondaryText: "打开文件"
-            onPrimaryClicked: Feel.requestOpenFolder()
-            onSecondaryClicked: Feel.requestOpenFile()
+            title: {
+                if (!librarySection.hasFolder)
+                    return "未打开文件夹"
+                if (librarySection.folderEmpty)
+                    return "此文件夹为空"
+                if (librarySection.filtersActive)
+                    return "没有匹配的项目"
+                if (Feel.filterKind === "image")
+                    return "此文件夹没有图片"
+                if (Feel.filterKind === "video")
+                    return "此文件夹没有视频"
+                if (Feel.filterKind === "audio")
+                    return "此文件夹没有音频"
+                if (Feel.filterKind === "favorite")
+                    return "还没有收藏的项目"
+                return "没有匹配的项目"
+            }
+            subtitle: {
+                if (!librarySection.hasFolder)
+                    return "选择一个文件夹浏览图片、视频与音频"
+                if (librarySection.folderEmpty)
+                    return Feel.folderPath
+                if (librarySection.filtersActive)
+                    return "清除筛选或搜索条件后重试"
+                return "可切换分类查看其他媒体"
+            }
+            primaryText: librarySection.hasFolder && !librarySection.folderEmpty ? "显示全部" : "打开文件夹"
+            secondaryText: librarySection.hasFolder && !librarySection.folderEmpty ? "打开文件夹" : "打开文件"
+            onPrimaryClicked: {
+                if (librarySection.hasFolder && !librarySection.folderEmpty)
+                    librarySection.clearFilters()
+                else
+                    Feel.requestOpenFolder()
+            }
+            onSecondaryClicked: {
+                if (librarySection.hasFolder && !librarySection.folderEmpty)
+                    Feel.requestOpenFolder()
+                else
+                    Feel.requestOpenFile()
+            }
         }
 
-        // Click-catching backdrop to dismiss the sort dropdown.
+        // Click-catching backdrop to dismiss the sort / extension dropdowns.
         MouseArea {
-            visible: librarySection.sortMenuOpen
+            visible: librarySection.sortMenuOpen || librarySection.extMenuOpen
             anchors.fill: parent
             z: 40
-            onClicked: librarySection.sortMenuOpen = false
+            onClicked: {
+                librarySection.sortMenuOpen = false
+                librarySection.extMenuOpen = false
+            }
         }
     }
 
@@ -1517,6 +1969,31 @@ Rectangle {
         }
     }
 
+
+    // ---------------- Toast (InfoBar) ----------------
+    Rectangle {
+        id: toast
+        visible: page.toastText.length > 0
+        z: 220
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 28
+        width: toastTextItem.implicitWidth + 36
+        height: 38
+        radius: Expressive.shapeFull
+        color: Expressive.surfaceContainerHighest
+        border.width: 1
+        border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+
+        Text {
+            id: toastTextItem
+            anchors.centerIn: parent
+            text: page.toastText
+            color: Expressive.content
+            font.family: Expressive.fontFamily
+            font.pixelSize: Expressive.type.labelMedium.size
+        }
+    }
 
     // ---------------- Delete confirmation dialog ----------------
     Rectangle {

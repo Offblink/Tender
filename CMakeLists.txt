@@ -57,6 +57,8 @@ set(APP_SOURCES
     src/core/FeelProbe.cpp
     src/core/FeelService.h
     src/core/FeelService.cpp
+    src/core/FeelStore.h
+    src/core/FeelStore.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
@@ -308,6 +310,7 @@ if(BUILD_TESTING)
         src/core/FilePickerService.h src/core/FilePickerService.cpp
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FeelService.h src/core/FeelService.cpp
+        src/core/FeelStore.h src/core/FeelStore.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp

@@ -9,10 +9,12 @@
 
 #include "core/FeelService.h"
 
+#include "core/FeelStore.h"
 #include "core/Settings.h"
 
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QKeySequence>
@@ -62,6 +64,20 @@ QString normalizeSequence(const QString &raw)
     if (seq.isEmpty())
         return QString();
     return seq.toString(QKeySequence::PortableText);
+}
+
+bool validFileName(const QString &name)
+{
+    if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral(".."))
+        return false;
+    if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        return false;
+    static const QString invalid = QStringLiteral("<>:\"/\\|?*");
+    for (const QChar c : name) {
+        if (c.unicode() < 32 || invalid.contains(c))
+            return false;
+    }
+    return true;
 }
 
 int compareNatural(const QString &a, const QString &b)
@@ -120,6 +136,23 @@ FeelService::FeelService(Settings *settings, QObject *parent)
     , m_settings(settings)
     , m_alive(std::make_shared<std::atomic<bool>>(true))
 {
+    const QString configDir = Settings::configDir();
+    const QString dbPath = QDir(configDir).filePath(QStringLiteral("feel.db"));
+    const bool dbExisted = QFileInfo::exists(dbPath);
+    m_store = std::make_unique<FeelStore>(dbPath);
+    QString dbError;
+    if (!m_store->open(&dbError)) {
+        m_store.reset();
+        m_lastError = QStringLiteral("feel.db 打开失败：") + dbError;
+    } else if (!dbExisted && !qEnvironmentVariableIsSet("TENDER_CONFIG_DIR")) {
+        const QString appData = qEnvironmentVariable("APPDATA");
+        if (!appData.isEmpty()) {
+            const QString legacy = QDir(appData).filePath(QStringLiteral("Feel/feel.db"));
+            const QString marker = QDir(configDir).filePath(QStringLiteral("feel.db.imported"));
+            m_store->importLegacyIfNeeded(legacy, marker);
+        }
+    }
+    reloadFavorites();
     buildActions();
     loadShortcutOverrides();
     rebuildShortcuts();
@@ -349,6 +382,8 @@ void FeelService::setRotationInternal(int degrees)
     if (normalized == m_rotation)
         return;
     m_rotation = normalized;
+    if (m_store && !m_filePath.isEmpty())
+        m_store->setRotation(m_filePath, normalized);
     emit rotationChanged();
 }
 
@@ -407,6 +442,79 @@ void FeelService::setPlayMode(const QString &value)
     emit settingsChanged();
 }
 
+void FeelService::setFilterKind(const QString &value)
+{
+    const QString v = value.trimmed().toLower();
+    static const QStringList allowed = {QStringLiteral("all"), QStringLiteral("image"),
+                                        QStringLiteral("video"), QStringLiteral("audio"),
+                                        QStringLiteral("favorite")};
+    if (!allowed.contains(v) || m_filterKind == v)
+        return;
+    m_filterKind = v;
+    emit filterChanged();
+    rebuildLibrary();
+}
+
+void FeelService::setFilterExtension(const QString &value)
+{
+    QString v = value.trimmed().toLower();
+    if (v.startsWith(QLatin1Char('.')))
+        v.remove(0, 1);
+    if (m_filterExtension == v)
+        return;
+    m_filterExtension = v;
+    emit filterChanged();
+    rebuildLibrary();
+}
+
+void FeelService::setSearchQuery(const QString &value)
+{
+    const QString v = value.trimmed();
+    if (m_searchQuery == v)
+        return;
+    m_searchQuery = v;
+    emit filterChanged();
+    rebuildLibrary();
+}
+
+void FeelService::rebuildLibrary()
+{
+    QStringList exts;
+    for (const QVariant &raw : m_allMedia) {
+        const QString ext = raw.toMap().value(QStringLiteral("extension")).toString();
+        if (!ext.isEmpty() && !exts.contains(ext))
+            exts.append(ext);
+    }
+    std::sort(exts.begin(), exts.end());
+    m_extensionOptions = exts;
+
+    const QString folderName = m_folderPath.isEmpty() ? QString() : QFileInfo(m_folderPath).fileName();
+    QVariantList filtered;
+    filtered.reserve(m_allMedia.size());
+    for (const QVariant &raw : m_allMedia) {
+        const QVariantMap item = raw.toMap();
+        const QString kind = item.value(QStringLiteral("kind")).toString();
+        if (m_filterKind == QStringLiteral("favorite")) {
+            if (!isPathFavorite(item.value(QStringLiteral("path")).toString()))
+                continue;
+        } else if (m_filterKind != QStringLiteral("all") && kind != m_filterKind) {
+            continue;
+        }
+        if (!m_filterExtension.isEmpty()
+            && item.value(QStringLiteral("extension")).toString() != m_filterExtension)
+            continue;
+        if (!m_searchQuery.isEmpty()) {
+            const QString name = item.value(QStringLiteral("name")).toString();
+            if (!name.contains(m_searchQuery, Qt::CaseInsensitive)
+                && !folderName.contains(m_searchQuery, Qt::CaseInsensitive))
+                continue;
+        }
+        filtered.append(raw);
+    }
+    m_libraryItems = filtered;
+    emit libraryChanged();
+}
+
 QString FeelService::sortMode() const
 {
     return m_settings ? m_settings->feelSortMode() : QStringLiteral("name");
@@ -437,6 +545,11 @@ void FeelService::setOcrEnabled(bool value)
         return;
     m_settings->setFeelOcrEnabled(value);
     emit settingsChanged();
+    if (!value && !m_searchQuery.isEmpty()) {
+        m_searchQuery.clear();
+        emit filterChanged();
+        rebuildLibrary();
+    }
 }
 
 bool FeelService::directDelete() const
@@ -468,14 +581,15 @@ void FeelService::setCurrentFile(const QString &path)
     m_filePath = norm;
     m_mediaKind = norm.isEmpty() ? QStringLiteral("none") : mediaKind(norm);
     const bool hadZoom = !qFuzzyCompare(m_zoom, 1.0);
-    const bool hadRotation = m_rotation != 0;
+    const int oldRotation = m_rotation;
     m_zoom = 1.0;
-    m_rotation = 0;
+    m_rotation = (m_store && !norm.isEmpty()) ? m_store->rotation(norm) : 0;
     emit currentChanged();
     if (hadZoom)
         emit zoomChanged();
-    if (hadRotation)
+    if (oldRotation != m_rotation)
         emit rotationChanged();
+    emit currentFavoriteChanged();
 }
 
 void FeelService::openPath(const QString &raw)
@@ -533,6 +647,14 @@ bool FeelService::deleteFile(const QString &raw)
         m_playlist.removeAt(idx);
         emit playlistChanged();
     }
+    for (int i = m_allMedia.size() - 1; i >= 0; --i) {
+        if (pathsEqual(m_allMedia.at(i).toMap().value(QStringLiteral("path")).toString(), path))
+            m_allMedia.removeAt(i);
+    }
+    if (m_store)
+        m_store->removePath(path);
+    reloadFavorites();
+    rebuildLibrary();
     if (wasCurrent) {
         if (m_playlist.isEmpty()) {
             m_currentIndex = -1;
@@ -554,6 +676,135 @@ bool FeelService::deleteCurrent()
     if (m_filePath.isEmpty())
         return false;
     return deleteFile(m_filePath);
+}
+
+QStringList FeelService::favoritePaths() const
+{
+    return m_favoritePaths;
+}
+
+bool FeelService::isPathFavorite(const QString &path) const
+{
+    if (path.isEmpty())
+        return false;
+    for (const QString &fav : m_favoritePaths) {
+        if (pathsEqual(fav, path))
+            return true;
+    }
+    return false;
+}
+
+void FeelService::reloadFavorites()
+{
+    m_favoritePaths = m_store ? m_store->favoritePaths() : QStringList();
+    emit favoritesChanged();
+}
+
+bool FeelService::isFavorite(const QString &path) const
+{
+    return isPathFavorite(normalizePath(path));
+}
+
+bool FeelService::toggleFavorite(const QString &rawPath)
+{
+    const QString path = normalizePath(rawPath);
+    if (path.isEmpty())
+        return false;
+    const bool now = !isPathFavorite(path);
+    if (m_store)
+        m_store->setFavorite(path, now);
+    reloadFavorites();
+    if (pathsEqual(m_filePath, path))
+        emit currentFavoriteChanged();
+    if (m_filterKind == QStringLiteral("favorite"))
+        rebuildLibrary();
+    return now;
+}
+
+bool FeelService::renameFile(const QString &rawPath, const QString &rawNewName)
+{
+    const QString oldPath = normalizePath(rawPath);
+    if (oldPath.isEmpty() || !QFileInfo::exists(oldPath)) {
+        setLastError(QStringLiteral("文件不存在"));
+        return false;
+    }
+    const QFileInfo oldInfo(oldPath);
+    const QString newName = rawNewName.trimmed();
+    if (!validFileName(newName)) {
+        setLastError(QStringLiteral("文件名无效"));
+        return false;
+    }
+    const bool isDir = oldInfo.isDir();
+    if (!isDir && mediaKind(newName) == QStringLiteral("none")) {
+        setLastError(QStringLiteral("不支持的媒体格式"));
+        return false;
+    }
+    if (newName == oldInfo.fileName()) {
+        setLastError(QString());
+        return true;
+    }
+    const QString newPath = normalizePath(QDir(oldInfo.absolutePath()).filePath(newName));
+    if (QFileInfo::exists(newPath)) {
+        setLastError(QStringLiteral("同名项目已存在"));
+        return false;
+    }
+    const bool wasCurrent = pathsEqual(m_filePath, oldPath);
+    if (wasCurrent) {
+        // Release the active media source before renaming.
+        setCurrentFile(QString());
+        emit currentChanged();
+    }
+    const bool ok = isDir ? QDir().rename(oldPath, newPath) : QFile::rename(oldPath, newPath);
+    if (!ok) {
+        if (wasCurrent) {
+            setCurrentFile(oldPath);
+            emit currentChanged();
+        }
+        setLastError(QStringLiteral("无法重命名：文件可能被占用"));
+        return false;
+    }
+    if (m_store)
+        m_store->renamePath(oldPath, newPath);
+    if (isPathFavorite(oldPath))
+        reloadFavorites();
+
+    auto updateList = [&](QVariantList &list) {
+        for (int i = 0; i < list.size(); ++i) {
+            QVariantMap item = list.at(i).toMap();
+            if (!pathsEqual(item.value(QStringLiteral("path")).toString(), oldPath))
+                continue;
+            item.insert(QStringLiteral("path"), newPath);
+            item.insert(QStringLiteral("url"), QUrl::fromLocalFile(newPath).toString());
+            item.insert(QStringLiteral("name"), QFileInfo(newPath).fileName());
+            item.insert(QStringLiteral("extension"), QFileInfo(newPath).suffix().toLower());
+            if (!isDir)
+                item.insert(QStringLiteral("kind"), mediaKind(newPath));
+            list[i] = item;
+        }
+    };
+    updateList(m_allMedia);
+    updateList(m_playlist);
+    emit playlistChanged();
+    if (isDir && pathsEqual(m_folderPath, oldPath)) {
+        m_folderPath = newPath;
+        emit folderChanged();
+    }
+    rebuildLibrary();
+    if (wasCurrent) {
+        int idx = -1;
+        for (int i = 0; i < m_playlist.size(); ++i) {
+            if (pathsEqual(m_playlist.at(i).toMap().value(QStringLiteral("path")).toString(), newPath)) {
+                idx = i;
+                break;
+            }
+        }
+        m_currentIndex = idx;
+        setCurrentFile(newPath);
+        emit currentChanged();
+    }
+    setLastError(QString());
+    setError(QString());
+    return true;
 }
 
 void FeelService::openFile(const QString &raw)
@@ -663,6 +914,58 @@ QString FeelService::currentPathFromPlaylist() const
     return m_playlist.at(m_currentIndex).toMap().value(QStringLiteral("path")).toString();
 }
 
+void FeelService::openLibraryIndex(int index)
+{
+    if (index < 0 || index >= m_libraryItems.size())
+        return;
+    const QString path = m_libraryItems.at(index).toMap().value(QStringLiteral("path")).toString();
+    if (mediaKind(path) == QStringLiteral("none"))
+        return;
+    // Queue = current filtered result; fall back to the full directory list if needed.
+    QVariantList queue;
+    queue.reserve(m_libraryItems.size());
+    for (const QVariant &raw : m_libraryItems) {
+        if (raw.toMap().value(QStringLiteral("kind")).toString() != QStringLiteral("none"))
+            queue.append(raw);
+    }
+    int idx = -1;
+    for (int i = 0; i < queue.size(); ++i) {
+        if (pathsEqual(queue.at(i).toMap().value(QStringLiteral("path")).toString(), path)) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        queue = m_allMedia;
+        for (int i = 0; i < queue.size(); ++i) {
+            if (pathsEqual(queue.at(i).toMap().value(QStringLiteral("path")).toString(), path)) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    if (idx < 0)
+        return;
+    bool same = queue.size() == m_playlist.size();
+    if (same) {
+        for (int i = 0; i < queue.size(); ++i) {
+            if (!pathsEqual(queue.at(i).toMap().value(QStringLiteral("path")).toString(),
+                            m_playlist.at(i).toMap().value(QStringLiteral("path")).toString())) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (!same) {
+        m_playlist = queue;
+        emit playlistChanged();
+    }
+    m_currentIndex = idx;
+    setError(QString());
+    setCurrentFile(path);
+    emit currentChanged();
+}
+
 void FeelService::startScan(const QString &dir, const QString &selectPath, bool openFirst,
                             bool keepCurrent)
 {
@@ -704,6 +1007,8 @@ void FeelService::applyScanResult(int generation, const QString &dir, const QStr
     emit folderChanged();
     m_playlist = list;
     emit playlistChanged();
+    m_allMedia = list;
+    rebuildLibrary();
 
     if (!selectPath.isEmpty()) {
         int idx = -1;
@@ -773,7 +1078,7 @@ void FeelService::buildActions()
         {QStringLiteral("play.speedUp"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("加速"), QStringLiteral("]"), false},
         {QStringLiteral("play.favorite"), QStringLiteral("播放"), QStringLiteral("play"),
-         QStringLiteral("收藏"), QStringLiteral("E"), false},
+         QStringLiteral("收藏"), QStringLiteral("E"), true},
         {QStringLiteral("play.bookmark"), QStringLiteral("播放"), QStringLiteral("play"),
          QStringLiteral("添加书签"), QStringLiteral("B"), false},
         {QStringLiteral("play.drawer"), QStringLiteral("播放"), QStringLiteral("play"),
@@ -800,7 +1105,7 @@ void FeelService::buildActions()
         {QStringLiteral("lib.move"), QStringLiteral("资料库"), QStringLiteral("library"),
          QStringLiteral("移入文件夹"), QStringLiteral("F7"), false},
         {QStringLiteral("lib.search"), QStringLiteral("资料库"), QStringLiteral("library"),
-         QStringLiteral("搜索"), QStringLiteral("Ctrl+F"), false},
+         QStringLiteral("搜索"), QStringLiteral("Ctrl+F"), true},
         {QStringLiteral("lib.open"), QStringLiteral("资料库"), QStringLiteral("library"),
          QStringLiteral("打开选中"), QStringLiteral("Enter"), false},
         {QStringLiteral("lib.selectAll"), QStringLiteral("资料库"), QStringLiteral("library"),
@@ -982,6 +1287,18 @@ void FeelService::invokeAction(const QString &id)
     }
     if (id == QStringLiteral("lib.refresh")) {
         refresh();
+        return;
+    }
+    if (id == QStringLiteral("play.favorite")) {
+        if (!m_filePath.isEmpty()) {
+            toggleFavorite(m_filePath);
+            emit actionTriggered(id);
+        }
+        return;
+    }
+    if (id == QStringLiteral("lib.search")) {
+        if (ocrEnabled())
+            emit actionTriggered(id);
         return;
     }
     emit actionTriggered(id);
