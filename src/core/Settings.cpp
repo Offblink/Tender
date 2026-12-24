@@ -1062,6 +1062,68 @@ void Settings::setCursorCustom(bool value)
     emit cursorChanged();
 }
 
+bool Settings::magnifierEnabled() const
+{
+    return m_settings.value(QStringLiteral("cursor.magnifier.enabled"), true).toBool();
+}
+
+void Settings::setMagnifierEnabled(bool value)
+{
+    if (magnifierEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.magnifier.enabled"), value);
+    m_settings.sync();
+    emit magnifierChanged();
+}
+
+qreal Settings::magnifierZoom() const
+{
+    const qreal v = m_settings.value(QStringLiteral("cursor.magnifier.zoom"), 2.5).toDouble();
+    return qBound<qreal>(1.2, v, 6.0);
+}
+
+void Settings::setMagnifierZoom(qreal value)
+{
+    const qreal clamped = qBound<qreal>(1.2, value, 6.0);
+    if (qFuzzyCompare(magnifierZoom() + 1.0, clamped + 1.0))
+        return;
+    m_settings.setValue(QStringLiteral("cursor.magnifier.zoom"), clamped);
+    m_settings.sync();
+    emit magnifierChanged();
+}
+
+int Settings::magnifierSize() const
+{
+    const int v = m_settings.value(QStringLiteral("cursor.magnifier.size"), 220).toInt();
+    return qBound(120, v, 400);
+}
+
+void Settings::setMagnifierSize(int value)
+{
+    const int clamped = qBound(120, value, 400);
+    if (magnifierSize() == clamped)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.magnifier.size"), clamped);
+    m_settings.sync();
+    emit magnifierChanged();
+}
+
+int Settings::magnifierOffset() const
+{
+    const int v = m_settings.value(QStringLiteral("cursor.magnifier.offset"), 16).toInt();
+    return qBound(0, v, 80);
+}
+
+void Settings::setMagnifierOffset(int value)
+{
+    const int clamped = qBound(0, value, 80);
+    if (magnifierOffset() == clamped)
+        return;
+    m_settings.setValue(QStringLiteral("cursor.magnifier.offset"), clamped);
+    m_settings.sync();
+    emit magnifierChanged();
+}
+
 bool Settings::capturePrtsc() const
 {
     return m_settings.value(QStringLiteral("capture.prtsc"), true).toBool();

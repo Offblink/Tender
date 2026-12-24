@@ -254,6 +254,16 @@ public:
     bool cursorCustom() const;
     void setCursorCustom(bool value);
 
+    // Ctrl-hold magnifier
+    bool magnifierEnabled() const;
+    void setMagnifierEnabled(bool value);
+    qreal magnifierZoom() const;
+    void setMagnifierZoom(qreal value);
+    int magnifierSize() const;
+    void setMagnifierSize(int value);
+    int magnifierOffset() const;
+    void setMagnifierOffset(int value);
+
     // Tender standby (screen saver replacement)
     bool standbyEnabled() const;
     int standbyTimeoutSec() const;
@@ -290,6 +300,7 @@ signals:
     void notifyTakeoverChanged();
     void usageEnabledChanged();
     void cursorChanged();
+    void magnifierChanged();
     void feelTakeoverChanged();
     void folderHandlerChanged();
     void redirectWindowsChanged();

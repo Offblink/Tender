@@ -204,6 +204,20 @@ QImage ScreenSnapshot::captureVirtualDesktop(QRect *virtualRectOut)
     return image;
 }
 
+QImage ScreenSnapshot::capturePhysicalRegion(const QRect &physicalRect)
+{
+    const QRect region = physicalRect.intersected(virtualPhysicalRect());
+    if (region.isEmpty())
+        return QImage();
+    HDC screenDc = GetDC(nullptr);
+    if (!screenDc)
+        return QImage();
+    const QImage image = bitbltRegion(screenDc, region.x(), region.y(),
+                                      region.width(), region.height());
+    ReleaseDC(nullptr, screenDc);
+    return image;
+}
+
 QRect ScreenSnapshot::windowFrameRect(quintptr hwndValue)
 {
     const HWND hwnd = reinterpret_cast<HWND>(hwndValue);

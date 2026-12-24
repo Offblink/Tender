@@ -90,9 +90,12 @@ void HotkeyHook::updateEnabled()
     // Any synthesized modifier still held must be released before changing
     // which hotkeys are active.
     QVector<HotkeyState::Inject> releases;
+    QString resetAction;
     {
         std::lock_guard<std::mutex> lock(g_stateMutex);
-        releases = m_state.reset().inject;
+        HotkeyState::Result reset = m_state.reset();
+        releases = reset.inject;
+        resetAction = reset.action;
         m_state.setEnabled(m_settings->hotkeyStart() == QStringLiteral("win"),
                            m_settings->hotkeyCharms() == QStringLiteral("win+c"),
                            m_settings->switcherWinTab(),
@@ -107,6 +110,10 @@ void HotkeyHook::updateEnabled()
                            m_settings->voiceWinH());
     }
     applyInjections(releases);
+    if (!resetAction.isEmpty()) {
+        QMetaObject::invokeMethod(
+            this, [this, resetAction]() { dispatchAction(resetAction); }, Qt::QueuedConnection);
+    }
 }
 
 void HotkeyHook::install()
@@ -370,6 +377,10 @@ void HotkeyHook::processPosted(const PostedEvent &event)
     if (!event.result.inject.isEmpty())
         applyInjections(event.result.inject);
     logProbe(event.vk, event.down, event.injected, event.result);
+    if (event.result.cancelMagnifier) {
+        QMetaObject::invokeMethod(
+            this, [this]() { emit magnifierCtrlCancel(); }, Qt::QueuedConnection);
+    }
     if (!event.result.action.isEmpty()) {
         const QString action = event.result.action;
         QMetaObject::invokeMethod(
@@ -488,6 +499,12 @@ void HotkeyHook::dispatchAction(const QString &action)
         emit volumeDownTapped();
     else if (action == QStringLiteral("mute"))
         emit muteTapped();
+    else if (action == QStringLiteral("magnifierCtrlDown"))
+        emit magnifierCtrlDown();
+    else if (action == QStringLiteral("magnifierCtrlUp"))
+        emit magnifierCtrlUp();
+    else if (action == QStringLiteral("magnifierCtrlCancel"))
+        emit magnifierCtrlCancel();
     else if (action == QStringLiteral("explorer"))
         emit explorerTapped();
     else if (action == QStringLiteral("showDesktop"))

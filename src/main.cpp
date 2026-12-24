@@ -2,6 +2,8 @@
 #include "core/CaptureModel.h"
 #include "core/CaptureService.h"
 #include "core/CursorService.h"
+#include "core/MagnifierService.h"
+#include "shell/MagnifierItem.h"
 #include "core/CaptureWindowList.h"
 #include "core/ContextMenuHost.h"
 #include "core/OcrService.h"
@@ -147,6 +149,7 @@ int main(int argc, char **argv)
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     qmlRegisterType<FeelVideoItem>("Tender", 1, 0, "FeelVideoItem");
     qmlRegisterType<FeelPreviewItem>("Tender", 1, 0, "FeelPreviewItem");
+    qmlRegisterType<MagnifierItem>("Tender", 1, 0, "MagnifierItem");
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Tender — Windows 11 expressive shell"));
@@ -164,6 +167,15 @@ int main(int argc, char **argv)
                                           QStringLiteral("Apply custom cursors for scratch verification (requires --allow-multiple)"));
     QCommandLineOption noCursorLayerOpt(QStringLiteral("no-cursor-layer"),
                                         QStringLiteral("Do not apply the custom cursor icons this run"));
+    QCommandLineOption magnifierProbeOpt(QStringLiteral("magnifier-probe"),
+                                         QStringLiteral("Write Ctrl-hold magnifier state JSON to a file and exit"),
+                                         QStringLiteral("file"));
+    QCommandLineOption magnifierDemoOpt(QStringLiteral("magnifier-demo"),
+                                        QStringLiteral("Show the magnifier for N ms on launch (scratch verification)"),
+                                        QStringLiteral("ms"));
+    QCommandLineOption startCloseProbeOpt(QStringLiteral("start-close-probe"),
+                                          QStringLiteral("Trigger the start-screen close animation and write timing JSON (scratch verification)"),
+                                          QStringLiteral("file"));
     QCommandLineOption restoreDesktopOpt(QStringLiteral("restore-desktop"),
                                          QStringLiteral("Restore the native Windows desktop icons and exit"));
     QCommandLineOption desktopProbeOpt(QStringLiteral("desktop-probe"),
@@ -559,7 +571,7 @@ int main(int argc, char **argv)
                                         QStringLiteral("wav"));
 
     parser.addOptions({restoreOpt, restoreCursorsOpt, cursorProbeOpt, cursorApplyTestOpt,
-                       noCursorLayerOpt,
+                       noCursorLayerOpt, magnifierProbeOpt, magnifierDemoOpt, startCloseProbeOpt,
                        restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
                        showNotificationOpt,
@@ -618,6 +630,9 @@ int main(int argc, char **argv)
 
     if (parser.isSet(cursorProbeOpt))
         return CursorService::probeToFile(parser.value(cursorProbeOpt)) ? 0 : 1;
+
+    if (parser.isSet(magnifierProbeOpt))
+        return MagnifierService::probeToFile(parser.value(magnifierProbeOpt)) ? 0 : 1;
 
     if (parser.isSet(restoreDesktopOpt)) {
         DesktopShellHost::restoreDefView();
@@ -1680,7 +1695,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1734,6 +1749,59 @@ int main(int argc, char **argv)
 
         if (parser.isSet(showStartOpt))
             controller.showStart();
+        if (parser.isSet(startCloseProbeOpt)) {
+            const QString probeFile = parser.value(startCloseProbeOpt);
+            QTimer::singleShot(900, &app, [&controller, &app, probeFile]() {
+                QQuickWindow *win = controller.findQmlWindow(QStringLiteral("startWindow"));
+                QObject *root = win ? win->findChild<QObject *>(QStringLiteral("startRoot")) : nullptr;
+                QJsonObject result;
+                result.insert(QStringLiteral("windowFound"), win != nullptr);
+                result.insert(QStringLiteral("rootFound"), root != nullptr);
+                const qreal opacityBefore = root ? root->property("opacity").toReal() : -1.0;
+                const qreal scaleBefore = root ? root->property("scale").toReal() : -1.0;
+                result.insert(QStringLiteral("opacityBefore"), opacityBefore);
+                result.insert(QStringLiteral("scaleBefore"), scaleBefore);
+                result.insert(QStringLiteral("visibleBefore"), win && win->isVisible());
+                controller.hideStartAnimated(false);
+                result.insert(QStringLiteral("closingImmediately"), controller.startClosing());
+                auto *timer = new QTimer(&app);
+                auto *elapsed = new QElapsedTimer();
+                elapsed->start();
+                qreal minOpacity = opacityBefore;
+                qreal minScale = scaleBefore;
+                bool sawMid = false;
+                auto finish = [&app](QTimer *t, QElapsedTimer *e, const QJsonObject &obj,
+                                     const QString &file) {
+                    t->stop();
+                    writeJsonFile(file, obj);
+                    delete e;
+                    t->deleteLater();
+                };
+                QObject::connect(timer, &QTimer::timeout, &app,
+                                 [timer, elapsed, win, root, result, probeFile, &controller,
+                                  minOpacity, minScale, sawMid, finish]() mutable {
+                    const bool visible = win && win->isVisible();
+                    if (visible && root) {
+                        const qreal op = root->property("opacity").toReal();
+                        const qreal sc = root->property("scale").toReal();
+                        minOpacity = qMin(minOpacity, op);
+                        minScale = qMin(minScale, sc);
+                        if (op > 0.001 && op < 0.999)
+                            sawMid = true;
+                    }
+                    if (!visible || elapsed->elapsed() >= 1500) {
+                        QJsonObject out = result;
+                        out.insert(QStringLiteral("hidden"), !visible);
+                        out.insert(QStringLiteral("hiddenAfterMs"), elapsed->elapsed());
+                        out.insert(QStringLiteral("minOpacity"), minOpacity);
+                        out.insert(QStringLiteral("minScale"), minScale);
+                        out.insert(QStringLiteral("sawMidTransition"), sawMid);
+                        finish(timer, elapsed, out, probeFile);
+                    }
+                });
+                timer->start(10);
+            });
+        }
         if (parser.isSet(showCharmsOpt))
             controller.showCharms();
         if (parser.isSet(switcherOpt))
@@ -1803,6 +1871,13 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(lockPreviewOpt))
             controller.lockService()->previewOverlay(parser.value(lockPreviewNameOpt));
+        if (parser.isSet(magnifierDemoOpt) && controller.magnifierService()) {
+            const int ms = parser.value(magnifierDemoOpt).toInt();
+            QTimer::singleShot(150, &controller, [&controller, ms]() {
+                if (controller.magnifierService())
+                    controller.magnifierService()->previewShow(ms);
+            });
+        }
         if (parser.isSet(unlockContextOpt))
             controller.openUnlockForPath(parser.value(unlockContextOpt),
                                          parser.value(unlockContextActionOpt));

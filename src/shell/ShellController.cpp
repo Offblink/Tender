@@ -14,6 +14,7 @@
 #include "core/UsageService.h"
 #include "core/CaptureService.h"
 #include "core/CursorService.h"
+#include "core/MagnifierService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
 #include "core/FeelService.h"
@@ -339,6 +340,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_capture = new CaptureService(m_settings, this);
     m_capture->setAccentColor(accentColor());
     m_cursor = new CursorService(m_settings, this);
+    m_magnifier = new MagnifierService(m_settings, this);
     m_nearby = new NearbyTransferService(m_settings, this);
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
@@ -641,6 +643,12 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_tracker, &WindowTracker::foregroundChanged, this,
             &ShellController::updateTaskbarVisibilityForFullscreen);
 
+    connect(m_hook, &HotkeyHook::magnifierCtrlDown, m_magnifier, [this]() {
+        if (!lockActive())
+            m_magnifier->onCtrlDown();
+    });
+    connect(m_hook, &HotkeyHook::magnifierCtrlUp, m_magnifier, &MagnifierService::onCtrlUp);
+    connect(m_hook, &HotkeyHook::magnifierCtrlCancel, m_magnifier, &MagnifierService::cancel);
     connect(m_hook, &HotkeyHook::startTapped, this, &ShellController::onHotkeyStart);
     connect(m_hook, &HotkeyHook::charmsTapped, this, &ShellController::onHotkeyCharms);
     connect(m_hook, &HotkeyHook::notificationsTapped, this, &ShellController::onHotkeyNotifications);
@@ -1118,6 +1126,15 @@ void ShellController::initWindows(bool galleryOnly)
         }
     }
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
+    if (m_magnifier) {
+        QQuickWindow *magnifierWindow = findWindow(QStringLiteral("magnifierOverlayWindow"));
+        if (magnifierWindow) {
+            const HWND hwnd = reinterpret_cast<HWND>(magnifierWindow->winId());
+            if (hwnd)
+                SetWindowDisplayAffinity(hwnd, 0x00000011); // WDA_EXCLUDEFROMCAPTURE
+        }
+        m_magnifier->setWindow(magnifierWindow);
+    }
     m_standbyWindow = findWindow(QStringLiteral("standbyWindow"));
     if (m_unlockWindow) {
         auto saveUnlockPos = [this]() {
@@ -1573,6 +1590,7 @@ void ShellController::showStart()
         return;
     if (m_startClosing) {
         m_startClosing = false;
+        m_startRestoreForeground = true;
         emit startClosingChanged();
     }
     closeFlyout();
@@ -1603,11 +1621,18 @@ void ShellController::showStart()
 
 void ShellController::hideStart()
 {
+    hideStartAnimated(true);
+}
+
+void ShellController::hideStartAnimated(bool restoreForeground)
+{
     if (!m_startWindow || !m_startWindow->isVisible() || m_startClosing)
         return;
+    m_startRestoreForeground = restoreForeground;
     if (m_settings->reducedMotion()) {
         m_startWindow->hide();
-        restorePreviousForeground();
+        if (restoreForeground)
+            restorePreviousForeground();
         return;
     }
     m_startClosing = true;
@@ -1618,6 +1643,7 @@ void ShellController::finishHideStart()
 {
     if (!m_startClosing)
         return;
+    const bool restoreForeground = m_startRestoreForeground;
     const HWND startHwnd = m_startWindow
         ? reinterpret_cast<HWND>(m_startWindow->winId()) : nullptr;
     const HWND fg = GetForegroundWindow();
@@ -1625,8 +1651,9 @@ void ShellController::finishHideStart()
     if (m_startWindow && m_startWindow->isVisible())
         m_startWindow->hide();
     m_startClosing = false;
+    m_startRestoreForeground = true;
     emit startClosingChanged();
-    if (!otherTenderForeground)
+    if (!otherTenderForeground && restoreForeground)
         restorePreviousForeground();
 }
 
@@ -1645,7 +1672,7 @@ void ShellController::launchApp(const QString &appId)
         return;
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
-            m_startWindow->hide();
+            hideStartAnimated(false);
         if (m_pageWindow && m_pageWindow->isVisible())
             closePage();
     }
@@ -1676,7 +1703,7 @@ void ShellController::openFileResult(const QString &path)
         return;
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
-            m_startWindow->hide();
+            hideStartAnimated(false);
         if (m_pageWindow && m_pageWindow->isVisible())
             closePage();
     }
@@ -1697,7 +1724,7 @@ void ShellController::openFileLocation(const QString &path)
     });
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
-            m_startWindow->hide();
+            hideStartAnimated(false);
         if (m_pageWindow && m_pageWindow->isVisible())
             closePage();
     }
@@ -1717,7 +1744,7 @@ void ShellController::openWebSearch(const QString &query)
     emit webSearchTickChanged();
     if (m_settings->closeOnLaunch()) {
         if (m_startWindow && m_startWindow->isVisible())
-            m_startWindow->hide();
+            hideStartAnimated(false);
         if (m_pageWindow && m_pageWindow->isVisible())
             closePage();
     }
@@ -5246,6 +5273,39 @@ void ShellController::setCursorCustomEnabled(bool enabled)
         m_settings->setCursorCustom(enabled);
 }
 
+bool ShellController::cursorMagnifierEnabled() const
+{
+    return m_settings && m_settings->magnifierEnabled();
+}
+
+void ShellController::setCursorMagnifierEnabled(bool enabled)
+{
+    if (m_settings && m_settings->magnifierEnabled() != enabled)
+        m_settings->setMagnifierEnabled(enabled);
+}
+
+qreal ShellController::cursorMagnifierZoom() const
+{
+    return m_settings ? m_settings->magnifierZoom() : 2.5;
+}
+
+void ShellController::setCursorMagnifierZoom(qreal zoom)
+{
+    if (m_settings)
+        m_settings->setMagnifierZoom(zoom);
+}
+
+int ShellController::cursorMagnifierSize() const
+{
+    return m_settings ? m_settings->magnifierSize() : 220;
+}
+
+void ShellController::setCursorMagnifierSize(int size)
+{
+    if (m_settings)
+        m_settings->setMagnifierSize(size);
+}
+
 void ShellController::restoreSystemCursors()
 {
     if (m_cursor)
@@ -5884,6 +5944,7 @@ void ShellController::enterShowDesktop()
     // Dismiss transient shell surfaces (not restored on the second Win+D).
     if (m_startClosing) {
         m_startClosing = false;
+        m_startRestoreForeground = true;
         emit startClosingChanged();
     }
     if (m_startWindow && m_startWindow->isVisible())
@@ -7245,6 +7306,8 @@ void ShellController::updateLockWindowState()
     if (!m_lock)
         return;
     if (m_lock->overlayVisible()) {
+        if (m_magnifier)
+            m_magnifier->cancel();
         if (m_capture)
             m_capture->abortCapture();
         if (m_startWindow && m_startWindow->isVisible())
@@ -7318,6 +7381,8 @@ void ShellController::shutdown()
     m_standbyIdleTimer.stop();
     m_standbyWakeTimer.stop();
     exitStandby();
+    if (m_magnifier)
+        m_magnifier->shutdown();
     if (m_cursor)
         m_cursor->shutdown();
     restoreWindowsScreensaver();

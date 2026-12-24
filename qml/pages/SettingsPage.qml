@@ -1110,6 +1110,53 @@ Rectangle {
                 onToggled: (c) => App.setCursorCustomEnabled(c)
             }
 
+            ToggleRow {
+                label: "按住 Ctrl 显示放大镜（松开收回）"
+                checked: App.cursorMagnifierEnabled
+                onToggled: (c) => App.setCursorMagnifierEnabled(c)
+            }
+
+            Rectangle {
+                visible: App.cursorMagnifierEnabled
+                width: parent.width
+                height: 64
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "放大镜倍率"
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                    font.weight: Expressive.type.bodyMedium.weight
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Repeater {
+                        model: [2, 2.5, 3, 4]
+                        Button {
+                            readonly property bool selected:
+                                Math.abs(App.cursorMagnifierZoom - modelData) < 0.01
+                            text: modelData + "×"
+                            buttonRole: selected ? 1 : 0
+                            implicitHeight: 34
+                            implicitWidth: 56
+                            onClicked: App.setCursorMagnifierZoom(modelData)
+                        }
+                    }
+                }
+            }
+
             Rectangle {
                 width: parent.width
                 height: 64
@@ -1145,7 +1192,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。图标随系统光标大小缩放，不修改 Windows 光标方案。"
+                text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。图标随系统光标大小缩放，不修改 Windows 光标方案。按住 Ctrl 约 0.2 秒后在光标旁弹出圆形放大镜并跟随光标（按其它键即取消），松开 Ctrl 收回；不接管鼠标按键。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

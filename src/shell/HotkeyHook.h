@@ -58,6 +58,9 @@ signals:
     void volumeUpTapped();
     void volumeDownTapped();
     void muteTapped();
+    void magnifierCtrlDown();
+    void magnifierCtrlUp();
+    void magnifierCtrlCancel();
     void explorerTapped();
     void showDesktopTapped();
     void captureTapped(bool windowMode);

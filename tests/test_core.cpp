@@ -45,6 +45,7 @@
 #include "core/VoicePunctuation.h"
 #include "core/CaptureModel.h"
 #include "core/CursorService.h"
+#include "core/MagnifierService.h"
 #include "core/CaptureWindowList.h"
 #include "core/CaptureEscape.h"
 #include "core/OcrService.h"
@@ -341,6 +342,8 @@ private slots:
     void mediaAssociationApplyRestore();
     void cursorStateMapping();
     void cursorSettingsAndProbe();
+    void magnifierHotkeyPeek();
+    void magnifierSettingsAndGeometry();
 };
 
 namespace {
@@ -12259,6 +12262,116 @@ void TestCore::cursorSettingsAndProbe()
     QCOMPARE(probe.value(QStringLiteral("states")).toArray().size(), 16);
     QVERIFY(probe.value(QStringLiteral("cursorWidth")).toInt() > 0);
     QVERIFY(probe.contains(QStringLiteral("ownerActive")));
+}
+
+void TestCore::magnifierHotkeyPeek()
+{
+    HotkeyState st;
+    // First Ctrl down (not swallowed, passed through to apps) arms the peek.
+    auto r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlDown"));
+    QVERIFY(!r.swallow);
+    // Auto-repeat while held must not re-arm.
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QVERIFY(r.action.isEmpty());
+    // Second Ctrl key: still one gesture, and releasing one keeps Ctrl held.
+    r = st.onKey(HotkeyState::KeyRControl, true, false);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyRControl, false, false);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(st.ctrlDown());
+    r = st.onKey(HotkeyState::KeyLControl, false, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlUp"));
+    QVERIFY(!st.ctrlDown());
+
+    // Any other key while Ctrl is held cancels the peek; its release is silent.
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlDown"));
+    r = st.onKey(0x43, true, false); // C
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.cancelMagnifier);
+    r = st.onKey(0x43, false, false);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyLControl, false, false);
+    QVERIFY(r.action.isEmpty());
+
+    // Shift held first suppresses the peek; injected Ctrl is ignored.
+    r = st.onKey(HotkeyState::KeyLShift, true, false);
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QVERIFY(r.action.isEmpty());
+    st.onKey(HotkeyState::KeyLControl, false, false);
+    st.onKey(HotkeyState::KeyLShift, false, false);
+    HotkeyState injected;
+    QVERIFY(injected.onKey(HotkeyState::KeyLControl, true, true).action.isEmpty());
+
+    // Reset while armed reports the release so the overlay cannot get stuck.
+    HotkeyState resetting;
+    QCOMPARE(resetting.onKey(HotkeyState::KeyLControl, true, false).action,
+             QStringLiteral("magnifierCtrlDown"));
+    QCOMPARE(resetting.reset().action, QStringLiteral("magnifierCtrlUp"));
+    QVERIFY(resetting.onKey(HotkeyState::KeyLControl, false, false).action.isEmpty());
+}
+
+void TestCore::magnifierSettingsAndGeometry()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.magnifierEnabled(), true);
+        QCOMPARE(s.magnifierZoom(), 2.5);
+        QCOMPARE(s.magnifierSize(), 220);
+        QCOMPARE(s.magnifierOffset(), 16);
+        QSignalSpy spy(&s, &Settings::magnifierChanged);
+        s.setMagnifierEnabled(false);
+        s.setMagnifierZoom(9.0);
+        s.setMagnifierSize(20);
+        s.setMagnifierOffset(500);
+        QCOMPARE(spy.count(), 4);
+        QCOMPARE(s.magnifierZoom(), 6.0);
+        QCOMPARE(s.magnifierSize(), 120);
+        QCOMPARE(s.magnifierOffset(), 80);
+        s.setMagnifierZoom(6.0); // unchanged -> no signal
+        QCOMPARE(spy.count(), 4);
+        const QJsonObject probe = MagnifierService::probeObject();
+        QCOMPARE(probe.value(QStringLiteral("enabled")).toBool(), false);
+        QCOMPARE(probe.value(QStringLiteral("zoom")).toDouble(), 6.0);
+        QCOMPARE(probe.value(QStringLiteral("size")).toInt(), 120);
+        QCOMPARE(probe.value(QStringLiteral("offset")).toInt(), 80);
+        QCOMPARE(probe.value(QStringLiteral("trigger")).toString(), QStringLiteral("ctrlHold"));
+    }
+    {
+        Settings s2;
+        QCOMPARE(s2.magnifierEnabled(), false);
+        QCOMPARE(s2.magnifierZoom(), 6.0);
+        QCOMPARE(s2.magnifierSize(), 120);
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+
+    const QRect screen(0, 0, 1920, 1080);
+    QCOMPARE(MagnifierService::overlayPosition(QPointF(960, 540), screen, 220, 16),
+             QPoint(976, 556));
+    // Near right/bottom edge the lens flips to the opposite side.
+    QCOMPARE(MagnifierService::overlayPosition(QPointF(1900, 540), screen, 220, 16),
+             QPoint(1664, 556));
+    QCOMPARE(MagnifierService::overlayPosition(QPointF(1900, 1070), screen, 220, 16),
+             QPoint(1664, 834));
+    QCOMPARE(MagnifierService::overlayPosition(QPointF(5, 5), screen, 220, 16),
+             QPoint(21, 21));
+    // Negative-origin secondary monitor.
+    const QRect leftScreen(-1920, 0, 1920, 1080);
+    QCOMPARE(MagnifierService::overlayPosition(QPointF(-1900, 540), leftScreen, 220, 16),
+             QPoint(-1884, 556));
+
+    QCOMPARE(MagnifierService::grabPhysicalSize(220, 2.5, 1.0), 88);
+    QCOMPARE(MagnifierService::grabPhysicalSize(220, 2.5, 1.5), 132);
+    QCOMPARE(MagnifierService::grabPhysicalRect(QPoint(400, 300), QRect(0, 0, 1920, 1080), 88),
+             QRect(356, 256, 88, 88));
+    QCOMPARE(MagnifierService::grabPhysicalRect(QPoint(5, 5), screen, 88),
+             QRect(0, 0, 88, 88));
+    QCOMPARE(MagnifierService::grabPhysicalRect(QPoint(1915, 1075), screen, 88),
+             QRect(1832, 992, 88, 88));
 }
 
 QTEST_MAIN(TestCore)

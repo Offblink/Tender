@@ -28,6 +28,8 @@ public:
     static QPoint physicalFromLogical(qreal logicalX, qreal logicalY, bool *ok = nullptr);
     static QRect physicalRectFromLogical(const QRectF &logical);
     static QImage captureVirtualDesktop(QRect *virtualRectOut = nullptr);
+    /// Captures a physical-pixel desktop region via BitBlt, clamped to the virtual screen.
+    static QImage capturePhysicalRegion(const QRect &physicalRect);
     static QRect windowFrameRect(quintptr hwnd);
     /// Captures a single window via PrintWindow(PW_RENDERFULLCONTENT), falling
     /// back to cropping the frozen desktop when PrintWindow yields a blank image

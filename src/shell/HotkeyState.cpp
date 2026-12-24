@@ -80,6 +80,11 @@ HotkeyState::Result HotkeyState::reset()
     m_altTabActive = false;
     m_shiftDown = false;
     m_ctrlDown = false;
+    m_ctrlKeys.clear();
+    if (m_ctrlPeekOn) {
+        m_ctrlPeekOn = false;
+        r.action = QStringLiteral("magnifierCtrlUp");
+    }
     m_forwardedKeys.clear();
     m_swallowUps.clear();
     return r;
@@ -154,13 +159,36 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
+    // Holding Ctrl alone is the magnifier peek gesture. Any other key while
+    // Ctrl is held cancels it so Ctrl+scroll / Ctrl+click / shortcuts never
+    // keep the lens up.
+    if (down && m_ctrlPeekOn && !isCtrlKey(vk)) {
+        m_ctrlPeekOn = false;
+        r.cancelMagnifier = true;
+    }
+
     // Shift and Ctrl are passed through untouched; only tracked for modifiers.
     if (isShiftKey(vk)) {
         m_shiftDown = down;
         return r;
     }
     if (isCtrlKey(vk)) {
-        m_ctrlDown = down;
+        if (down) {
+            if (!m_ctrlKeys.contains(vk)) {
+                if (m_ctrlKeys.isEmpty() && !m_winDown && !m_altDown && !m_shiftDown) {
+                    m_ctrlPeekOn = true;
+                    r.action = QStringLiteral("magnifierCtrlDown");
+                }
+                m_ctrlKeys.insert(vk);
+            }
+        } else {
+            m_ctrlKeys.remove(vk);
+            if (m_ctrlKeys.isEmpty() && m_ctrlPeekOn) {
+                m_ctrlPeekOn = false;
+                r.action = QStringLiteral("magnifierCtrlUp");
+            }
+        }
+        m_ctrlDown = !m_ctrlKeys.isEmpty();
         return r;
     }
 

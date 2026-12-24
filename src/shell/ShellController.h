@@ -47,6 +47,7 @@ class UnlockService;
 class UsageService;
 class CaptureService;
 class CursorService;
+class MagnifierService;
 class NearbyTransferService;
 class AwayService;
 class FeelService;
@@ -168,6 +169,9 @@ class ShellController : public QObject
     Q_PROPERTY(int captureRecordFps READ captureRecordFps WRITE setCaptureRecordFps NOTIFY settingsChanged)
     Q_PROPERTY(QString captureOcrLanguage READ captureOcrLanguage WRITE setCaptureOcrLanguage NOTIFY settingsChanged)
     Q_PROPERTY(bool cursorCustomEnabled READ cursorCustomEnabled WRITE setCursorCustomEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool cursorMagnifierEnabled READ cursorMagnifierEnabled WRITE setCursorMagnifierEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(qreal cursorMagnifierZoom READ cursorMagnifierZoom WRITE setCursorMagnifierZoom NOTIFY settingsChanged)
+    Q_PROPERTY(int cursorMagnifierSize READ cursorMagnifierSize WRITE setCursorMagnifierSize NOTIFY settingsChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -184,6 +188,7 @@ public:
     UsageService *usageService() const { return m_usage; }
     CaptureService *captureService() const { return m_capture; }
     CursorService *cursorService() const { return m_cursor; }
+    MagnifierService *magnifierService() const { return m_magnifier; }
     NearbyTransferService *nearbyService() const { return m_nearby; }
     AwayService *awayService() const { return m_away; }
     FeelService *feelService() const { return m_feel; }
@@ -209,6 +214,12 @@ public:
     Q_INVOKABLE void setCaptureOcrLanguage(const QString &language);
     bool cursorCustomEnabled() const;
     Q_INVOKABLE void setCursorCustomEnabled(bool enabled);
+    bool cursorMagnifierEnabled() const;
+    Q_INVOKABLE void setCursorMagnifierEnabled(bool enabled);
+    qreal cursorMagnifierZoom() const;
+    Q_INVOKABLE void setCursorMagnifierZoom(qreal zoom);
+    int cursorMagnifierSize() const;
+    Q_INVOKABLE void setCursorMagnifierSize(int size);
     Q_INVOKABLE void restoreSystemCursors();
     void setCursorLayerOptions(bool noApply, bool forceApplyTest);
     FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
@@ -409,6 +420,9 @@ public:
     int doubleClickInterval() const;
 
     Q_INVOKABLE void hideStart();
+    /// Animated hide; restoreForeground=false when launching an app so the
+    /// previously focused window does not steal focus back from the launch.
+    void hideStartAnimated(bool restoreForeground);
     Q_INVOKABLE void toggleStart();
     Q_INVOKABLE void finishHideStart();
     Q_INVOKABLE void launchApp(const QString &appId);
@@ -702,6 +716,7 @@ private:
     UsageService *m_usage = nullptr;
     CaptureService *m_capture = nullptr;
     CursorService *m_cursor = nullptr;
+    MagnifierService *m_magnifier = nullptr;
     bool m_noCursorLayer = false;
     bool m_forceCursorApplyTest = false;
     NearbyTransferService *m_nearby = nullptr;
@@ -814,6 +829,7 @@ private:
     bool m_taskbarSuppressed = false;
     bool m_appliedDark = true;
     bool m_startClosing = false;
+    bool m_startRestoreForeground = true;
     int m_webSearchTick = 0;
     bool m_charmsClosing = false;
     bool m_charmsRestoreForeground = false;

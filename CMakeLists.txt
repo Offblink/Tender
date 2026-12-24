@@ -127,6 +127,10 @@ set(APP_SOURCES
     src/core/CaptureService.cpp
     src/core/CursorService.h
     src/core/CursorService.cpp
+    src/core/MagnifierService.h
+    src/core/MagnifierService.cpp
+    src/shell/MagnifierItem.h
+    src/shell/MagnifierItem.cpp
     src/core/VoicePunctuation.h
     src/core/VoicePunctuation.cpp
     src/core/VoiceService.h
@@ -203,6 +207,7 @@ set(QML_FILES
     qml/CaptureOverlay.qml
     qml/CaptureFrameOverlay.qml
     qml/VoiceHud.qml
+    qml/MagnifierOverlay.qml
     qml/FileWindow.qml
     qml/FeelWindow.qml
     qml/DesktopLayer.qml
@@ -336,6 +341,8 @@ if(BUILD_TESTING)
         src/core/FeelLog.h src/core/FeelLog.cpp
         src/core/FeelThumbProvider.h src/core/FeelThumbProvider.cpp
         src/core/CursorService.h src/core/CursorService.cpp
+        src/core/MagnifierService.h src/core/MagnifierService.cpp
+        src/shell/MagnifierItem.h src/shell/MagnifierItem.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/MediaAssociation.h src/core/MediaAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp

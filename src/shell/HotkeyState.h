@@ -53,6 +53,7 @@ public:
 
     struct Result {
         bool swallow = false;
+        bool cancelMagnifier = false;
         QString action;
         QVector<Inject> inject;
     };
@@ -133,6 +134,9 @@ private:
 
     bool m_shiftDown = false;
     bool m_ctrlDown = false;
+    // Ctrl-hold magnifier peek: transitions only (never auto-repeat).
+    QSet<int> m_ctrlKeys;
+    bool m_ctrlPeekOn = false;
 
     QSet<int> m_forwardedKeys;
     QSet<int> m_swallowUps;

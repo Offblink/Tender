@@ -891,6 +891,7 @@ Window {
 
     Rectangle {
         id: root
+        objectName: "startRoot"
         anchors.fill: parent
         color: win.startBg
         focus: true
