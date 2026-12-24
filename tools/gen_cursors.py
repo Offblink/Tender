@@ -274,17 +274,12 @@ def draw_state(state: str, size: int, frame: int = 0, frames: int = 1) -> Image.
                  (11.8, 29.0), (11.8, 14.6), (4.0, 14.6)], size)
         canvas = paint_layer(canvas, m, size, GLASS_TOP, GLASS_ACCENT_BOTTOM, pivot=(16.0, 3.0))
     elif state == "hand":
-        # Compact glass pointer + cobalt click-ripple ring (no anatomical hand).
-        am = base_arrow(size, scale=0.78, ox=10.2, oy=0.8)
-        canvas = paint_layer(canvas, am, size, GLASS_TOP, GLASS_ACCENT_BOTTOM,
+        # Link cursor: a cobalt-tinted glass pointer, no click-ripple badge
+        # (UI surfaces already give their own hover feedback) and no
+        # anatomical hand.
+        am = base_arrow(size, scale=0.86, ox=10.2, oy=0.8)
+        canvas = paint_layer(canvas, am, size, (225, 237, 255, 236), (36, 104, 244, 212),
                              pivot=(13.0, 3.0))
-        ring = ring_mask(size, 8.0, 22.2, 5.4, 3.2)
-        canvas = paint_layer(canvas, ring, size, ACCENT_TOP, ACCENT_BOTTOM,
-                             pivot=(13.0, 3.0), outline=0.7)
-        dot = new_mask(size)
-        ellipse(dot, (6.5, 20.7, 9.5, 23.7), size)
-        canvas = paint_layer(canvas, dot, size, GLASS_TOP, GLASS_BOTTOM,
-                             pivot=(13.0, 3.0), outline=0.65)
     elif state == "no":
         disc = new_mask(size)
         ellipse(disc, (6.4, 6.4, 25.6, 25.6), size)
