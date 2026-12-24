@@ -7,6 +7,7 @@
 - **点击键帽无反应**：`FeelPage.qml` 的 `KeyCap` 组件里 `MouseArea.onClicked: clicked()` 调到了 MouseArea 自己的 `clicked` 信号（自调用，父组件信号从未发出）；改为 `keycap.clicked()`（与 ChipButton/StageAction 一致）。
 - **选择模式无法取消 / Esc 无反应 / 顶栏选择按钮无效**：`FeelService::setSelectionMode` 只有 `Q_PROPERTY WRITE` 没有 `Q_INVOKABLE`，QML 调 `Feel.setSelectionMode(false)` 静默失败；加 `Q_INVOKABLE` 后 Esc、取消按钮、顶栏切换都走通。
 - **帮助页文案太长**：删掉「当前阶段说明与已知限制」整段，鼠标说明压成一行。
+- **设置页四个开关无效（用户问「接管开关呢」）**：`ShellController` 的 `setCapturePrtscEnabled`（接管 PrtSc）、`setCaptureRecordFps`（录屏帧率）、`setCaptureOcrLanguage`（OCR 语言）、`setCursorCustomEnabled`（使用 Tender 鼠标图标 / 光标接管）只有 `Q_PROPERTY WRITE` 没有 `Q_INVOKABLE`，QML `App.setXxx(...)` 静默失败；全部补 `Q_INVOKABLE`。脚本审计 `App.*(` 调用现已零缺失。
 - **WebP/AVIF 缩略图丢失（LRU 回归）**：资料库卡片 `Image.source` 用了 `modelData.path`（原图），WebP/AVIF 在 Qt 解码失败；改回用 `modelData.url`（Qt 可解码为原图 file URL，不可解码的 WebP/AVIF 由 `startVideoThumbnails` 走 shell 回退成 `feel-thumbs/<sha1>.png` 后更新 URL），再交给 `Feel.thumbUrl()` 走 256 LRU provider。
 - 构建/测试：`cmake --build --preset windows-msvc-release --target Tender TenderTests`、`ctest -R core`；未做前台 e2e（用户在使用电脑），由用户复测。
 

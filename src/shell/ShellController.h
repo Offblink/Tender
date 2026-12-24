@@ -197,15 +197,15 @@ public:
     Q_INVOKABLE void dragCaptureBarToCursor();
     Q_INVOKABLE void endCaptureBarDrag();
     bool capturePrtscEnabled() const;
-    void setCapturePrtscEnabled(bool enabled);
+    Q_INVOKABLE void setCapturePrtscEnabled(bool enabled);
     QString captureScreenshotDir() const;
     QString captureRecordDir() const;
     int captureRecordFps() const;
-    void setCaptureRecordFps(int fps);
+    Q_INVOKABLE void setCaptureRecordFps(int fps);
     QString captureOcrLanguage() const;
-    void setCaptureOcrLanguage(const QString &language);
+    Q_INVOKABLE void setCaptureOcrLanguage(const QString &language);
     bool cursorCustomEnabled() const;
-    void setCursorCustomEnabled(bool enabled);
+    Q_INVOKABLE void setCursorCustomEnabled(bool enabled);
     Q_INVOKABLE void restoreSystemCursors();
     void setCursorLayerOptions(bool noApply, bool forceApplyTest);
     FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
