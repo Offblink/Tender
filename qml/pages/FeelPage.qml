@@ -35,9 +35,18 @@ Rectangle {
     property bool rateMenuOpen: false
     property string captureActionId: ""
     property string captureActionLabel: ""
+    property bool contextMenuOpen: false
+    property real contextMenuX: 0
+    property real contextMenuY: 0
+    property var contextMenuItem: null
+    property int contextMenuIndex: -1
+    property bool previewVisible: false
+    property real previewFrac: 0
+    property real previewX: 0
     readonly property bool editingText: page.renamingPath.length > 0
         || (librarySection.visible && searchBox.inputActiveFocus)
         || page.bookmarkDialogOpen || page.captureActionId.length > 0
+        || page.contextMenuOpen
     signal fullscreenToggleRequested()
 
     onBookmarkDialogOpenChanged: if (bookmarkDialogOpen)
@@ -57,13 +66,17 @@ Rectangle {
     property real panY: 0
     property bool dragging: false
     property bool isGif: Feel.filePath.toLowerCase().endsWith(".gif")
-    readonly property real dragThreshold: 6
+    readonly property real dragThreshold: 5
+    readonly property int clickDelay: 300
 
     function setSection(name, fromHistory) {
         if (page.section === name)
             return
         if (page.renamingPath.length > 0)
             page.commitRename()
+        page.closeContextMenu()
+        page.previewVisible = false
+        previewTimer.stop()
         if (name !== "play") {
             if (page.fullscreenMode)
                 page.fullscreenToggleRequested()
@@ -221,6 +234,62 @@ Rectangle {
         page.bookmarkLabel = ""
     }
 
+    function openContextMenu(item, index, px, py) {
+        if (!item)
+            return
+        if (page.renamingPath.length > 0)
+            page.commitRename()
+        page.contextMenuItem = item
+        page.contextMenuIndex = index
+        page.contextMenuX = px
+        page.contextMenuY = py
+        page.contextMenuOpen = true
+    }
+
+    function closeContextMenu() {
+        page.contextMenuOpen = false
+        page.contextMenuItem = null
+        page.contextMenuIndex = -1
+    }
+
+    function handleContextAction(action) {
+        var item = page.contextMenuItem
+        var index = page.contextMenuIndex
+        page.closeContextMenu()
+        if (!item)
+            return
+        if (action === "open") {
+            if (item.kind === "folder") {
+                Feel.navigateLibrary(item.path)
+            } else {
+                Feel.openLibraryIndex(index)
+                page.setSection("play")
+            }
+        } else if (action === "move") {
+            Feel.clearSelection()
+            Feel.toggleSelectionAt(index)
+            Feel.requestMoveTarget()
+        } else if (action === "rename") {
+            page.startRename(item.path, item.name)
+        } else if (action === "delete") {
+            page.requestDelete(item.path, item.name)
+        }
+    }
+
+    function bookmarkMarks() {
+        var out = []
+        var dur = Feel.durationMs
+        var list = Feel.bookmarks || []
+        if (!(dur > 0))
+            return out
+        for (var i = 0; i < list.length; ++i) {
+            var pos = Number(list[i].posMs)
+            if (pos > 0 && pos < dur)
+                out.push(pos / dur)
+        }
+        return out
+    }
+
     function sequenceFromKey(event) {
         var key = ""
         var k = event.key
@@ -313,6 +382,10 @@ Rectangle {
         }
         if (page.bookmarkDialogOpen) {
             page.cancelBookmark()
+            return
+        }
+        if (page.contextMenuOpen) {
+            page.closeContextMenu()
             return
         }
         if (librarySection.visible && searchBox.inputActiveFocus) {
@@ -548,9 +621,12 @@ Rectangle {
         property real value: 0
         property bool dragging: false
         property real dragValue: 0
+        property var marks: []
         signal scrubStarted(real frac)
         signal scrubMoved(real frac)
         signal scrubFinished(real frac)
+        signal hovered(real frac)
+        signal hoverExited()
 
         function fracAt(px) {
             return Math.max(0, Math.min(1, px / Math.max(1, width)))
@@ -571,6 +647,18 @@ Rectangle {
                 color: App.accentColor
             }
         }
+        Repeater {
+            model: sl.marks
+            delegate: Rectangle {
+                width: 2
+                height: 9
+                radius: 1
+                color: App.accentColor
+                opacity: 0.9
+                anchors.verticalCenter: parent.verticalCenter
+                x: Math.max(0, Math.min(1, Number(modelData))) * (sl.width - width)
+            }
+        }
         Rectangle {
             width: 12
             height: 12
@@ -584,16 +672,19 @@ Rectangle {
             anchors.topMargin: -8
             anchors.bottomMargin: -8
             acceptedButtons: Qt.LeftButton
+            hoverEnabled: true
             onPressed: (mouse) => {
                 sl.dragging = true
                 sl.dragValue = sl.fracAt(mouse.x)
                 sl.scrubStarted(sl.dragValue)
             }
             onPositionChanged: (mouse) => {
-                if (!sl.dragging)
+                if (sl.dragging) {
+                    sl.dragValue = sl.fracAt(mouse.x)
+                    sl.scrubMoved(sl.dragValue)
                     return
-                sl.dragValue = sl.fracAt(mouse.x)
-                sl.scrubMoved(sl.dragValue)
+                }
+                sl.hovered(sl.fracAt(mouse.x))
             }
             onReleased: (mouse) => {
                 if (!sl.dragging)
@@ -603,6 +694,7 @@ Rectangle {
                 sl.dragging = false
                 sl.scrubFinished(f)
             }
+            onExited: sl.hoverExited()
             onCanceled: {
                 sl.dragging = false
             }
@@ -844,6 +936,16 @@ Rectangle {
         onTriggered: page.osdText = ""
     }
 
+    Timer {
+        id: previewTimer
+        interval: 70
+        repeat: false
+        onTriggered: {
+            if (page.previewVisible && Feel.mediaKind === "video" && Feel.durationMs > 0)
+                Feel.requestPreview(Math.round(page.previewFrac * Feel.durationMs))
+        }
+    }
+
     // Shortcut host driven by FeelService's action registry.
     Instantiator {
         model: Feel.shortcuts
@@ -964,6 +1066,9 @@ Rectangle {
             page.scrubValue = 0
             page.modeMenuOpen = false
             page.rateMenuOpen = false
+            page.previewVisible = false
+            previewTimer.stop()
+            page.closeContextMenu()
             if (page.bookmarkDialogOpen)
                 page.cancelBookmark()
         }
@@ -1390,6 +1495,11 @@ Rectangle {
                     scale: Feel.zoom
                     rotation: Feel.rotation
 
+                    Behavior on rotation {
+                        enabled: !App.reducedMotion
+                        NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                    }
+
                     FeelVideoItem {
                         anchors.fill: parent
                         service: Feel
@@ -1467,7 +1577,7 @@ Rectangle {
 
                 Timer {
                     id: clickTimer
-                    interval: 230
+                    interval: page.clickDelay
                     repeat: false
                     onTriggered: Feel.togglePlayback()
                 }
@@ -1733,14 +1843,18 @@ Rectangle {
                         font.pixelSize: 12
                     }
                     FeelSlider {
+                        id: progressSlider
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(80, parent.width - 58 - 58 - 20)
                         height: 22
                         value: Feel.durationMs > 0
                                ? Math.max(0, Math.min(1, Feel.positionMs / Feel.durationMs)) : 0
+                        marks: page.bookmarkMarks()
                         onScrubStarted: (frac) => {
                             page.scrubbing = true
                             page.scrubValue = frac
+                            page.previewVisible = false
+                            previewTimer.stop()
                         }
                         onScrubMoved: (frac) => { page.scrubValue = frac }
                         onScrubFinished: (frac) => {
@@ -1748,6 +1862,18 @@ Rectangle {
                             page.scrubbing = false
                             if (Feel.durationMs > 0)
                                 Feel.seekTo(Math.round(frac * Feel.durationMs))
+                        }
+                        onHovered: (frac) => {
+                            if (Feel.mediaKind !== "video" || page.scrubbing || page.fullscreenMode)
+                                return
+                            page.previewFrac = frac
+                            page.previewX = progressSlider.mapToItem(page, frac * progressSlider.width, 0).x
+                            page.previewVisible = true
+                            previewTimer.restart()
+                        }
+                        onHoverExited: {
+                            page.previewVisible = false
+                            previewTimer.stop()
                         }
                     }
                     Text {
@@ -2782,10 +2908,16 @@ Rectangle {
                         id: cardMouse
                         anchors.fill: parent
                         hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: (mouse) => {
                             if (page.renamingPath.length > 0) {
                                 page.commitRename()
+                                return
+                            }
+                            if (mouse.button === Qt.RightButton) {
+                                var gp = cardMouse.mapToItem(page, mouse.x, mouse.y)
+                                page.openContextMenu(modelData, index, gp.x, gp.y)
                                 return
                             }
                             var ctrl = (mouse.modifiers & Qt.ControlModifier) !== 0
@@ -2824,8 +2956,8 @@ Rectangle {
                             visible: modelData.kind === "image"
                                      || (modelData.kind === "video" && modelData.thumb === true)
                             source: modelData.kind === "image"
-                                    ? modelData.url
-                                    : (modelData.kind === "video" && modelData.thumb === true ? modelData.url : "")
+                                    ? Feel.thumbUrl(modelData.path)
+                                    : (modelData.kind === "video" && modelData.thumb === true ? Feel.thumbUrl(modelData.url) : "")
                             asynchronous: true
                             cache: true
                             sourceSize.width: 320
@@ -3378,6 +3510,37 @@ Rectangle {
                         onToggled: (c) => Feel.directDelete = c
                     }
                 }
+
+                Text {
+                    text: "日志"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: 500
+                }
+
+                Row {
+                    spacing: 12
+                    Button {
+                        text: "打开日志文件"
+                        buttonRole: 0
+                        onClicked: Feel.openLogFile()
+                    }
+                    Button {
+                        text: "打开日志目录"
+                        buttonRole: 0
+                        onClicked: Feel.openLogDir()
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Feel.logFilePath()
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                        elide: Text.ElideMiddle
+                        width: Math.min(360, settingsCol.width - 260)
+                    }
+                }
             }
         }
     }
@@ -3488,14 +3651,15 @@ Rectangle {
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "滚轮缩放 · 按住拖拽平移（图像放大后） · 100% 重置并归位平移 · 旋转按钮每次 90°"
+                    text: "滚轮缩放 · 按住拖拽平移（图像放大后） · 100% 重置并归位平移 · 旋转按钮每次 90° · 音量图标上滚轮调音量 · 进度条悬停 70ms 显示预览帧 · 长按 ←/→ 临时 0.5×/2× 变速（松开恢复） · 资料库卡片右键菜单"
                     color: Expressive.contentVariant
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.bodyMedium.size
+                    lineHeight: 1.25
                 }
 
                 Text {
-                    text: "当前阶段说明"
+                    text: "当前阶段说明与已知限制"
                     color: Expressive.content
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.titleMedium.size
@@ -3504,7 +3668,7 @@ Rectangle {
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "图片查看、视频/音频播放（Media Foundation）、资料库网格/文件夹/筛选/搜索、收藏/重命名/删除/移入、书签、缩放平移旋转、全屏与快捷键改绑已接入；点击上方键帽可重新绑定快捷键。HEIC、在线流媒体与字幕不支持。"
+                    text: "图片查看、视频/音频播放（Media Foundation）、资料库网格/文件夹/筛选/搜索、收藏/重命名/删除/移入、书签与进度条刻度、进度条悬停预览、长按变速、右键菜单、缩放平移旋转、全屏、日志与快捷键改绑已接入；点击上方键帽可重新绑定快捷键。调用系统解码器：部分容器/编码（如 FLAC 1.25–2×、部分 MKV/AVI）不被支持时对应倍速档位会禁用；AVIF/HEIC 依赖 Windows WIC 扩展，缺失时无法显示；在线流媒体与字幕不支持；OCR 仅识别印刷体，中文精度取决于系统语言包。"
                     color: Expressive.contentVariant
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.bodyMedium.size
@@ -3514,6 +3678,107 @@ Rectangle {
         }
     }
 
+
+    // ---------------- Progress hover preview (video) ----------------
+    Rectangle {
+        id: previewPopup
+        visible: page.previewVisible && page.section === "play"
+                 && Feel.mediaKind === "video" && !page.fullscreenMode && !page.scrubbing
+        z: 150
+        width: 188
+        height: 140
+        radius: 12
+        color: "#000000"
+        border.width: 1
+        border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+        x: Math.max(8, Math.min(page.width - width - 8, page.previewX - width / 2))
+        y: Math.max(8, page.height - 98 - height - 12)
+        FeelPreviewItem {
+            anchors.fill: parent
+            anchors.margins: 4
+            service: Feel
+        }
+    }
+
+    // ---------------- Library context menu ----------------
+    MouseArea {
+        id: contextMenuBackdrop
+        visible: page.contextMenuOpen
+        enabled: visible
+        anchors.fill: parent
+        z: 240
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onPressed: page.closeContextMenu()
+    }
+
+    Rectangle {
+        id: contextMenu
+        visible: page.contextMenuOpen
+        z: 250
+        width: 168
+        height: ctxColumn.implicitHeight + 12
+        radius: Expressive.shapeLg
+        color: Expressive.surfaceContainerHigh
+        border.width: 1
+        border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+        readonly property var items: {
+            var item = page.contextMenuItem
+            if (!item)
+                return []
+            if (item.kind === "folder") {
+                return [
+                    { id: "open", label: "打开" },
+                    { id: "rename", label: "重命名" },
+                    { id: "delete", label: "删除", danger: true }
+                ]
+            }
+            return [
+                { id: "open", label: "打开" },
+                { id: "move", label: "移入…" },
+                { id: "rename", label: "重命名" },
+                { id: "delete", label: "删除", danger: true }
+            ]
+        }
+        x: Math.max(4, Math.min(page.width - width - 4, page.contextMenuX))
+        y: Math.max(4, Math.min(page.height - height - 4, page.contextMenuY))
+
+        Column {
+            id: ctxColumn
+            x: 6
+            y: 6
+            width: parent.width - 12
+            spacing: 2
+
+            Repeater {
+                model: contextMenu.items
+                delegate: Rectangle {
+                    width: ctxColumn.width
+                    height: 34
+                    radius: Expressive.shapeMd
+                    color: ctxItemMouse.containsMouse
+                           ? (modelData.danger ? Expressive.error : Expressive.hover)
+                           : "transparent"
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: modelData.danger && ctxItemMouse.containsMouse
+                               ? Expressive.contentError : Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: 13
+                    }
+                    MouseArea {
+                        id: ctxItemMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: page.handleContextAction(modelData.id)
+                    }
+                }
+            }
+        }
+    }
 
     // ---------------- Toast (InfoBar) ----------------
     Rectangle {

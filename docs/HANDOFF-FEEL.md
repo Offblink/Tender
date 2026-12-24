@@ -2,6 +2,25 @@
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
+## 2026-12-24 第八轮（§3 缺口批量实施；用户在工作，未做前台 e2e）
+
+按「先做 §3 缺口、问题 1/2 暂不动、不做前台 e2e」完成以下项（单测/探针已验，界面行为待用户不在时补真机 e2e）：
+
+- **进度条悬停预览帧**：`FeelMediaEngine::seekPreview()` 清旧帧并等 `SEEKED` 后由 `OnVideoStreamTick` 取新帧（不再复用旧帧/黑帧）；`FeelService` 独立预览引擎（静音、不干扰主播放）+ `requestPreview(ms)`/`previewImage`/`previewImageChanged`；QML `FeelSlider` hover 70ms 防抖 + `FeelPreviewItem` 180×132 浮窗；`FeelSlider.marks` 同时显示书签刻度。探针 `FEEL_PREVIEW_PROBE_MEDIA=<video> TenderTests feelMediaPreviewProbe`（20/50/80% 三帧均非黑，实测通过）。
+- **长按 ←/→ 临时变速**：`invokeAction(play.seekBack/Forward)` 定时 280ms + `GetAsyncKeyState` 检测按键仍按住 → 临时 0.5×/2×（不写 `feel.speed`），30ms 轮询松开恢复；`virtualKeyForSequence` 支持重绑后的 `[`/`]`/`-`/`=`/字母；`playbackRate` 临时值期间反映有效倍速。单测 `feelVirtualKeyMapping`。
+- **双击/拖拽阈值**：`dragThreshold` 5px、单击延迟 300ms（`page.clickDelay`）；视频旋转补 120ms 动画（与图片一致）。
+- **`once` 首帧**：`FIRSTFRAMEREADY` 时立即 `readFrame()` 并 `frameChanged`，暂停首帧不再等下一个 tick。
+- **OCR**：`OcrService::recognizeFile` 在 Qt 解码失败时回退 `FileManagerService::shellThumbnail(1920)`（WebP/HEIC/TIFF）；探针 `FEEL_OCR_PROBE_IMAGE=<图>` 实测含空格中文路径 PNG 与 WebP 均识别成功。
+- **资料库右键菜单**：卡片 `RightButton` → 打开/移入…/重命名/删除（文件夹：打开/重命名/删除）；点外部/Esc/切页/切媒体关闭；打开命中 `openLibraryIndex`，移入走同 `requestMoveTarget`。QML 已过 qmllint（无语法/重复 id），未真机点验。
+- **日志**：新增 `src/core/FeelLog.{h,cpp}`：`<configDir>/logs/feel.log`，1 MiB × 3 轮转；记录打开文件/目录、播放失败、重命名/删除/移入、OCR 开始与结果、快捷键改绑；`FeelService` 暴露 `openLogFile()/openLogDir()/logFilePath()`，设置页加「打开日志文件/打开日志目录」两按钮与路径文本。单测 `feelLogRotationAndPrune`。
+- **帮助页**：补鼠标/触摸板说明（悬停预览、长按变速、音量滚轮、右键菜单）与已知限制（FLAC 1.25–2×/部分容器、AVIF/HEIC 依赖 WIC、在线流媒体/字幕不支持、OCR 仅印刷体）。`feelShortcutSpecialKeys` 验证 `[`/`]`/`=`/`-` 改绑往返。
+- **旧 Feel `config.json` 迁移**：`Settings::migrateLegacyFeelConfig()` 读 `%APPDATA%\Feel\config.json`（测试/隔离配置用 `TENDER_LEGACY_FEEL_CONFIG` 覆盖，`TENDER_CONFIG_DIR` 存在时不会偷读真实 APPDATA），支持嵌套对象与 `Group/Key` 两种形状；仅在无任何 `feel.*` 键时执行并写 `feel.migratedLegacy=true`。单测 `feelLegacyFeelConfigMigration`。
+- **内存 LRU 缩略图**：新增 `src/core/FeelThumbProvider.{h,cpp}`（`image://feelthumb/<base64url>`，256 条 LRU，按 `sourceSize` 解码缩放）；`main.cpp` 注册，资料库卡片改走 `Feel.thumbUrl(...)`。单测 `feelThumbProviderLru`。
+- **缩略图缓存清理**：`FeelLog::pruneThumbCache(dir, keep=500, maxAgeDays=30)`，`FeelService` 启动时后台执行（保留最新 500 张并删 30 天以上）；单测随 `feelLogRotationAndPrune`。
+- **文件句柄释放**：`feelRenameReleasesMediaHandle` 用临时 WAV 打开→重命名当前文件成功→再改名成功（验证引擎关闭释放句柄）；`setCurrentFile` 同时关闭预览引擎、取消长按变速。
+- **验证**：`TenderTests` 新增 6+2 项通过；`feelMediaPreviewProbe` 3 帧非黑；OCR 空格路径/WebP 探针通过；待做：Tender 目标构建（含 QML cache）与 `ctest -R core` 全量、**真机 e2e 仍未做**（悬停预览弹窗位置/右键菜单/长按变速/旋转/日志按钮/帮助页），以及问题 1/2（重命名、抽屉 tab）留待用户不在时 e2e。
+- **仍剩**：`openWith` 二实例真机 E2E、M5 全量媒体矩阵/性能/旧 feel.db 导入验收、README 更新。
+
 ## 2026-12-24 第六轮（已完成、已部署、已推送 `fd96500`）
 
 - **列表循环/手动切视频崩溃（最高优先）已修**：根因是共享 D3D11 设备未开多线程保护（`ID3D10Multithread::SetMultithreadProtected(TRUE)`）+ 频繁 `Shutdown`/重建 Media Engine 触发硬件解码线程崩溃（栈在 DXVA/ D3D 驱动，堆损坏 0xC0000374 / AV 0xC0000005）。修法：设备开多线程保护；`FeelMediaEngine::open` 复用同一 `IMFMediaEngine`（`SetSource` 换源，不再每次 Shutdown 重建）；事件带代次丢弃过期事件；`close()`/`tick()` 加 shuttingDown 守卫；`seenPlaying` 防过期 ENDED；补 `Load()`。验证：`TenderTests feelMediaEngineSwitchProbe`（env `FEEL_SWITCH_PROBE_MEDIA=<多视频目录>`）12 次手动切换 + 自动续播 6/6 轮通过。

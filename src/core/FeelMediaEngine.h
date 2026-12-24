@@ -28,6 +28,9 @@ public:
     void pause();
     void toggle();
     void seek(qint64 ms);
+    /// Seek used by thumbnail preview: drops the old frame and waits for the
+    /// decoder to present the frame at the target position (no stale/black frame).
+    void seekPreview(qint64 ms);
     void setVolume(int percent);
     int volume() const;
     void setMuted(bool muted);

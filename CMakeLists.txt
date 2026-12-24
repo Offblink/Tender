@@ -61,8 +61,14 @@ set(APP_SOURCES
     src/core/FeelStore.cpp
     src/core/FeelMediaEngine.h
     src/core/FeelMediaEngine.cpp
+    src/core/FeelLog.h
+    src/core/FeelLog.cpp
+    src/core/FeelThumbProvider.h
+    src/core/FeelThumbProvider.cpp
     src/shell/FeelVideoItem.h
     src/shell/FeelVideoItem.cpp
+    src/shell/FeelPreviewItem.h
+    src/shell/FeelPreviewItem.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
     src/core/FileShellWatcher.h
@@ -349,6 +355,8 @@ if(BUILD_TESTING)
         src/core/FeelService.h src/core/FeelService.cpp
         src/core/FeelStore.h src/core/FeelStore.cpp
         src/core/FeelMediaEngine.h src/core/FeelMediaEngine.cpp
+        src/core/FeelLog.h src/core/FeelLog.cpp
+        src/core/FeelThumbProvider.h src/core/FeelThumbProvider.cpp
         src/core/CursorService.h src/core/CursorService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp

@@ -124,6 +124,7 @@ struct FeelMediaEngine::Impl {
     int height = 0;
     bool video = false;
     bool firstFrameReady = false;
+    bool seekFramePending = false;
     bool shuttingDown = false;
     bool seenPlaying = false;
     std::shared_ptr<std::atomic<quint64>> generation =
@@ -260,7 +261,7 @@ void FeelMediaEngine::Impl::ensureTarget()
 
 void FeelMediaEngine::Impl::readFrame()
 {
-    if (!engine || !video || !target || !staging || !firstFrameReady)
+    if (!engine || !video || !target || !staging || !firstFrameReady || seekFramePending)
         return;
     LONGLONG timestamp = 0;
     MLOG("readFrame tick");
@@ -333,6 +334,7 @@ bool FeelMediaEngine::open(const QString &path, bool videoOutput)
     d->seenPlaying = false;
     d->video = videoOutput;
     d->firstFrameReady = false;
+    d->seekFramePending = false;
     d->path = path;
     d->hasFrame = false;
     d->width = 0;
@@ -386,6 +388,7 @@ void FeelMediaEngine::close()
     d->staging.Reset();
     d->video = false;
     d->firstFrameReady = false;
+    d->seekFramePending = false;
     d->hasFrame = false;
     {
         QMutexLocker lock(&d->frameMutex);
@@ -443,6 +446,28 @@ void FeelMediaEngine::seek(qint64 ms)
     if (!d->engine)
         return;
     const qint64 clamped = qMax<qint64>(0, ms);
+    const bool wasPaused = d->engine->IsPaused() != FALSE;
+    if (wasPaused)
+        d->engine->Play();
+    d->engine->SetCurrentTime(clamped / 1000.0);
+    d->pendingPause = wasPaused;
+    d->seekTargetMs = clamped;
+    d->pendingPauseTimer.restart();
+    d->lastPosMs = clamped;
+    emit positionChanged();
+}
+
+void FeelMediaEngine::seekPreview(qint64 ms)
+{
+    if (!d->engine)
+        return;
+    const qint64 clamped = qMax<qint64>(0, ms);
+    {
+        QMutexLocker lock(&d->frameMutex);
+        d->frame = QImage();
+    }
+    d->hasFrame = false;
+    d->seekFramePending = true;
     const bool wasPaused = d->engine->IsPaused() != FALSE;
     if (wasPaused)
         d->engine->Play();
@@ -561,8 +586,19 @@ void FeelMediaEngine::handleEngineEvent(unsigned long event, quint64 generation)
         emit stateChanged();
     } else if (ev == kEventFirstFrameReady || ev == MF_MEDIA_ENGINE_EVENT_FRAMESTEPCOMPLETED) {
         d->firstFrameReady = true;
-        if (d->video)
+        if (d->video) {
             d->ensureTarget();
+            // Grab the first frame immediately so paused playback does not
+            // show a black stage until the next tick.
+            if (!d->seekFramePending) {
+                d->readFrame();
+                if (d->hasFrame)
+                    emit frameChanged();
+            }
+        }
+    } else if (ev == MF_MEDIA_ENGINE_EVENT_SEEKED) {
+        d->seekFramePending = false;
+        emit stateChanged();
     } else if (ev == MF_MEDIA_ENGINE_EVENT_ERROR) {
         emit errorOccurred(QStringLiteral("播放失败"));
     } else if (ev == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA) {
@@ -592,6 +628,8 @@ void FeelMediaEngine::tick()
 {
     if (!d->engine || d->shuttingDown)
         return;
+    if (d->seekFramePending && d->pendingPauseTimer.elapsed() > 1200)
+        d->seekFramePending = false;
     if (d->video) {
         d->ensureTarget();
         if (d->target) {

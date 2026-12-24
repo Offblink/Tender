@@ -1,5 +1,7 @@
 #include "core/OcrService.h"
 
+#include "core/FileManagerService.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -398,7 +400,12 @@ QVariantMap OcrService::recognizeFile(const QString &imagePath, const QString &l
         return errorResult(QStringLiteral("图片文件不存在：%1").arg(imagePath));
 
     QImage image;
-    if (!image.load(imagePath))
+    if (!image.load(imagePath)) {
+        // Qt's imageformats plugin set has no WebP/HEIC/TIFF decoders on this
+        // box; WIC (via the shell thumbnail factory) can decode them.
+        image = FileManagerService::shellThumbnail(imagePath, 1920);
+    }
+    if (image.isNull())
         return errorResult(QStringLiteral("无法读取图片文件"), 0);
 
     return recognizeSync(image, languagePreference);

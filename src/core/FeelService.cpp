@@ -10,13 +10,16 @@
 #include "core/FeelService.h"
 
 #include "core/FileManagerService.h"
+#include "core/FeelLog.h"
 #include "core/FeelMediaEngine.h"
 #include "core/FeelStore.h"
+#include "core/FeelThumbProvider.h"
 #include "core/OcrService.h"
 #include "core/Settings.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -29,6 +32,8 @@
 #include <QSet>
 #include <QMetaObject>
 #include <QThreadPool>
+#include <QTimer>
+#include <QUrl>
 
 namespace {
 
@@ -203,6 +208,38 @@ FeelService::FeelService(Settings *settings, QObject *parent)
     const QString configDir = Settings::configDir();
     m_thumbDir = QDir(configDir).filePath(QStringLiteral("feel-thumbs"));
     QDir().mkpath(m_thumbDir);
+    {
+        const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+        const QString thumbDir = m_thumbDir;
+        QThreadPool::globalInstance()->start([alive, thumbDir]() {
+            if (alive && alive->load())
+                FeelLog::pruneThumbCache(thumbDir);
+        });
+    }
+    FeelLog::write(QStringLiteral("启动 FeelService"));
+    m_previewEngine = new FeelMediaEngine(this);
+    m_previewEngine->setMuted(true);
+    m_previewEngine->setVolume(0);
+    connect(m_previewEngine, &FeelMediaEngine::frameChanged, this, &FeelService::composePreviewFrame);
+    m_holdTimer = new QTimer(this);
+    m_holdTimer->setSingleShot(true);
+    m_holdTimer->setInterval(280);
+    connect(m_holdTimer, &QTimer::timeout, this, [this]() {
+        if (m_holdVk <= 0 || (GetAsyncKeyState(m_holdVk) & 0x8000) == 0) {
+            cancelHold();
+            return;
+        }
+        startTempRate(m_holdForward);
+        if (m_holdPollTimer)
+            m_holdPollTimer->start();
+    });
+    m_holdPollTimer = new QTimer(this);
+    m_holdPollTimer->setInterval(30);
+    connect(m_holdPollTimer, &QTimer::timeout, this, [this]() {
+        if (m_holdVk > 0 && (GetAsyncKeyState(m_holdVk) & 0x8000) != 0)
+            return;
+        cancelHold();
+    });
     const QString dbPath = QDir(configDir).filePath(QStringLiteral("feel.db"));
     const bool dbExisted = QFileInfo::exists(dbPath);
     m_store = std::make_unique<FeelStore>(dbPath);
@@ -258,6 +295,7 @@ FeelService::FeelService(Settings *settings, QObject *parent)
     });
     connect(m_engine, &FeelMediaEngine::ended, this, &FeelService::onMediaEnded);
     connect(m_engine, &FeelMediaEngine::errorOccurred, this, [this](const QString &message) {
+        FeelLog::write(QStringLiteral("播放失败 %1: %2").arg(m_filePath, message));
         setError(message);
     });
     reloadFavorites();
@@ -745,6 +783,8 @@ void FeelService::setCurrentFile(const QString &path)
     const QString norm = path.isEmpty() ? QString() : normalizePath(path);
     if (pathsEqual(norm, m_filePath) && norm.isEmpty() == m_filePath.isEmpty())
         return;
+    cancelHold();
+    clearPreview();
     m_filePath = norm;
     m_mediaKind = norm.isEmpty() ? QStringLiteral("none") : mediaKind(norm);
     const bool hadZoom = !qFuzzyCompare(m_zoom, 1.0);
@@ -881,7 +921,9 @@ bool FeelService::deleteFile(const QString &raw)
         setCurrentFile(QString());
         emit currentChanged();
     }
+    FeelLog::write(QStringLiteral("删除 %1").arg(path));
     if (!moveToRecycleBin({path})) {
+        FeelLog::write(QStringLiteral("删除失败 %1").arg(path));
         setError(QStringLiteral("无法删除：") + QFileInfo(path).fileName());
         if (wasCurrent) {
             m_currentIndex = oldIndex;
@@ -1026,8 +1068,10 @@ bool FeelService::renameFile(const QString &rawPath, const QString &rawNewName)
         setCurrentFile(QString());
         emit currentChanged();
     }
+    FeelLog::write(QStringLiteral("重命名 %1 -> %2").arg(oldPath, newPath));
     const bool ok = isDir ? QDir().rename(oldPath, newPath) : QFile::rename(oldPath, newPath);
     if (!ok) {
+        FeelLog::write(QStringLiteral("重命名失败 %1 -> %2").arg(oldPath, newPath));
         if (affectedCurrent) {
             setCurrentFile(savedCurrent);
             emit currentChanged();
@@ -1275,7 +1319,9 @@ bool FeelService::deleteSelected()
         setCurrentFile(QString());
         emit currentChanged();
     }
+    FeelLog::write(QStringLiteral("批量删除 %1 项").arg(targets.size()));
     if (!moveToRecycleBin(targets)) {
+        FeelLog::write(QStringLiteral("批量删除失败"));
         if (wasCurrent) {
             m_currentIndex = savedIndex;
             setCurrentFile(savedCurrent);
@@ -1387,6 +1433,7 @@ bool FeelService::moveSelectedTo(const QString &rawDest)
         setLastError(QString());
         return true;
     }
+    FeelLog::write(QStringLiteral("移入 %1 项 -> %2").arg(plans.size()).arg(dest));
     auto inPlan = [&](const QString &p) {
         for (const MovePlan &pl : plans) {
             if (pathsEqual(p, pl.src))
@@ -1484,6 +1531,7 @@ bool FeelService::moveSelectedTo(const QString &rawDest)
     reloadFavorites();
     rebuildLibrary();
     if (!allOk) {
+        FeelLog::write(QStringLiteral("移入部分失败 -> %1").arg(dest));
         setError(QStringLiteral("部分项目移动失败"));
         setLastError(QStringLiteral("部分项目移动失败"));
         return false;
@@ -1563,6 +1611,8 @@ void FeelService::setMediaMuted(bool value)
 
 double FeelService::playbackRate() const
 {
+    if (m_tempRateActive)
+        return m_tempRateFast ? 2.0 : 0.5;
     return m_settings ? m_settings->feelSpeed() : 1.0;
 }
 
@@ -1571,8 +1621,11 @@ void FeelService::setPlaybackRate(double value)
     const double v = qBound(0.5, value, 2.0);
     if (m_settings)
         m_settings->setFeelSpeed(v);
-    if (m_engine)
+    if (m_tempRateActive) {
+        m_tempRateSaved = v;
+    } else if (m_engine) {
         m_engine->setRate(v);
+    }
     emit rateChanged();
     emit settingsChanged();
 }
@@ -1676,6 +1729,187 @@ void FeelService::refreshCurrentInfo()
 QImage FeelService::frameImage() const
 {
     return m_engine ? m_engine->currentFrame() : QImage();
+}
+
+QString FeelService::thumbUrl(const QString &pathOrUrl) const
+{
+    if (pathOrUrl.isEmpty())
+        return QString();
+    QString local = pathOrUrl;
+    if (local.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+        const QUrl url(local);
+        if (url.isLocalFile())
+            local = url.toLocalFile();
+    }
+    if (local.isEmpty())
+        return QString();
+    return FeelThumbProvider::urlForPath(local);
+}
+
+void FeelService::clearPreview()
+{
+    m_previewPending = false;
+    m_previewReady = false;
+    m_previewPosMs = 0;
+    if (!m_previewPath.isEmpty()) {
+        if (m_previewEngine)
+            m_previewEngine->close();
+        m_previewPath.clear();
+    }
+    if (!m_previewImage.isNull()) {
+        m_previewImage = QImage();
+        emit previewImageChanged();
+    }
+}
+
+void FeelService::requestPreview(qint64 ms)
+{
+    if (m_filePath.isEmpty() || m_mediaKind != QStringLiteral("video") || !m_previewEngine)
+        return;
+    qint64 target = qMax<qint64>(0, ms);
+    const qint64 dur = durationMs();
+    if (dur > 0)
+        target = qMin(target, dur);
+    if (!pathsEqual(m_previewPath, m_filePath)) {
+        m_previewPath = m_filePath;
+        m_previewEngine->setMuted(true);
+        m_previewEngine->setVolume(0);
+        m_previewEngine->open(m_filePath, true);
+    }
+    m_previewPosMs = target;
+    m_previewPending = true;
+    m_previewReady = false;
+    m_previewEngine->seekPreview(target);
+}
+
+void FeelService::cancelPreview()
+{
+    m_previewPending = false;
+}
+
+void FeelService::composePreviewFrame()
+{
+    if (!m_previewEngine)
+        return;
+    if (!m_previewPending && m_previewReady)
+        return;
+    const QImage src = m_previewEngine->currentFrame();
+    if (src.isNull())
+        return;
+    QImage out(180, 132, QImage::Format_RGB32);
+    out.fill(Qt::black);
+    const QImage scaled = src.scaled(180, 132, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QPainter painter(&out);
+    painter.drawImage((180 - scaled.width()) / 2, (132 - scaled.height()) / 2, scaled);
+    painter.end();
+    m_previewImage = out;
+    m_previewPending = false;
+    m_previewReady = true;
+    emit previewImageChanged();
+}
+
+QString FeelService::logFilePath() const
+{
+    return FeelLog::logFile();
+}
+
+QString FeelService::logDirectory() const
+{
+    return FeelLog::logDir();
+}
+
+void FeelService::openLogFile()
+{
+    QDir().mkpath(FeelLog::logDir());
+    if (!QFileInfo::exists(FeelLog::logFile()))
+        FeelLog::write(QStringLiteral("打开日志文件"));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(FeelLog::logFile()));
+}
+
+void FeelService::openLogDir()
+{
+    QDir().mkpath(FeelLog::logDir());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(FeelLog::logDir()));
+}
+
+int FeelService::virtualKeyForSequence(const QString &sequence)
+{
+    QString key = sequence.trimmed();
+    const int plus = key.lastIndexOf(QLatin1Char('+'));
+    if (plus >= 0)
+        key = key.mid(plus + 1);
+    if (key == QStringLiteral("Left"))
+        return VK_LEFT;
+    if (key == QStringLiteral("Right"))
+        return VK_RIGHT;
+    if (key == QStringLiteral("Up"))
+        return VK_UP;
+    if (key == QStringLiteral("Down"))
+        return VK_DOWN;
+    if (key == QStringLiteral("Space"))
+        return VK_SPACE;
+    if (key == QStringLiteral("["))
+        return VK_OEM_4;
+    if (key == QStringLiteral("]"))
+        return VK_OEM_6;
+    if (key == QStringLiteral("-"))
+        return VK_OEM_MINUS;
+    if (key == QStringLiteral("="))
+        return VK_OEM_PLUS;
+    if (key.size() == 1) {
+        const QChar c = key.at(0).toUpper();
+        if ((c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+            || (c >= QLatin1Char('0') && c <= QLatin1Char('9')))
+            return c.unicode();
+    }
+    return 0;
+}
+
+void FeelService::scheduleHold(const QString &actionId, bool forward)
+{
+    if (!m_holdTimer)
+        return;
+    const int vk = virtualKeyForSequence(sequenceFor(actionId));
+    if (vk <= 0)
+        return;
+    m_holdActionId = actionId;
+    m_holdForward = forward;
+    m_holdVk = vk;
+    m_holdTimer->start();
+}
+
+void FeelService::cancelHold()
+{
+    if (m_holdTimer)
+        m_holdTimer->stop();
+    if (m_holdPollTimer)
+        m_holdPollTimer->stop();
+    m_holdActionId.clear();
+    m_holdVk = 0;
+    endTempRate();
+}
+
+void FeelService::startTempRate(bool fast)
+{
+    if (!m_tempRateActive) {
+        m_tempRateSaved = m_settings ? m_settings->feelSpeed() : 1.0;
+        m_tempRateActive = true;
+    }
+    m_tempRateFast = fast;
+    if (m_engine)
+        m_engine->setRate(fast ? 2.0 : 0.5);
+    emit rateChanged();
+    FeelLog::write(QStringLiteral("临时倍速 %1x").arg(fast ? 2.0 : 0.5));
+}
+
+void FeelService::endTempRate()
+{
+    if (!m_tempRateActive)
+        return;
+    m_tempRateActive = false;
+    if (m_engine)
+        m_engine->setRate(m_tempRateSaved > 0 ? m_tempRateSaved : 1.0);
+    emit rateChanged();
 }
 
 void FeelService::togglePlayback()
@@ -1824,6 +2058,7 @@ void FeelService::openFileInternal(const QString &raw, bool pushHistoryEntry, bo
         return;
     }
     setError(QString());
+    FeelLog::write(QStringLiteral("打开文件 %1").arg(path));
     m_currentIndex = -1;
     setCurrentFile(path);
     if (m_engine && (m_mediaKind == QStringLiteral("video") || m_mediaKind == QStringLiteral("audio")))
@@ -1842,6 +2077,7 @@ void FeelService::openDirectory(const QString &raw)
         return;
     }
     setError(QString());
+    FeelLog::write(QStringLiteral("打开目录 %1").arg(fi.absoluteFilePath()));
     startScan(fi.absoluteFilePath(), QString(), true, false, true, true);
 }
 
@@ -1859,6 +2095,7 @@ void FeelService::navigateLibrary(const QString &raw)
         return;
     }
     setError(QString());
+    FeelLog::write(QStringLiteral("资料库导航 %1").arg(fi.absoluteFilePath()));
     startScan(fi.absoluteFilePath(), QString(), false, true, true, true);
 }
 
@@ -2219,6 +2456,7 @@ void FeelService::startOcr(int generation, const QVariantList &media, bool force
     }
     if (jobs.isEmpty())
         return;
+    FeelLog::write(QStringLiteral("OCR 开始 %1 项").arg(jobs.size()));
     const std::shared_ptr<std::atomic<bool>> alive = m_alive;
     m_ocrPool.start([this, alive, generation, ocrGen, jobs]() {
         for (const QVariant &v : jobs) {
@@ -2232,6 +2470,13 @@ void FeelService::startOcr(int generation, const QVariantList &media, bool force
             const QString text =
                 res.value(QStringLiteral("ok")).toBool() ? res.value(QStringLiteral("text")).toString()
                                                          : QString();
+            FeelLog::write(QStringLiteral("OCR %1 %2 字符%3")
+                               .arg(path)
+                               .arg(text.size())
+                               .arg(res.value(QStringLiteral("ok")).toBool()
+                                        ? QString()
+                                        : QStringLiteral(" 失败：")
+                                              + res.value(QStringLiteral("error")).toString()));
             QMetaObject::invokeMethod(
                 this,
                 [this, alive, generation, ocrGen, path, mtime, size, text]() {
@@ -2537,6 +2782,8 @@ bool FeelService::rebindAction(const QString &id, const QString &sequence)
             || def.context == QStringLiteral("global");
         if (!contextsConflict)
             continue;
+        FeelLog::write(QStringLiteral("快捷键改绑失败 %1=%2 与 %3 冲突")
+                           .arg(id, normalized, other.id));
         setLastError(QStringLiteral("与「%1」冲突").arg(other.label));
         return false;
     }
@@ -2545,6 +2792,7 @@ bool FeelService::rebindAction(const QString &id, const QString &sequence)
     else
         m_overrides.insert(id, normalized);
     persistShortcutOverrides();
+    FeelLog::write(QStringLiteral("快捷键改绑 %1=%2").arg(id, normalized));
     setLastError(QString());
     rebuildShortcuts();
     return true;
@@ -2572,24 +2820,27 @@ void FeelService::invokeAction(const QString &id)
         togglePlayback();
         return;
     }
-    if (id == QStringLiteral("play.seekBack")) {
+    if (id == QStringLiteral("play.seekBack") || id == QStringLiteral("play.seekForward")) {
+        const bool forward = id == QStringLiteral("play.seekForward");
         if (m_mediaKind == QStringLiteral("video")) {
-            seekTo(qMax<qint64>(0, positionMs() - seekStepSec() * 1000LL));
+            if (m_tempRateActive)
+                return;
+            if (forward) {
+                const qint64 dur = durationMs();
+                qint64 target = positionMs() + seekStepSec() * 1000LL;
+                if (dur > 0)
+                    target = qMin(target, dur);
+                seekTo(target);
+            } else {
+                seekTo(qMax<qint64>(0, positionMs() - seekStepSec() * 1000LL));
+            }
+            scheduleHold(id, forward);
             return;
         }
-        previous();
-        return;
-    }
-    if (id == QStringLiteral("play.seekForward")) {
-        if (m_mediaKind == QStringLiteral("video")) {
-            const qint64 dur = durationMs();
-            qint64 target = positionMs() + seekStepSec() * 1000LL;
-            if (dur > 0)
-                target = qMin(target, dur);
-            seekTo(target);
-            return;
-        }
-        next();
+        if (forward)
+            next();
+        else
+            previous();
         return;
     }
     if (id == QStringLiteral("play.volumeUp")) {

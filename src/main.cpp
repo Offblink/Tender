@@ -6,6 +6,8 @@
 #include "core/ContextMenuHost.h"
 #include "core/OcrService.h"
 #include "shell/FeelVideoItem.h"
+#include "shell/FeelPreviewItem.h"
+#include "core/FeelThumbProvider.h"
 #include "core/ScreenRecorder.h"
 #include "core/ScreenSnapshot.h"
 #include "core/SelectionGeometry.h"
@@ -144,6 +146,7 @@ int main(int argc, char **argv)
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     qmlRegisterType<FeelVideoItem>("Tender", 1, 0, "FeelVideoItem");
+    qmlRegisterType<FeelPreviewItem>("Tender", 1, 0, "FeelPreviewItem");
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Tender — Windows 11 expressive shell"));
@@ -1610,6 +1613,7 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.addImageProvider(QStringLiteral("feelthumb"), new FeelThumbProvider(256));
     engine.addImageProvider(QStringLiteral("capture"),
                             new CaptureImageProvider(controller.captureService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);

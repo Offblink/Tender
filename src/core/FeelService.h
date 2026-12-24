@@ -15,6 +15,7 @@
 #include <memory>
 
 class Settings;
+class QTimer;
 
 /// Native media viewer backend for the "Feel" page (SPEC-FEEL.md).
 /// M1 scope: media classification, directory queue scanning, image viewing
@@ -67,6 +68,8 @@ class FeelService : public QObject
     Q_PROPERTY(double playbackRate READ playbackRate WRITE setPlaybackRate NOTIFY rateChanged)
     Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
     Q_PROPERTY(QVariantMap currentInfo READ currentInfo NOTIFY currentInfoChanged)
+    Q_PROPERTY(QImage previewImage READ previewImage NOTIFY previewImageChanged)
+    Q_PROPERTY(bool tempRateActive READ tempRateActive NOTIFY rateChanged)
 
 public:
     explicit FeelService(Settings *settings, QObject *parent = nullptr);
@@ -145,6 +148,18 @@ public:
     QVariantList bookmarks() const { return m_bookmarks; }
     QVariantMap currentInfo() const;
     QImage frameImage() const;
+    QImage previewImage() const { return m_previewImage; }
+    bool tempRateActive() const { return m_tempRateActive; }
+    /// image://feelthumb/<id> URL for a local path or file:// URL (256-entry LRU).
+    Q_INVOKABLE QString thumbUrl(const QString &pathOrUrl) const;
+    Q_INVOKABLE void requestPreview(qint64 ms);
+    Q_INVOKABLE void cancelPreview();
+    Q_INVOKABLE QString logFilePath() const;
+    Q_INVOKABLE QString logDirectory() const;
+    Q_INVOKABLE void openLogFile();
+    Q_INVOKABLE void openLogDir();
+    /// Map a shortcut sequence to the Windows virtual key used for hold detection.
+    static int virtualKeyForSequence(const QString &sequence);
 
     Q_INVOKABLE void openPath(const QString &path);
     Q_INVOKABLE bool deleteFile(const QString &path);
@@ -218,6 +233,7 @@ signals:
     void rateChanged();
     void bookmarksChanged();
     void currentInfoChanged();
+    void previewImageChanged();
     void frameImageChanged();
     void rotationChanged();
     void zoomChanged();
@@ -268,10 +284,30 @@ private:
     void reloadFavorites();
     QString currentPathFromPlaylist() const;
     void rebuildLibrary();
+    void clearPreview();
+    void composePreviewFrame();
+    void scheduleHold(const QString &actionId, bool forward);
+    void cancelHold();
+    void startTempRate(bool fast);
+    void endTempRate();
 
     Settings *m_settings = nullptr;
     std::unique_ptr<class FeelStore> m_store;
     class FeelMediaEngine *m_engine = nullptr;
+    class FeelMediaEngine *m_previewEngine = nullptr;
+    QString m_previewPath;
+    QImage m_previewImage;
+    qint64 m_previewPosMs = 0;
+    bool m_previewPending = false;
+    bool m_previewReady = false;
+    QTimer *m_holdTimer = nullptr;
+    QTimer *m_holdPollTimer = nullptr;
+    QString m_holdActionId;
+    bool m_holdForward = false;
+    int m_holdVk = 0;
+    bool m_tempRateActive = false;
+    bool m_tempRateFast = false;
+    double m_tempRateSaved = 1.0;
     QVariantList m_bookmarks;
     bool m_muted = false;
     void onMediaEnded();

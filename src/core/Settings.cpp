@@ -2,7 +2,11 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -114,9 +118,122 @@ Settings::Settings(QObject *parent)
     : QObject(parent)
     , m_settings(configFile(), QSettings::IniFormat)
 {
+    migrateLegacyFeelConfig();
     // Re-assert the autostart entry on the renamed executable and remove legacy names.
     if (autostart())
         writeAutostartRegistry(true);
+}
+
+void Settings::migrateLegacyFeelConfig()
+{
+    if (m_settings.value(QStringLiteral("feel.migratedLegacy"), false).toBool())
+        return;
+    // Only when no feel.* key has been written yet (never override user data).
+    const QStringList keys = m_settings.allKeys();
+    for (const QString &key : keys) {
+        if (key.startsWith(QStringLiteral("feel.")))
+            return;
+    }
+    QString legacyPath = qEnvironmentVariable("TENDER_LEGACY_FEEL_CONFIG");
+    if (legacyPath.isEmpty()) {
+        // Isolated config dirs (tests/scratch) must never pull the real user's
+        // legacy Feel config from %APPDATA%.
+        if (!qEnvironmentVariable("TENDER_CONFIG_DIR").isEmpty())
+            return;
+        const QString appData = qEnvironmentVariable("APPDATA");
+        if (appData.isEmpty())
+            return;
+        legacyPath = QDir(appData).filePath(QStringLiteral("Feel/config.json"));
+    }
+    QFile file(legacyPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+        return;
+    const QJsonObject root = doc.object();
+    auto lookup = [&root](const QString &group, const QString &name) -> QJsonValue {
+        const QJsonValue nested = root.value(group).toObject().value(name);
+        if (!nested.isUndefined() && !nested.isNull())
+            return nested;
+        return root.value(group + QLatin1Char('/') + name);
+    };
+    auto asBool = [](const QJsonValue &v) -> bool {
+        if (v.isBool())
+            return v.toBool();
+        if (v.isDouble())
+            return v.toInt() != 0;
+        if (v.isString())
+            return QString::compare(v.toString(), QStringLiteral("true"), Qt::CaseInsensitive) == 0;
+        return false;
+    };
+
+    bool migrated = false;
+    if (const QJsonValue v = lookup(QStringLiteral("Player"), QStringLiteral("SeekStepSec")); v.isDouble()) {
+        setFeelSeekStepSec(v.toInt());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Player"), QStringLiteral("VolumeStepPct")); v.isDouble()) {
+        setFeelVolumeStepPct(v.toInt());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Player"), QStringLiteral("Volume")); v.isDouble()) {
+        setFeelVolume(v.toInt());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Player"), QStringLiteral("PlayMode")); v.isString()) {
+        setFeelPlayMode(v.toString());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Player"), QStringLiteral("Speed")); v.isDouble()) {
+        setFeelSpeed(v.toDouble());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Library"), QStringLiteral("SortMode")); v.isString()) {
+        setFeelSortMode(v.toString());
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Library"), QStringLiteral("OcrEnabled")); !v.isUndefined() && !v.isNull()) {
+        setFeelOcrEnabled(asBool(v));
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Files"), QStringLiteral("DirectDelete")); !v.isUndefined() && !v.isNull()) {
+        setFeelDirectDelete(asBool(v));
+        migrated = true;
+    }
+    if (const QJsonValue v = lookup(QStringLiteral("Shortcuts"), QStringLiteral("Custom")); !v.isUndefined() && !v.isNull()) {
+        QStringList entries;
+        if (v.isArray()) {
+            const QJsonArray arr = v.toArray();
+            for (const QJsonValue &item : arr) {
+                if (item.isString()) {
+                    const QString s = item.toString().trimmed();
+                    if (s.contains(QLatin1Char('=')))
+                        entries.append(s);
+                } else if (item.isObject()) {
+                    const QJsonObject obj = item.toObject();
+                    const QString id = obj.value(QStringLiteral("id")).toString();
+                    const QString seq = obj.value(QStringLiteral("sequence")).toString(obj.value(QStringLiteral("key")).toString());
+                    if (!id.isEmpty() && !seq.isEmpty())
+                        entries.append(id + QLatin1Char('=') + seq);
+                }
+            }
+        } else if (v.isObject()) {
+            const QJsonObject obj = v.toObject();
+            for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                if (it.value().isString() && !it.key().isEmpty())
+                    entries.append(it.key() + QLatin1Char('=') + it.value().toString());
+            }
+        }
+        if (!entries.isEmpty()) {
+            setFeelShortcuts(entries);
+            migrated = true;
+        }
+    }
+    if (migrated)
+        m_settings.setValue(QStringLiteral("feel.migratedLegacy"), true);
+    m_settings.sync();
 }
 
 QString Settings::configDir()

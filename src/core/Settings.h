@@ -303,6 +303,7 @@ signals:
 
 private:
     void writeAutostartRegistry(bool enabled);
+    void migrateLegacyFeelConfig();
 
     QSettings m_settings;
 };

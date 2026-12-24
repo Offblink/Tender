@@ -10,7 +10,9 @@
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
+#include "core/FeelLog.h"
 #include "core/FeelService.h"
+#include "core/FeelThumbProvider.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
 #include "core/ShellChangeWatcher.h"
@@ -325,8 +327,16 @@ private slots:
     void feelServiceMediaKindsAndSort();
     void feelServiceOpenQueueAndViewState();
     void feelShortcutsRegistryAndConflict();
+    void feelShortcutSpecialKeys();
     void feelSettingsDefaultsAndPersistence();
     void feelMediaEngineSwitchProbe();
+    void feelMediaPreviewProbe();
+    void feelOcrProbe();
+    void feelVirtualKeyMapping();
+    void feelLogRotationAndPrune();
+    void feelThumbProviderLru();
+    void feelLegacyFeelConfigMigration();
+    void feelRenameReleasesMediaHandle();
     void cursorStateMappingAndShakeDetector();
     void cursorLocateMathSettingsAndHotkey();
 };
@@ -11719,6 +11729,302 @@ void TestCore::feelMediaEngineSwitchProbe()
     qunsetenv("TENDER_CONFIG_DIR");
 }
 
+
+void TestCore::feelMediaPreviewProbe()
+{
+    const QString file = qEnvironmentVariable("FEEL_PREVIEW_PROBE_MEDIA");
+    if (file.isEmpty())
+        QSKIP("set FEEL_PREVIEW_PROBE_MEDIA to a video file");
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    Settings settings;
+    FeelService feel(&settings);
+    feel.openFile(file);
+    QTRY_VERIFY_WITH_TIMEOUT(feel.mediaKind() == QStringLiteral("video"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(feel.durationMs() > 0, 8000);
+    const qint64 dur = feel.durationMs();
+    const double fracs[] = {0.2, 0.5, 0.8};
+    for (double frac : fracs) {
+        QSignalSpy spy(&feel, &FeelService::previewImageChanged);
+        feel.requestPreview(qint64(dur * frac));
+        QTRY_VERIFY_WITH_TIMEOUT(spy.count() > 0, 6000);
+        const QImage img = feel.previewImage();
+        QCOMPARE(img.size(), QSize(180, 132));
+        int bright = 0;
+        for (int y = 0; y < img.height(); y += 2) {
+            const QRgb *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); x += 2) {
+                if (qGray(row[x]) > 16)
+                    ++bright;
+            }
+        }
+        QVERIFY2(bright > 20, qPrintable(QStringLiteral("frame at %1 is black").arg(frac)));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelOcrProbe()
+{
+    const QString file = qEnvironmentVariable("FEEL_OCR_PROBE_IMAGE");
+    if (file.isEmpty())
+        QSKIP("set FEEL_OCR_PROBE_IMAGE to an image file");
+    const QVariantMap res = OcrService::recognizeFile(file, QStringLiteral("auto"));
+    QVERIFY2(res.value(QStringLiteral("ok")).toBool(),
+             qPrintable(res.value(QStringLiteral("error")).toString()));
+    const QString text = res.value(QStringLiteral("text")).toString();
+    qInfo() << "OCR text:" << text;
+    QVERIFY(!text.trimmed().isEmpty());
+}
+
+void TestCore::feelShortcutSpecialKeys()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    {
+        Settings settings;
+        FeelService feel(&settings);
+        QVERIFY(feel.rebindAction(QStringLiteral("play.speedUp"), QStringLiteral("]")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("play.speedUp")), QStringLiteral("]"));
+        QVERIFY(feel.rebindAction(QStringLiteral("play.speedDown"), QStringLiteral("[")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("play.speedDown")), QStringLiteral("["));
+        QVERIFY(feel.rebindAction(QStringLiteral("play.zoomIn"), QStringLiteral("=")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("play.zoomIn")), QStringLiteral("="));
+        QVERIFY(feel.rebindAction(QStringLiteral("play.zoomOut"), QStringLiteral("-")));
+        QCOMPARE(feel.sequenceFor(QStringLiteral("play.zoomOut")), QStringLiteral("-"));
+        const QVariantList shortcuts = feel.shortcuts();
+        for (const QVariant &raw : shortcuts) {
+            const QVariantMap item = raw.toMap();
+            QVERIFY2(!item.value(QStringLiteral("sequence")).toString().isEmpty(),
+                     qPrintable(item.value(QStringLiteral("id")).toString()));
+        }
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelVirtualKeyMapping()
+{
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("Left")), int(VK_LEFT));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("Right")), int(VK_RIGHT));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("Ctrl+Left")), int(VK_LEFT));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("Up")), int(VK_UP));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("[")), int(VK_OEM_4));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("]")), int(VK_OEM_6));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("-")), int(VK_OEM_MINUS));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("=")), int(VK_OEM_PLUS));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("j")), int('J'));
+    QCOMPARE(FeelService::virtualKeyForSequence(QStringLiteral("F5")), 0);
+    QCOMPARE(FeelService::virtualKeyForSequence(QString()), 0);
+}
+
+void TestCore::feelLogRotationAndPrune()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    QCOMPARE(FeelLog::logFile(), QDir(cfg.path()).filePath(QStringLiteral("logs/feel.log")));
+    const QString chunk(200 * 1024, QLatin1Char('x'));
+    for (int i = 0; i < 12; ++i)
+        FeelLog::write(QStringLiteral("%1").arg(chunk));
+    const QDir logs(FeelLog::logDir());
+    const QStringList entries = logs.entryList({QStringLiteral("feel.log*")}, QDir::Files);
+    QVERIFY(entries.size() <= 3);
+    QVERIFY(logs.exists(QStringLiteral("feel.log")));
+    QVERIFY(logs.exists(QStringLiteral("feel.log.1")));
+    QVERIFY(!logs.exists(QStringLiteral("feel.log.3")));
+    for (const QString &name : entries)
+        QVERIFY2(QFileInfo(logs.filePath(name)).size() <= 1024 * 1024, qPrintable(name));
+
+    QTemporaryDir thumbs;
+    QVERIFY(thumbs.isValid());
+    const QDir td(thumbs.path());
+    QDate oldDate = QDate::currentDate().addDays(-90);
+    for (int i = 0; i < 5; ++i) {
+        const QString path = td.filePath(QStringLiteral("thumb%1.png").arg(i));
+        QImage img(8, 8, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(path));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.setFileTime(QDateTime(oldDate.addDays(i), QTime(12, 0)),
+                              QFileDevice::FileModificationTime));
+        f.close();
+    }
+    const int removed = FeelLog::pruneThumbCache(thumbs.path(), 2, 36500);
+    QCOMPARE(removed, 3);
+    QCOMPARE(td.entryList({QStringLiteral("*.png")}, QDir::Files).size(), 2);
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelThumbProviderLru()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir d(dir.path());
+    QStringList paths;
+    for (int i = 0; i < 4; ++i) {
+        const QString path = d.filePath(QStringLiteral("img%1.png").arg(i));
+        QImage img(64, 48, QImage::Format_ARGB32);
+        img.fill(QColor::fromHsv(i * 60, 200, 200));
+        QVERIFY(img.save(path));
+        paths.append(path);
+    }
+    for (const QString &path : paths) {
+        QCOMPARE(FeelThumbProvider::decodeId(FeelThumbProvider::encodePath(path)), path);
+        QVERIFY(FeelThumbProvider::urlForPath(path).startsWith(QStringLiteral("image://feelthumb/")));
+    }
+    FeelThumbProvider provider(2);
+    QSize size;
+    auto request = [&](const QString &path) {
+        return provider.requestImage(FeelThumbProvider::encodePath(path), &size, QSize(32, 24));
+    };
+    QVERIFY(!request(paths.at(0)).isNull());
+    QCOMPARE(provider.count(), 1);
+    QVERIFY(!request(paths.at(1)).isNull());
+    QCOMPARE(provider.count(), 2);
+    QVERIFY(!request(paths.at(2)).isNull());
+    QCOMPARE(provider.count(), 2);
+    QVERIFY(!request(paths.at(1)).isNull()); // move img1 to front
+    QVERIFY(!request(paths.at(3)).isNull()); // evicts img2, keeps img1
+    QCOMPARE(provider.count(), 2);
+    // Cache hit for img1; img2 was evicted and re-read on demand.
+    QVERIFY(!request(paths.at(1)).isNull());
+    QCOMPARE(provider.count(), 2);
+    QVERIFY(!request(paths.at(2)).isNull());
+    QCOMPARE(provider.count(), 2);
+    QVERIFY(!provider.requestImage(QStringLiteral("bogus!!"), &size, QSize(10, 10)).isNull());
+    QCOMPARE(size, QSize(1, 1));
+}
+
+void TestCore::feelLegacyFeelConfigMigration()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    QTemporaryDir legacyRoot;
+    QVERIFY(legacyRoot.isValid());
+    const QDir legacyDir(legacyRoot.path());
+    QVERIFY(legacyDir.mkpath(QStringLiteral("Feel")));
+    const QString legacyPath = legacyDir.filePath(QStringLiteral("Feel/config.json"));
+    auto writeLegacy = [&](const QByteArray &json) {
+        QFile f(legacyPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(json);
+        f.close();
+    };
+    writeLegacy(R"({"Player":{"SeekStepSec":12,"VolumeStepPct":7,"Volume":55,"PlayMode":"one","Speed":1.5},"Library":{"SortMode":"time_desc","OcrEnabled":false},"Files":{"DirectDelete":true},"Shortcuts":{"Custom":["play.drawer=J"]}})");
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    qputenv("TENDER_LEGACY_FEEL_CONFIG", legacyPath.toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.feelSeekStepSec(), 12);
+        QCOMPARE(s.feelVolumeStepPct(), 7);
+        QCOMPARE(s.feelVolume(), 55);
+        QCOMPARE(s.feelPlayMode(), QStringLiteral("one"));
+        QCOMPARE(s.feelSpeed(), 1.5);
+        QCOMPARE(s.feelSortMode(), QStringLiteral("time_desc"));
+        QCOMPARE(s.feelOcrEnabled(), false);
+        QCOMPARE(s.feelDirectDelete(), true);
+        QCOMPARE(s.feelShortcuts(), (QStringList{QStringLiteral("play.drawer=J")}));
+    }
+    // Second launch must never re-import and overwrite user changes.
+    {
+        Settings s;
+        s.setFeelVolume(70);
+    }
+    writeLegacy(R"({"Player":{"Volume":99}})");
+    {
+        Settings s;
+        QCOMPARE(s.feelVolume(), 70);
+    }
+    // Flat "Group/Key" legacy shape and existing feel.* blocking migration.
+    QTemporaryDir cfg2;
+    QVERIFY(cfg2.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg2.path().toUtf8());
+    writeLegacy(R"({"Player/SeekStepSec":9,"Player/PlayMode":"shuffle"})");
+    {
+        Settings s;
+        QCOMPARE(s.feelSeekStepSec(), 9);
+        QCOMPARE(s.feelPlayMode(), QStringLiteral("shuffle"));
+    }
+    QTemporaryDir cfg3;
+    QVERIFY(cfg3.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg3.path().toUtf8());
+    {
+        Settings s;
+        s.setFeelVolume(33);
+    }
+    writeLegacy(R"({"Player":{"Volume":99}})"); // legacyWrite is ignored because marker/feel.* present in cfg3? marker absent but feel.volume exists
+    {
+        Settings s;
+        QCOMPARE(s.feelVolume(), 33);
+    }
+    qunsetenv("TENDER_LEGACY_FEEL_CONFIG");
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelRenameReleasesMediaHandle()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    QTemporaryDir media;
+    QVERIFY(media.isValid());
+    const QDir d(media.path());
+    const QString wavPath = d.filePath(QStringLiteral("tone.wav"));
+    {
+        // Minimal 16-bit PCM mono WAV (0.4 s of silence @ 8 kHz).
+        QByteArray pcm;
+        pcm.reserve(6400);
+        for (int i = 0; i < 3200; ++i)
+            pcm.append(2, '\0');
+        QByteArray wav;
+        auto u32 = [](QByteArray &b, quint32 v) {
+            char raw[4];
+            std::memcpy(raw, &v, 4);
+            b.append(raw, 4);
+        };
+        auto u16 = [](QByteArray &b, quint16 v) {
+            char raw[2];
+            std::memcpy(raw, &v, 2);
+            b.append(raw, 2);
+        };
+        wav.append("RIFF");
+        u32(wav, 36 + pcm.size());
+        wav.append("WAVE");
+        wav.append("fmt ");
+        u32(wav, 16);
+        u16(wav, 1);
+        u16(wav, 1);
+        u32(wav, 8000);
+        u32(wav, 8000 * 2);
+        u16(wav, 2);
+        u16(wav, 16);
+        wav.append("data");
+        u32(wav, pcm.size());
+        wav.append(pcm);
+        QFile f(wavPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(wav);
+        f.close();
+    }
+    {
+        Settings s;
+        FeelService feel(&s);
+        feel.openFile(wavPath);
+        QTRY_VERIFY(!feel.loading());
+        QCOMPARE(feel.mediaKind(), QStringLiteral("audio"));
+        QTRY_VERIFY_WITH_TIMEOUT(feel.durationMs() > 0, 5000);
+        QVERIFY(feel.renameFile(wavPath, QStringLiteral("renamed.wav")));
+        const QString newPath = d.filePath(QStringLiteral("renamed.wav"));
+        QVERIFY(QFileInfo::exists(newPath));
+        QVERIFY(!QFileInfo::exists(wavPath));
+        QVERIFY(FeelService::pathsEqual(feel.filePath(), newPath));
+    }
+    // Engine released the handle: renaming back succeeds immediately.
+    QVERIFY(QFile::rename(d.filePath(QStringLiteral("renamed.wav")), wavPath));
+    qunsetenv("TENDER_CONFIG_DIR");
+}
 
 void TestCore::cursorStateMappingAndShakeDetector()
 {
