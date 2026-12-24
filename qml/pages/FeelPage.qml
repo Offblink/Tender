@@ -2957,7 +2957,7 @@ Rectangle {
                             visible: modelData.kind === "image"
                                      || (modelData.kind === "video" && modelData.thumb === true)
                             source: modelData.kind === "image"
-                                    ? Feel.thumbUrl(modelData.path)
+                                    ? Feel.thumbUrl(modelData.url)
                                     : (modelData.kind === "video" && modelData.thumb === true ? Feel.thumbUrl(modelData.url) : "")
                             asynchronous: true
                             cache: true
