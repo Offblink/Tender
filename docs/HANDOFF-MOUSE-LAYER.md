@@ -1,7 +1,7 @@
 # Handoff：Tender 鼠标层（自绘光标）— 摇晃定位已删除 + 图标已重设计并缩小（均已完成）
 
 - 日期：2026-12-24
-- 状态：**任务 A（整体删除摇晃定位）与任务 B（重设计整套 Tender 风格图标 + 整体缩小 12%）已完成、已构建通过 ctest、已部署 dist。**
+- 状态：**任务 A（整体删除摇晃定位）与任务 B（图标重设计 + 整体缩小）已完成。图标已二次重画为 Glass / Neon 激进风格：细边 0.95px + 半透明白→钴蓝渐变 + cobalt 强调（hand = 玻璃指针 + 点击涟漪环，不再是解剖手；wait = 旋转彗星环）；commit `7929964` 已推，图标二次重画随后续提交推送；dist/cursors 已部署并 probe 正常。**
 - 权威规格：`docs/SPEC-MOUSE-LAYER.md`（已同步：仅保留自绘光标图标 + 应用/恢复）。
 - 建议先读技能：`skill://tender-mouse-layer`、`skill://tender-shell-integration`、`skill://tender-file-manager-takeover`（部署流程）。
 - 本文件副本：`C:\Users\37549\Tools\handoffs\handoff-tender-mouse-layer.md`

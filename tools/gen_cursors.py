@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Generate Tender's custom Windows cursor set (.cur / .ani).
 
-Design grid is 32x32 (hotspots are given in that space).  Every icon is
-white fill + black outline so it stays readable on light and dark
-backgrounds.  The set follows Tender's flat, geometric language:
+Second-generation "glass / neon" design (2026-12-24): this deliberately drops
+the old flat white-fill + heavy black-outline Metro icon look.
 
-  * sharp 45-degree arrowheads and a uniform 2.2 shaft for move/resize;
-  * a blocky pointing hand (index + thumb + three folded knuckle bumps)
-    drawn as layered shapes so the finger outlines stay crisp at 32px;
-  * Tender's five-dot ProgressRing as the busy spinner and as the
-    mini companion of appstarting;
-  * a geometric crosshair, ring-slash, location pin and person glyph.
+Design language:
+  * thin deep-indigo edge (0.75px at 32px) instead of a thick black border;
+  * semi-transparent glass fills with a white -> cool-cobalt vertical gradient;
+  * Tender accent cobalt (top #5C94FF -> bottom #0050EF) as the accent for
+    spinners, the click ripple, badges, the pin core and the crosshair hub;
+  * sharp, aggressive silhouettes: long pointer, comet-ring busy spinner,
+    slim precision crosshair, tapered resize arrows;
+  * `hand` is no longer an anatomical hand: it is a compact glass pointer with
+    a cobalt click-ripple ring, so it can never read as an offensive gesture.
+
+The 32x32 design grid and hotspots are unchanged (must match
+CursorService::stateSpecs()).  Artwork is scaled 0.88 around each state's
+hotspot so the whole set stays a little smaller than the original.
 
 Outputs to assets/cursors/:
   arrow.cur ibeam.cur wait.ani appstarting.ani cross.cur up.cur hand.cur
@@ -31,10 +37,29 @@ OUT_DIR = os.path.join(ROOT, "assets", "cursors")
 PREVIEW_DIR = os.path.join(OUT_DIR, "preview")
 
 SS = 4  # supersampling factor
-OUTLINE = 1.4  # black outline thickness in 32px design units
-# Uniformly shrink the artwork around each state's hotspot so the whole set
-# sits a little smaller on screen than the previous revision.
-SHRINK = 0.88
+OUTLINE = 0.95  # thin edge thickness in 32px design units
+SHRINK = 0.88  # scale artwork about each state's hotspot
+
+# Deep indigo edge: high contrast on both light and dark desktops without
+# reading as a heavy black comic outline.
+EDGE = (6, 9, 26, 246)
+RED_EDGE = (96, 8, 16, 242)
+
+# Glass body: translucent white at the top fading into a cool cobalt tint.
+GLASS_TOP = (255, 255, 255, 236)
+GLASS_BOTTOM = (172, 202, 255, 182)
+GLASS_ACCENT_TOP = (242, 247, 255, 234)
+GLASS_ACCENT_BOTTOM = (126, 170, 255, 196)
+
+# Tender accent cobalt (#0050EF family), slightly translucent.
+ACCENT_TOP = (108, 160, 255, 240)
+ACCENT_BOTTOM = (0, 80, 239, 222)
+
+# Prohibition red.
+NO_TOP = (255, 108, 96, 242)
+NO_BOTTOM = (224, 38, 42, 214)
+
+_grad_cache: dict = {}
 
 
 def new_mask(size):
@@ -69,7 +94,6 @@ def rounded_rect(mask, box, radius, size, fill=255):
 
 
 def capsule(mask, p0, p1, width, size, fill=255):
-    """Round-capped bar from p0 to p1 (design units)."""
     k = size * SS / 32.0
     w = max(1, int(round(width * k)))
     x0, y0 = p0[0] * k, p0[1] * k
@@ -102,187 +126,238 @@ def _shrink_mask(mask, size, shrink, pivot):
     k = size * SS / 32.0
     px, py = pivot[0] * k, pivot[1] * k
     inv = 1.0 / shrink
-    # Destination -> source mapping: src = pivot + (dst - pivot) / shrink.
     return mask.transform(mask.size, Image.AFFINE,
                           (inv, 0, px * (1.0 - inv), 0, inv, py * (1.0 - inv)),
                           resample=Image.BICUBIC)
 
 
-def render_layers(size, layers, inks=None, outline=OUTLINE, pivot=(16.0, 16.0),
-                  shrink=SHRINK):
-    """Paint ordered mask layers (black outline + white fill), optional black
-    ink on top, then downsample.  Later layers paint over earlier ones, so the
-    outline of an overlapping layer doubles as an internal separation line.
-    Every layer and ink position is scaled by `shrink` about `pivot`."""
-    canvas = Image.new("RGBA", (size * SS, size * SS), (0, 0, 0, 0))
-    k = _outline_kernel(size, outline)
-    for mask in layers:
+def _gradient(size, top, bottom):
+    key = (size, top, bottom)
+    if key in _grad_cache:
+        return _grad_cache[key]
+    w = size * SS
+    rows = []
+    for y in range(w):
+        t = y / max(1, w - 1)
+        r = round(top[0] + (bottom[0] - top[0]) * t)
+        g = round(top[1] + (bottom[1] - top[1]) * t)
+        b = round(top[2] + (bottom[2] - top[2]) * t)
+        a = round(top[3] + (bottom[3] - top[3]) * t)
+        rows.append(bytes((r, g, b, a)) * w)
+    img = Image.frombytes("RGBA", (w, w), b"".join(rows))
+    _grad_cache[key] = img
+    return img
+
+
+def paint_layer(canvas, mask, size, top, bottom, edge=EDGE, outline=OUTLINE,
+                pivot=(16.0, 16.0), shrink=SHRINK):
+    """Paint one shape: thin edge underneath, translucent gradient fill on top."""
+    if shrink != 1.0:
         mask = _shrink_mask(mask, size, shrink, pivot)
+    if edge is not None and outline > 0.0:
+        k = _outline_kernel(size, outline)
         dilated = mask.filter(ImageFilter.MaxFilter(k))
-        black = Image.new("RGBA", mask.size, (0, 0, 0, 0))
-        black.putalpha(dilated)
-        white = Image.new("RGBA", mask.size, (255, 255, 255, 0))
-        white.putalpha(mask)
-        canvas = Image.alpha_composite(canvas, black)
-        canvas = Image.alpha_composite(canvas, white)
-    if inks:
-        kk = size * SS / 32.0
-        draw = ImageDraw.Draw(canvas)
-        for kind, payload in inks:
-            if kind == "text":
-                text, (x, y), font_size = payload
-                x = pivot[0] + (x - pivot[0]) * shrink
-                y = pivot[1] + (y - pivot[1]) * shrink
-                font = _font(font_size * shrink * kk)
-                draw.text((x * kk, y * kk), text, fill=(0, 0, 0, 255), font=font, anchor="mm")
-    return canvas.resize((size, size), Image.LANCZOS)
+        ring = ImageChops.subtract(dilated, mask)
+        edge_layer = Image.new("RGBA", mask.size, edge[:3] + (0,))
+        edge_layer.putalpha(ImageChops.multiply(ring, Image.new("L", mask.size, edge[3])))
+        canvas = Image.alpha_composite(canvas, edge_layer)
+    grad = _gradient(size, top, bottom)
+    fill = grad.copy()
+    fill.putalpha(ImageChops.multiply(mask, grad.getchannel("A")))
+    return Image.alpha_composite(canvas, fill)
 
 
-def arrow_mask(size, scale=1.0, ox=0.0, oy=0.0):
-    # Classic pointer with a clean notch; tip at (3, 2.5) on the 32 grid.
-    base = [(3.0, 2.5), (3.0, 22.5), (8.2, 18.2), (12.2, 27.2),
-            (16.4, 25.3), (12.4, 16.2), (19.8, 16.2)]
-    pts = [(3.0 + (x - 3.0) * scale + ox, 2.5 + (y - 2.5) * scale + oy) for x, y in base]
+def paint_arc(canvas, size, cx, cy, radius, width, start_deg, sweep_deg,
+              color_head, color_tail, alpha_head=240, alpha_tail=18,
+              pivot=(16.0, 16.0), shrink=SHRINK, segments=18):
+    """Tapered comet arc: head is bright, tail fades out (spinner)."""
+    k = size * SS / 32.0
+    cx = pivot[0] + (cx - pivot[0]) * shrink
+    cy = pivot[1] + (cy - pivot[1]) * shrink
+    r = radius * shrink
+    w = max(1, int(round(width * shrink * k)))
+    box = [(cx - r) * k, (cy - r) * k, (cx + r) * k, (cy + r) * k]
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for i in range(segments):
+        t0 = i / segments
+        t1 = (i + 1) / segments
+        a0 = start_deg + sweep_deg * t0
+        a1 = start_deg + sweep_deg * t1 + 0.35  # tiny overlap hides seams
+        t = (t0 + t1) / 2.0
+        col = tuple(round(color_head[j] + (color_tail[j] - color_head[j]) * t)
+                    for j in range(3))
+        a = round(alpha_head + (alpha_tail - alpha_head) * t)
+        d.arc(box, a0, a1, fill=col + (a,), width=w)
+    return Image.alpha_composite(canvas, layer)
+
+
+def paint_text(canvas, size, text, x, y, font_size, color, pivot=(16.0, 16.0),
+               shrink=SHRINK):
+    k = size * SS / 32.0
+    x = pivot[0] + (x - pivot[0]) * shrink
+    y = pivot[1] + (y - pivot[1]) * shrink
+    draw = ImageDraw.Draw(canvas)
+    font = _font(font_size * shrink * k)
+    draw.text((x * k, y * k), text, fill=color, font=font, anchor="mm")
+    return canvas
+
+
+def base_arrow(size, scale=1.0, ox=0.0, oy=0.0):
+    """Long, sharp glass pointer. Tip at (2.8, 2.2) on the 32 grid."""
+    base = [(2.8, 2.2), (2.8, 21.8), (8.0, 17.4), (11.8, 27.0),
+            (16.0, 25.0), (12.2, 15.6), (19.6, 15.6)]
+    pts = [(2.8 + (x - 2.8) * scale + ox, 2.2 + (y - 2.2) * scale + oy)
+           for x, y in base]
     m = new_mask(size)
     poly(m, pts, size)
     return m
 
 
-def dot_ring_mask(size, angle_deg=0.0, radius=7.0, dot_r=2.1, count=5,
-                  ox=0.0, oy=0.0, chase_frame=None, frames=None):
-    """Tender ProgressRing: five dots chasing a size wave around a ring."""
-    m = new_mask(size)
-    for i in range(count):
-        a = math.radians(angle_deg + i * 360.0 / count)
-        r = dot_r
-        if chase_frame is not None and frames:
-            phase = (chase_frame / frames * count + i) % count
-            r = dot_r * (0.74 + 0.52 * (0.5 + 0.5 * math.cos(2 * math.pi * phase / count)))
-        cx = 16.0 + ox + math.cos(a) * radius
-        cy = 16.0 + oy + math.sin(a) * radius
-        ellipse(m, (cx - r, cy - r, cx + r, cy + r), size)
-    return m
-
-
 def double_arrow(size, vertical=False, horizontal=False, diagonal=None,
                  head_half=6.0, head=6.6):
-    """Tender move/resize glyph: 2.2 shaft with crisp triangular heads."""
+    """Tender move/resize glyph: slim 2.0 shaft with sharp triangular heads."""
     m = new_mask(size)
-    overlap = 1.4  # shaft tucks into the head base so no seam shows
+    overlap = 1.3
     if vertical:
-        line(m, [(16, 2.5 + head - overlap), (16, 29.5 - head + overlap)], 2.2, size)
-        poly(m, [(16, 2.5), (16 - head_half, 2.5 + head), (16 + head_half, 2.5 + head)], size)
-        poly(m, [(16, 29.5), (16 - head_half, 29.5 - head), (16 + head_half, 29.5 - head)], size)
+        line(m, [(16, 2.2 + head - overlap), (16, 29.8 - head + overlap)], 2.0, size)
+        poly(m, [(16, 2.2), (16 - head_half, 2.2 + head), (16 + head_half, 2.2 + head)], size)
+        poly(m, [(16, 29.8), (16 - head_half, 29.8 - head), (16 + head_half, 29.8 - head)], size)
     if horizontal:
-        line(m, [(2.5 + head - overlap, 16), (29.5 - head + overlap, 16)], 2.2, size)
-        poly(m, [(2.5, 16), (2.5 + head, 16 - head_half), (2.5 + head, 16 + head_half)], size)
-        poly(m, [(29.5, 16), (29.5 - head, 16 - head_half), (29.5 - head, 16 + head_half)], size)
+        line(m, [(2.2 + head - overlap, 16), (29.8 - head + overlap, 16)], 2.0, size)
+        poly(m, [(2.2, 16), (2.2 + head, 16 - head_half), (2.2 + head, 16 + head_half)], size)
+        poly(m, [(29.8, 16), (29.8 - head, 16 - head_half), (29.8 - head, 16 + head_half)], size)
     if diagonal == "nwse":
-        line(m, [(7.2, 7.2), (24.8, 24.8)], 2.2, size)
-        poly(m, [(2.8, 2.8), (12.6, 4.8), (4.8, 12.6)], size)
-        poly(m, [(29.2, 29.2), (19.4, 27.2), (27.2, 19.4)], size)
+        line(m, [(7.0, 7.0), (25.0, 25.0)], 2.0, size)
+        poly(m, [(2.6, 2.6), (12.6, 4.6), (4.6, 12.6)], size)
+        poly(m, [(29.4, 29.4), (19.4, 27.4), (27.4, 19.4)], size)
     elif diagonal == "nesw":
-        line(m, [(24.8, 7.2), (7.2, 24.8)], 2.2, size)
-        poly(m, [(29.2, 2.8), (27.2, 12.6), (19.4, 4.8)], size)
-        poly(m, [(2.8, 29.2), (4.8, 19.4), (12.6, 27.2)], size)
+        line(m, [(25.0, 7.0), (7.0, 25.0)], 2.0, size)
+        poly(m, [(29.4, 2.6), (27.4, 12.6), (19.4, 4.6)], size)
+        poly(m, [(2.6, 29.4), (4.6, 19.4), (12.6, 27.4)], size)
     return m
 
 
-def hand_layers(size):
-    """Pointing hand: folded knuckles peeking above the palm, an index finger
-    that merges into the palm, and a raised thumb on the left."""
-    middle = new_mask(size)
-    rounded_rect(middle, (14.4, 10.8, 18.2, 19.5), 1.9, size)
-    ring = new_mask(size)
-    rounded_rect(ring, (17.6, 12.4, 21.4, 20.0), 1.8, size)
-    pinky = new_mask(size)
-    rounded_rect(pinky, (20.8, 14.0, 24.6, 20.5), 1.6, size)
-
-    palm = new_mask(size)
-    rounded_rect(palm, (9.2, 15.8, 24.8, 28.2), 3.2, size)
-    index = new_mask(size)
-    rounded_rect(index, (10.8, 3.0, 15.2, 17.2), 2.2, size)
-    base = ImageChops.lighter(palm, index)
-
-    thumb = new_mask(size)
-    capsule(thumb, (9.8, 19.6), (5.6, 14.4), 4.2, size)
-    return [middle, ring, pinky, base, thumb]
+def ring_mask(size, cx, cy, r_out, r_in):
+    m = new_mask(size)
+    ellipse(m, (cx - r_out, cy - r_out, cx + r_out, cy + r_out), size)
+    ellipse(m, (cx - r_in, cy - r_in, cx + r_in, cy + r_in), size, fill=0)
+    return m
 
 
 def draw_state(state: str, size: int, frame: int = 0, frames: int = 1) -> Image.Image:
     """Return RGBA image for a state at a given pixel size."""
+    canvas = Image.new("RGBA", (size * SS, size * SS), (0, 0, 0, 0))
+
     if state == "arrow":
-        return render_layers(size, [arrow_mask(size)], pivot=(2.0, 2.0))
-    if state == "ibeam":
+        canvas = paint_layer(canvas, base_arrow(size), size, GLASS_TOP, GLASS_BOTTOM,
+                             pivot=(2.0, 2.0))
+    elif state == "ibeam":
         m = new_mask(size)
-        rounded_rect(m, (14.7, 5.5, 17.3, 26.5), 1.0, size)
-        rounded_rect(m, (9.5, 4.5, 22.5, 7.0), 1.0, size)
-        rounded_rect(m, (9.5, 25.0, 22.5, 27.5), 1.0, size)
-        return render_layers(size, [m], pivot=(16.0, 16.0))
-    if state == "cross":
+        rounded_rect(m, (14.85, 5.0, 17.15, 27.0), 0.9, size)
+        rounded_rect(m, (9.0, 4.2, 23.0, 6.7), 1.1, size)
+        rounded_rect(m, (9.0, 25.3, 23.0, 27.8), 1.1, size)
+        canvas = paint_layer(canvas, m, size, GLASS_TOP, GLASS_BOTTOM)
+    elif state == "cross":
+        arms = new_mask(size)
+        line(arms, [(16, 3.6), (16, 12.2)], 2.2, size)
+        line(arms, [(16, 19.8), (16, 28.4)], 2.2, size)
+        line(arms, [(3.6, 16), (12.2, 16)], 2.2, size)
+        line(arms, [(19.8, 16), (28.4, 16)], 2.2, size)
+        canvas = paint_layer(canvas, arms, size, GLASS_TOP, GLASS_BOTTOM)
+        hub = new_mask(size)
+        poly(hub, [(16, 12.2), (19.8, 16), (16, 19.8), (12.2, 16)], size)
+        canvas = paint_layer(canvas, hub, size, ACCENT_TOP, ACCENT_BOTTOM, outline=0.65)
+    elif state == "up":
         m = new_mask(size)
-        line(m, [(16, 4.5), (16, 12.6)], 2.2, size)
-        line(m, [(16, 19.4), (16, 27.5)], 2.2, size)
-        line(m, [(4.5, 16), (12.6, 16)], 2.2, size)
-        line(m, [(19.4, 16), (27.5, 16)], 2.2, size)
-        rounded_rect(m, (13.6, 13.6, 18.4, 18.4), 0.9, size)
-        return render_layers(size, [m], pivot=(16.0, 16.0))
-    if state == "up":
-        m = new_mask(size)
-        poly(m, [(16, 2.5), (27.5, 14.5), (20.0, 14.5), (20.0, 28.5),
-                 (12.0, 28.5), (12.0, 14.5), (4.5, 14.5)], size)
-        return render_layers(size, [m], pivot=(16.0, 3.0))
-    if state == "hand":
-        return render_layers(size, hand_layers(size), pivot=(13.0, 3.0))
-    if state == "no":
-        m = new_mask(size)
-        ellipse(m, (7.0, 7.0, 25.0, 25.0), size)
-        ellipse(m, (10.0, 10.0, 22.0, 22.0), size, fill=0)
-        line(m, [(10.9, 10.9), (21.1, 21.1)], 2.6, size)
-        return render_layers(size, [m], pivot=(16.0, 16.0))
-    if state == "wait":
-        angle = -90.0 + (frame / frames) * 72.0
-        m = dot_ring_mask(size, angle_deg=angle, radius=7.0, dot_r=2.1,
-                          chase_frame=frame, frames=frames)
-        return render_layers(size, [m], pivot=(16.0, 16.0))
-    if state == "appstarting":
-        am = arrow_mask(size, scale=0.82)
-        angle = -90.0 + (frame / frames) * 72.0
-        dm = dot_ring_mask(size, angle_deg=angle, radius=4.0, dot_r=1.15,
-                           ox=6.5, oy=6.5, chase_frame=frame, frames=frames)
-        return render_layers(size, [am, dm], pivot=(2.0, 2.0))
-    if state == "sizeall":
-        # Narrower heads than the axis-only arrows so the four heads do not
-        # close up into a diamond around the shaft.
-        return render_layers(size, [double_arrow(size, vertical=True, horizontal=True,
-                                                 head_half=4.4, head=5.6)])
-    if state == "sizens":
-        return render_layers(size, [double_arrow(size, vertical=True)])
-    if state == "sizewe":
-        return render_layers(size, [double_arrow(size, horizontal=True)])
-    if state == "sizenwse":
-        return render_layers(size, [double_arrow(size, diagonal="nwse")])
-    if state == "sizenesw":
-        return render_layers(size, [double_arrow(size, diagonal="nesw")])
-    if state == "pin":
-        m = new_mask(size)
-        ellipse(m, (8.0, 3.5, 24.0, 19.5), size)
-        poly(m, [(8.8, 13.5), (23.2, 13.5), (16.0, 29.0)], size)
-        ellipse(m, (12.6, 8.1, 19.4, 14.9), size, fill=0)
-        return render_layers(size, [m], pivot=(16.0, 28.0))
-    if state == "person":
+        poly(m, [(16, 2.0), (28.0, 14.6), (20.2, 14.6), (20.2, 29.0),
+                 (11.8, 29.0), (11.8, 14.6), (4.0, 14.6)], size)
+        canvas = paint_layer(canvas, m, size, GLASS_TOP, GLASS_ACCENT_BOTTOM, pivot=(16.0, 3.0))
+    elif state == "hand":
+        # Compact glass pointer + cobalt click-ripple ring (no anatomical hand).
+        am = base_arrow(size, scale=0.78, ox=10.2, oy=0.8)
+        canvas = paint_layer(canvas, am, size, GLASS_TOP, GLASS_ACCENT_BOTTOM,
+                             pivot=(13.0, 3.0))
+        ring = ring_mask(size, 8.0, 22.2, 5.4, 3.2)
+        canvas = paint_layer(canvas, ring, size, ACCENT_TOP, ACCENT_BOTTOM,
+                             pivot=(13.0, 3.0), outline=0.7)
+        dot = new_mask(size)
+        ellipse(dot, (6.5, 20.7, 9.5, 23.7), size)
+        canvas = paint_layer(canvas, dot, size, GLASS_TOP, GLASS_BOTTOM,
+                             pivot=(13.0, 3.0), outline=0.65)
+    elif state == "no":
+        disc = new_mask(size)
+        ellipse(disc, (6.4, 6.4, 25.6, 25.6), size)
+        canvas = paint_layer(canvas, disc, size, (255, 96, 86, 46), (255, 70, 70, 34),
+                             edge=None)
+        ring = ring_mask(size, 16.0, 16.0, 9.6, 6.9)
+        line(ring, [(10.5, 10.5), (21.5, 21.5)], 2.6, size)
+        canvas = paint_layer(canvas, ring, size, NO_TOP, NO_BOTTOM, edge=RED_EDGE)
+    elif state == "wait":
+        track = ring_mask(size, 16.0, 16.0, 7.6, 5.8)
+        canvas = paint_layer(canvas, track, size, (255, 255, 255, 78), (130, 170, 255, 46),
+                             edge=None)
+        start = -90.0 + (frame / frames) * 360.0
+        canvas = paint_arc(canvas, size, 16.0, 16.0, 7.4, 3.2, start, 280.0,
+                           (196, 224, 255), (0, 72, 232), alpha_head=255,
+                           alpha_tail=175, pivot=(16.0, 16.0))
+    elif state == "appstarting":
+        am = base_arrow(size, scale=0.88)
+        canvas = paint_layer(canvas, am, size, GLASS_TOP, GLASS_BOTTOM, pivot=(2.0, 2.0))
+        start = -90.0 + (frame / frames) * 360.0
+        track = ring_mask(size, 22.4, 22.4, 4.4, 3.0)
+        canvas = paint_layer(canvas, track, size, (255, 255, 255, 76), (130, 170, 255, 44),
+                             edge=None, pivot=(2.0, 2.0))
+        canvas = paint_arc(canvas, size, 22.4, 22.4, 4.2, 2.3, start, 280.0,
+                           (196, 224, 255), (0, 72, 232), alpha_head=255,
+                           alpha_tail=175, pivot=(2.0, 2.0))
+    elif state == "sizeall":
+        m = double_arrow(size, vertical=True, horizontal=True, head_half=4.2, head=5.4)
+        canvas = paint_layer(canvas, m, size, GLASS_TOP, GLASS_ACCENT_BOTTOM)
+        hub = new_mask(size)
+        ellipse(hub, (14.4, 14.4, 17.6, 17.6), size)
+        canvas = paint_layer(canvas, hub, size, ACCENT_TOP, ACCENT_BOTTOM, outline=0.6)
+    elif state == "sizens":
+        canvas = paint_layer(canvas, double_arrow(size, vertical=True), size,
+                             GLASS_TOP, GLASS_ACCENT_BOTTOM)
+    elif state == "sizewe":
+        canvas = paint_layer(canvas, double_arrow(size, horizontal=True), size,
+                             GLASS_TOP, GLASS_ACCENT_BOTTOM)
+    elif state == "sizenwse":
+        canvas = paint_layer(canvas, double_arrow(size, diagonal="nwse"), size,
+                             GLASS_TOP, GLASS_ACCENT_BOTTOM)
+    elif state == "sizenesw":
+        canvas = paint_layer(canvas, double_arrow(size, diagonal="nesw"), size,
+                             GLASS_TOP, GLASS_ACCENT_BOTTOM)
+    elif state == "pin":
+        body = new_mask(size)
+        ellipse(body, (8.2, 3.2, 24.2, 19.2), size)
+        poly(body, [(8.8, 13.4), (23.6, 13.4), (16.0, 29.2)], size)
+        canvas = paint_layer(canvas, body, size, GLASS_TOP, GLASS_ACCENT_BOTTOM,
+                             pivot=(16.0, 28.0))
+        core = new_mask(size)
+        ellipse(core, (12.6, 7.6, 19.8, 14.8), size)
+        canvas = paint_layer(canvas, core, size, ACCENT_TOP, ACCENT_BOTTOM,
+                             pivot=(16.0, 28.0), outline=0.65)
+    elif state == "person":
         shoulders = new_mask(size)
-        rounded_rect(shoulders, (5.5, 18.0, 26.5, 30.5), 6.0, size)
+        rounded_rect(shoulders, (5.2, 18.2, 26.8, 30.8), 6.2, size)
+        canvas = paint_layer(canvas, shoulders, size, GLASS_TOP, GLASS_ACCENT_BOTTOM)
         head = new_mask(size)
-        ellipse(head, (10.6, 4.0, 21.4, 14.8), size)
-        return render_layers(size, [shoulders, head], pivot=(16.0, 16.0))
-    if state == "help":
-        am = arrow_mask(size, scale=0.84)
+        ellipse(head, (10.5, 3.6, 21.5, 14.6), size)
+        canvas = paint_layer(canvas, head, size, GLASS_TOP, GLASS_BOTTOM)
+    elif state == "help":
+        am = base_arrow(size, scale=0.84)
+        canvas = paint_layer(canvas, am, size, GLASS_TOP, GLASS_BOTTOM, pivot=(2.0, 2.0))
         bm = new_mask(size)
-        ellipse(bm, (16.2, 16.2, 30.2, 30.2), size)
-        return render_layers(size, [am, bm], pivot=(2.0, 2.0),
-                             inks=[("text", ("?", (23.2, 23.2), 12.5))])
-    raise ValueError(state)
+        ellipse(bm, (16.3, 16.3, 30.3, 30.3), size)
+        canvas = paint_layer(canvas, bm, size, ACCENT_TOP, ACCENT_BOTTOM, pivot=(2.0, 2.0))
+        canvas = paint_text(canvas, size, "?", 23.3, 23.2, 12.5, (255, 255, 255, 248),
+                            pivot=(2.0, 2.0))
+    else:
+        raise ValueError(state)
+
+    return canvas.resize((size, size), Image.LANCZOS)
 
 
 # state -> hotspot in 32x32 space (must match CursorService::stateSpecs()).
@@ -408,7 +483,6 @@ def save_previews():
     os.makedirs(PREVIEW_DIR, exist_ok=True)
     for state in STATIC_STATES + ANIMATED_STATES:
         img = draw_state(state, 64, frame=0, frames=ANI_FRAMES if state in ANIMATED_STATES else 1)
-        # Composite over mid gray for preview readability.
         bg = Image.new("RGBA", img.size, (128, 128, 128, 255))
         Image.alpha_composite(bg, img).convert("RGB").save(
             os.path.join(PREVIEW_DIR, f"{state}.png"))

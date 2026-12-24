@@ -1,6 +1,6 @@
 # Tender 鼠标层（自绘光标图标）SPEC
 
-- 日期：2026-12-24（本轮更新：整体删除摇晃定位；重画整套 Tender 风格图标并整体缩小）
+- 日期：2026-12-24（更新：整体删除摇晃定位；图标二次重画为 Glass / Neon 细边半透明风格并整体缩小）
 - 状态：**已实现并部署**：`src/core/CursorService.{h,cpp}`、`tools/gen_cursors.py` + `assets/cursors/`、`Settings.cursorCustom` 与设置页「鼠标」区、CLI `--cursor-probe` / `--restore-cursors` / `--cursor-apply-test` / `--no-cursor-layer` 已落地；构建 + ctest（core/tokens 2/2）通过；`dist/Tender.exe` 与 `dist/cursors/` 已更新。真机 UI 细项（WGC 录屏光标、UAC/锁屏、独占全屏、混合 DPI）仍待人工验收。
 - 已删除：摇晃找鼠标 / 摇晃定位（`CursorShakeDetector`、Raw Input 线程、`qml/CursorLocateOverlay.qml`、`Ctrl+Alt+F` 定位热键、`cursor.locate.shake` / `cursor.locate.hotkey`、`--cursor-locate`、相关测试与 QRC）。用户明确「这个功能整体不要」——不是关闭开关。
 - 范围：替换当前会话的 Windows 系统光标为 Tender 自绘光标（覆盖全部可替换状态），按用户开关应用/恢复。
@@ -120,18 +120,20 @@ Tender.exe
 | pin | 32671 (`IDC_PIN`) | 定位针形，热点 (16, 28) |
 | person | 32672 (`IDC_PERSON`) | 头肩人形，热点 (16, 16) |
 
-### 4.2 图标设计规范（本轮重画）
+### 4.2 图标设计规范（2026-12-24 二次重画：Glass / Neon）
 
-- 基准画布 32×32 @100%（生成器 4× 超采样后下采样），热点按上表；多尺寸 `.cur`（128/96/64/48/32）随系统光标大小取帧。
-- 双色高对比：内部 `#FFFFFF` 填充，外描边 `#000000`（32px 下 1.4px；随尺寸等比），不加阴影/发光。
-- **整体缩小**：所有状态围绕自身热点统一缩放到 88%（`SHRINK = 0.88`，热点不动），比上一版视觉尺寸小一圈。
-- 形态语言：
-  - `arrow`：尖锐标准指针，干净凹口；
-  - `hand`：分层的方块指向手——食指与手掌合并底形、左侧上翘拇指、右侧三节收起的指节凸起，轮廓清楚且无冒犯联想；
-  - 缩放/移动：2.2 统一杆宽 + 锐角三角箭头；`sizeall` 用更窄的四向箭头（避免四个箭头并成菱形）；
-  - `wait` / `appstarting`：Tender 五点环（`ProgressRing5` 语义），15 帧 × 5 jiffies（≈83ms/帧、无缝循环）；`appstarting` 为缩小的箭头 + 右下迷你五点环；
-  - `cross`：断口十字 + 中心方块；`no`：圆环斜杠；`pin`：定位针（中空圆 + 尖尾）；`person`：圆头 + 圆角肩；`help`：箭头 + 实心圆徽内的黑色问号。
-- 生成器：`tools/gen_cursors.py`（Pillow，SS=4；跑一次约 25s）。改图改脚本后重跑，不手改二进制；`assets/cursors/preview/*.png` 为 64px 灰底预览供审查。
+彻底摒弃旧版「白填充 + 粗黑描边」规范，改为 Tender 的 glass / neon 语言：
+
+- 基准画布 32×32 @100%（生成器 4× 超采样后下采样），热点按上表；多尺寸 `.cur`（128/96/64/48/32）随系统光标大小取帧；全部状态围绕自身热点缩放到 88%（`SHRINK = 0.88`，热点不动）。
+- **细边界**：外描边降为 0.95px（32px 基准，深靛蓝 `#06091A`、alpha 246），不再是 1.4px 纯黑粗框；随尺寸等比。
+- **半透明玻璃填充**：白色 → 冷钴蓝的竖向渐变 + alpha 236→182（约 72–93% 不透明），深浅背景均可见且能透出桌面；强调色用 Tender cobalt `#6CA0FF → #0050EF`（alpha 240→222）。
+- 形态语言（激进版）：
+  - `arrow`：修长尖锐的玻璃指针（热点 (2,2)）；
+  - `hand`：**不再是解剖手**——紧凑玻璃指针（尖端 (13,3)）+ 左下 cobalt 点击涟漪环 + 白色中心点，杜绝手势联想；
+  - `wait`：旋转彗星环（半径 7.4、宽 3.2、扫角 280°，白蓝头 → 深钴尾，尾 alpha 175），15 帧 × 5 jiffies（24°/帧、无缝循环）；`appstarting` 为玻璃箭头 + 右下迷你彗星环；
+  - `cross`：细长断口十字 + 中心 cobalt 菱形毂；`no`：半透明红晕圆 + 红环斜杠；`pin`：玻璃定位针 + cobalt 核心（不是空洞）；`person`：玻璃头肩；`help`：玻璃箭头 + cobalt 圆徽 + 白色问号；
+  - 缩放/移动：2.0 细杆 + 锐角箭头，白→浅蓝渐变；`sizeall` 窄头四向 + cobalt 中心毂。
+- 生成器：`tools/gen_cursors.py`（Pillow，SS=4；跑一次约 17s）。改图改脚本后重跑，不手改二进制；`assets/cursors/preview/*.png` 为 64px 灰底预览供审查（自查另看白/浅灰/深色背景 32px 条与动画帧）。
 
 ---
 
