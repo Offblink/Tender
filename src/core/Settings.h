@@ -246,13 +246,9 @@ public:
     QStringList feelShortcuts() const;
     void setFeelShortcuts(const QStringList &entries);
 
-    // Mouse layer (custom cursor icons + shake-to-locate)
+    // Mouse layer (custom cursor icons)
     bool cursorCustom() const;
     void setCursorCustom(bool value);
-    bool cursorShakeLocateEnabled() const;
-    void setCursorShakeLocateEnabled(bool value);
-    QString cursorLocateHotkey() const;
-    void setCursorLocateHotkey(const QString &value);
 
     // Tender standby (screen saver replacement)
     bool standbyEnabled() const;

@@ -61,7 +61,6 @@ signals:
     void explorerTapped();
     void showDesktopTapped();
     void captureTapped(bool windowMode);
-    void locateCursorTapped();
     void voiceTapped();
     void voiceCancelTapped();
     void windowSnapRequested(const QString &direction);

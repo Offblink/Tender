@@ -88,7 +88,7 @@ HotkeyState::Result HotkeyState::reset()
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
                              bool mediaKeysEnabled, bool explorerEnabled, bool captureEnabled,
-                             bool voiceEnabled, bool locateCursorEnabled)
+                             bool voiceEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -102,7 +102,6 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_explorerEnabled = explorerEnabled;
     m_captureEnabled = captureEnabled;
     m_voiceEnabled = voiceEnabled;
-    m_locateCursorEnabled = locateCursorEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -219,9 +218,11 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
 
     // ---------------- Alt key ----------------
     if (isAltKey(vk)) {
-        // Track Alt even when Alt+Tab interception is disabled so the
-        // Ctrl+Alt+F locate-cursor hotkey still works. Win+Alt combos take
-        // the Win path below; plain Alt+key still passes through untouched.
+        if (!m_altTabEnabled)
+            return r; // pass through untouched
+        // Pass Alt through to the system: apps and OLE drag-drop (Ctrl copy /
+        // Alt shortcut) need the real modifier state. Only Alt+Tab is
+        // intercepted below.
         if (down) {
             if (m_altDown)
                 return r; // auto-repeat: keep combo state
@@ -291,28 +292,14 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
-    // Alt+Tab start (plain Alt, no Ctrl/Win; only when interception is enabled).
-    if (m_altTabEnabled && m_altDown && !m_winDown && vk == KeyTab && down && !m_ctrlDown) {
+    // Alt+Tab start (plain Alt, no Ctrl/Win).
+    if (m_altDown && !m_winDown && vk == KeyTab && down && !m_ctrlDown) {
         m_altTabActive = true;
         m_altCombo = true;
         m_swallowUps.insert(KeyTab);
         r.swallow = true;
         r.action = m_shiftDown ? QStringLiteral("altTabShowBack")
                                : QStringLiteral("altTabShowFwd");
-        return r;
-    }
-
-    // Ctrl+Alt+F -> Tender locate-cursor effect (handled, not forwarded).
-    if (m_locateCursorEnabled && m_ctrlDown && m_altDown && !m_winDown && !m_shiftDown
-        && vk == KeyF) {
-        r.swallow = true;
-        if (down) {
-            if (!m_swallowUps.contains(KeyF)) {
-                m_swallowUps.insert(KeyF);
-                m_altCombo = true;
-                r.action = QStringLiteral("locateCursor");
-            }
-        }
         return r;
     }
 

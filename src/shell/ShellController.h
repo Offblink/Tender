@@ -165,8 +165,6 @@ class ShellController : public QObject
     Q_PROPERTY(int captureRecordFps READ captureRecordFps WRITE setCaptureRecordFps NOTIFY settingsChanged)
     Q_PROPERTY(QString captureOcrLanguage READ captureOcrLanguage WRITE setCaptureOcrLanguage NOTIFY settingsChanged)
     Q_PROPERTY(bool cursorCustomEnabled READ cursorCustomEnabled WRITE setCursorCustomEnabled NOTIFY settingsChanged)
-    Q_PROPERTY(bool cursorShakeLocateEnabled READ cursorShakeLocateEnabled WRITE setCursorShakeLocateEnabled NOTIFY settingsChanged)
-    Q_PROPERTY(bool cursorLocateHotkeyEnabled READ cursorLocateHotkeyEnabled WRITE setCursorLocateHotkeyEnabled NOTIFY settingsChanged)
 
 public:
     ShellController(Settings *settings, AppRegistry *registry, WindowTracker *tracker,
@@ -208,13 +206,8 @@ public:
     void setCaptureOcrLanguage(const QString &language);
     bool cursorCustomEnabled() const;
     void setCursorCustomEnabled(bool enabled);
-    bool cursorShakeLocateEnabled() const;
-    void setCursorShakeLocateEnabled(bool enabled);
-    bool cursorLocateHotkeyEnabled() const;
-    void setCursorLocateHotkeyEnabled(bool enabled);
     Q_INVOKABLE void restoreSystemCursors();
-    Q_INVOKABLE void locateCursor();
-    void setCursorLayerOptions(bool noApply, bool forceApplyTest, bool allowInput = true);
+    void setCursorLayerOptions(bool noApply, bool forceApplyTest);
     FileManagerService *fileManagerService() const { return m_activeFile ? m_activeFile.data() : m_file; }
     DesktopIconService *desktopIconService() const { return m_desktop; }
     bool desktopIconsEnabled() const;
@@ -587,7 +580,6 @@ private slots:
     void onAltTabCancel();
     void onSettingsChanged();
     void applyTaskbarMode();
-    void onCursorLocateTick();
 
 private:
     QQuickWindow *findWindow(const QString &objectName) const;
@@ -623,8 +615,6 @@ private:
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
     void updateLockWindowState();
-    void stopCursorLocate();
-    void positionCursorLocateWindow(const QPoint &physPoint);
     struct FileWindowEntry {
         QQuickWindow *window = nullptr;
         FileManagerService *service = nullptr;
@@ -699,15 +689,8 @@ private:
     UsageService *m_usage = nullptr;
     CaptureService *m_capture = nullptr;
     CursorService *m_cursor = nullptr;
-    QQuickWindow *m_cursorLocateWindow = nullptr;
-    QTimer m_cursorLocateTimer;
-    QPoint m_cursorLocateOrigin;
-    qint64 m_cursorLocateStartMs = 0;
-    qint64 m_cursorLocateDurationMs = 900;
-    bool m_cursorLocateActive = false;
     bool m_noCursorLayer = false;
     bool m_forceCursorApplyTest = false;
-    bool m_cursorInputAllowed = true;
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
     FeelService *m_feel = nullptr;
@@ -715,6 +698,7 @@ private:
     quintptr m_feelWindowHwnd = 0;
     QRect m_feelNormalGeometry;
     QList<QQuickWindow *> m_captureOverlays;
+    quint64 m_captureOverlayEpoch = 0;
     QList<QQuickWindow *> m_captureFrames;
     int m_captureToastSerial = 0;
     bool m_captureBarDragging = false;

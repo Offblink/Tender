@@ -1,23 +1,16 @@
-# Handoff：Tender 鼠标层（自绘光标 + 摇晃定位）— 已部署，待重设计图标 + 整体删除摇晃定位
+# Handoff：Tender 鼠标层（自绘光标）— 摇晃定位已删除 + 图标已重设计并缩小（均已完成）
 
 - 日期：2026-12-24
-- 交接原因：用户要求把「重新设计符合 Tender 风格的光标图标」与「**整体不要摇晃定位功能**」写进 handoff；**本轮只写文档，不实现**（用户原话：「我说写进Handoff，不实现」「我TM让你写进Handoff。这个功能整体不要」）。
-- 权威规格：`docs/SPEC-MOUSE-LAYER.md`（当前描述的实现包含摇晃定位；下轮删除功能时同步改 spec，删除后组件落点见 §2）。
-- 建议下轮先读技能：`skill://tender-mouse-layer`、`skill://tender-shell-integration`、`skill://tender-file-manager-takeover`（部署流程）。
+- 状态：**任务 A（整体删除摇晃定位）与任务 B（重设计整套 Tender 风格图标 + 整体缩小 12%）已完成、已构建通过 ctest、已部署 dist。**
+- 权威规格：`docs/SPEC-MOUSE-LAYER.md`（已同步：仅保留自绘光标图标 + 应用/恢复）。
+- 建议先读技能：`skill://tender-mouse-layer`、`skill://tender-shell-integration`、`skill://tender-file-manager-takeover`（部署流程）。
 - 本文件副本：`C:\Users\37549\Tools\handoffs\handoff-tender-mouse-layer.md`
 
 ## 0. 一句话现状
 
-鼠标层已实现并部署：`dist/Tender.exe` SHA256 `F0AF767C…E43` 与 build 一致；`dist/cursors/` 已部署；2026-12-24 部署时 pid `23912` Responding，`--cursor-probe` 确认 `ownerActive=true`、marker pid 存活、16 状态存在、`cursor.custom` 默认开启。
+鼠标层已实现并部署：`dist/Tender.exe` 与 build 一致；`dist/cursors/` 已部署 16 个新图标。摇晃定位功能（`CursorShakeDetector`、Raw Input 线程、`CursorLocateOverlay.qml`、`Ctrl+Alt+F`、`cursor.locate.*`、`--cursor-locate`）已整体从代码/资源/设置/测试/文档移除。以下 §1 / §2 保留为本次完成记录（原任务描述）。
 
-**当前下轮任务（按用户最新指示，均未实现）**：
-
-1. **整体删除「摇晃找鼠标 / 摇晃定位」功能**（不是加关闭开关）。用户反馈「加一个去掉摇晃效果，感觉没用」→ 随即明确「**这个功能整体不要**」。
-2. **重新自行设计整套 Tender 风格光标图标**，重点是点击/手型（`hand` 当前看着像竖中指）。
-
-用户明确要求这两条**只写进 handoff，本轮不改代码**。
-
-## 1. 任务 A：整体删除摇晃定位功能
+## 1. 任务 A：整体删除摇晃定位功能（已完成）
 
 ### 1.1 用户口径
 
@@ -70,7 +63,7 @@
 - 无 Raw Input 线程/占位定时器；空闲行为与图标层相同（无轮询）。
 - `ctest --preset windows-msvc-release --output-on-failure` 通过；部署 `dist/Tender.exe`（+ `dist/cursors/`）后只读 `--cursor-probe` 复核。
 
-## 2. 任务 B：重新设计整套光标图标（用户另一条待办）
+## 2. 任务 B：重新设计整套光标图标 + 整体缩小（已完成）
 
 ### 2.1 用户反馈与现状
 

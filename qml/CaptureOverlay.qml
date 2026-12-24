@@ -1330,7 +1330,7 @@ Window {
 
         Rectangle {
             anchors.fill: parent
-            visible: !win.isRecording
+            visible: !win.isRecording && win.captureState !== "idle"
             color: "#101014"
         }
 

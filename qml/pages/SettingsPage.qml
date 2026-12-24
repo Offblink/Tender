@@ -1061,7 +1061,7 @@ Rectangle {
                 }
             }
 
-            // Mouse layer (custom cursor icons + shake-to-locate).
+            // Mouse layer (custom cursor icons).
             Text {
                 text: "鼠标"
                 color: Expressive.contentLight
@@ -1074,18 +1074,6 @@ Rectangle {
                 label: "使用 Tender 鼠标图标（替换当前会话系统光标）"
                 checked: App.cursorCustomEnabled
                 onToggled: (c) => App.setCursorCustomEnabled(c)
-            }
-
-            ToggleRow {
-                label: "摇晃鼠标找回指针（快速左右摇晃触发）"
-                checked: App.cursorShakeLocateEnabled
-                onToggled: (c) => App.setCursorShakeLocateEnabled(c)
-            }
-
-            ToggleRow {
-                label: "Ctrl+Alt+F 定位鼠标"
-                checked: App.cursorLocateHotkeyEnabled
-                onToggled: (c) => App.setCursorLocateHotkeyEnabled(c)
             }
 
             Rectangle {
@@ -1123,7 +1111,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。定位效果只在真实指针处显示摇晃回声与光环，不移动指针、不抢焦点。如同时开启 Windows「鼠标声呐」或 PowerToys Find My Mouse，效果可能叠加。"
+                text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。图标随系统光标大小缩放，不修改 Windows 光标方案。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

@@ -337,8 +337,8 @@ private slots:
     void feelThumbProviderLru();
     void feelLegacyFeelConfigMigration();
     void feelRenameReleasesMediaHandle();
-    void cursorStateMappingAndShakeDetector();
-    void cursorLocateMathSettingsAndHotkey();
+    void cursorStateMapping();
+    void cursorSettingsAndProbe();
 };
 
 namespace {
@@ -12026,7 +12026,7 @@ void TestCore::feelRenameReleasesMediaHandle()
     qunsetenv("TENDER_CONFIG_DIR");
 }
 
-void TestCore::cursorStateMappingAndShakeDetector()
+void TestCore::cursorStateMapping()
 {
     const QVector<CursorStateSpec> specs = CursorService::stateSpecs();
     QCOMPARE(specs.size(), 16);
@@ -12054,134 +12054,26 @@ void TestCore::cursorStateMappingAndShakeDetector()
     QCOMPARE(CursorService::specForName(QStringLiteral("arrow"))->hotspot, QPoint(2, 2));
     QCOMPARE(CursorService::specForName(QStringLiteral("hand"))->hotspot, QPoint(13, 3));
     QVERIFY(CursorService::specForName(QStringLiteral("nope")) == nullptr);
-
-    // Helper: feed 8 samples of 10px = one 80px segment.
-    auto feedSegment = [](CursorShakeDetector &d, qint64 &t, int dx, int dy, bool down = false) {
-        bool fired = false;
-        for (int i = 0; i < 8; ++i) {
-            t += 10;
-            fired = d.onMove(t, dx, dy, down) || fired;
-        }
-        return fired;
-    };
-
-    // Straight movement never triggers.
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        for (int i = 0; i < 30; ++i) {
-            t += 10;
-            fired = d.onMove(t, 10, 0, false) || fired;
-        }
-        QVERIFY(!fired);
-    }
-
-    // Three reversals (4 alternating 80px segments) trigger.
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        fired = feedSegment(d, t, 10, 0) || fired;
-        fired = feedSegment(d, t, -10, 0) || fired;
-        fired = feedSegment(d, t, 10, 0) || fired;
-        fired = feedSegment(d, t, -10, 0) || fired;
-        QVERIFY(fired);
-        // Cooldown: an immediate new gesture must be ignored.
-        qint64 t2 = t;
-        bool second = false;
-        second = feedSegment(d, t2, 10, 0) || second;
-        second = feedSegment(d, t2, -10, 0) || second;
-        second = feedSegment(d, t2, 10, 0) || second;
-        second = feedSegment(d, t2, -10, 0) || second;
-        QVERIFY(!second);
-    }
-
-    // Vertical-only oscillation and diagonal motion do not trigger.
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        for (int i = 0; i < 4; ++i) {
-            fired = feedSegment(d, t, 0, (i % 2 == 0) ? 10 : -10) || fired;
-        }
-        QVERIFY(!fired);
-    }
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        for (int i = 0; i < 4; ++i) {
-            const int s = (i % 2 == 0) ? 10 : -10;
-            fired = feedSegment(d, t, s, s) || fired;
-        }
-        QVERIFY(!fired);
-    }
-
-    // Buttons held (dragging/selecting) never trigger.
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        for (int i = 0; i < 4; ++i) {
-            fired = feedSegment(d, t, (i % 2 == 0) ? 10 : -10, 0, true) || fired;
-        }
-        QVERIFY(!fired);
-    }
-
-    // Slow oscillation (spread beyond the 600ms window) resets instead of piling up.
-    {
-        CursorShakeDetector d;
-        qint64 t = 0;
-        bool fired = false;
-        for (int i = 0; i < 4; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                t += 100;
-                fired = d.onMove(t, (i % 2 == 0) ? 10 : -10, 0, false) || fired;
-            }
-        }
-        QVERIFY(!fired);
-    }
 }
 
-void TestCore::cursorLocateMathSettingsAndHotkey()
+void TestCore::cursorSettingsAndProbe()
 {
-    // Envelope: 3-cycle damped horizontal wiggle, zero at both ends.
-    QCOMPARE(CursorService::locateOffsetPx(-1.0), 0.0);
-    QCOMPARE(CursorService::locateOffsetPx(0.0), 0.0);
-    QCOMPARE(CursorService::locateOffsetPx(900.0), 0.0);
-    QCOMPARE(CursorService::locateOffsetPx(1000.0), 0.0);
-    const qreal quarter = CursorService::locateOffsetPx(75.0); // q=1/12 -> sin(pi/2)=1
-    QVERIFY(quarter > 12.0 && quarter < 14.0);
-    for (int i = 0; i <= 90; ++i) {
-        const qreal v = CursorService::locateOffsetPx(i * 10.0);
-        QVERIFY(qAbs(v) <= CursorService::kLocateAmplitudePx + 1e-6);
-    }
-
-    // Settings defaults / persistence / normalization.
+    // Settings defaults / persistence.
     QTemporaryDir cfg;
     QVERIFY(cfg.isValid());
     qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
     {
         Settings s;
         QCOMPARE(s.cursorCustom(), true);
-        QCOMPARE(s.cursorShakeLocateEnabled(), true);
-        QCOMPARE(s.cursorLocateHotkey(), QStringLiteral("ctrl+alt+f"));
         QSignalSpy spy(&s, &Settings::cursorChanged);
         s.setCursorCustom(false);
-        s.setCursorShakeLocateEnabled(false);
-        s.setCursorLocateHotkey(QStringLiteral("off"));
-        QCOMPARE(spy.count(), 3);
-        s.setCursorLocateHotkey(QStringLiteral("bogus"));
-        QCOMPARE(s.cursorLocateHotkey(), QStringLiteral("ctrl+alt+f"));
-        s.setCursorLocateHotkey(QStringLiteral("ctrl+alt+f")); // unchanged -> no signal
-        QCOMPARE(spy.count(), 4);
+        QCOMPARE(spy.count(), 1);
+        s.setCursorCustom(false); // unchanged -> no signal
+        QCOMPARE(spy.count(), 1);
     }
     {
         Settings s2;
         QCOMPARE(s2.cursorCustom(), false);
-        QCOMPARE(s2.cursorShakeLocateEnabled(), false);
-        QCOMPARE(s2.cursorLocateHotkey(), QStringLiteral("ctrl+alt+f"));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 
@@ -12191,52 +12083,6 @@ void TestCore::cursorLocateMathSettingsAndHotkey()
     QCOMPARE(probe.value(QStringLiteral("states")).toArray().size(), 16);
     QVERIFY(probe.value(QStringLiteral("cursorWidth")).toInt() > 0);
     QVERIFY(probe.contains(QStringLiteral("ownerActive")));
-
-    // Ctrl+Alt+F hotkey.
-    {
-        HotkeyState st;
-        st.setEnabled(true, true, true, true, false, false, false, false, true, false, true, false,
-                       true);
-        auto r = st.onKey(HotkeyState::KeyLControl, true, false);
-        QVERIFY(!r.swallow);
-        r = st.onKey(HotkeyState::KeyLMenu, true, false);
-        QVERIFY(!r.swallow);
-        r = st.onKey(HotkeyState::KeyF, true, false);
-        QVERIFY(r.swallow);
-        QCOMPARE(r.action, QStringLiteral("locateCursor"));
-        r = st.onKey(HotkeyState::KeyF, true, false); // auto-repeat
-        QVERIFY(r.swallow);
-        QVERIFY(r.action.isEmpty());
-        r = st.onKey(HotkeyState::KeyF, false, false);
-        QVERIFY(r.swallow);
-        st.onKey(HotkeyState::KeyLMenu, false, false);
-        st.onKey(HotkeyState::KeyLControl, false, false);
-    }
-    // Disabled by default: Ctrl+Alt+F passes through untouched.
-    {
-        HotkeyState st;
-        st.setEnabled(true, true, true, true);
-        st.onKey(HotkeyState::KeyLControl, true, false);
-        st.onKey(HotkeyState::KeyLMenu, true, false);
-        auto r = st.onKey(HotkeyState::KeyF, true, false);
-        QVERIFY(!r.swallow);
-        QVERIFY(r.action.isEmpty());
-    }
-    // Works even when Alt+Tab interception is disabled; Alt+Tab itself still passes through.
-    {
-        HotkeyState st;
-        st.setEnabled(true, true, true, false, false, false, false, false, true, false, true, false,
-                       true);
-        st.onKey(HotkeyState::KeyLControl, true, false);
-        st.onKey(HotkeyState::KeyLMenu, true, false);
-        auto r = st.onKey(HotkeyState::KeyF, true, false);
-        QVERIFY(r.swallow);
-        QCOMPARE(r.action, QStringLiteral("locateCursor"));
-        st.reset();
-        st.onKey(HotkeyState::KeyLMenu, true, false);
-        r = st.onKey(HotkeyState::KeyTab, true, false);
-        QVERIFY(!r.swallow);
-    }
 }
 
 QTEST_MAIN(TestCore)

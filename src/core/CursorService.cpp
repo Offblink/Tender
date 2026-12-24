@@ -13,12 +13,6 @@
 #include <QSettings>
 #include <QStandardPaths>
 
-#include <cmath>
-#include <condition_variable>
-#include <future>
-#include <mutex>
-#include <thread>
-
 namespace {
 // OCR_* values from winuser.h (the header needs OEMRESOURCE; keep literals).
 constexpr DWORD kOcrNormal = 32512;
@@ -43,17 +37,6 @@ constexpr DWORD kSpiGetCursorShadow = 0x101A;
 constexpr UINT kSpiSendChange = 0x0002;
 
 const wchar_t *kMutexName = L"Local\\Tender.CursorLayer";
-const wchar_t *kRawWindowClass = L"TenderCursorRawInput";
-constexpr UINT kWmQuitInput = WM_QUIT;
-
-bool buttonsDown()
-{
-    return (GetAsyncKeyState(VK_LBUTTON) & 0x8000)
-        || (GetAsyncKeyState(VK_RBUTTON) & 0x8000)
-        || (GetAsyncKeyState(VK_MBUTTON) & 0x8000)
-        || (GetAsyncKeyState(VK_XBUTTON1) & 0x8000)
-        || (GetAsyncKeyState(VK_XBUTTON2) & 0x8000);
-}
 
 HCURSOR loadCursorAsset(const QString &path)
 {
@@ -82,220 +65,7 @@ bool isProcessAlive(quint32 pid)
     return ok;
 }
 
-bool systemAnimationsEnabled()
-{
-    BOOL enabled = TRUE;
-    if (SystemParametersInfoW(kSpiGetClientAreaAnimation, 0, &enabled, 0))
-        return enabled != FALSE;
-    return true;
-}
-
-qint64 nowMs()
-{
-    return static_cast<qint64>(GetTickCount64());
-}
 } // namespace
-
-// ---------------- CursorShakeDetector ----------------
-
-CursorShakeDetector::CursorShakeDetector(Config config)
-    : m_config(config)
-{
-}
-
-void CursorShakeDetector::resetMotion()
-{
-    m_travel.clear();
-    m_reversals.clear();
-    m_x = 0;
-    m_y = 0;
-    m_dir = 0;
-    m_extreme = 0;
-}
-
-void CursorShakeDetector::reset()
-{
-    resetMotion();
-    m_lastMs = -1;
-    m_lastTriggerMs = -1000000;
-}
-
-bool CursorShakeDetector::onMove(qint64 nowMsValue, int dx, int dy, bool down)
-{
-    if (m_lastMs >= 0 && nowMsValue - m_lastMs > m_config.windowMs)
-        resetMotion();
-    m_lastMs = nowMsValue;
-
-    if (down) {
-        // Never trigger while dragging / drawing / selecting.
-        resetMotion();
-        return false;
-    }
-    if (dx == 0 && dy == 0)
-        return false;
-
-    Travel sample;
-    sample.t = nowMsValue;
-    sample.adx = qAbs(dx);
-    sample.ady = qAbs(dy);
-    m_travel.append(sample);
-
-    const qint64 cutoff = nowMsValue - m_config.windowMs;
-    while (!m_travel.isEmpty() && m_travel.first().t < cutoff)
-        m_travel.removeFirst();
-    while (!m_reversals.isEmpty() && m_reversals.first() < cutoff)
-        m_reversals.removeFirst();
-
-    m_x += dx;
-    m_y += dy;
-    if (dx != 0) {
-        const int sign = dx > 0 ? 1 : -1;
-        if (m_dir == 0) {
-            m_dir = sign;
-            m_extreme = m_x;
-        } else if (m_dir > 0) {
-            if (m_x > m_extreme) {
-                m_extreme = m_x;
-            } else if (m_extreme - m_x >= m_config.minSegmentPx) {
-                m_reversals.append(nowMsValue);
-                m_dir = -1;
-                m_extreme = m_x;
-            }
-        } else {
-            if (m_x < m_extreme) {
-                m_extreme = m_x;
-            } else if (m_x - m_extreme >= m_config.minSegmentPx) {
-                m_reversals.append(nowMsValue);
-                m_dir = 1;
-                m_extreme = m_x;
-            }
-        }
-    }
-
-    if (m_reversals.size() < m_config.minReversals)
-        return false;
-
-    qint64 horiz = 0;
-    qint64 vert = 0;
-    for (const Travel &s : m_travel) {
-        horiz += s.adx;
-        vert += s.ady;
-    }
-    if (horiz < m_config.minTravelPx)
-        return false;
-    if (horiz < static_cast<qint64>(std::llround(m_config.horizontalRatio * double(vert))))
-        return false;
-    if (nowMsValue - m_lastTriggerMs < m_config.cooldownMs)
-        return false;
-
-    m_lastTriggerMs = nowMsValue;
-    resetMotion();
-    return true;
-}
-
-// ---------------- Raw input worker ----------------
-
-struct CursorService::RawInput {
-    CursorService *service = nullptr;
-    std::thread thread;
-    std::atomic<bool> stop{false};
-    std::atomic<DWORD> threadId{0};
-
-    static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
-    {
-        RawInput *self = nullptr;
-        if (msg == WM_NCCREATE) {
-            auto *cs = reinterpret_cast<CREATESTRUCTW *>(lp);
-            self = static_cast<RawInput *>(cs->lpCreateParams);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
-        } else {
-            self = reinterpret_cast<RawInput *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-        }
-        if (msg == WM_INPUT && self) {
-            self->handleInput(lp);
-            return 0;
-        }
-        return DefWindowProcW(hwnd, msg, wp, lp);
-    }
-
-    void handleInput(LPARAM lp)
-    {
-        if (stop.load(std::memory_order_relaxed))
-            return;
-        RAWINPUT raw{};
-        UINT cap = sizeof(raw);
-        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &cap,
-                            sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1))
-            return;
-        if (raw.header.dwType != RIM_TYPEMOUSE)
-            return;
-        const RAWMOUSE &mouse = raw.data.mouse;
-        if (mouse.usFlags & MOUSE_MOVE_ABSOLUTE)
-            return;
-        const int dx = mouse.lLastX;
-        const int dy = mouse.lLastY;
-        if (dx == 0 && dy == 0)
-            return;
-        if (service->m_detector.onMove(nowMs(), dx, dy, buttonsDown())) {
-            CursorService *svc = service;
-            QMetaObject::invokeMethod(svc, [svc]() { svc->onShakeDetected(); },
-                                      Qt::QueuedConnection);
-        }
-    }
-
-    bool start()
-    {
-        auto promise = std::make_shared<std::promise<bool>>();
-        auto future = promise->get_future();
-        stop.store(false, std::memory_order_relaxed);
-        thread = std::thread([this, promise]() {
-            threadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
-            HINSTANCE inst = GetModuleHandleW(nullptr);
-            WNDCLASSW wc{};
-            wc.lpfnWndProc = &RawInput::wndProc;
-            wc.hInstance = inst;
-            wc.lpszClassName = kRawWindowClass;
-            RegisterClassW(&wc); // already registered is fine
-            HWND hwnd = CreateWindowExW(0, kRawWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
-                                        nullptr, inst, this);
-            if (!hwnd) {
-                promise->set_value(false);
-                return;
-            }
-            RAWINPUTDEVICE rid{};
-            rid.usUsagePage = 0x01;
-            rid.usUsage = 0x02;
-            rid.dwFlags = RIDEV_INPUTSINK;
-            rid.hwndTarget = hwnd;
-            if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) {
-                DestroyWindow(hwnd);
-                promise->set_value(false);
-                return;
-            }
-            promise->set_value(true);
-            MSG msg{};
-            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            DestroyWindow(hwnd);
-        });
-        if (future.wait_for(std::chrono::milliseconds(1200)) != std::future_status::ready)
-            return false;
-        return future.get();
-    }
-
-    void stopThread()
-    {
-        stop.store(true, std::memory_order_relaxed);
-        const DWORD tid = threadId.load(std::memory_order_relaxed);
-        if (tid)
-            PostThreadMessageW(tid, kWmQuitInput, 0, 0);
-        if (thread.joinable())
-            thread.join();
-        threadId.store(0, std::memory_order_relaxed);
-    }
-};
 
 // ---------------- CursorService ----------------
 
@@ -306,8 +76,6 @@ CursorService::CursorService(Settings *settings, QObject *parent)
     m_reapplyTimer.setSingleShot(true);
     m_reapplyTimer.setInterval(250);
     connect(&m_reapplyTimer, &QTimer::timeout, this, &CursorService::onReapplyTimeout);
-    m_pollTimer.setInterval(16);
-    connect(&m_pollTimer, &QTimer::timeout, this, &CursorService::onPollTick);
     if (m_settings) {
         connect(m_settings, &Settings::cursorChanged, this, &CursorService::onSettingsChanged);
     }
@@ -368,14 +136,6 @@ QString CursorService::stateNameForHandle(quintptr hcursor)
             return spec.name;
     }
     return QString();
-}
-
-qreal CursorService::locateOffsetPx(qreal tMs, qreal durationMs, qreal amplitudePx)
-{
-    if (durationMs <= 0.0 || tMs < 0.0 || tMs > durationMs)
-        return 0.0;
-    const qreal q = tMs / durationMs;
-    return amplitudePx * (1.0 - q) * std::sin(2.0 * M_PI * 3.0 * q);
 }
 
 QString CursorService::cursorAssetsDir()
@@ -549,12 +309,11 @@ void CursorService::restoreSystemCursors(bool disableSetting)
     }
 }
 
-void CursorService::start(bool allowApply, bool forceApplyTest, bool allowInput)
+void CursorService::start(bool allowApply, bool forceApplyTest)
 {
     m_shuttingDown = false;
     m_allowApply = allowApply;
     m_forceApplyTest = forceApplyTest;
-    m_allowInput = allowInput;
 
     if (allowApply || forceApplyTest) {
         if (acquireOwnership()) {
@@ -571,8 +330,6 @@ void CursorService::start(bool allowApply, bool forceApplyTest, bool allowInput)
                 releaseOwnership();
         }
     }
-    if (m_allowInput && m_settings && m_settings->cursorShakeLocateEnabled())
-        startInput();
 }
 
 void CursorService::shutdown()
@@ -580,9 +337,7 @@ void CursorService::shutdown()
     if (m_shuttingDown)
         return;
     m_shuttingDown = true;
-    stopInput();
     m_reapplyTimer.stop();
-    m_pollTimer.stop();
     if (m_applied || m_ownsMutex) {
         restoreNative();
         releaseOwnership();
@@ -600,15 +355,6 @@ void CursorService::onSettingsChanged()
                 applyNow(m_forceApplyTest);
         } else if (m_applied) {
             restoreSystemCursors(false);
-        }
-    }
-
-    if (m_allowInput) {
-        if (m_settings && m_settings->cursorShakeLocateEnabled()) {
-            if (!m_inputStarted)
-                startInput();
-        } else {
-            stopInput();
         }
     }
     emit stateChanged();
@@ -636,73 +382,6 @@ void CursorService::onReapplyTimeout()
         applyNow(false);
     else if (m_applied && !shouldApply())
         restoreSystemCursors(false);
-}
-
-void CursorService::startInput()
-{
-    if (m_inputStarted || m_shuttingDown)
-        return;
-    m_inputStarted = true;
-    m_detector.reset();
-    m_rawInputOk = false;
-    m_usingPoll = false;
-    if (!m_rawInput) {
-        m_rawInput = std::make_unique<RawInput>();
-        m_rawInput->service = this;
-    }
-    if (m_rawInput->start()) {
-        m_rawInputOk = true;
-        m_usingPoll = false;
-    } else {
-        // Raw input unavailable (e.g. remote/restricted session): poll at 16ms.
-        m_rawInput->stopThread();
-        m_usingPoll = true;
-        m_lastPollMs = 0;
-        m_pollTimer.start();
-    }
-}
-
-void CursorService::stopInput()
-{
-    if (!m_inputStarted)
-        return;
-    m_inputStarted = false;
-    m_pollTimer.stop();
-    if (m_rawInput)
-        m_rawInput->stopThread();
-    m_rawInputOk = false;
-    m_usingPoll = false;
-}
-
-void CursorService::onPollTick()
-{
-    if (!m_settings || !m_settings->cursorShakeLocateEnabled())
-        return;
-    POINT pt{};
-    if (!GetCursorPos(&pt))
-        return;
-    const qint64 now = nowMs();
-    const QPoint pos(pt.x, pt.y);
-    if (m_lastPollMs > 0) {
-        const int dx = pos.x() - m_lastPollPos.x();
-        const int dy = pos.y() - m_lastPollPos.y();
-        if (m_detector.onMove(now, dx, dy, buttonsDown()))
-            onShakeDetected();
-    }
-    m_lastPollPos = pos;
-    m_lastPollMs = now;
-}
-
-void CursorService::onShakeDetected()
-{
-    if (m_shuttingDown || !m_settings || !m_settings->cursorShakeLocateEnabled())
-        return;
-    emit locateRequested();
-}
-
-void CursorService::triggerLocate()
-{
-    emit locateRequested();
 }
 
 QJsonObject CursorService::probeObject()
@@ -763,9 +442,6 @@ QJsonObject CursorService::probeObject()
     QSettings ini(Settings::configFile(), QSettings::IniFormat);
     QJsonObject settings;
     settings.insert(QStringLiteral("custom"), ini.value(QStringLiteral("cursor.custom"), true).toBool());
-    settings.insert(QStringLiteral("shake"), ini.value(QStringLiteral("cursor.locate.shake"), true).toBool());
-    settings.insert(QStringLiteral("hotkey"),
-                    ini.value(QStringLiteral("cursor.locate.hotkey"), QStringLiteral("ctrl+alt+f")).toString());
     root.insert(QStringLiteral("settings"), settings);
     return root;
 }
