@@ -148,6 +148,8 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | [whereami](https://github.com/Offblink/whereami) | Wi-Fi 定位（扫描周边 BSSID + Apple 定位服务取坐标中位数），用于天气卡片城市定位 |
 | [Stratos（上知）](https://github.com/Offblink/Stratos) | 天气数据源：`t.weather.itboy.net` 接口与城市代码 |
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 开始屏中文应用与文件名的离线拼音匹配：`tools/gen_pinyin_data.py` 从 `pinyin.txt` 生成 `src/core/PinyinData.inc`（MIT） |
+| [Fungi](https://github.com/CN-Fungi/Fungi) | 局域网跨主机 Agent 互联与文件/消息收发参考：附近传输与「离开一下」的局域网多端通信设计 |
+| [SenseVoice](https://github.com/QwenAudio/SenseVoice) | 本地离线语音识别模型：Win+H 语音输入经 sherpa-onnx 加载 SenseVoice int8 模型与自动标点 |
 | [voidtools/ES](https://github.com/voidtools/ES) | Everything 命令行接口参考：全机文件与文件夹检索的命令行查询方式 |
 
 ## 友情项目
