@@ -133,7 +133,7 @@ public:
     bool canGoBack() const;
     bool canGoForward() const;
     bool selectionMode() const { return m_selectionMode; }
-    void setSelectionMode(bool on);
+    Q_INVOKABLE void setSelectionMode(bool on);
     int selectedCount() const { return m_selectedPaths.size(); }
     QStringList selectedPaths() const { return m_selectedPaths; }
     qint64 positionMs() const;

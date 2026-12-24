@@ -702,6 +702,7 @@ Rectangle {
     }
 
     component KeyCap: Rectangle {
+        id: keycap
         property string label: ""
         property bool clickable: false
         signal clicked()
@@ -727,7 +728,7 @@ Rectangle {
             hoverEnabled: true
             enabled: clickable
             cursorShape: clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: clicked()
+            onClicked: keycap.clicked()
         }
     }
 
@@ -3651,24 +3652,7 @@ Rectangle {
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "滚轮缩放 · 按住拖拽平移（图像放大后） · 100% 重置并归位平移 · 旋转按钮每次 90° · 音量图标上滚轮调音量 · 进度条悬停 70ms 显示预览帧 · 长按 ←/→ 临时 0.5×/2× 变速（松开恢复） · 资料库卡片右键菜单"
-                    color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                    lineHeight: 1.25
-                }
-
-                Text {
-                    text: "当前阶段说明与已知限制"
-                    color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: 500
-                }
-                Text {
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: "图片查看、视频/音频播放（Media Foundation）、资料库网格/文件夹/筛选/搜索、收藏/重命名/删除/移入、书签与进度条刻度、进度条悬停预览、长按变速、右键菜单、缩放平移旋转、全屏、日志与快捷键改绑已接入；点击上方键帽可重新绑定快捷键。调用系统解码器：部分容器/编码（如 FLAC 1.25–2×、部分 MKV/AVI）不被支持时对应倍速档位会禁用；AVIF/HEIC 依赖 Windows WIC 扩展，缺失时无法显示；在线流媒体与字幕不支持；OCR 仅识别印刷体，中文精度取决于系统语言包。"
+                    text: "滚轮缩放 · 按住拖拽平移 · 音量图标滚轮调音量 · 进度条悬停预览 · 长按 ←/→ 临时变速 · 资料库卡片右键菜单"
                     color: Expressive.contentVariant
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.bodyMedium.size

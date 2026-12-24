@@ -2,6 +2,13 @@
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
+## 2026-12-24 第九轮（用户反馈热修，2026-12-24）
+
+- **点击键帽无反应**：`FeelPage.qml` 的 `KeyCap` 组件里 `MouseArea.onClicked: clicked()` 调到了 MouseArea 自己的 `clicked` 信号（自调用，父组件信号从未发出）；改为 `keycap.clicked()`（与 ChipButton/StageAction 一致）。
+- **选择模式无法取消 / Esc 无反应 / 顶栏选择按钮无效**：`FeelService::setSelectionMode` 只有 `Q_PROPERTY WRITE` 没有 `Q_INVOKABLE`，QML 调 `Feel.setSelectionMode(false)` 静默失败；加 `Q_INVOKABLE` 后 Esc、取消按钮、顶栏切换都走通。
+- **帮助页文案太长**：删掉「当前阶段说明与已知限制」整段，鼠标说明压成一行。
+- 构建/测试：`cmake --build --preset windows-msvc-release --target Tender TenderTests`、`ctest -R core`；未做前台 e2e（用户在使用电脑），由用户复测。
+
 ## 2026-12-24 第八轮（§3 缺口批量实施；用户在工作，未做前台 e2e）
 
 按「先做 §3 缺口、问题 1/2 暂不动、不做前台 e2e」完成以下项（单测/探针已验，界面行为待用户不在时补真机 e2e）：
