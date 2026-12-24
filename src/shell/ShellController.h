@@ -54,6 +54,7 @@ class FileManagerService;
 class FilePickerService;
 class FileTransferService;
 class FolderAssociation;
+class MediaAssociation;
 class FileShellWatcher;
 class ShellChangeWatcher;
 class FileDialogWatcher;
@@ -149,6 +150,8 @@ class ShellController : public QObject
     Q_PROPERTY(bool takeoverFileDialogsEnabled READ takeoverFileDialogsEnabled NOTIFY dialogTakeoverChanged)
     Q_PROPERTY(bool selfHealEnabled READ selfHealEnabled NOTIFY assocChanged)
     Q_PROPERTY(QString assocStatus READ assocStatus NOTIFY assocChanged)
+    Q_PROPERTY(bool feelTakeoverEnabled READ feelTakeoverEnabled NOTIFY feelTakeoverChanged)
+    Q_PROPERTY(QString feelTakeoverStatus READ feelTakeoverStatus NOTIFY feelTakeoverChanged)
     Q_PROPERTY(bool desktopIconsEnabled READ desktopIconsEnabled NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopIconsAutoArrange READ desktopIconsAutoArrange NOTIFY desktopIconsChanged)
     Q_PROPERTY(bool desktopIconsShowRecycleBin READ desktopIconsShowRecycleBin NOTIFY desktopIconsChanged)
@@ -295,6 +298,14 @@ public:
     /// Restore folder verb override on exit/session end; keeps the
     /// fileManager.folderHandler setting so the next start re-applies. Idempotent.
     void restoreFolderAssociationForExit();
+    Q_INVOKABLE void setFeelTakeoverEnabled(bool enabled);
+    Q_INVOKABLE void reapplyFeelTakeover();
+    Q_INVOKABLE void restoreFeelTakeover();
+    /// Restore media associations on exit/session end; keeps feel.takeover so
+    /// the next start re-applies. Idempotent.
+    void restoreFeelTakeoverForExit();
+    bool feelTakeoverEnabled() const;
+    QString feelTakeoverStatus() const;
     bool folderHandlerEnabled() const;
     bool redirectWindowsEnabled() const;
     bool takeoverFileDialogsEnabled() const;
@@ -562,6 +573,7 @@ signals:
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
     void assocChanged();
+    void feelTakeoverChanged();
     void dialogTakeoverChanged();
     void desktopIconsChanged();
     void dragOverlayChanged();
@@ -657,6 +669,7 @@ private:
     void guardExternalDialogFocus();
     void pollExternalDialogClose();
     void reconcileFolderAssociation();
+    void reconcileFeelTakeover();
     bool lockActive() const;
     void applyTheme();
     void createTray();
@@ -716,6 +729,7 @@ private:
     DesktopIconService *m_desktop = nullptr;
     DesktopShellHost *m_desktopHost = nullptr;
     std::unique_ptr<FolderAssociation> m_folderAssoc;
+    std::unique_ptr<MediaAssociation> m_mediaAssoc;
     FileShellWatcher *m_shellWatcher = nullptr;
     ShellChangeWatcher *m_shellChange = nullptr;
     FileDialogWatcher *m_dialogWatcher = nullptr;
@@ -854,6 +868,7 @@ private:
 
     bool m_shutdown = false;
     bool m_folderAssocApplied = false;
+    bool m_mediaAssocApplied = false;
     qreal m_settingsScrollY = 0;
     QString m_lockTrayAction;
 };

@@ -21,6 +21,7 @@
 #include "core/FilePickerService.h"
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
+#include "core/MediaAssociation.h"
 #include "core/FileShellWatcher.h"
 #include "core/ShellChangeWatcher.h"
 #include "core/FileDialogWatcher.h"
@@ -436,6 +437,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_folderAssoc = std::make_unique<FolderAssociation>(
         nullptr, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
         FolderAssociation::defaultBackupFile());
+    m_mediaAssoc = std::make_unique<MediaAssociation>(
+        nullptr, QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
+        MediaAssociation::defaultBackupFile());
     m_shellWatcher = new FileShellWatcher(this);
     m_shellWatcher->setRedirectHandler([this](const QString &path, const QString &select) -> bool {
         if (lockActive())
@@ -451,7 +455,10 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_shellChange, &ShellChangeWatcher::pathRemoved, this,
             [this](const QString &path) { handlePathsRemoved(path); });
     m_assocTimer.setInterval(10 * 60 * 1000);
-    connect(&m_assocTimer, &QTimer::timeout, this, [this]() { reconcileFolderAssociation(); });
+    connect(&m_assocTimer, &QTimer::timeout, this, [this]() {
+        reconcileFolderAssociation();
+        reconcileFeelTakeover();
+    });
 
     m_picker = new FilePickerService(m_settings, this, m_icons);
     m_dialogWatcher = new FileDialogWatcher(this);
@@ -3317,6 +3324,111 @@ void ShellController::restoreFolderAssociationForExit()
         m_settings->setAssocStatus(QStringLiteral("disabled"));
     // Keep fileManager.folderHandler=true: the next start re-applies the verb.
     emit assocChanged();
+}
+
+bool ShellController::feelTakeoverEnabled() const
+{
+    return m_settings && m_settings->feelTakeover();
+}
+
+QString ShellController::feelTakeoverStatus() const
+{
+    return m_settings ? m_settings->feelTakeoverStatus() : QStringLiteral("disabled");
+}
+
+void ShellController::setFeelTakeoverEnabled(bool enabled)
+{
+    if (!m_settings || !m_mediaAssoc)
+        return;
+    if (m_noFolderRedirect) {
+        m_settings->setFeelTakeover(false);
+        m_settings->setFeelTakeoverStatus(QStringLiteral("disabled"));
+        emit feelTakeoverChanged();
+        return;
+    }
+    if (!enabled) {
+        m_mediaAssoc->restore();
+        m_mediaAssocApplied = false;
+        m_settings->setFeelTakeover(false);
+        m_settings->setFeelTakeoverStatus(QStringLiteral("disabled"));
+        emit feelTakeoverChanged();
+        return;
+    }
+    const MediaAssociationResult result = m_mediaAssoc->apply();
+    if (result.ok) {
+        m_mediaAssocApplied = true;
+        m_settings->setFeelTakeover(true);
+        m_settings->setFeelTakeoverStatus(QStringLiteral("ok"));
+        if (m_settings->selfHeal())
+            m_assocTimer.start();
+    } else {
+        m_settings->setFeelTakeover(false);
+        m_settings->setFeelTakeoverStatus(QStringLiteral("failed"));
+    }
+    emit feelTakeoverChanged();
+}
+
+void ShellController::reapplyFeelTakeover()
+{
+    if (!m_settings || !m_mediaAssoc)
+        return;
+    if (m_noFolderRedirect) {
+        emit feelTakeoverChanged();
+        return;
+    }
+    const MediaAssociationResult result = m_mediaAssoc->apply();
+    if (result.ok) {
+        m_mediaAssocApplied = true;
+        m_settings->setFeelTakeover(true);
+        m_settings->setFeelTakeoverStatus(QStringLiteral("ok"));
+        if (m_settings->selfHeal())
+            m_assocTimer.start();
+    } else {
+        m_settings->setFeelTakeoverStatus(QStringLiteral("failed"));
+    }
+    emit feelTakeoverChanged();
+}
+
+void ShellController::restoreFeelTakeover()
+{
+    if (!m_settings || !m_mediaAssoc)
+        return;
+    m_mediaAssocApplied = false;
+    const MediaAssociationResult result = m_mediaAssoc->restore();
+    m_settings->setFeelTakeover(false);
+    m_settings->setFeelTakeoverStatus(result.ok ? QStringLiteral("disabled")
+                                               : QStringLiteral("failed"));
+    emit feelTakeoverChanged();
+}
+
+void ShellController::restoreFeelTakeoverForExit()
+{
+    if (m_noFolderRedirect || !m_mediaAssoc || !m_mediaAssocApplied)
+        return;
+    m_mediaAssocApplied = false;
+    const MediaAssociationResult result = m_mediaAssoc->restore();
+    if (m_settings && result.ok)
+        m_settings->setFeelTakeoverStatus(QStringLiteral("disabled"));
+    // Keep feel.takeover=true: the next start re-applies the associations.
+    emit feelTakeoverChanged();
+}
+
+void ShellController::reconcileFeelTakeover()
+{
+    if (!m_settings || !m_mediaAssoc)
+        return;
+    if (m_noFolderRedirect || !m_settings->feelTakeover()) {
+        m_settings->setFeelTakeoverStatus(QStringLiteral("disabled"));
+        emit feelTakeoverChanged();
+        return;
+    }
+    // Detect user overrides only; never silently re-take over a default app
+    // the user picked manually (toggle off/on re-applies explicitly).
+    const MediaAssociationResult result = m_mediaAssoc->reconcile(false);
+    if (result.ok)
+        m_mediaAssocApplied = true;
+    m_settings->setFeelTakeoverStatus(result.status);
+    emit feelTakeoverChanged();
 }
 
 void ShellController::updateShellWatcher()
@@ -6895,6 +7007,13 @@ void ShellController::start(bool enableHookAndTray)
         } else {
             m_settings->setAssocStatus(QStringLiteral("disabled"));
         }
+        if (m_settings->feelTakeover()) {
+            reapplyFeelTakeover();
+            if (m_settings->selfHeal())
+                m_assocTimer.start();
+        } else {
+            m_settings->setFeelTakeoverStatus(QStringLiteral("disabled"));
+        }
         updateShellWatcher();
     }
     updateDialogWatcher();
@@ -7224,6 +7343,7 @@ void ShellController::shutdown()
     if (m_dialogShieldHwnd)
         ShowWindow(reinterpret_cast<HWND>(m_dialogShieldHwnd), SW_HIDE);
     restoreFolderAssociationForExit();
+    restoreFeelTakeoverForExit();
     if (m_notifyService)
         m_notifyService->shutdown();
     if (m_routines)

@@ -13,6 +13,7 @@
 #include "core/FeelLog.h"
 #include "core/FeelService.h"
 #include "core/FeelThumbProvider.h"
+#include "core/MediaAssociation.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
 #include "core/ShellChangeWatcher.h"
@@ -337,6 +338,7 @@ private slots:
     void feelThumbProviderLru();
     void feelLegacyFeelConfigMigration();
     void feelRenameReleasesMediaHandle();
+    void mediaAssociationApplyRestore();
     void cursorStateMapping();
     void cursorSettingsAndProbe();
 };
@@ -12023,6 +12025,180 @@ void TestCore::feelRenameReleasesMediaHandle()
     }
     // Engine released the handle: renaming back succeeds immediately.
     QVERIFY(QFile::rename(d.filePath(QStringLiteral("renamed.wav")), wavPath));
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::mediaAssociationApplyRestore()
+{
+    class FakeMediaRegistry : public MediaRegistry
+    {
+    public:
+        bool keyExists(const QString &subKey) const override
+        {
+            if (keys.contains(subKey))
+                return true;
+            const QString prefix = subKey + QLatin1Char('\\');
+            for (auto it = keys.constBegin(); it != keys.constEnd(); ++it) {
+                if ((*it).startsWith(prefix))
+                    return true;
+            }
+            return false;
+        }
+        bool readString(const QString &subKey, const QString &name, QString *value,
+                        bool *isExpand = nullptr) const override
+        {
+            const auto kit = values.constFind(subKey);
+            if (kit == values.constEnd() || !kit->contains(name))
+                return false;
+            if (value)
+                *value = kit->value(name);
+            if (isExpand)
+                *isExpand = false;
+            return true;
+        }
+        bool writeString(const QString &subKey, const QString &name, const QString &value,
+                         bool expand = false) override
+        {
+            Q_UNUSED(expand);
+            keys.insert(subKey);
+            QStringList parts = subKey.split(QLatin1Char('\\'), Qt::SkipEmptyParts);
+            QString prefix;
+            for (const QString &p : parts) {
+                prefix = prefix.isEmpty() ? p : (prefix + QLatin1Char('\\') + p);
+                keys.insert(prefix);
+            }
+            values[subKey].insert(name, value);
+            return true;
+        }
+        bool deleteValue(const QString &subKey, const QString &name) override
+        {
+            auto it = values.find(subKey);
+            if (it != values.end())
+                it->remove(name);
+            return true;
+        }
+        bool deleteTree(const QString &subKey) override
+        {
+            const QString prefix = subKey + QLatin1Char('\\');
+            keys.remove(subKey);
+            values.remove(subKey);
+            QList<QString> doomedKeys;
+            for (const QString &k : keys) {
+                if (k.startsWith(prefix))
+                    doomedKeys.append(k);
+            }
+            for (const QString &k : doomedKeys)
+                keys.remove(k);
+            QList<QString> doomedValues;
+            for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+                if (it.key().startsWith(prefix))
+                    doomedValues.append(it.key());
+            }
+            for (const QString &k : doomedValues)
+                values.remove(k);
+            return true;
+        }
+
+        QSet<QString> keys;
+        QHash<QString, QHash<QString, QString>> values;
+    };
+
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.feelTakeover(), false);
+        QCOMPARE(s.feelTakeoverStatus(), QStringLiteral("disabled"));
+        s.setFeelTakeover(true);
+        s.setFeelTakeoverStatus(QStringLiteral("ok"));
+        QCOMPARE(s.feelTakeover(), true);
+        QCOMPARE(s.feelTakeoverStatus(), QStringLiteral("ok"));
+    }
+    {
+        Settings s2;
+        QCOMPARE(s2.feelTakeover(), true);
+        QCOMPARE(s2.feelTakeoverStatus(), QStringLiteral("ok"));
+        s2.setFeelTakeover(false);
+    }
+
+    FakeMediaRegistry reg;
+    const QString jpg = QStringLiteral(".jpg");
+    const QString png = QStringLiteral(".png");
+    // Existing .jpg association: class default + UserChoice; .png has nothing.
+    QVERIFY(reg.writeString(MediaAssociation::extSubKey(jpg), QString(),
+                            QStringLiteral("AppX.Photos"), false));
+    QVERIFY(reg.writeString(MediaAssociation::userChoiceSubKey(jpg), QStringLiteral("ProgId"),
+                            QStringLiteral("AppX.Photos"), false));
+    QVERIFY(reg.writeString(MediaAssociation::userChoiceSubKey(jpg), QStringLiteral("Hash"),
+                            QStringLiteral("hash-123"), false));
+    QVERIFY(reg.writeString(MediaAssociation::userChoiceLatestSubKey(jpg), QStringLiteral("Hash"),
+                            QStringLiteral("latest-hash"), false));
+    QVERIFY(reg.writeString(MediaAssociation::userChoiceLatestProgIdSubKey(jpg),
+                            QStringLiteral("ProgId"), QStringLiteral("Applications\\Feel.exe"),
+                            false));
+
+    const QString backup = QDir(cfg.path()).filePath(QStringLiteral("media-association.json"));
+    MediaAssociation assoc(&reg, QStringLiteral("C:/Apps/Tender.exe"), backup);
+    QVERIFY(!MediaAssociation::defaultExtensions().contains(QStringLiteral(".ts")));
+    QVERIFY(MediaAssociation::defaultExtensions().contains(QStringLiteral(".webp")));
+    QCOMPARE(MediaAssociation::expectedCommand(QStringLiteral("C:/Apps/Tender.exe")),
+             QStringLiteral("\"C:\\Apps\\Tender.exe\" --feel-open \"%1\""));
+
+    MediaAssociationResult res = assoc.apply();
+    QVERIFY2(res.ok, qPrintable(res.error));
+    QCOMPARE(res.status, QStringLiteral("ok"));
+    QVERIFY(QFileInfo::exists(backup));
+    QString data;
+    QVERIFY(reg.readString(MediaAssociation::commandSubKey(), QString(), &data));
+    QCOMPARE(data, MediaAssociation::expectedCommand(QStringLiteral("C:/Apps/Tender.exe")));
+    for (const QString &ext : MediaAssociation::defaultExtensions()) {
+        QVERIFY2(reg.readString(MediaAssociation::extSubKey(ext), QString(), &data),
+                 qPrintable(ext));
+        QCOMPARE(data, MediaAssociation::progId());
+        QVERIFY2(!reg.keyExists(MediaAssociation::userChoiceSubKey(ext)), qPrintable(ext));
+        QVERIFY2(!reg.keyExists(MediaAssociation::userChoiceLatestSubKey(ext)), qPrintable(ext));
+    }
+    MediaAssociationResult probe = assoc.probe();
+    QVERIFY(probe.ok);
+    QCOMPARE(probe.status, QStringLiteral("ok"));
+
+    // User override reappears -> probe detects it; repair re-applies.
+    QVERIFY(reg.writeString(MediaAssociation::userChoiceSubKey(jpg), QStringLiteral("ProgId"),
+                            QStringLiteral("Other.App"), false));
+    QVERIFY(!assoc.probe().ok);
+    MediaAssociationResult repaired = assoc.reconcile(true);
+    QVERIFY(repaired.ok);
+    QCOMPARE(repaired.status, QStringLiteral("repaired"));
+    QVERIFY(!reg.keyExists(MediaAssociation::userChoiceSubKey(jpg)));
+
+    res = assoc.restore();
+    QVERIFY2(res.ok, qPrintable(res.error));
+    QCOMPARE(res.status, QStringLiteral("disabled"));
+    QVERIFY(!QFileInfo::exists(backup));
+    QVERIFY(reg.readString(MediaAssociation::extSubKey(jpg), QString(), &data));
+    QCOMPARE(data, QStringLiteral("AppX.Photos"));
+    QVERIFY(reg.readString(MediaAssociation::userChoiceSubKey(jpg), QStringLiteral("ProgId"),
+                           &data));
+    QCOMPARE(data, QStringLiteral("AppX.Photos"));
+    QVERIFY(reg.readString(MediaAssociation::userChoiceSubKey(jpg), QStringLiteral("Hash"),
+                           &data));
+    QCOMPARE(data, QStringLiteral("hash-123"));
+    QVERIFY(reg.readString(MediaAssociation::userChoiceLatestSubKey(jpg), QStringLiteral("Hash"),
+                           &data));
+    QCOMPARE(data, QStringLiteral("latest-hash"));
+    QVERIFY(reg.readString(MediaAssociation::userChoiceLatestProgIdSubKey(jpg),
+                           QStringLiteral("ProgId"), &data));
+    QCOMPARE(data, QStringLiteral("Applications\\Feel.exe"));
+    QVERIFY(!reg.keyExists(MediaAssociation::extSubKey(png)));
+    QVERIFY(!reg.keyExists(MediaAssociation::progIdKey()));
+    QCOMPARE(assoc.probe().status, QStringLiteral("disabled"));
+
+    // Second apply/restore cycle is clean.
+    QVERIFY(assoc.apply().ok);
+    QVERIFY(assoc.restore().ok);
+    QVERIFY(reg.readString(MediaAssociation::extSubKey(jpg), QString(), &data));
+    QCOMPARE(data, QStringLiteral("AppX.Photos"));
     qunsetenv("TENDER_CONFIG_DIR");
 }
 

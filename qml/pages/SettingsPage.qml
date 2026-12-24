@@ -1061,6 +1061,40 @@ Rectangle {
                 }
             }
 
+            ToggleRow {
+                label: "接管媒体文件打开（用 Feel 打开图片 / 视频 / 音频）"
+                checked: App.feelTakeoverEnabled
+                onToggled: (c) => App.setFeelTakeoverEnabled(c)
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "默认关闭。开启后双击常见图片 / 视频 / 音频文件由 Feel 打开：写入当前用户 ProgID 与扩展名关联并备份原默认，关闭开关或退出 Tender 时恢复。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Row {
+                spacing: 10
+                Button {
+                    text: "恢复原关联"
+                    buttonRole: 2
+                    enabled: App.feelTakeoverEnabled
+                    onClicked: App.restoreFeelTakeover()
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "状态：" + (App.feelTakeoverStatus === "ok" ? "已接管"
+                           : (App.feelTakeoverStatus === "repaired" ? "已接管（已修复）"
+                           : (App.feelTakeoverStatus === "failed" ? "未生效" : "未启用")))
+                    color: Expressive.contentVariantLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.caption.size
+                }
+            }
+
             // Mouse layer (custom cursor icons).
             Text {
                 text: "鼠标"

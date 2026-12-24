@@ -245,6 +245,10 @@ public:
     void setFeelDirectDelete(bool value);
     QStringList feelShortcuts() const;
     void setFeelShortcuts(const QStringList &entries);
+    bool feelTakeover() const;
+    void setFeelTakeover(bool value);
+    QString feelTakeoverStatus() const;
+    void setFeelTakeoverStatus(const QString &status);
 
     // Mouse layer (custom cursor icons)
     bool cursorCustom() const;
@@ -286,6 +290,7 @@ signals:
     void notifyTakeoverChanged();
     void usageEnabledChanged();
     void cursorChanged();
+    void feelTakeoverChanged();
     void folderHandlerChanged();
     void redirectWindowsChanged();
     void takeoverFileDialogsChanged();

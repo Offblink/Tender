@@ -71,6 +71,8 @@ set(APP_SOURCES
     src/shell/FeelPreviewItem.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
+    src/core/MediaAssociation.h
+    src/core/MediaAssociation.cpp
     src/core/FileShellWatcher.h
     src/core/FileShellWatcher.cpp
     src/core/ShellChangeWatcher.h
@@ -335,6 +337,7 @@ if(BUILD_TESTING)
         src/core/FeelThumbProvider.h src/core/FeelThumbProvider.cpp
         src/core/CursorService.h src/core/CursorService.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
+        src/core/MediaAssociation.h src/core/MediaAssociation.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp
         src/core/FileDialogWatcher.h src/core/FileDialogWatcher.cpp

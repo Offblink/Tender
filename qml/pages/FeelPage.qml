@@ -3513,6 +3513,50 @@ Rectangle {
                 }
 
                 Text {
+                    text: "媒体文件接管"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.titleMedium.size
+                    font.weight: 500
+                }
+
+                Row {
+                    spacing: 12
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 240
+                        text: "接管媒体文件打开（双击用 Feel 打开）"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                    }
+                    Toggle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: App.feelTakeoverEnabled
+                        onToggled: (c) => App.setFeelTakeoverEnabled(c)
+                    }
+                }
+
+                Row {
+                    spacing: 12
+                    Button {
+                        text: "恢复原关联"
+                        buttonRole: 0
+                        enabled: App.feelTakeoverEnabled
+                        onClicked: App.restoreFeelTakeover()
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "状态：" + (App.feelTakeoverStatus === "ok" ? "已接管"
+                               : (App.feelTakeoverStatus === "repaired" ? "已接管（已修复）"
+                               : (App.feelTakeoverStatus === "failed" ? "未生效" : "未启用")))
+                        color: Expressive.contentVariant
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+                }
+
+                Text {
                     text: "日志"
                     color: Expressive.content
                     font.family: Expressive.fontFamily

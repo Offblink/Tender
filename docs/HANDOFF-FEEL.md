@@ -2,6 +2,13 @@
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
+## 2026-12-24 第十轮（Feel 媒体文件接管开关）
+
+- 新增 `src/core/MediaAssociation.{h,cpp}`：HKCU `Software\Classes\.ext` 默认值 → `Tender.MediaFile`（`shell\open\command` = `"Tender.exe" --feel-open "%1"`）；删除 `.ext\OpenWithProgids` 之外同时删除 `FileExts\.ext\UserChoice` **和** `UserChoiceLatest`（本机 Win11 26300 两者都有），原值（含两者 ProgId/Hash）备份到 `<configDir>/media-association.json`，`restore()` 精确还原；不写 HKLM。扩展名覆盖 Feel §5.1 图片/视频/音频，**排除 `.ts`**（开发机上是 TypeScript）。
+- `Settings` 新增 `feel.takeover`（默认 false）与 `feel.takeoverStatus`；`ShellController` 暴露 `feelTakeoverEnabled/feelTakeoverStatus`、`setFeelTakeoverEnabled/reapplyFeelTakeover/restoreFeelTakeover`（均 `Q_INVOKABLE`），启动时按设置重新接管、退出时还原注册表并保留设置、10 分钟自检只检测不抢回用户手动改的默认应用。
+- 设置页两处入口：Tender 设置页「媒体查看器 · Feel」行下方（`ToggleRow` 接管媒体文件打开 + 状态 + 恢复原关联），Feel 设置页新增「媒体文件接管」区；`--no-folder-redirect` 下不写注册表（探针隔离）。
+- 验证：`TenderTests mediaAssociationApplyRestore` 用内存 registry 覆盖旧 `.jpg` 的 class default/UserChoice/UserChoiceLatest 备份→apply→probe→reconcile→restore 精确还原、`.png` 原本无键还原后无键、二次 apply/restore 干净；`Tender`/`TenderTests` 构建 + `ctest -R core` 通过；真实双击 e2e 留给用户复测。
+
 ## 2026-12-24 第九轮（用户反馈热修，2026-12-24）
 
 - **点击键帽无反应**：`FeelPage.qml` 的 `KeyCap` 组件里 `MouseArea.onClicked: clicked()` 调到了 MouseArea 自己的 `clicked` 信号（自调用，父组件信号从未发出）；改为 `keycap.clicked()`（与 ChipButton/StageAction 一致）。

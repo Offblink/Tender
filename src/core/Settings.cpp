@@ -1585,6 +1585,33 @@ void Settings::setFeelShortcuts(const QStringList &entries)
     m_settings.setValue(QStringLiteral("feel.shortcuts"), entries);
 }
 
+bool Settings::feelTakeover() const
+{
+    return m_settings.value(QStringLiteral("feel.takeover"), false).toBool();
+}
+
+void Settings::setFeelTakeover(bool value)
+{
+    if (feelTakeover() == value)
+        return;
+    m_settings.setValue(QStringLiteral("feel.takeover"), value);
+    emit feelTakeoverChanged();
+}
+
+QString Settings::feelTakeoverStatus() const
+{
+    return m_settings.value(QStringLiteral("feel.takeoverStatus"),
+                            QStringLiteral("disabled")).toString();
+}
+
+void Settings::setFeelTakeoverStatus(const QString &status)
+{
+    if (feelTakeoverStatus() == status)
+        return;
+    m_settings.setValue(QStringLiteral("feel.takeoverStatus"), status);
+    emit feelTakeoverChanged();
+}
+
 bool Settings::standbyEnabled() const
 {
     return m_settings.value(QStringLiteral("standby.enabled"), true).toBool();
