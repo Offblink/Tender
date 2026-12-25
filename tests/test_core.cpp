@@ -339,6 +339,7 @@ private slots:
     void feelThumbProviderLru();
     void feelLegacyFeelConfigMigration();
     void feelRenameReleasesMediaHandle();
+    void feelRotationFollowsContentAcrossMove();
     void mediaAssociationApplyRestore();
     void cursorStateMapping();
     void cursorSettingsAndProbe();
@@ -12028,6 +12029,56 @@ void TestCore::feelRenameReleasesMediaHandle()
     }
     // Engine released the handle: renaming back succeeds immediately.
     QVERIFY(QFile::rename(d.filePath(QStringLiteral("renamed.wav")), wavPath));
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelRotationFollowsContentAcrossMove()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    QTemporaryDir media;
+    QVERIFY(media.isValid());
+    const QDir d(media.path());
+    const QString first = d.filePath(QStringLiteral("photo.png"));
+    {
+        QImage img(64, 40, QImage::Format_ARGB32);
+        img.fill(Qt::blue);
+        QVERIFY(img.save(first));
+    }
+    {
+        Settings s;
+        FeelService feel(&s);
+        feel.openFile(first);
+        QTRY_VERIFY(!feel.loading());
+        QCOMPARE(feel.rotation(), 0);
+        feel.rotateRight();
+        QCOMPARE(feel.rotation(), 90);
+    }
+    // Move the file to a different folder/location and reopen it: rotation
+    // follows the content even though the path changed.
+    QVERIFY(d.mkpath(QStringLiteral("moved")));
+    const QString moved = d.filePath(QStringLiteral("moved/renamed_photo.png"));
+    QVERIFY(QFile::rename(first, moved));
+    {
+        Settings s;
+        FeelService feel(&s);
+        feel.openFile(moved);
+        QTRY_VERIFY(!feel.loading());
+        QCOMPARE(feel.rotation(), 90);
+        // Resetting to 0 clears the content-keyed record too.
+        feel.setRotation(0);
+        QCOMPARE(feel.rotation(), 0);
+    }
+    const QString copy = d.filePath(QStringLiteral("copy_of_photo.png"));
+    QVERIFY(QFile::copy(moved, copy));
+    {
+        Settings s;
+        FeelService feel(&s);
+        feel.openFile(copy);
+        QTRY_VERIFY(!feel.loading());
+        QCOMPARE(feel.rotation(), 0);
+    }
     qunsetenv("TENDER_CONFIG_DIR");
 }
 

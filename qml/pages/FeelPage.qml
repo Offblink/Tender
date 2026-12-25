@@ -354,7 +354,7 @@ Rectangle {
         if (page.renamingPath.length === 0)
             return
         var target = page.renamingPath
-        var name = page.renameDraft.trimmed()
+        var name = page.renameDraft.trim()
         var original = page.renameOriginal
         page.renamingPath = ""
         page.renameDraft = ""
@@ -1180,7 +1180,7 @@ Rectangle {
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.titleMedium.size
                     text: page.renameDraft
-                    onTextEdited: (value) => { page.renameDraft = value }
+                    onTextEdited: page.renameDraft = text
                     onActiveFocusChanged: if (!activeFocus && page.renamingPath === Feel.filePath)
                         page.commitRename()
                     Keys.onReturnPressed: page.commitRename()
@@ -2301,7 +2301,7 @@ Rectangle {
 
                 ListView {
                     id: bookmarkList
-                    visible: page.drawerTab === "bookmarks"
+                    visible: page.drawerTab === "bookmarks" && Feel.bookmarks.length > 0
                     width: parent.width
                     height: parent.height - 56
                     clip: true
@@ -2370,9 +2370,9 @@ Rectangle {
                 }
                 Text {
                     visible: page.drawerTab === "bookmarks" && Feel.bookmarks.length === 0
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: parent.top
-                    anchors.topMargin: 60
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    topPadding: 14
                     text: "暂无书签（按 B 添加）"
                     color: Expressive.contentVariant
                     font.family: Expressive.fontFamily
@@ -3062,7 +3062,7 @@ Rectangle {
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.bodyMedium.size
                                 text: page.renameDraft
-                                onTextEdited: (value) => { page.renameDraft = value }
+                                onTextEdited: page.renameDraft = text
                                 onActiveFocusChanged: if (!activeFocus && page.renamingPath === modelData.path)
                                     page.commitRename()
                                 Keys.onReturnPressed: page.commitRename()
@@ -3940,7 +3940,7 @@ Rectangle {
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.bodyMedium.size
                         text: page.bookmarkLabel
-                        onTextEdited: (value) => { page.bookmarkLabel = value }
+                        onTextEdited: page.bookmarkLabel = text
                         Keys.onPressed: (event) => {
                             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                                 page.saveBookmark()

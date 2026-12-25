@@ -37,6 +37,27 @@
 
 namespace {
 
+/// Cheap content identity: size + SHA1 of first/last 64 KiB. Used as a
+/// fallback for per-file state (rotation) when the file moved elsewhere.
+QString feelContentSignature(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    const qint64 size = file.size();
+    if (size <= 0)
+        return QString();
+    constexpr qint64 kChunk = 64 * 1024;
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData(QByteArray::number(size));
+    hash.addData(file.read(qMin(kChunk, size)));
+    if (size > kChunk) {
+        if (file.seek(qMax<qint64>(kChunk, size - kChunk)))
+            hash.addData(file.read(kChunk));
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
 const QStringList &imageExtensions()
 {
     static const QStringList list = {
@@ -562,8 +583,12 @@ void FeelService::setRotationInternal(int degrees)
     if (normalized == m_rotation)
         return;
     m_rotation = normalized;
-    if (m_store && !m_filePath.isEmpty())
+    if (m_store && !m_filePath.isEmpty()) {
         m_store->setRotation(m_filePath, normalized);
+        const QString sig = feelContentSignature(m_filePath);
+        if (!sig.isEmpty())
+            m_store->setRotationByContent(sig, normalized);
+    }
     emit rotationChanged();
 }
 
@@ -790,7 +815,22 @@ void FeelService::setCurrentFile(const QString &path)
     const bool hadZoom = !qFuzzyCompare(m_zoom, 1.0);
     const int oldRotation = m_rotation;
     m_zoom = 1.0;
-    m_rotation = (m_store && !norm.isEmpty()) ? m_store->rotation(norm) : 0;
+    m_rotation = 0;
+    if (m_store && !norm.isEmpty()) {
+        m_rotation = m_store->rotation(norm);
+        if (m_rotation == 0) {
+            // The file may have moved to another folder/location since its
+            // rotation was saved — fall back to its content identity.
+            const QString sig = feelContentSignature(norm);
+            if (!sig.isEmpty()) {
+                const int byContent = m_store->rotationByContent(sig);
+                if (byContent != 0) {
+                    m_rotation = byContent;
+                    m_store->setRotation(norm, byContent);
+                }
+            }
+        }
+    }
     m_imageFallbackPath.clear();
     if (m_mediaKind == QStringLiteral("image") && !norm.isEmpty() && !qtCanDecodeImage(norm)) {
         const QFileInfo fi(norm);

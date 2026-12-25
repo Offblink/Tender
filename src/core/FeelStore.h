@@ -26,6 +26,10 @@ public:
 
     int rotation(const QString &path) const;
     bool setRotation(const QString &path, int degrees);
+    /// Content-keyed rotation ("sha1:<sig>" rows inside the same rotation table)
+    /// so a file keeps its rotation after moving to another folder/location.
+    int rotationByContent(const QString &signature) const;
+    bool setRotationByContent(const QString &signature, int degrees);
 
     QVariantList bookmarks(const QString &path) const;
     qint64 addBookmark(const QString &path, qint64 posMs, const QString &label);

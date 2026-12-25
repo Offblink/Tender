@@ -2,6 +2,14 @@
 
 权威规格：`docs/SPEC-FEEL.md`。本文件记录当前真实状态、未提交 WIP、已完成/未完成项与验证配方。
 
+## 2026-12-25 第十一轮（e2e 遗留问题：重命名 / 抽屉 tab / 旋转跨存储位置）
+
+- **重命名回车/点空白/切页全部失效（根因）**：① `commitRename()` 的 `page.renameDraft.trimmed()` 不是 JS 字符串方法（QML 只有 `trim()`），每次提交抛 TypeError → Enter、点空白、点 tab（`setSection` 先调 `commitRename`）全部中断；② `TextInput.onTextEdited: (value) => ...` 误以为 `textEdited` 有参数（Qt 6.8 `textEdited()` 无参），`value` 为 `undefined` → `Cannot assign [undefined] to QString`，`renameDraft` 停在原文件名。改为 `onTextEdited: page.renameDraft = text`（标题/卡片）与 `page.bookmarkLabel = text`（书签对话框同样中招），`trimmed()` → `trim()`。e2e：右键重命名→改字→Enter 落盘 `IQDiary→Q2`（feel.log 有「重命名」行）；改字→点空白 → `Z3`；改字→点「播放」tab → 提交并切页；Esc 取消保留原名。
+- **抽屉 tab 点击无响应（根因）**：书签空态 `Text` 在 `Column` 里用了 `anchors.top/anchors.topMargin`，Qt 警告「QML Column: Cannot specify top ... Column will not function」→ Column 失效、`bookmarkList` 跑到 y=0 盖住顶部 tab 行（ListView 吃点击，hover 仍透传到 tab）。改为 `bookmarkList.visible: drawerTab === "bookmarks" && Feel.bookmarks.length > 0`，空态 Text 去 anchors（`width: parent.width; horizontalAlignment: Text.AlignHCenter; topPadding: 14`）。e2e：播放列表→书签→文件信息（显示 文件名/路径/文件夹/大小/类型/修改时间/分辨率）→播放列表 四步全通；关闭按钮正常；stderr 零 QML 警告。
+- **旋转跨存储位置持久化**：原先只按绝对路径写 `feel.db rotation` 表（同路径重启保持；外部移动/改名后丢失）。新增内容键 `sha1:<hex>`（大小 + 首/尾 64 KiB 的 SHA1）写入同一 rotation 表；`setCurrentFile` 路径查不到时回退内容键并回填新路径行；重置为 0 同时清内容键。e2e：`sample.png` 旋转 90°（DB 写 path 行 + `sha1:` 行）→ 退出 → 移到 `lib6-moved/renamed.png` → 同配置重开仍 90° 且回填新路径行。单测 `feelRotationFollowsContentAcrossMove`（移动保持、重置清内容键、同内容副本不复活）。注意：跨配置目录（不同 `TENDER_CONFIG_DIR`/换机器）仍需带走 `feel.db`。
+- **其他 e2e**：悬停进度条预览（`video_long.mp4` 20s 暂停 0:05 悬停 → 180×132 预览小窗非黑）；长按 → 280ms 后 `feel.log`「临时倍速 2x」、松开恢复 1.0×；右键菜单打开/重命名可用；图片旋转按钮（x≈238）与 Ctrl+R 均可；帮助页/设置页正常；`ctest -R core`（含新单测）通过。
+- **仍剩**：`openWith` 二实例真机 E2E（用户 dist 实例占着单实例名，未做）、M5 全量媒体矩阵/性能/旧 feel.db 导入验收、README 更新；书签非空时行点击/删除未前台 e2e。
+
 ## 2026-12-24 第十轮（Feel 媒体文件接管开关）
 
 - 新增 `src/core/MediaAssociation.{h,cpp}`：HKCU `Software\Classes\.ext` 默认值 → `Tender.MediaFile`（`shell\open\command` = `"Tender.exe" --feel-open "%1"`）；删除 `.ext\OpenWithProgids` 之外同时删除 `FileExts\.ext\UserChoice` **和** `UserChoiceLatest`（本机 Win11 26300 两者都有），原值（含两者 ProgId/Hash）备份到 `<configDir>/media-association.json`，`restore()` 精确还原；不写 HKLM。扩展名覆盖 Feel §5.1 图片/视频/音频，**排除 `.ts`**（开发机上是 TypeScript）。
@@ -55,7 +63,7 @@
 - **后续热修（06:5x，未前台验证；用户复测仍无效 → 见下方「⚠️ 未解决」）**：重命名输入焦点逻辑原挂在 TextInput 自己的 `onVisibleChanged` 上（TextInput 自身 `visible` 从不变化 → 从未 `forceActiveFocus`，回车/点空白无响应、`renameInputItem` 为空/陈旧）；改为挂在包裹 Rectangle（`cardRenameBox` / `titleRenameBox`）的 `onVisibleChanged` 上（与资源管理器一致），隐藏时清理 `renameInputItem`；`renameCancelArea` 命中检测加 try/catch；播放页标题改名的点击提交遮罩从 page 根 z90 移入 playSection z15（低于 drawer z30，不再吞抽屉 tab 点击）；抽屉滚轮吞掉从 `acceptedButtons: Qt.NoButton` MouseArea 改为 `WheelHandler`；卡片点击/marquee 按下兜底先提交改名。dist sha256 = `FC37EC24D5A3CB7ED4B8560613B1CC7AA7FC680B22FEEB71FF83BC051BAADAC4`（PID 4668）。
 - **验证**：`cmake --build --preset windows-msvc-release --target Tender TenderTests` 成功；`ctest --preset windows-msvc-release -R core` 通过（43.4s）；Feel 单测 4 项通过；引擎切换探针 6/6；dist 已部署，build/dist sha256 = `E61721E237D438CB5D64A1B9872B5B20819BB83890F2C458BD84E23BC4D39DD8`；提交 `fd96500` 已推 origin/main。
 
-## ⚠️ 未解决（2026-12-24 第七轮反馈：用户实测仍坏，下次用户不在时自己做 e2e）
+## ⚠️ 未解决（2026-12-24 第七轮反馈；**2026-12-25 第十一轮已定位并修复，见文首**）
 
 **状态：第七轮两次修复均未生效（6ff/hotfix `7a02934` 后用户复测：问题照旧）。不要再按旧假设改；下一轮必须先在本机真的驱动界面复现。**
 

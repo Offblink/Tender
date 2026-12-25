@@ -174,6 +174,53 @@ bool FeelStore::setRotation(const QString &path, int degrees)
     return q.exec();
 }
 
+namespace {
+QString contentRotationKey(const QString &signature)
+{
+    const QString sig = signature.trimmed().toLower();
+    if (sig.isEmpty())
+        return QString();
+    return QStringLiteral("sha1:") + sig;
+}
+} // namespace
+
+int FeelStore::rotationByContent(const QString &signature) const
+{
+    const QString key = contentRotationKey(signature);
+    if (!m_db.isOpen() || key.isEmpty())
+        return 0;
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("SELECT degrees FROM rotation WHERE path = ? LIMIT 1"));
+    q.addBindValue(key);
+    if (q.exec() && q.next()) {
+        int d = q.value(0).toInt() % 360;
+        if (d < 0)
+            d += 360;
+        return d;
+    }
+    return 0;
+}
+
+bool FeelStore::setRotationByContent(const QString &signature, int degrees)
+{
+    const QString key = contentRotationKey(signature);
+    if (!m_db.isOpen() || key.isEmpty())
+        return false;
+    int normalized = degrees % 360;
+    if (normalized < 0)
+        normalized += 360;
+    QSqlQuery q(m_db);
+    if (normalized == 0) {
+        q.prepare(QStringLiteral("DELETE FROM rotation WHERE path = ?"));
+        q.addBindValue(key);
+    } else {
+        q.prepare(QStringLiteral("INSERT OR REPLACE INTO rotation(path, degrees) VALUES(?, ?)"));
+        q.addBindValue(key);
+        q.addBindValue(normalized);
+    }
+    return q.exec();
+}
+
 QVariantList FeelStore::bookmarks(const QString &path) const
 {
     QVariantList out;
