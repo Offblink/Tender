@@ -22,6 +22,7 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 - **附近传输**：设置 → 附近传输开启后，从开始屏卡片通过临时热点 + BLE / 局域网发现收发文件，支持断点续传，结束后自动恢复原热点与 Wi-Fi；设置页只放开关，配对 / 信任设备 / 进度在页内管理。
 - **离开一下（Away）**：开始屏卡片启用后，已信任设备可在你离开时发送请求，由本地 OpenAI 兼容 LLM Agent 调用文件工具（移动 / 复制 / 重命名 / 删除 / 搜索等）；默认写前备份、删除进回收站并记录审计日志，返回一句话摘要；API 可填本地端点完全离线。
 - **自定义光标 / 放大镜**：设置 → 鼠标可启用 16 状态 Glass/Neon 自绘光标（SetSystemCursor，崩溃标记与一键恢复 Windows 光标）；按住 Ctrl 约 220 ms 临时放大光标附近（30fps，可调倍率 / 尺寸 / 偏移）。
+- **待机（屏保）**：闲置达到设定时间（默认 180 秒）或按 Win+Shift+L / 托盘菜单进入纯黑待机画面，只显示时间、日期与唤醒提示；移动鼠标、点击或按任意键立即唤醒。全屏应用、录屏 / 截屏遮罩、铜雀锁定与离开一下活动期间自动跳过；启动时关闭旧式 Windows 黑屏屏保，退出时恢复。
 - **低电量接管**：设置 → 电池开启后接管 Windows 低电量通知，弹出 Tender 电池卡片与专属铃声并写入通知历史；接管期间关闭系统低电量通知，退出或关闭后恢复（关键电量与自动休眠不改）。
 - **Picker IPC**：本机 `Tender.Picker.v1`（QLocalServer）允许第三方应用（如 Breezer 浏览器）调用 Tender 文件选择器，支持打开 / 保存 / 选文件夹与多选打开（上限 100 项）。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
@@ -153,9 +154,9 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 |---|---|---|
 | ![通知卡片](docs/shots/notification.png) | ![Win+R 运行框](docs/shots/run.png) | <img src="docs/shots/notification_center.png" width="200" alt="通知中心"> |
 
-| 上手指南 | 离开一下 |
-|---|---|
-| ![上手指南](docs/shots/help.png) | ![离开一下](docs/shots/away.png) |
+| 上手指南 | 离开一下 | 待机（屏保） |
+|---|---|---|
+| ![上手指南](docs/shots/help.png) | ![离开一下](docs/shots/away.png) | <img src="docs/shots/standby.png" width="360" alt="待机"> |
 
 ## 参考项目
 
