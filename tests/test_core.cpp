@@ -4420,6 +4420,77 @@ void TestCore::filePickerApiGeneralization()
         picker.setFileName(QStringLiteral("bad|name"));
         QVERIFY(!picker.confirmEnabled());
         picker.cancel();
+
+        // Multi-select in open mode: Ctrl toggles, Shift selects a range from
+        // the anchor, Ctrl+A selects every allowed file, and accept reports
+        // the selected paths in display order via pickedMany().
+        auto writeFile = [&dataDir](const QString &name) {
+            QFile f(QDir(dataDir.path()).filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+            f.close();
+        };
+        writeFile(QStringLiteral("m1.txt"));
+        writeFile(QStringLiteral("m2.txt"));
+        writeFile(QStringLiteral("m3.txt"));
+        writeFile(QStringLiteral("m4.png"));
+        QSignalSpy manySpy(&picker, &FilePickerService::pickedMany);
+        picker.open(QStringLiteral("openFile"), QStringLiteral("*.txt"), dir, QString(),
+                    QString(), QString(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        auto *multiModel = qobject_cast<FileListModel *>(picker.model());
+        QVERIFY(multiModel);
+        QCOMPARE(multiModel->count(), 3);
+        QVERIFY(picker.multi());
+        auto rowFor = [multiModel](const QString &name) {
+            for (int r = 0; r < multiModel->count(); ++r) {
+                if (multiModel->index(r, 0).data(FileListModel::NameRole).toString() == name)
+                    return r;
+            }
+            return -1;
+        };
+        const int mr1 = rowFor(QStringLiteral("m1.txt"));
+        const int mr2 = rowFor(QStringLiteral("m2.txt"));
+        const int mr3 = rowFor(QStringLiteral("m3.txt"));
+        QVERIFY(mr1 >= 0 && mr2 >= 0 && mr3 >= 0);
+        picker.selectRow(mr1, false, false);
+        picker.selectRow(mr2, true, false);
+        QCOMPARE(picker.selectedCount(), 2);
+        picker.selectRow(mr3, false, true);
+        QCOMPARE(picker.selectedPathsOrdered().size(), 3);
+        QCOMPARE(picker.primaryText(), QStringLiteral("打开 3 项"));
+        QVERIFY(picker.confirmEnabled());
+        picker.accept();
+        QCOMPARE(manySpy.count(), 1);
+        const QStringList pickedPaths = manySpy.at(0).at(0).toStringList();
+        QCOMPARE(pickedPaths.size(), 3);
+        QCOMPARE(pickedPaths.at(0),
+                 QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("m1.txt"))));
+        QCOMPARE(pickedPaths.at(1),
+                 QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("m2.txt"))));
+        QCOMPARE(pickedPaths.at(2),
+                 QDir::toNativeSeparators(QDir(dir).filePath(QStringLiteral("m3.txt"))));
+
+        picker.open(QStringLiteral("openFile"), QStringLiteral("*.txt"), dir, QString(),
+                    QString(), QString(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        picker.selectAll();
+        QCOMPARE(picker.selectedPathsOrdered().size(), 3);
+        picker.selectRow(mr2, true, false);
+        QCOMPARE(picker.selectedPathsOrdered().size(), 2);
+        picker.clearSelection();
+        QVERIFY(!picker.confirmEnabled());
+        picker.cancel();
+
+        // Save / folder modes ignore multi (single selection semantics).
+        picker.open(QStringLiteral("saveFile"), QStringLiteral("*.txt"), dir,
+                    QStringLiteral("out.txt"), QString(), QString(), true);
+        QVERIFY(!picker.multi());
+        picker.cancel();
+        picker.open(QStringLiteral("pickFolder"), QString(), dir, QString(), QString(),
+                    QString(), true);
+        QVERIFY(!picker.multi());
+        picker.cancel();
     }
     if (SUCCEEDED(comHr))
         CoUninitialize();
@@ -4471,9 +4542,32 @@ void TestCore::pickerIpcProtocolAndService()
         QVERIFY(expectInvalid(bad));
     }
     {
+        // multi is only valid for open mode (current req is pickFolder).
         QJsonObject bad = req;
         bad.insert(QStringLiteral("multi"), true);
         QVERIFY(expectInvalid(bad));
+        QJsonObject saveMulti = req;
+        saveMulti.insert(QStringLiteral("mode"), QStringLiteral("save"));
+        saveMulti.insert(QStringLiteral("multi"), true);
+        QVERIFY(expectInvalid(saveMulti));
+        QJsonObject nonBool = req;
+        nonBool.insert(QStringLiteral("mode"), QStringLiteral("open"));
+        nonBool.insert(QStringLiteral("multi"), QStringLiteral("yes"));
+        QVERIFY(expectInvalid(nonBool));
+    }
+    {
+        QJsonObject multiReq = req;
+        multiReq.insert(QStringLiteral("mode"), QStringLiteral("open"));
+        multiReq.insert(QStringLiteral("multi"), true);
+        PickerIpcRequest parsedMulti;
+        QString multiErr;
+        QVERIFY2(PickerIpcService::parseRequest(multiReq, &parsedMulti, &multiErr),
+                 qPrintable(multiErr));
+        QVERIFY(parsedMulti.multi);
+        QCOMPARE(parsedMulti.mode, QStringLiteral("open"));
+        multiReq.insert(QStringLiteral("multi"), false);
+        QVERIFY(PickerIpcService::parseRequest(multiReq, &parsedMulti, &multiErr));
+        QVERIFY(!parsedMulti.multi);
     }
     {
         QJsonObject bad = req;
@@ -4488,6 +4582,14 @@ void TestCore::pickerIpcProtocolAndService()
     QCOMPARE(resp.value(QStringLiteral("paths")).toArray().size(), 1);
     QCOMPARE(resp.value(QStringLiteral("paths")).toArray().at(0).toString(),
              QDir::toNativeSeparators(QStringLiteral("C:/tmp/a.txt")));
+    const QJsonObject multiResp = PickerIpcService::makeResponse(
+        QStringLiteral("req-m"), QStringLiteral("ok"),
+        {QStringLiteral("C:/tmp/a.txt"), QStringLiteral("C:/tmp/b.txt")}, QString());
+    QCOMPARE(multiResp.value(QStringLiteral("paths")).toArray().size(), 2);
+    QCOMPARE(multiResp.value(QStringLiteral("paths")).toArray().at(0).toString(),
+             QDir::toNativeSeparators(QStringLiteral("C:/tmp/a.txt")));
+    QCOMPARE(multiResp.value(QStringLiteral("paths")).toArray().at(1).toString(),
+             QDir::toNativeSeparators(QStringLiteral("C:/tmp/b.txt")));
 
     // Live request/response over a local socket (unique name; never touches
     // the real Tender.Picker.v1 endpoint).

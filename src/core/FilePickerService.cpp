@@ -645,6 +645,21 @@ QString FilePickerService::selectedPath() const
     return *selected.constBegin();
 }
 
+QStringList FilePickerService::selectedPathsOrdered() const
+{
+    QStringList out;
+    if (!m_multi)
+        return out;
+    const QSet<QString> selected = m_model.selectedPaths();
+    if (selected.isEmpty())
+        return out;
+    for (const FileEntry &e : m_model.entries()) {
+        if (selected.contains(e.path) && !e.isDir && entrySelectable(e))
+            out.append(e.path);
+    }
+    return out;
+}
+
 void FilePickerService::setFileName(const QString &name)
 {
     if (m_fileName == name)
@@ -686,6 +701,10 @@ QString FilePickerService::confirmPath() const
 {
     if (!m_active || recycleView())
         return {};
+    if (m_multi) {
+        const QStringList paths = selectedPathsOrdered();
+        return paths.isEmpty() ? QString() : paths.first();
+    }
     if (m_mode == QStringLiteral("saveFile"))
         return saveFilePath();
     if (m_mode == QStringLiteral("pickFolder")) {
@@ -730,6 +749,8 @@ QString FilePickerService::statusText() const
     QString text = QStringLiteral("%1 项").arg(m_model.count());
     if (m_model.selectedCount() > 0)
         text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
+    if (m_multi)
+        text += QStringLiteral(" · Ctrl/Shift 多选，Ctrl+A 全选");
     return text;
 }
 
@@ -934,12 +955,15 @@ void FilePickerService::recordHistory(const QString &path)
 
 void FilePickerService::open(const QString &mode, const QString &filter, const QString &startDir,
                              const QString &suggestedName, const QString &title,
-                             const QString &defaultExtension)
+                             const QString &defaultExtension, bool multi)
 {
     const QStringList modes = validModes();
     m_mode = modes.contains(mode) ? mode : QStringLiteral("openFile");
     m_filter = filter.trimmed();
     m_titleOverride = title.trimmed();
+    m_multi = multi && m_mode != QStringLiteral("saveFile")
+        && m_mode != QStringLiteral("pickFolder");
+    m_anchorRow = -1;
     m_saveExtensions.clear();
     m_saveAnyExtension = false;
     m_defaultExtension = QStringLiteral("png");
@@ -1092,6 +1116,19 @@ void FilePickerService::accept()
 {
     if (!m_active)
         return;
+    if (m_multi) {
+        const QStringList paths = selectedPathsOrdered();
+        if (paths.isEmpty())
+            return;
+        if (m_historyFirst)
+            recordHistory(paths.first());
+        m_active = false;
+        m_requestId.fetch_add(1);
+        setLoading(false);
+        emit activeChanged();
+        emit pickedMany(paths);
+        return;
+    }
     const QString p = confirmPath();
     if (p.isEmpty())
         return;
@@ -1126,6 +1163,7 @@ void FilePickerService::loadDirectory(const QString &target, HistoryMode mode,
     }
     if (target != previous) {
         m_path = target;
+        m_anchorRow = -1;
         m_model.clear();
         m_selectedPath.clear();
         emit pathChanged();
@@ -1242,17 +1280,31 @@ void FilePickerService::refresh()
 
 void FilePickerService::selectRow(int row, bool ctrl, bool shift)
 {
-    Q_UNUSED(ctrl);
-    Q_UNUSED(shift);
     const FileEntry *entry = m_model.entryAt(row);
     if (!entry)
         return;
     if (recycleView() || !entrySelectable(*entry))
         return;
-    m_model.selectOnly(row);
+    if (!m_multi) {
+        m_model.selectOnly(row);
+        m_selectedPath = selectedPath();
+        if (m_mode == QStringLiteral("saveFile") && !entry->isDir)
+            setFileName(QFileInfo(entry->path).fileName());
+        emit selectionChanged();
+        return;
+    }
+    if (shift) {
+        if (m_anchorRow >= 0)
+            m_model.selectRange(m_anchorRow, row, true);
+        else
+            m_model.selectOnly(row);
+    } else if (ctrl) {
+        m_model.toggleSelection(row);
+    } else {
+        m_model.selectOnly(row);
+        m_anchorRow = row;
+    }
     m_selectedPath = selectedPath();
-    if (m_mode == QStringLiteral("saveFile") && !entry->isDir)
-        setFileName(QFileInfo(entry->path).fileName());
     emit selectionChanged();
 }
 
@@ -1267,6 +1319,10 @@ void FilePickerService::activateRow(int row)
     }
     if (recycleView() || !entrySelectable(*entry))
         return;
+    if (m_multi && m_model.isSelected(row) && !selectedPathsOrdered().isEmpty()) {
+        accept();
+        return;
+    }
     m_model.selectOnly(row);
     m_selectedPath = selectedPath();
     if (m_mode == QStringLiteral("saveFile"))
@@ -1277,12 +1333,22 @@ void FilePickerService::activateRow(int row)
 
 void FilePickerService::clearSelection()
 {
+    m_anchorRow = -1;
     m_model.clearSelection();
 }
 
 void FilePickerService::selectAll()
 {
-    // Picker selection is single-item; no multi-select.
+    if (!m_active || !m_multi || m_mode == QStringLiteral("saveFile")
+        || m_mode == QStringLiteral("pickFolder"))
+        return;
+    QStringList paths;
+    for (const FileEntry &e : m_model.entries()) {
+        if (!e.isDir && entrySelectable(e))
+            paths.append(e.path);
+    }
+    if (!paths.isEmpty())
+        m_model.selectPaths(paths);
 }
 
 void FilePickerService::setSortKey(const QString &key)
@@ -1352,6 +1418,7 @@ void FilePickerService::applyScanResult(int requestId, const QString &path,
     applyFilterAndSort(entries);
     m_model.setEntries(std::move(entries));
     m_model.clearSelection();
+    m_anchorRow = -1;
     if (!selectNames.isEmpty())
         m_model.selectPaths(selectNames);
     m_selectedPath = selectedPath();

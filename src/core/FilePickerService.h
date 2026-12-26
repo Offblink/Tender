@@ -29,7 +29,8 @@ class FilePickerService : public QObject
     Q_PROPERTY(QVariantList filterPresets READ filterPresets NOTIFY modeChanged)
     Q_PROPERTY(QString filterHint READ filterHint NOTIFY modeChanged)
     Q_PROPERTY(QString title READ title NOTIFY modeChanged)
-    Q_PROPERTY(QString primaryText READ primaryText NOTIFY modeChanged)
+    Q_PROPERTY(bool multi READ multi NOTIFY modeChanged)
+    Q_PROPERTY(QString primaryText READ primaryText NOTIFY selectionChanged)
     Q_PROPERTY(QString fileName READ fileName WRITE setFileName NOTIFY fileNameChanged)
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
     Q_PROPERTY(bool recycleView READ recycleView NOTIFY pathChanged)
@@ -100,7 +101,16 @@ public:
             return QStringLiteral("打开方式");
         return m_titleOverride.isEmpty() ? titleForMode(m_mode) : m_titleOverride;
     }
-    QString primaryText() const { return primaryTextForMode(m_mode); }
+    bool multi() const { return m_multi; }
+    QString primaryText() const
+    {
+        if (m_multi) {
+            const int n = selectedPathsOrdered().size();
+            if (n > 1)
+                return QStringLiteral("打开 %1 项").arg(n);
+        }
+        return primaryTextForMode(m_mode);
+    }
     QString fileName() const { return m_fileName; }
     Q_INVOKABLE void setFileName(const QString &name);
     QString saveFilePath() const;
@@ -118,6 +128,7 @@ public:
     bool canUp() const;
     int selectedCount() const { return m_model.selectedCount(); }
     QString selectedPath() const;
+    QStringList selectedPathsOrdered() const;
     bool confirmEnabled() const;
     QVariantMap preview() const { return m_preview; }
     QString statusText() const;
@@ -128,7 +139,8 @@ public:
                           const QString &startDir = QString(),
                           const QString &suggestedName = QString(),
                           const QString &title = QString(),
-                          const QString &defaultExtension = QString());
+                          const QString &defaultExtension = QString(),
+                          bool multi = false);
     Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void showBrowser();
     Q_INVOKABLE void showHistory();
@@ -156,6 +168,7 @@ public:
 
 signals:
     void picked(const QString &path);
+    void pickedMany(const QStringList &paths);
     void cancelled();
     void activeChanged();
     void viewChanged();
@@ -207,6 +220,8 @@ private:
     QString m_selectedPath;
     QVariantMap m_preview;
     bool m_active = false;
+    bool m_multi = false;
+    int m_anchorRow = -1;
     bool m_loading = false;
     bool m_historyFirst = false;
     QString m_view = QStringLiteral("browse");

@@ -207,8 +207,15 @@ bool PickerIpcService::parseRequest(const QJsonObject &obj, PickerIpcRequest *ou
     const QString mode = normalizeMode(obj.value(QStringLiteral("mode")).toString());
     if (mode.isEmpty())
         return fail(QStringLiteral("unsupported mode"));
-    if (obj.value(QStringLiteral("multi")).toBool(false))
-        return fail(QStringLiteral("multi-select is not supported"));
+    bool multi = false;
+    const QJsonValue multiVal = obj.value(QStringLiteral("multi"));
+    if (!multiVal.isUndefined() && !multiVal.isNull()) {
+        if (!multiVal.isBool())
+            return fail(QStringLiteral("invalid field type"));
+        multi = multiVal.toBool();
+    }
+    if (multi && mode != QLatin1String("open"))
+        return fail(QStringLiteral("multi-select is only supported in open mode"));
 
     auto bounded = [](const QJsonObject &o, const QString &key, int maxLen,
                       QString *target) -> bool {
@@ -258,7 +265,7 @@ bool PickerIpcService::parseRequest(const QJsonObject &obj, PickerIpcRequest *ou
                 req.ownerRect = QRect(x, y, w, h);
         }
     }
-    req.multi = false;
+    req.multi = multi;
     *out = req;
     if (error)
         error->clear();

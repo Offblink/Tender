@@ -1462,6 +1462,12 @@ Window {
         }
     }
     Shortcut {
+        sequence: "Ctrl+A"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.multi
+            && !filterInput.activeFocus
+        onActivated: Picker.selectAll()
+    }
+    Shortcut {
         sequence: "Esc"
         enabled: !win.menuOpen
         onActivated: {

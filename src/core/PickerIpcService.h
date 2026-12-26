@@ -37,6 +37,8 @@ class PickerIpcService : public QObject
 {
     Q_OBJECT
 public:
+    static constexpr int MaxMultiPaths = 100;
+
     explicit PickerIpcService(QObject *parent = nullptr);
     ~PickerIpcService() override;
 

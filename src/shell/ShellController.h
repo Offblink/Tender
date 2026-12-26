@@ -698,8 +698,10 @@ private:
                             const QString &suggestedName = QString(),
                             const QRect &ownerRect = QRect(),
                             const QString &title = QString(),
-                            const QString &defaultExtension = QString());
+                            const QString &defaultExtension = QString(),
+                            bool multi = false);
     void handlePickerResult(bool accepted, const QString &path);
+    void handlePickerResultMany(const QStringList &paths);
     void handlePickerIpcRequest(const PickerIpcRequest &request);
     void updateShellWatcher();
     void updateDialogWatcher();
@@ -844,6 +846,7 @@ private:
     void restoreWindowsScreensaver();
     QString m_pickerRequester;
     QString m_pickerContext;
+    bool m_pickerMulti = false;
     quintptr m_externalDialogHwnd = 0;
     quint32 m_externalDialogPid = 0;
     QString m_externalDialogKind;

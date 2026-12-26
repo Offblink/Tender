@@ -5,7 +5,7 @@
 - 实现：Tender `src/core/PickerIpcService.{h,cpp}`、`src/core/FilePickerService.{h,cpp}`、`src/shell/ShellController.cpp`
 - 参考客户端：Breezer `src/core/TenderPickerClient.{h,cpp}`、`src/shell/ShellController.cpp`
 - 范围：只覆盖调用方自己的选择器调用；**不支持 WebView2 网页 `<input type=file>` 等系统/WebView 自带选择器**。
-- 版本：`v = 1`。多选（`multi:true`）v1 明确不支持。
+- 版本：`v = 1`。`open` 模式支持多选（`multi:true`，最多 100 个路径）；`save` / `folder` 仍为单选。
 
 ## 1. 传输与端点
 
@@ -45,7 +45,7 @@
 | `startDir` | string | 否 | 起始目录；最长 1024；必须是已存在的目录，否则回退到 Tender 上次选择目录 / 用户主目录 |
 | `suggestedName` | string | 否 | **仅 `save` 模式**：文件名输入框的预填值；最长 260；建议带扩展名（如 `pic.png`） |
 | `defaultExt` | string | 否 | **仅 `save` 模式**：文件名缺扩展名时补的扩展名（不带点，如 `png`）；最长 32 |
-| `multi` | bool | 否 | v1 必须是 `false` 或省略；传 `true` 返回 `error`（`multi-select is not supported`） |
+| `multi` | bool | 否 | 仅 `mode=open` 支持 `true`（多选，最多 100 个）；`save` / `folder` 传 `true` 返回 `error`（`multi-select is only supported in open mode`）；非 bool 返回 `error`（`invalid field type`）；默认 `false` |
 | `requester` | string | 否 | 调用方标识（诊断用，如 `breezer`）；最长 128 |
 | `ownerHwnd` | string 或 number | 否 | 调用方主窗口 HWND；**推荐用十进制字符串**（避免 JSON number 精度问题）；仅用于完成后 `SetForegroundWindow` 归还前台，不改变模态性 |
 | `ownerRect` | array[4] | 否 | `[x, y, w, h]`，调用方窗口的 **Qt 逻辑坐标**（不是物理像素；150% DPI 下逻辑 ×1.5 = 物理）；`w>0 && h>0` 才生效；用于选屏 + 以调用方窗口中心居中 + clamp 到该屏 `availableGeometry`；省略则居中主屏 |
@@ -64,11 +64,18 @@
 
 ### 2.2 三种 `mode` 的行为
 
-| mode | 默认标题 | 确认按钮 | 结果 `paths[0]` |
+| mode | 默认标题 | 确认按钮 | 结果 `paths` |
 |---|---|---|---|
-| `open` | 选择文件 | 打开 | 用户选中的文件完整路径 |
+| `open` | 选择文件 | 打开（多选时「打开 N 项」） | 用户选中的文件完整路径；`multi:true` 时为 1..N 个 |
 | `folder` | 选择文件夹 | 选择此文件夹 | 选中的子文件夹；未选子项则为当前浏览目录 |
 | `save` | 保存文件 | 保存 | 当前目录 + 文件名（缺扩展名时按规则补 `defaultExt`） |
+
+**`multi:true`（仅 `open`）细则**
+
+- 选择器支持 Ctrl 点击切换、Shift 点击范围选择、Ctrl+A 全选（仅当前目录中通过 `filter` 的文件）。
+- 响应 `paths` 按界面列表顺序（名称排序/当前目录显示顺序）返回，长度 1..N；超过 100 个返回 `error`（`too many files`）。
+- `save` / `folder` 模式忽略多选请求并返回 `error: multi-select is only supported in open mode`。
+- `multi:false` 或省略时行为与 v1 单选完全一致。
 
 **`save` 模式细则**
 
@@ -91,14 +98,14 @@
 | `v` | number | 恒为 `1` |
 | `id` | string | 对应请求的 `id`；请求 JSON 畸形/过大时可能为空字符串 |
 | `result` | string | `ok` / `cancelled` / `busy` / `locked` / `error` |
-| `paths` | string[] | `result=ok` 时长度为 1（v1 单选），Windows 原生反斜杠路径；其他结果为空数组 |
+| `paths` | string[] | `result=ok` 时长度为 1..N（`multi:true` 的 `open` 可多元素；单选/save/folder 为 1），Windows 原生反斜杠路径；其他结果为空数组 |
 | `error` | string | 错误说明；成功/取消为空字符串 |
 
 ### 3.1 `result` 取值
 
 | result | 含义 | 调用方建议处理 |
 |---|---|---|
-| `ok` | 用户确认选择/保存 | 取 `paths[0]`；`open`/`folder` 使用前可再校验存在性；`save` 自行做覆盖/唯一化 |
+| `ok` | 用户确认选择/保存 | 取 `paths`（多选时全部）；`open`/`folder` 使用前可再校验存在性；`save` 自行做覆盖/唯一化 |
 | `cancelled` | 用户按 Esc/取消/关窗；或请求进行中 Tender 被锁屏等导致选择器取消 | 当作“用户取消”，**不要**再弹出回退选择器 |
 | `busy` | 已有选择器请求/外部对话框接管占用，或前一个选择器窗口尚未消失 | 可提示“选择器正忙”或回退到本地方案 |
 | `locked` | Tender 应用锁遮罩处于活动状态 | 不弹选择器；回退或提示 |
@@ -111,7 +118,9 @@
 - `unsupported protocol version`
 - `missing or invalid id`
 - `unsupported mode`
-- `multi-select is not supported`
+- `multi-select is only supported in open mode`
+- `invalid field type`
+- `too many files`
 - `invalid or overly long string field`
 - `picker unavailable`
 - `Tender is locked`
@@ -177,7 +186,7 @@
 ```json
 {"v":1,"id":"x-2","result":"busy","paths":[],"error":"picker busy"}
 {"v":1,"id":"x-3","result":"locked","paths":[],"error":"Tender is locked"}
-{"v":1,"id":"x-4","result":"error","paths":[],"error":"multi-select is not supported"}
+{"v":1,"id":"x-4","result":"error","paths":[],"error":"multi-select is only supported in open mode"}
 ```
 
 ## 5. 最小客户端流程
@@ -218,7 +227,7 @@ print(buf.decode("utf-8", "replace").strip())
 
 ### 5.2 Qt/C++ 参考实现
 
-- Breezer 的 `TenderPickerClient` 是完整参考：异步 `QLocalSocket`、500 ms 连接超时、`id` 校验、单行响应解析、`finished(result, path, error)` 信号、`cancel()` 直接 abort socket。
+- Tender 的 `TenderPickerClient` 是完整参考：异步 `QLocalSocket`、500 ms 连接超时、`id` 校验、单行响应解析、`finished(result, paths, error)` 信号（`paths` 为列表，多选时多个元素）、`cancel()` 直接 abort socket。
 - 5 个调用点（图片另存到、导入密码 CSV、导入 Cookie 文件、Ctrl+O 打开本地文件、路由路径选择）都只调用统一的 `openPicker`，上层 purpose 逻辑未变。
 
 ## 6. 推荐客户端策略
@@ -239,7 +248,7 @@ print(buf.decode("utf-8", "replace").strip())
 - 同时两个请求 → 第二个立即 `busy`；前一个选择器窗口淡出期间也可能 `busy`。
 - 客户端断开连接 → Tender 取消当前 picker；没有响应可读。
 - 协议版本不是数字 `1` → `error`（`unsupported protocol version`）。
-- `multi:true` → `error`（v1 不支持多选；`paths` 目前恒为单元素数组，为未来多选留形状）。
+- `multi:true` + `mode=open`：正常多选，`paths` 1..N 个；`multi:true` + `mode=save/folder` → `error`（`multi-select is only supported in open mode`）；`multi` 非 bool → `error`（`invalid field type`）；超过 100 个 → `error`（`too many files`）。
 - 请求体超过 64 KiB / 非 JSON / 非对象 → `error`，响应 `id` 可能为空。
 - 不存在的 `startDir` 不报错，回退到 Tender 上次选择目录或主目录。
 - `save` 目标已存在不弹确认、不自动改名；调用方处理。
@@ -263,7 +272,7 @@ Start-Process -FilePath "C:/tmp/scratch/<task>/app/Tender.exe" -ArgumentList `
 
 ### 8.2 已有自动化验证（Tender）
 
-- `TenderTests`：`filePickerApiGeneralization`、`pickerIpcProtocolAndService`（协议解析/归一化/拒绝、真实 `QLocalSocket` 请求-响应、`busy`、断连取消、畸形 JSON）。
+- `TenderTests`：`filePickerApiGeneralization`（含 multi 的 Ctrl/Shift/全选、`pickedMany` 顺序、多路径响应）、`pickerIpcProtocolAndService`（协议解析/归一化/拒绝、`multi` 仅 open/类型校验、多路径 `makeResponse`、真实 `QLocalSocket` 请求-响应、`busy`、断连取消、畸形 JSON）。
 - 完整：`ctest --preset windows-msvc-release --output-on-failure`（2/2）。
 - Breezer 侧：`BreezerTests -platform offscreen`（47 passed，含 `tenderPickerClientProtocol`：序列化、响应解析、fake `QLocalServer` 往返、无 Tender 快速失败）。
 

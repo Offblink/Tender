@@ -503,6 +503,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_transfer = new FileTransferService(m_settings, this);
     connect(m_picker, &FilePickerService::picked, this,
             [this](const QString &path) { handlePickerResult(true, path); });
+    connect(m_picker, &FilePickerService::pickedMany, this,
+            [this](const QStringList &paths) { handlePickerResultMany(paths); });
     connect(m_picker, &FilePickerService::cancelled, this,
             [this]() { handlePickerResult(false, QString()); });
     connect(m_transfer, &FileTransferService::unlockRequested, this,
@@ -2115,7 +2117,7 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
                                          const QString &startDir, const QString &requester,
                                          const QString &context, const QString &suggestedName,
                                          const QRect &ownerRect, const QString &title,
-                                         const QString &defaultExtension)
+                                         const QString &defaultExtension, bool multi)
 {
     if (!m_picker || !m_pickerWindow || lockActive())
         return;
@@ -2127,8 +2129,9 @@ void ShellController::openPickerInternal(const QString &mode, const QString &fil
         rememberForeground();
     m_pickerRequester = requester;
     m_pickerContext = context;
+    m_pickerMulti = multi;
     m_picker->setHistoryFirst(requester == QStringLiteral("file.openWith"));
-    m_picker->open(mode, filter, startDir, suggestedName, title, defaultExtension);
+    m_picker->open(mode, filter, startDir, suggestedName, title, defaultExtension, multi);
     QRect avail = primaryGeometry();
     if (ownerRect.isValid()) {
         QScreen *screen = QGuiApplication::screenAt(ownerRect.center());
@@ -2225,7 +2228,7 @@ void ShellController::handlePickerIpcRequest(const PickerIpcRequest &request)
     m_pickerApiOwnerHwnd = request.ownerHwnd;
     openPickerInternal(mode, request.filter, request.startDir, QStringLiteral("api"),
                        QString(), request.suggestedName, request.ownerRect,
-                       request.title, request.defaultExt);
+                       request.title, request.defaultExt, request.multi);
     if (!m_picker || !m_picker->active()) {
         m_pickerApiOwnerHwnd = 0;
         m_pickerIpc->finish(QStringLiteral("error"), {}, QStringLiteral("picker unavailable"));
@@ -2240,6 +2243,7 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     m_pickerFileOrigin.clear();
     m_pickerRequester.clear();
     m_pickerContext.clear();
+    m_pickerMulti = false;
     if (m_pickerWindow && m_pickerWindow->isVisible()) {
         if (reducedMotion())
             m_pickerWindow->hide();
@@ -2338,6 +2342,39 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
     } else if (QQuickWindow *fw = activeOrVisibleFileWindow()) {
         forceForeground(fw);
     }
+}
+
+void ShellController::handlePickerResultMany(const QStringList &paths)
+{
+    if (m_pickerRequester != QStringLiteral("api")) {
+        // Non-API callers are single-select today; keep their path for any
+        // multi result that slips through.
+        handlePickerResult(!paths.isEmpty(), paths.isEmpty() ? QString() : paths.first());
+        return;
+    }
+    m_pickerFileOrigin.clear();
+    m_pickerRequester.clear();
+    m_pickerContext.clear();
+    m_pickerMulti = false;
+    if (m_pickerWindow && m_pickerWindow->isVisible()) {
+        if (reducedMotion())
+            m_pickerWindow->hide();
+        else
+            QMetaObject::invokeMethod(m_pickerWindow, "fadeOutToHide");
+    }
+    if (m_pickerIpc) {
+        if (paths.size() > PickerIpcService::MaxMultiPaths)
+            m_pickerIpc->finish(QStringLiteral("error"), {},
+                                QStringLiteral("too many files"));
+        else if (!paths.isEmpty())
+            m_pickerIpc->finish(QStringLiteral("ok"), paths, QString());
+        else
+            m_pickerIpc->finish(QStringLiteral("cancelled"), {}, QString());
+    }
+    const HWND owner = reinterpret_cast<HWND>(m_pickerApiOwnerHwnd);
+    m_pickerApiOwnerHwnd = 0;
+    if (owner && IsWindow(owner))
+        SetForegroundWindow(owner);
 }
 
 namespace {
