@@ -21,6 +21,8 @@ Rectangle {
     property string idleCustomError: ""
     property string faceTargetId: ""
     property string faceTargetName: ""
+    property string seenFaceState: ""
+    property string seenFingerprintState: ""
 
     function openModal(mode, title) {
         modalMode = mode
@@ -28,6 +30,13 @@ Rectangle {
         modalError = ""
         Lock.clearActionError()
         if (mode === "pin") {
+            page.seenFaceState = Lock.faceState
+            page.seenFingerprintState = Lock.fingerprintState
+            pinBioIndicator.pinned = false
+            pinBioIndicator.pinnedMode = ""
+            pinBioIndicator.lastActivityMode = "face"
+            pinBioIndicator.lastFailureMode = "face"
+            pinBioTimer.stop()
             if (Lock.faceMainUsable) {
                 Qt.callLater(function() {
                     if (page.modalMode === "pin")
@@ -47,6 +56,9 @@ Rectangle {
         if (modalMode === "pin") {
             Lock.cancelFaceVerify()
             Lock.cancelFingerprintVerify()
+            pinBioIndicator.pinned = false
+            pinBioIndicator.pinnedMode = ""
+            pinBioTimer.stop()
         } else if (modalMode === "faceEnroll")
             Lock.cancelFaceEnroll()
         modalMode = ""
@@ -160,6 +172,34 @@ Rectangle {
                 action("")
             Lock.clearFaceGrant()
             Lock.clearFingerprintGrant()
+        }
+        function onFaceChanged() {
+            var st = Lock.faceState
+            if (st === page.seenFaceState)
+                return
+            page.seenFaceState = st
+            var failed = st === "mismatch" || st === "timeout" || st === "error"
+            if (st === "starting" || st === "scanning" || st === "matched" || failed)
+                pinBioIndicator.lastActivityMode = "face"
+            if (failed && page.modalMode === "pin" && Lock.faceMainUsable) {
+                pinBioIndicator.lastFailureMode = "face"
+                if (!App.reducedMotion)
+                    pinBioShakeAnim.restart()
+            }
+        }
+        function onFingerprintChanged() {
+            var st = Lock.fingerprintState
+            if (st === page.seenFingerprintState)
+                return
+            page.seenFingerprintState = st
+            var failed = st === "mismatch" || st === "error" || st === "unavailable"
+            if (st === "starting" || st === "scanning" || st === "matched" || failed)
+                pinBioIndicator.lastActivityMode = "fingerprint"
+            if (failed && page.modalMode === "pin" && Lock.fingerprintUsable) {
+                pinBioIndicator.lastFailureMode = "fingerprint"
+                if (!App.reducedMotion)
+                    pinBioShakeAnim.restart()
+            }
         }
     }
 
@@ -1142,141 +1182,193 @@ Rectangle {
                     width: parent.width
                     spacing: 10
 
+                    // Unified biometric loader: one ring, face/fingerprint glyph
+                    // distinguishes the current method. Both recognitions still run.
                     Row {
-                        visible: Lock.faceMainUsable
+                        visible: Lock.faceMainUsable || Lock.fingerprintUsable
                         width: parent.width
                         spacing: 12
 
-                        FacePreview {
-                            previewWidth: 84
-                            previewHeight: 64
-                            cornerRadius: 12
-                            iconSize: 30
+                        Rectangle {
+                            id: pinBioIndicator
+                            width: 48
+                            height: 48
+                            radius: 12
+                            color: Expressive.surfaceContainerLowLight
+                            border.width: 1
+                            border.color: pinBioIndicator.matched
+                                ? App.accentColor
+                                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
+
+                            property string pinnedMode: ""
+                            property bool pinned: false
+                            property string lastFailureMode: "face"
+                            property string lastActivityMode: "face"
+
+                            readonly property bool faceScanning: Lock.faceState === "starting"
+                                || Lock.faceState === "scanning"
+                            readonly property bool faceFailed: Lock.faceState === "mismatch"
+                                || Lock.faceState === "timeout" || Lock.faceState === "error"
+                            readonly property bool faceMatched: Lock.faceState === "matched"
+                            readonly property bool fpScanning: Lock.fingerprintState === "starting"
+                                || Lock.fingerprintState === "scanning"
+                            readonly property bool fpFailed: Lock.fingerprintState === "mismatch"
+                                || Lock.fingerprintState === "error"
+                                || Lock.fingerprintState === "unavailable"
+                            readonly property bool fpMatched: Lock.fingerprintState === "matched"
+
+                            function modeUsable(mode) {
+                                return mode === "face" ? Lock.faceMainUsable : Lock.fingerprintUsable
+                            }
+                            function resolveMode() {
+                                var faceUsable = Lock.faceMainUsable
+                                var fpUsable = Lock.fingerprintUsable
+                                if (!faceUsable && !fpUsable)
+                                    return ""
+                                if (!faceUsable)
+                                    return "fingerprint"
+                                if (!fpUsable)
+                                    return "face"
+                                if (faceMatched)
+                                    return "face"
+                                if (fpMatched)
+                                    return "fingerprint"
+                                if (pinned && modeUsable(pinnedMode))
+                                    return pinnedMode
+                                if (faceFailed && !fpFailed && !faceScanning)
+                                    return "face"
+                                if (fpFailed && !faceFailed && !fpScanning)
+                                    return "fingerprint"
+                                if (faceFailed && fpFailed)
+                                    return lastFailureMode
+                                if (faceScanning && !fpScanning)
+                                    return "face"
+                                if (fpScanning && !faceScanning)
+                                    return "fingerprint"
+                                if (faceScanning && fpScanning)
+                                    return "face"
+                                return lastActivityMode === "fingerprint" ? "fingerprint" : "face"
+                            }
+
+                            readonly property string mode: resolveMode()
+                            readonly property bool matched: mode === "face" ? faceMatched
+                                : (mode === "fingerprint" ? fpMatched : false)
+                            readonly property bool scanning: mode === "face" ? faceScanning
+                                : (mode === "fingerprint" ? fpScanning : false)
+                            readonly property bool failed: mode === "face" ? faceFailed
+                                : (mode === "fingerprint" ? fpFailed : false)
+                            readonly property bool retryable: mode === "fingerprint"
+                                ? (fpFailed || Lock.fingerprintState === "idle")
+                                : (faceFailed || Lock.faceState === "idle")
+                            readonly property string glyphKind: matched ? "check"
+                                : (mode === "fingerprint" ? "fingerprint" : "face")
+                            readonly property string statusLine: mode === "fingerprint"
+                                ? (Lock.fingerprintStatusText.length > 0
+                                    ? Lock.fingerprintStatusText
+                                    : (Lock.fingerprintState === "idle" ? "指纹验证已暂停，请输入 PIN 或重试"
+                                                                        : "请将手指放在指纹传感器上"))
+                                : (Lock.faceStatusText.length > 0
+                                    ? Lock.faceStatusText
+                                    : (Lock.faceState === "idle" ? "人脸识别已暂停，请输入 PIN 或重试"
+                                                                 : "正在识别人脸…"))
+
+                            function retry() {
+                                var m = mode
+                                if (m.length === 0)
+                                    return
+                                pinnedMode = m
+                                pinned = true
+                                pinBioTimer.restart()
+                                if (m === "face")
+                                    Lock.retryFaceVerify()
+                                else
+                                    Lock.retryFingerprintVerify()
+                            }
+
+                            transform: Translate { id: pinBioShakeShift }
+
+                            TenderGlyph {
+                                anchors.centerIn: parent
+                                width: 32
+                                height: 32
+                                kind: pinBioIndicator.glyphKind
+                                color: pinBioIndicator.matched ? App.accentColor
+                                    : (pinBioIndicator.failed ? Expressive.contentVariantLight : App.accentColor)
+                                accentColor: App.accentColor
+                                active: pinBioIndicator.scanning && !pinBioIndicator.matched
+                                hovered: pinBioIndicator.scanning && !pinBioIndicator.matched
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !pinBioIndicator.matched
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: pinBioIndicator.retry()
+                            }
                         }
 
                         Column {
-                            width: parent.width - 84 - 12
+                            width: parent.width - 48 - 12
                             spacing: 6
 
                             Text {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: Lock.faceStatusText.length > 0
-                                    ? Lock.faceStatusText
-                                    : (Lock.faceState === "idle" ? "人脸识别已暂停，请输入 PIN 或重试"
-                                                                 : "正在识别人脸…")
+                                text: pinBioIndicator.statusLine
                                 color: Expressive.contentLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.bodyMedium.size
                             }
 
                             Rectangle {
-                                visible: Lock.faceState === "mismatch" || Lock.faceState === "timeout"
-                                    || Lock.faceState === "error" || Lock.faceState === "idle"
-                                width: pinRetryText.implicitWidth + 24
+                                visible: !pinBioIndicator.matched && pinBioIndicator.retryable
+                                width: pinBioRetryText.implicitWidth + 24
                                 height: 32
                                 radius: Expressive.shapeFull
-                                color: pinRetryMouse.containsMouse
+                                color: pinBioRetryMouse.containsMouse
                                     ? Expressive.withAlpha(App.accentColor, 0.22)
                                     : Expressive.surfaceContainerLowLight
                                 border.width: 1
                                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
                                 Text {
-                                    id: pinRetryText
+                                    id: pinBioRetryText
                                     anchors.centerIn: parent
-                                    text: "重试人脸"
+                                    text: pinBioIndicator.mode === "fingerprint" ? "重试指纹" : "重试人脸"
                                     color: Expressive.contentLight
                                     font.family: Expressive.fontFamily
                                     font.pixelSize: Expressive.type.labelMedium.size
                                 }
 
                                 MouseArea {
-                                    id: pinRetryMouse
+                                    id: pinBioRetryMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: Lock.retryFaceVerify()
+                                    onClicked: pinBioIndicator.retry()
                                 }
                             }
                         }
                     }
 
-                    Row {
-                        visible: Lock.fingerprintUsable
-                        width: parent.width
-                        spacing: 12
-
-                        Rectangle {
-                            width: 44
-                            height: 44
-                            radius: 12
-                            color: Expressive.surfaceContainerLowLight
-                            border.width: 1
-                            border.color: Lock.fingerprintState === "matched"
-                                ? App.accentColor
-                                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
-
-                            TenderGlyph {
-                                anchors.centerIn: parent
-                                width: 28
-                                height: 28
-                                kind: Lock.fingerprintState === "matched" ? "check" : "fingerprint"
-                                color: App.accentColor
-                                accentColor: App.accentColor
-                                active: Lock.fingerprintState === "starting"
-                                    || Lock.fingerprintState === "scanning"
-                                hovered: Lock.fingerprintState === "starting"
-                                    || Lock.fingerprintState === "scanning"
-                            }
+                    Timer {
+                        id: pinBioTimer
+                        interval: 3000
+                        repeat: false
+                        onTriggered: {
+                            pinBioIndicator.pinned = false
+                            pinBioIndicator.pinnedMode = ""
                         }
+                    }
 
-                        Column {
-                            width: parent.width - 44 - 12
-                            spacing: 6
-
-                            Text {
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                text: Lock.fingerprintStatusText.length > 0
-                                    ? Lock.fingerprintStatusText
-                                    : (Lock.fingerprintState === "idle" ? "指纹验证已暂停，请输入 PIN 或重试"
-                                                                        : "请将手指放在指纹传感器上")
-                                color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
-                            }
-
-                            Rectangle {
-                                visible: Lock.fingerprintState === "mismatch" || Lock.fingerprintState === "error"
-                                    || Lock.fingerprintState === "unavailable" || Lock.fingerprintState === "idle"
-                                width: pinFpRetryText.implicitWidth + 24
-                                height: 32
-                                radius: Expressive.shapeFull
-                                color: pinFpRetryMouse.containsMouse
-                                    ? Expressive.withAlpha(App.accentColor, 0.22)
-                                    : Expressive.surfaceContainerLowLight
-                                border.width: 1
-                                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                                Text {
-                                    id: pinFpRetryText
-                                    anchors.centerIn: parent
-                                    text: "重试指纹"
-                                    color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
-                                }
-
-                                MouseArea {
-                                    id: pinFpRetryMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: Lock.retryFingerprintVerify()
-                                }
-                            }
-                        }
+                    SequentialAnimation {
+                        id: pinBioShakeAnim
+                        NumberAnimation { target: pinBioShakeShift; property: "x"; to: 9; duration: 55 }
+                        NumberAnimation { target: pinBioShakeShift; property: "x"; to: -9; duration: 90 }
+                        NumberAnimation { target: pinBioShakeShift; property: "x"; to: 7; duration: 70 }
+                        NumberAnimation { target: pinBioShakeShift; property: "x"; to: -7; duration: 70 }
+                        NumberAnimation { target: pinBioShakeShift; property: "x"; to: 0; duration: 60 }
                     }
 
                     InputField {

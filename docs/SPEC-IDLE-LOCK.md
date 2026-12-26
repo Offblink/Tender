@@ -352,7 +352,7 @@ signals:
   - 人脸区后新增「指纹解锁」区（状态徽标、说明、Toggle `Lock.fingerprintEnabled`、按钮 `App.openSystemSettings("signinoptions")`）；
   - 新增「闲置锁屏」区（Toggle、时长选择、说明/安全提示、「立即锁定」按钮调用 `App.lockNow()`；用 `Item` 包裹行内锚点，避免 Column 内 Row 子项全部 verticalCenter 崩布局的旧坑）；
   - 规则卡片说明更新（人脸/独立 PIN 语义不变；指纹全局生效提示）；
-  - 模态 `modalMode === "pin"` 加指纹图标/状态/重试；`onEdited` 同时取消 `Lock.cancelFaceVerify()` 与 `Lock.cancelFingerprintVerify()`；`Connections` 加 `onFingerprintGranted` 与 `onFaceGranted` 相同流程。
+  - 模态 `modalMode === "pin"` 使用与两个锁界面相同的统一生物识别图标（单一 `TenderGlyph`，内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击图标或自适应「重试人脸/重试指纹」按钮重试当前方式并固定显示 3s，失败抖动统一）；`onEdited` 同时取消 `Lock.cancelFaceVerify()` 与 `Lock.cancelFingerprintVerify()`；`Connections` 加 `onFingerprintGranted` 与 `onFaceGranted` 相同流程，并跟踪 `onFaceChanged/onFingerprintChanged` 更新当前显示方式与抖动。
   - 组件新增 `TenderGlyph kind:"fingerprint"`（`qml/components/TenderGlyph.qml`：24×24 设计框弧线指纹，`active` 时 accent 扫描/呼吸，`matched` 时 check 或复用 check）。
 - `qml/pages/HelpPage.qml`：补「闲置锁屏 / 指纹 / 三种解锁方式 / Ctrl+Alt+Del 限制」条目（实现后）。
 - `src/main.cpp`：
@@ -423,6 +423,7 @@ signals:
 - 动效：进入锁屏淡入/上浮 180–240ms `Expressive.curveMain`；时钟秒变化不做抖动；错误抖动同现有 5 段；`App.reducedMotion` 时 duration=1。
 - 多屏：窗口几何覆盖全部屏幕并集；背景按虚拟屏抓取对齐；内容在主屏居中/左上布局（按主屏几何换算）。
 - 应用锁遮罩：将原人脸/指纹两个图标合并为单一生物识别图标（内部图标按当前方式切换，点击重试）；保持现有圆角卡片和布局，不改成锁屏风格。
+- 铜雀设置页敏感操作弹窗（`LockPage.askPin`）：同样只显示单一生物识别图标（原人脸预览卡片与指纹行合并为一行，状态文本随当前方式切换，重试按钮自适应「重试人脸/重试指纹」），不再并排显示两个加载图标。
 
 ### 12.3 设置页（`LockPage.qml`）新增区
 
@@ -579,4 +580,4 @@ signals:
 
 - 2026-12-26 收尾：系统托盘原生菜单去掉「打开开始屏幕」；所有打开 Windows 设置的入口统一走 `ShellController::openSystemSettings(section)`，先收起开始屏/页面（含铜雀页）/Flyout/托盘菜单/通知中心/Run/Charms 再 `ms-settings:` 拉起并置前（登录选项、Wi-Fi、蓝牙、热点、电源、声音、显示、Charms 设备）；移除 `SystemStatus::open*Settings`、`LockService::openSignInOptions`、`ShellController::openPowerSettings`。
 
-- 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。
+- 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。同日 `LockPage.qml` 的 `askPin` 弹窗也将人脸预览卡片与指纹行合并为同一套单一图标（状态文本与重试按钮随当前方式切换）。
