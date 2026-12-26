@@ -1,6 +1,6 @@
 # Tender
 
-Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主题，而是自己长出一整套桌面：开始屏幕、替代任务栏、切换器、文件窗口与桌面图标层、通知接管、Win+R、任务管理器、铜雀应用锁、凤辣子使用时长、动态壁纸与文件解锁都在这一个 exe 里。原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32 + OpenCV**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。
+Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主题，而是自己长出一整套桌面：开始屏幕、替代任务栏、切换器、文件窗口与桌面图标层、通知接管、Win+R、任务管理器、铜雀应用锁、凤辣子使用时长、动态壁纸、文件解锁、截屏/录屏/OCR/滚动截屏、Win+H 本地语音输入、内置媒体查看器 Feel、附近传输与「离开一下」都在这一个 exe 里。原生 **C++20 + Qt 6（Qt Quick / QML）+ Win32 + OpenCV**，视觉采用 M3 Expressive（弹簧 / 形状 / 圆角 / 玻璃）。不注入进程、不改系统文件、不需要管理员权限、不引入 WebView。人脸与语音模型不随安装包分发，首次使用时按需下载。
 
 ![开始屏幕](docs/shots/start.png)
 
@@ -13,11 +13,20 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 - **切换器**：Alt+Tab 竖排玻璃卡片；Win+Tab 半透明粘性卡片网格；支持 `DwmRegisterThumbnail` 实时缩略图（`switcher.thumbnails` 控制）；不接管虚拟桌面。
 - **替代任务栏（可选）**：隐藏原生任务栏并预留工作区；开始按钮、固定应用与运行窗口（点击最小化/激活、滚轮切换、右键菜单、拖动重排 + 磁吸让位）；窗口过多时自动收缩并支持横向滚动（滚轮 / 箭头 / 活动窗口自动滚入），悬停显示完整标题；托盘区包含系统托盘溢出、Wi-Fi/蓝牙/移动热点、音量/亮度、电池/电源、时间日期（连接/音量/亮度/电池四个图标可按住拖动重排 + 磁吸让位，顺序持久化到 `taskbar.trayOrder`；点击时间区域弹出月历，支持月份切换与回到今天）；全屏窗口时自动隐藏；退出或 `--restore-taskbar` 恢复原生任务栏。
 - **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Tender\states.json`（首次启动自动迁移旧 `schedules.json`）。
-- **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒（同一时间的单次提醒按日期由早到晚），支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Tender 通知卡片并播放系统提示音；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Tender\routines.json`。
-- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 先渐隐再收起并从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。Win+N 打开右侧滑入的通知历史面板（列出当前提醒与历史通知，支持点击打开来源应用、单条清除与全部清除，历史持久化到 `notification-history.json`）。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放；设置页「测试通知」与提醒到点播放同一提示音。
+- **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒（同一时间的单次提醒按日期由早到晚），支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Tender 通知卡片并播放专属提醒铃声；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Tender\routines.json`。
+- **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 先渐隐再收起并从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。Win+N 打开右侧滑入的通知历史面板（列出当前提醒与历史通知，支持点击打开来源应用、单条清除与全部清除，历史持久化到 `notification-history.json`）。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放；设置页「测试通知」仍播放系统提示音。
+- **专属铃声**：提醒、文件传输完成、截屏/录屏保存各有独立内嵌铃声（提醒：三音上行的暖铃；传输完成：滑音 + 马林巴两音；截屏/录屏保存：轻快门 + 确认音；保存失败：低沉双击）；设置 → 通知可开关与试听（`sound.enabled`）。系统接管通知仍由 Windows 播放原生提示音，Tender 不重复播放。
+- **截屏 / 录屏 / OCR / 滚动截屏**：PrtSc 打开遮罩，顶部切换截屏 / 录屏 / OCR / 滚动截屏四种模式（Alt+PrtSc 截取当前窗口）；支持矩形 / 窗口选区、标注、复制、另存；录屏控制条可拖动，录屏中仍可截屏 / OCR / 嵌套编辑；滚动截屏自动滚轮并拼成长图（避开固定顶 / 底栏，上限 25 屏 / 16000 px，可随时停止）；OCR 使用 Windows 本地识别。保存后弹提示并播放专属铃声。
+- **Win+H 语音输入**：接管 Win+H，使用本地离线 SenseVoice + Silero VAD + CT-Transformer 标点，边说边通过 SendInput 写入当前输入框；底部 HUD 只显示 4 条跃动条形图（不显示文字、不抢焦点），Esc 取消。首次使用时自动下载约 300 MB 模型到 `%APPDATA%\Tender\models\voice`；设置页可关闭接管 / 自动标点或手动下载模型。
+- **媒体查看器 · Feel**：内置图片 / 音频 / 视频查看与播放（Media Foundation），支持媒体库卡片网格、文件夹与面包屑、筛选 / 搜索 / 收藏 / 重命名 / 选择模式 / 移动 / 回收站删除、视频首帧缩略图缓存、悬停进度预览、长按变速、图片旋转持久化与 OCR；设置 → 媒体查看器可接管常见图片 / 视频 / 音频默认打开（写 Win11 UserChoiceLatest 哈希并备份，关闭或退出恢复原关联）。
+- **附近传输**：设置 → 附近传输开启后，从开始屏卡片通过临时热点 + BLE / 局域网发现收发文件，支持断点续传，结束后自动恢复原热点与 Wi-Fi；设置页只放开关，配对 / 信任设备 / 进度在页内管理。
+- **离开一下（Away）**：开始屏卡片启用后，已信任设备可在你离开时发送请求，由本地 OpenAI 兼容 LLM Agent 调用文件工具（移动 / 复制 / 重命名 / 删除 / 搜索等）；默认写前备份、删除进回收站并记录审计日志，返回一句话摘要；API 可填本地端点完全离线。
+- **自定义光标 / 放大镜**：设置 → 鼠标可启用 16 状态 Glass/Neon 自绘光标（SetSystemCursor，崩溃标记与一键恢复 Windows 光标）；按住 Ctrl 约 220 ms 临时放大光标附近（30fps，可调倍率 / 尺寸 / 偏移）。
+- **低电量接管**：设置 → 电池开启后接管 Windows 低电量通知，弹出 Tender 电池卡片与专属铃声并写入通知历史；接管期间关闭系统低电量通知，退出或关闭后恢复（关键电量与自动休眠不改）。
+- **Picker IPC**：本机 `Tender.Picker.v1`（QLocalServer）允许第三方应用（如 Breezer 浏览器）调用 Tender 文件选择器，支持打开 / 保存 / 选文件夹与多选打开（上限 100 项）。
 - **Win+R 运行框**：可接管原生 Win+R；候选来自 PATH、App Paths、RunMRU 与自身历史，支持内联补全与模糊匹配（`powre ➡ powershell`）、`↑/↓` 历史、`Tab` 执行候选、`Enter` 执行原文、`Ctrl+Shift+Enter` 以管理员运行，打开时默认填入上次输入。
 - **任务管理器（Win+T）**：用 Win+T 打开 Tender 任务管理器（先显示页面再采样，Esc 关闭），Ctrl+Shift+Esc 归还原生 Windows 任务管理器，两者共存：系统 CPU/内存汇总、默认按名称固定排列的树状进程表（图标、名称、PID、CPU%、内存，可展开/折叠；刷新更新数值不移动行，点击列头才重排；搜索命中时保留父子路径）、结束任务（确认后级联结束该进程及其所有子进程）；不做性能图表、启动项、服务与提权。
-- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。可选**人脸识别便捷解锁**（OpenCV YuNet + SFace）：在应用锁页录入多角度人脸模板（正面 / 稍向左 / 稍向右），模板经 DPAPI 以当前 Windows 用户加密保存、不保存照片；识别全程只在后台采集，锁屏与铜雀界面不显示摄像头画面；锁屏出现后立即自动识别，连续稳定匹配直接解锁，歪脸与轻度侧脸可识别，遮挡/背光/陌生人/超时/无摄像头自动回退 PIN；主 PIN 的验证弹窗也支持人脸自动确认。解锁界面的笑脸图标位于原锁图标位置，识别失败会摇头且可点击重试，识别成功后短暂显示对勾；铜雀管理页安全卡片保留主人脸设置（状态徽标、说明、重新录入 / 删除人脸与两个开关），但不显示笑脸预览方块；规则卡片仍可录入 / 删除各规则人脸。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
+- **铜雀 · 应用锁**：开始屏幕「铜雀」卡片打开应用锁管理页；可锁 exe 或商店应用，设置 6 位 PIN、密保问题与恢复码，支持独立 PIN、暂停、解锁会话（同一窗口保持解锁，关闭后重开重新上锁）。被锁程序进入前台时，Tender 在全部显示器上覆盖置顶层，输入 PIN 解锁；遮罩不会因前台抖动而反复闪烁，键盘输入由窗口级输入过滤直接接收，不依赖 QML 焦点。可选**人脸识别便捷解锁**（OpenCV YuNet + SFace，模型首次使用时下载约 39 MB）：在应用锁页录入多角度人脸模板（正面 / 稍向左 / 稍向右），模板经 DPAPI 以当前 Windows 用户加密保存、不保存照片；识别全程只在后台采集，锁屏与铜雀界面不显示摄像头画面；锁屏出现后立即自动识别，连续稳定匹配直接解锁，歪脸与轻度侧脸可识别，遮挡/背光/陌生人/超时/无摄像头自动回退 PIN；主 PIN 的验证弹窗也支持人脸自动确认。解锁界面的笑脸图标位于原锁图标位置，识别失败会摇头且可点击重试，识别成功后短暂显示对勾；铜雀管理页安全卡片保留主人脸设置（状态徽标、说明、重新录入 / 删除人脸与两个开关），但不显示笑脸预览方块；规则卡片仍可录入 / 删除各规则人脸。首次启动会自动导入旧铜雀配置（`%LOCALAPPDATA%\TongQue\settings.json`）。
 - **文件窗口与桌面图标层**：Win+E 打开 Tender 自绘卡片式文件窗口（圆角、自绘图标、面包屑、排序下拉、快速访问磁吸排序、框选、拖放、右键菜单与回收站视图）；可选桌面图标层（`desktopIcons.enabled`，默认关）与实验性桌面翻页（默认关）。文件窗口与文件选择窗口的贴靠 / 最大化 / 还原（Win+方向键、拖到屏幕边缘、双击标题栏）统一走 120ms 可中断几何动画，`motion.reduced` 时立即到位；Win+D 显示桌面/再按还原同样覆盖 Tender 文件窗口、设置页与浮动窗口；标题栏为 Tender 自绘拖动（不进系统 Snap 菜单），传输窗口标题栏同样自绘拖动但不贴靠；桌面上的目录快捷方式（`.lnk` 指向目录）同样可作为文件拖放目标，松手按默认移动 / Ctrl 复制 / Alt 创建快捷方式落到其目标目录。
 - **桌面图标层交互**：桌面不再显示回收站图标；非 Alt 文件拖动时底部居中滑出垃圾桶（Android launcher 样式，Alt 排序不显示），拖入松手直接移入回收站（无确认；外部文件拖入桌面同样可落到垃圾桶）。修饰键按「按下时机」分流：**先 Ctrl + 拖动** = 涂抹多选（沿拖动路径扫过图标添加选中，起点已选则反向擦除；空白处普通拖 = 框选并清空、Shift + 拖 = 追加框选、Ctrl + 拖 = 涂抹）；**先 Alt + 拖动** = 排序 / 网格重排（可拖到任意网格空槽，允许留空、不强制紧凑，越界夹紧；拖动中磁吸到最近槽位、占用槽链式让位，多选作为整体块保持相对槽位平移；松手落最终槽并写入 `desktop-icons.json`，重启保持；开启「自动排列图标」时禁用自由重排）；**无修饰拖动** = 移动文件（落文件夹移入该目录、拖出窗口走原生拖放、落空白无操作）；**拖动开始后再按 Ctrl** = 复制，**再按 Alt** = 创建快捷方式（生成 `.lnk`，不移动源）；拖动开始后只切换动作，不改变拖动模式。多选后拖动任一项整批随拖（文件操作与 Alt 重排均按选中集处理）。
 - **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。选择图片作为壁纸时，Tender 会把图片复制到 `%APPDATA%\Tender\dyn-wallpaper\` 并由副本渲染，原图片不会被占用，可自由移动 / 删除 / 重命名；旧配置启动时自动迁移为副本。
@@ -29,7 +38,7 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 
 ## 构建
 
-前置：Windows 11 x64、MSVC 2022 Build Tools、Qt 6.8.3（`msvc2022_64`）、CMake ≥ 3.21、Python 3、OpenCV 4.10 预编译包（默认路径 `C:/Users/37549/Tools/opencv-4.10.0/opencv/build`，可用 CMake 变量 `TENDER_OPENCV_ROOT` 覆盖）。人脸模型（YuNet、SFace）随仓库放在 `assets/models/` 并内嵌进 exe，`tools/package.ps1` 会把 `opencv_world4100.dll` 复制到 `dist/`。
+前置：Windows 11 x64、MSVC 2022 Build Tools、Qt 6.8.3（`msvc2022_64`）、CMake ≥ 3.21、Python 3、OpenCV 4.10 预编译包（默认路径 `C:/Users/37549/Tools/opencv-4.10.0/opencv/build`，可用 CMake 变量 `TENDER_OPENCV_ROOT` 覆盖）与 sherpa-onnx 2.0.4（默认路径 `C:/Users/37549/Tools/sherpa-onnx-2.0.4`，可用 CMake 变量 `TENDER_SHERPA_ROOT` 覆盖）。人脸模型（YuNet、SFace）与 Win+H 语音模型不再内嵌或随包分发，首次使用时由应用下载（支持断点续传、镜像回退与 SHA-256 校验），分别存放于 `%APPDATA%\Tender\face-models` 与 `%APPDATA%\Tender\models\voice`。`tools/package.ps1` 只复制 Qt / OpenCV / sherpa-onnx 运行时 DLL。
 
 ```bash
 python tools/gen_metro_qml.py
@@ -60,7 +69,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 |---|---|
 | `--restore-taskbar` / `--restore-notifications` | 恢复原生任务栏 / 通知横幅并退出 |
 | `--show-start` / `--show-charms` / `--gallery` | 启动时显示开始屏幕 / Charms / 组件画廊 |
-| `--show-page settings\|taskmgr\|states\|lock\|dyn\|usage\|help` | 启动时打开设置 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长 / 上手指南页 |
+| `--show-page settings\|taskmgr\|states\|lock\|dyn\|usage\|help\|nearby\|away\|feel` | 启动时打开设置 / 任务管理器 / 状态统计 / 应用锁 / 壁纸 / 使用时长 / 上手指南 / 附近传输 / 离开一下 / 媒体查看器页 |
 | `--show-switcher alt\|win` | 启动时显示切换器 |
 | `--show-run [--run-query <q>]` | 显示 Win+R 运行框并预填输入 |
 | `--run-probe <file>` / `--run-execute <cmd>` | 输出运行框候选 JSON / 执行命令（0 成功，1 失败） |
@@ -68,11 +77,17 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `--show-flyout wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|weather\|calendar` | 打开对应系统面板 |
 | `--show-menu connectivity\|wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|start` | 打开托盘菜单 |
 | `--show-tray-overflow` / `--show-notification` | 打开通知区溢出面板 / 显示测试通知卡片 |
+| `--preview-sound <reminder\|transfer\|capture\|capture-error\|battery-low>` | 试听对应铃声后退出（0 成功，2 未知类型） |
+| `--capture-preview <screenshot\|record\|ocr\|scroll> [--capture-preview-state selecting]` | 打开截屏遮罩预览（探针） |
+| `--capture-scroll-rect <x,y,w,h>` | 自动进入滚动截屏并开始（探针） |
+| `--voice-transcribe <wav> [--voice-probe-out <file>]` / `--voice-start` | 离线语音转写 / 启动 Win+H 语音输入（需已下载语音模型） |
+| `--battery-probe <file>` / `--battery-simulate <percent>` / `--restore-battery-notification` | 低电量状态探针 / 模拟电量 / 恢复系统电池通知 |
+| `--nearby-probe <file>` / `--away-probe <file>` | 输出附近传输 / 离开一下状态 JSON 后退出 |
 | `--show-notification-center` | 启动时显示 Win+N 通知历史面板 |
 | `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` / `--usage-probe <file>` | 写出通知 / 系统状态 / 天气 / 使用时长 JSON 后退出 |
 | `--search-probe <file> --search-query <q>` | 通过 Everything 搜索并写出 JSON 后退出 |
 | `--lock-preview [--lock-preview-name <name>]` / `--lock-test <exe>` | 显示应用锁遮罩预览 / 模拟被锁程序 |
-| `--face-probe-image <path> [--face-probe-image2 <path>] [--face-probe-out <file>]` | 离线检测图片人脸并提取特征、比较两张图相似度，写出 JSON 后退出 |
+| `--face-probe-image <path> [--face-probe-image2 <path>] [--face-probe-out <file>]` | 离线检测图片人脸并提取特征、比较两张图相似度，写出 JSON 后退出（需已下载人脸模型） |
 | `--unlock-scan <path> [--unlock-scan-out <file>]` / `--unlock-action <delete\|move\|rename> --unlock-path <path> [--unlock-dest <x>]` | 扫描文件占用 / 执行强制操作 |
 | `--dyn-apply <gif> [--dyn-crop x,y,w,h] [--dyn-probe <file>]` | 应用动态壁纸并报告状态后停止 |
 | `--hook-probe <file>` | 把钩子判定逐行写入日志 |
@@ -93,6 +108,13 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
+| `sound.enabled` | `true` | 提醒 / 文件传输 / 截屏录屏 / 低电量专属铃声开关 |
+| `voice.winH` / `voice.autoPunctuation` | `true` / `true` | 接管 Win+H 语音输入 / 自动标点 |
+| `capture.prtsc` / `capture.recordFps` / `capture.ocrLanguage` | `true` / `30` / `auto` | 接管 PrtSc / 录屏帧率 / OCR 语言 |
+| `cursor.custom` / `cursor.magnifier.enabled` | `true` / `true` | Glass/Neon 自绘光标 / 按住 Ctrl 放大镜 |
+| `battery.takeover` / `battery.lowThreshold` | `false` / `20` | 低电量通知接管 / 提醒阈值（5–50） |
+| `nearby.enabled` / `away.enabled` | `false` / `false` | 附近传输 / 离开一下 |
+| `feel.takeover` | `false` | 接管媒体文件默认打开（Feel） |
 | `usage.enabled` | `true` | 凤辣子使用时长统计开关 |
 | `start.cardOrder` | 7 项默认 | 开始屏顶部卡片顺序（缺省排布与新增卡片补齐依据） |
 | `taskbar.trayOrder` | 连接/音量/亮度/电池 | 任务栏托盘图标拖拽重排后的顺序 |
@@ -131,6 +153,10 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 |---|---|---|
 | ![通知卡片](docs/shots/notification.png) | ![Win+R 运行框](docs/shots/run.png) | <img src="docs/shots/notification_center.png" width="200" alt="通知中心"> |
 
+| 上手指南 | 离开一下 |
+|---|---|
+| ![上手指南](docs/shots/help.png) | ![离开一下](docs/shots/away.png) |
+
 ## 参考项目
 
 | 项目 | 用途 |
@@ -168,11 +194,15 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 - 替代任务栏隐藏原生任务栏时保留其透明窗口（`WS_EX_LAYERED` alpha=0 + 穿透）以维持 Win11 XAML 托盘树，溢出面板通过 UI Automation 唤起。
 - Win+R 运行框只匹配 PATH 可执行文件、App Paths 与历史，不做浏览按钮、Everything 或网页搜索。
 - 任务管理器以当前用户权限运行，无法读取或结束受保护/提权进程；结束父进程时会级联结束其子进程（受保护子进程可能失败并提示）。
-- 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Tender 运行时弹出（无开机自启闹钟/铃声合成，仅系统提示音），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
+- 状态与提醒仅保存在本机 JSON；状态按天手动排序、统计按记录次数计；提醒只在 Tender 运行时弹出（无开机自启闹钟/自定义铃声合成，仅内嵌提醒铃声），不调用 Windows 系统闹钟与通知中心持久化；单次提醒完成后保留列表中。
 - 使用时长统计仅在 Tender 运行时累计；旧式 UWP 宿主（ApplicationFrameHost）与桌面/任务栏/锁屏/系统外壳不计时（与凤辣子一致）；暂停状态不跨重启保存；与独立凤辣子同时运行会各写各的数据库。
 - QML `TextInput` 的中文输入法组合输入未做自动化实测（基础 Unicode 输入已验证）。
 - 亮度键不经过键盘钩子 / 可读 HID 报告（实测 HP Pavilion Plus 14-eh1xxx），Tender 无法接管或隐藏系统原生亮度提示框；仅能接管音量 / 静音键。
-- 人脸识别是 PIN 的便捷解锁因子（不能替代 PIN / 密保 / 恢复码）：依赖本机摄像头与 OpenCV YuNet + SFace 模型（模型内嵌于 exe）；大面积遮挡、大角度侧脸、暗光或背光下不保证识别，失败会回退 PIN；不做活体检测，无法防照片/屏幕欺骗，安全等级低于 Windows Hello。
+- 人脸识别是 PIN 的便捷解锁因子（不能替代 PIN / 密保 / 恢复码）：依赖本机摄像头与 OpenCV YuNet + SFace 模型（模型首次使用时下载，存于 `%APPDATA%\Tender\face-models`）；大面积遮挡、大角度侧脸、暗光或背光下不保证识别，失败会回退 PIN；不做活体检测，无法防照片/屏幕欺骗，安全等级低于 Windows Hello。
+- Win+H 语音输入首次使用需联网下载约 300 MB 模型（存于 `%APPDATA%\Tender\models\voice`）；无法向管理员窗口注入文字；流式 partial 不带标点，停顿分段或用退格修正前缀。
+- 滚动截屏仅支持向下、竖向滚动；管理员窗口会被 UIPI 拦截，独占全屏 / DRM 画面不支持；长图不进入现有标注编辑器。录屏混入系统声音依赖系统音频设备。
+- 媒体查看器个别格式受系统解码器限制（FLAC >1x、AVIF / HEIC、在线流媒体与字幕）；OCR 仅支持印刷体，不保留表格结构。
+- 附近传输需要局域网 / 热点连通并放行 47654 端口，首次连接需信任配对；离开一下需要配置 OpenAI 兼容端点，模型请求会发送到该端点。
 
 ## 许可
 
@@ -180,4 +210,5 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 - Qt 6：LGPLv3（动态链接，`dist/` 内为 Qt 运行时 DLL；再分发请保留 Qt 许可声明与可替换说明）。
 - 设计规格：Mobile-Design · M3 Expressive（MIT）；强调色盘数值取自 Metro.css（MIT）。
 - 拼音数据：[pinyin-data](https://github.com/mozillazg/pinyin-data)（MIT，Copyright (c) 2016 mozillazg），用于 `src/core/PinyinData.inc`。
-- OpenCV 4.10：Apache-2.0（动态链接 `dist/opencv_world4100.dll`）；人脸模型来自 [opencv_zoo](https://github.com/opencv/opencv_zoo)：YuNet（`face_detection_yunet_2023mar.onnx`，MIT）与 SFace（`face_recognition_sface_2021dec.onnx`，Apache-2.0），许可证文本见 `assets/models/`。
+- OpenCV 4.10：Apache-2.0（动态链接 `dist/opencv_world4100.dll`）；人脸模型来自 [opencv_zoo](https://github.com/opencv/opencv_zoo)：YuNet（`face_detection_yunet_2023mar.onnx`，MIT）与 SFace（`face_recognition_sface_2021dec.onnx`，Apache-2.0），首次使用时下载，许可证文本见 `assets/models/`。
+- 语音识别：sherpa-onnx 2.0.4（Apache-2.0）与 SenseVoice / CT-Transformer / Silero VAD 模型，首次使用时下载，许可证以各上游仓库为准。

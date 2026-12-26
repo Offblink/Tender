@@ -580,7 +580,7 @@ Rectangle {
             }
 
             ToggleRow {
-                label: "接管 Win+H 语音输入（本地离线识别，停顿自动上屏）"
+                label: "接管 Win+H 语音输入（本地离线识别，首次使用下载约 300 MB 模型）"
                 checked: Voice.winHijackEnabled
                 onToggled: (c) => Voice.setWinHijackEnabled(c)
             }
@@ -612,6 +612,15 @@ Rectangle {
                     wrapMode: Text.Wrap
                     verticalAlignment: Text.AlignVCenter
                 }
+            }
+
+            Button {
+                visible: !Voice.modelReady
+                enabled: !Voice.modelDownloading
+                text: Voice.modelDownloading
+                    ? ("正在下载语音模型 " + Voice.modelProgress + "%")
+                    : "下载语音模型（约 300 MB）"
+                onClicked: Voice.downloadModels()
             }
 
             Item { width: 1; height: 12 }
@@ -724,7 +733,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "PrtSc 打开截屏/录屏/OCR 遮罩；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。部分 OEM 键盘将 PrtSc 映射到厂商程序时无法拦截。"
+                text: "PrtSc 打开截屏/录屏/OCR/滚动截屏遮罩（Alt+PrtSc 截取窗口）；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频；录屏中仍可截屏或 OCR。滚动截屏自动滚动窗口并拼接长图（仅向下，最多 25 屏 / 16000 px，可随时停止）。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。部分 OEM 键盘将 PrtSc 映射到厂商程序时无法拦截。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

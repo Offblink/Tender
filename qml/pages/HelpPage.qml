@@ -169,7 +169,7 @@ Rectangle {
                         Text {
                             width: parent.width
                             wrapMode: Text.Wrap
-                            text: "Tender 是 Windows 11 的桌面外壳：把开始屏幕、任务栏、窗口切换、运行框、文件管理器、提醒与工具收在一个原生应用里。不需要管理员权限、不注入其他程序、不改系统文件——每个功能都可以在设置里关掉，退回系统原生界面。"
+                            text: "Tender 是 Windows 11 上的子操作系统：把开始屏幕、任务栏、窗口切换、运行框、文件管理器、截屏录屏、本地语音输入、媒体查看器、附近传输与提醒工具收在一个原生应用里。不需要管理员权限、不注入其他程序、不改系统文件——每个功能都可以在设置里关掉，退回系统原生界面。"
                             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.88)
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
@@ -188,13 +188,15 @@ Rectangle {
                 KeyRow { keys: ["Win", "T"]; desc: "任务管理器" }
                 KeyRow { keys: ["Win", "N"]; desc: "通知历史（当前提醒与历史通知）" }
                 KeyRow { keys: ["Win", "E"]; desc: "文件管理器" }
+                KeyRow { keys: ["Win", "H"]; desc: "本地语音输入 / 听写（首次使用会下载语音模型）" }
+                KeyRow { keys: ["PrtSc"]; desc: "截屏 / 录屏 / OCR / 滚动截屏（Alt+PrtSc 截取窗口）" }
                 KeyRow { keys: ["Alt", "Tab"]; desc: "竖排卡片切换窗口" }
                 KeyRow { keys: ["Win", "Tab"]; desc: "粘性卡片网格切换窗口" }
                 KeyRow { keys: ["Win", "PgUp / PgDn"]; desc: "桌面翻页（需在设置 → 桌面里开启「桌面翻页」）" }
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "以上热键都能在「设置 → 热键与切换器」里单独关闭，关闭后使用 Windows 原生行为。"
+                    text: "以上热键都能在「设置 → 热键与切换器」里单独关闭，关闭后使用 Windows 原生行为。按住 Ctrl 约 0.2 秒可临时放大光标附近（设置 → 鼠标）。"
                     color: Expressive.contentVariantLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.caption.size
@@ -229,22 +231,54 @@ Rectangle {
                 title: "铜雀 · 应用锁"
                 Bullet { bodyText: "从开始屏幕「铜雀」卡片进入管理页：设置 6 位 PIN、密保问题与备用恢复码，可锁普通程序或商店应用，也能为单个应用设置独立 PIN。" }
                 Bullet { bodyText: "被锁程序切到前台时会盖上一层全屏遮罩：输入 PIN 即可解锁；如果录入了人脸，正对摄像头会自动识别并直接解锁（歪头、轻度侧脸也能识别，遮挡或背光时请用 PIN）。" }
-                Bullet { bodyText: "忘记 PIN 可用密保问题或恢复码重置；「暂停」可在一段时间内临时关掉锁定。人脸模板使用当前 Windows 账户加密保存在本机，不保存照片或视频。" }
+                Bullet { bodyText: "人脸模型在首次使用时下载（约 39 MB），人脸模板使用当前 Windows 账户加密保存在本机，不保存照片或视频。" }
+                Bullet { bodyText: "忘记 PIN 可用密保问题或恢复码重置；「暂停」可在一段时间内临时关掉锁定。" }
                 Bullet { bodyText: "应用锁只遮挡屏幕，不会让程序停止运行；紧急情况可以用任务管理器结束 Tender。" }
             }
 
             InfoCard {
+                title: "截屏 · 录屏 · OCR · 滚动截屏"
+                Bullet { bodyText: "PrtSc 打开截屏遮罩，顶部切换 截屏 / 录屏 / OCR / 滚动截屏；Alt+PrtSc 直接截取当前窗口。" }
+                Bullet { bodyText: "截屏支持选区、窗口、标注、保存、复制和另存；录屏控制条可拖动，录屏中仍可截屏或 OCR。" }
+                Bullet { bodyText: "滚动截屏会自动滚动目标窗口并拼成长图（可避开固定顶栏 / 底栏），最多 25 屏或 16000 px，进度条可随时停止。" }
+                Bullet { bodyText: "OCR 使用 Windows 本地识别，仅支持印刷体，不保留表格结构；系统缺少对应语言包时请先在 Windows 设置里安装。" }
+            }
+
+            InfoCard {
+                title: "Win+H 语音输入"
+                Bullet { bodyText: "按 Win+H 开始本地听写，说话时文字会直接流进当前输入框，底部只显示跳动条形图；再按 Win+H 停止，Esc 取消。" }
+                Bullet { bodyText: "使用离线 SenseVoice 模型并自动补逗号、句号；首次使用会下载约 300 MB 语音模型，之后离线可用。" }
+                Bullet { bodyText: "可在「设置 → 语音输入」关闭接管、关闭自动标点，或手动下载模型。" }
+            }
+
+            InfoCard {
+                title: "文件管理器 · 媒体查看器 · 桌面"
+                Bullet { bodyText: "Win+E 打开文件窗口：支持多个文件窗口、面包屑导航、快速访问、搜索、显示隐藏文件、右键更多选项；Win+方向键按原生三态循环贴靠，拖到屏幕边缘可贴靠，双击标题栏可最大化。" }
+                Bullet { bodyText: "拖放规则：直接拖 = 移动；拖动开始后按 Ctrl = 复制；拖动开始后按 Alt = 创建快捷方式。文件 / 文件夹可固定到任务栏，右键更多选项里有 WinRAR 压缩入口。" }
+                Bullet { bodyText: "桌面图标层需要在「设置 → 桌面」里开启。空白处直接拖 = 框选，Shift+拖 = 追加框选，Ctrl+拖 = 涂抹多选；Alt+拖 = 排序；Delete 删除有确认，拖进回收站不确认。" }
+                Bullet { bodyText: "Feel 媒体查看器：在「设置 → 媒体查看器」打开媒体文件接管后，双击常见图片 / 视频 / 音频会由 Feel 打开，支持媒体库、播放、旋转、OCR、收藏和回收站删除；关闭开关或退出 Tender 会恢复原关联。" }
+            }
+
+            InfoCard {
+                title: "附近传输 · 离开一下"
+                Bullet { bodyText: "附近传输：在「设置 → 附近传输」启用后，从开始屏「附近传输」卡片收发文件；会临时开启 Tender 热点并用 BLE / 局域网发现，传输支持断点续传，结束后自动恢复原热点与 Wi-Fi。" }
+                Bullet { bodyText: "离开一下：开始屏「离开一下」卡片可让已信任设备在你离开时向你发起请求，由本地 LLM Agent 执行文件整理、移动、复制、删除等操作；默认写前备份、删除进回收站并记录审计日志。" }
+                Bullet { bodyText: "「离开一下」需要先在设置里填好 OpenAI 兼容的 API 地址、模型名与密钥（可填本地端点完全离线），并在附近传输里配对信任设备。" }
+            }
+
+            InfoCard {
                 title: "提醒 · 状态 · 天气 · 凤辣子"
-                Bullet { bodyText: "提醒：在开始屏幕「提醒」卡片里添加，支持单次、每天、工作日、周末或自定义星期；到点弹出 Tender 通知卡片并播放系统提示音，可以延后、Get It 完成或「下次别叫我」。" }
+                Bullet { bodyText: "提醒：在开始屏幕「提醒」卡片里添加，支持单次、每天、工作日、周末、自定义星期，以及不设时间的「随手备忘」；到点弹出 Tender 通知卡片并播放专属铃声，可以延后、Get It 完成或「下次别叫我」。" }
                 Bullet { bodyText: "状态：点击任务栏时间打开月历，按天记录心情状态，月历日期下方会显示颜色点；开始屏幕显示本月统计。" }
+                Bullet { bodyText: "通知：提醒、传输完成、截屏 / 录屏保存与低电量各有专属铃声，可在「设置 → 通知」试听；开启低电量接管后由 Tender 显示电池提醒卡片（设置 → 电池）。" }
                 Bullet { bodyText: "天气：自动根据网络定位附近城市，也可以在设置里手动指定城市；天气卡片右上角可刷新。" }
                 Bullet { bodyText: "凤辣子：统计每个应用的前台使用时长，开始屏幕卡片可看今日概览，点击进入统计页查看时段与占比，也可以暂停统计。" }
             }
 
             InfoCard {
                 title: "设置与恢复原生"
-                Bullet { bodyText: "Win+S 打开设置：主题与强调色、减少动效、热键开关、切换器、任务栏模式、开机自启、通知接管、动态壁纸、文件解锁都在这里。" }
-                Bullet { bodyText: "想回到 Windows 原生界面：关闭对应热键开关，或把任务栏模式设为「原生」；退出托盘里的 Tender 也会恢复原生任务栏与通知。" }
+                Bullet { bodyText: "Win+S 打开设置：主题与强调色、减少动效、热键开关、切换器、任务栏模式、开机自启、通知接管与铃声、低电量接管、语音输入、截屏 / 录屏、鼠标光标与放大镜、媒体查看器、附近传输、离开一下、动态壁纸、文件解锁都在这里。" }
+                Bullet { bodyText: "想回到 Windows 原生界面：关闭对应热键开关，或把任务栏模式设为「原生」；退出托盘里的 Tender 也会恢复原生任务栏、通知与媒体文件关联。" }
                 Bullet { bodyText: "本页只是常用功能的快速入门。开始屏幕上的「帮助」卡片可以随时回到这里。" }
             }
         }
