@@ -9,6 +9,7 @@
 #include "core/FileIconTheme.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
+#include "core/PickerIpcService.h"
 #include "core/FileTransferService.h"
 #include "core/FeelLog.h"
 #include "core/FeelService.h"
@@ -72,6 +73,7 @@
 #include <cstring>
 #include <QTemporaryDir>
 #include <QHostAddress>
+#include <QLocalSocket>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
@@ -247,6 +249,8 @@ private slots:
     void filePickerFiltersAndProbe();
     void filePickerServiceSelectionAndAccept();
     void pickerOpenWithHistory();
+    void filePickerApiGeneralization();
+    void pickerIpcProtocolAndService();
     void transferRulesConflictAndNames();
     void transferConflictProbe();
     void transferProbeScripted();
@@ -4350,6 +4354,225 @@ void TestCore::pickerOpenWithHistory()
     if (SUCCEEDED(comHr))
         CoUninitialize();
     qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::filePickerApiGeneralization()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+    {
+        Settings s;
+        FilePickerService picker(&s);
+
+        // Explicit wildcard in a multi-pattern filter means "all files".
+        QVERIFY(FilePickerService::parseFilter(
+                    QStringLiteral("*.html;*.htm;*.mht;*.*")).isEmpty());
+        QVERIFY(FilePickerService::isAllowedByMode(
+            QStringLiteral("openFile"), QStringLiteral("*.html;*.htm;*.mht;*.*"),
+            QStringLiteral("photo.png"), false));
+        QVERIFY(!FilePickerService::isAllowedByMode(
+            QStringLiteral("openFile"), QStringLiteral("*.csv"),
+            QStringLiteral("photo.png"), false));
+
+        // Custom title overrides the mode-derived one; empty title falls back.
+        picker.open(QStringLiteral("openFile"), QStringLiteral("*.csv"), dir, QString(),
+                    QStringLiteral("导入密码 CSV"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(picker.title(), QStringLiteral("导入密码 CSV"));
+        picker.open(QStringLiteral("openFile"), QStringLiteral("*.csv"), dir);
+        QCOMPARE(picker.title(), QStringLiteral("选择文件"));
+
+        // Caller-selected save extensions and default extension.
+        picker.open(QStringLiteral("saveFile"), QStringLiteral("*.txt;*.json"), dir,
+                    QStringLiteral("note.txt"), QStringLiteral("另存为"),
+                    QStringLiteral("txt"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(picker.title(), QStringLiteral("另存为"));
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("note.txt")));
+        picker.setFileName(QStringLiteral("note.json"));
+        QVERIFY(picker.confirmEnabled());
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("note.json")));
+        picker.setFileName(QStringLiteral("note.png"));
+        QVERIFY(!picker.confirmEnabled());
+        picker.setFileName(QStringLiteral("note"));
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("note.txt")));
+        picker.setFileName(QStringLiteral("a.foo"));
+        QVERIFY(!picker.confirmEnabled());
+        picker.setFileName(QStringLiteral("CON.txt"));
+        QVERIFY(!picker.confirmEnabled());
+        picker.cancel();
+
+        // Any-extension mode: "*" filter with caller default extension.
+        picker.open(QStringLiteral("saveFile"), QStringLiteral("*"), dir,
+                    QStringLiteral("raw"), QStringLiteral("任意"), QStringLiteral("bin"));
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("raw.bin")));
+        picker.setFileName(QStringLiteral("a.foo"));
+        QVERIFY(picker.confirmEnabled());
+        QCOMPARE(picker.saveFilePath(), QDir(dir).filePath(QStringLiteral("a.foo")));
+        picker.setFileName(QStringLiteral("bad|name"));
+        QVERIFY(!picker.confirmEnabled());
+        picker.cancel();
+    }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::pickerIpcProtocolAndService()
+{
+    QJsonObject req;
+    req.insert(QStringLiteral("v"), 1);
+    req.insert(QStringLiteral("id"), QStringLiteral("req-1"));
+    req.insert(QStringLiteral("mode"), QStringLiteral("open"));
+    req.insert(QStringLiteral("title"), QStringLiteral("导入 Cookie 文件"));
+    req.insert(QStringLiteral("filter"), QStringLiteral("*.txt;*.cookies"));
+    req.insert(QStringLiteral("ownerHwnd"), QStringLiteral("12345"));
+    req.insert(QStringLiteral("ownerRect"), QJsonArray({100, 200, 800, 600}));
+    PickerIpcRequest parsed;
+    QString err;
+    QVERIFY2(PickerIpcService::parseRequest(req, &parsed, &err), qPrintable(err));
+    QCOMPARE(parsed.id, QStringLiteral("req-1"));
+    QCOMPARE(parsed.mode, QStringLiteral("open"));
+    QCOMPARE(parsed.title, QStringLiteral("导入 Cookie 文件"));
+    QCOMPARE(parsed.filter, QStringLiteral("*.txt;*.cookies"));
+    QCOMPARE(parsed.ownerHwnd, quintptr(12345));
+    QCOMPARE(parsed.ownerRect, QRect(100, 200, 800, 600));
+
+    req.insert(QStringLiteral("mode"), QStringLiteral("pickFolder"));
+    QVERIFY(PickerIpcService::parseRequest(req, &parsed, &err));
+    QCOMPARE(parsed.mode, QStringLiteral("folder"));
+
+    auto expectInvalid = [](QJsonObject o) {
+        PickerIpcRequest r;
+        QString e;
+        return !PickerIpcService::parseRequest(o, &r, &e) && !e.isEmpty();
+    };
+    {
+        QJsonObject bad = req;
+        bad.insert(QStringLiteral("v"), 2);
+        QVERIFY(expectInvalid(bad));
+    }
+    {
+        QJsonObject bad = req;
+        bad.insert(QStringLiteral("id"), QString());
+        QVERIFY(expectInvalid(bad));
+    }
+    {
+        QJsonObject bad = req;
+        bad.insert(QStringLiteral("mode"), QStringLiteral("bogus"));
+        QVERIFY(expectInvalid(bad));
+    }
+    {
+        QJsonObject bad = req;
+        bad.insert(QStringLiteral("multi"), true);
+        QVERIFY(expectInvalid(bad));
+    }
+    {
+        QJsonObject bad = req;
+        bad.insert(QStringLiteral("title"), QString(300, QLatin1Char('x')));
+        QVERIFY(expectInvalid(bad));
+    }
+
+    const QJsonObject resp = PickerIpcService::makeResponse(
+        QStringLiteral("req-1"), QStringLiteral("ok"),
+        {QStringLiteral("C:/tmp/a.txt")}, QString());
+    QCOMPARE(resp.value(QStringLiteral("result")).toString(), QStringLiteral("ok"));
+    QCOMPARE(resp.value(QStringLiteral("paths")).toArray().size(), 1);
+    QCOMPARE(resp.value(QStringLiteral("paths")).toArray().at(0).toString(),
+             QDir::toNativeSeparators(QStringLiteral("C:/tmp/a.txt")));
+
+    // Live request/response over a local socket (unique name; never touches
+    // the real Tender.Picker.v1 endpoint).
+    PickerIpcService svc;
+    const QString name = QStringLiteral("Tender.Picker.Test.%1")
+                             .arg(QCoreApplication::applicationPid());
+    QVERIFY2(svc.listen(name, &err), qPrintable(err));
+    QSignalSpy reqSpy(&svc, &PickerIpcService::pickRequested);
+    QSignalSpy discSpy(&svc, &PickerIpcService::clientDisconnected);
+
+    auto readLine = [](QLocalSocket &sock, int timeoutMs, QByteArray *out) {
+        QElapsedTimer t;
+        t.start();
+        QByteArray buf;
+        while (t.elapsed() < timeoutMs) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            buf += sock.readAll();
+            const int nl = buf.indexOf('\n');
+            if (nl >= 0) {
+                *out = buf.left(nl);
+                return true;
+            }
+            QTest::qWait(5);
+        }
+        return false;
+    };
+    auto writeRequest = [](QLocalSocket &sock, const QJsonObject &obj) {
+        sock.write(QJsonDocument(obj).toJson(QJsonDocument::Compact) + '\n');
+        sock.flush();
+    };
+
+    QLocalSocket client;
+    client.connectToServer(name);
+    QVERIFY(client.waitForConnected(1000));
+    writeRequest(client, req);
+    QTRY_COMPARE_WITH_TIMEOUT(reqSpy.count(), 1, 2000);
+    QVERIFY(svc.hasActiveRequest());
+
+    // Second request while one is active gets an immediate busy response.
+    QLocalSocket busyClient;
+    busyClient.connectToServer(name);
+    QVERIFY(busyClient.waitForConnected(1000));
+    QJsonObject second = req;
+    second.insert(QStringLiteral("id"), QStringLiteral("req-2"));
+    writeRequest(busyClient, second);
+    QByteArray busyLine;
+    QVERIFY(readLine(busyClient, 2000, &busyLine));
+    QCOMPARE(QJsonDocument::fromJson(busyLine).object()
+                 .value(QStringLiteral("result")).toString(),
+             QStringLiteral("busy"));
+
+    svc.finish(QStringLiteral("ok"), {QStringLiteral("C:/tmp/picked.csv")}, QString());
+    QByteArray line;
+    QVERIFY(readLine(client, 2000, &line));
+    const QJsonObject response = QJsonDocument::fromJson(line).object();
+    QCOMPARE(response.value(QStringLiteral("id")).toString(), QStringLiteral("req-1"));
+    QCOMPARE(response.value(QStringLiteral("result")).toString(), QStringLiteral("ok"));
+    QCOMPARE(response.value(QStringLiteral("paths")).toArray().at(0).toString(),
+             QDir::toNativeSeparators(QStringLiteral("C:/tmp/picked.csv")));
+    QVERIFY(!svc.hasActiveRequest());
+
+    // Client disconnect cancels the in-flight request.
+    QLocalSocket discardClient;
+    discardClient.connectToServer(name);
+    QVERIFY(discardClient.waitForConnected(1000));
+    QJsonObject third = req;
+    third.insert(QStringLiteral("id"), QStringLiteral("req-3"));
+    writeRequest(discardClient, third);
+    QTRY_COMPARE_WITH_TIMEOUT(reqSpy.count(), 2, 2000);
+    QVERIFY(svc.hasActiveRequest());
+    discardClient.abort();
+    QTRY_COMPARE_WITH_TIMEOUT(discSpy.count(), 1, 2000);
+    QVERIFY(!svc.hasActiveRequest());
+
+    // Malformed JSON gets an error response without crashing.
+    QLocalSocket badClient;
+    badClient.connectToServer(name);
+    QVERIFY(badClient.waitForConnected(1000));
+    badClient.write("not json\n");
+    badClient.flush();
+    QByteArray badLine;
+    QVERIFY(readLine(badClient, 2000, &badLine));
+    QCOMPARE(QJsonDocument::fromJson(badLine).object()
+                 .value(QStringLiteral("result")).toString(),
+             QStringLiteral("error"));
+
+    svc.close();
 }
 
 void TestCore::transferRulesConflictAndNames()

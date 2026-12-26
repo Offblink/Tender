@@ -73,7 +73,14 @@ public:
     /// extension other than png/jpg/jpeg). A missing extension is allowed and
     /// completed with ".png" by saveFilePath().
     static QString validateSaveFileName(const QString &name);
+    /// Same format checks, but restricts the extension to `allowedExtensions`;
+    /// an empty list allows any extension.
+    static QString validateSaveFileName(const QString &name,
+                                        const QStringList &allowedExtensions);
     static QString completeSaveFileName(const QString &name);
+    static QString completeSaveFileName(const QString &name,
+                                        const QStringList &allowedExtensions,
+                                        const QString &defaultExtension);
     static QVariantMap buildPreview(const QString &mode, const QString &path);
     static bool probeToFile(const QString &mode, const QString &filter, const QString &dir,
                             const QString &outFile);
@@ -87,7 +94,12 @@ public:
     QString filter() const { return m_filter; }
     QVariantList filterPresets() const;
     QString filterHint() const;
-    QString title() const { return m_historyFirst ? QStringLiteral("打开方式") : titleForMode(m_mode); }
+    QString title() const
+    {
+        if (m_historyFirst)
+            return QStringLiteral("打开方式");
+        return m_titleOverride.isEmpty() ? titleForMode(m_mode) : m_titleOverride;
+    }
     QString primaryText() const { return primaryTextForMode(m_mode); }
     QString fileName() const { return m_fileName; }
     Q_INVOKABLE void setFileName(const QString &name);
@@ -114,7 +126,9 @@ public:
 
     Q_INVOKABLE void open(const QString &mode, const QString &filter = QString(),
                           const QString &startDir = QString(),
-                          const QString &suggestedName = QString());
+                          const QString &suggestedName = QString(),
+                          const QString &title = QString(),
+                          const QString &defaultExtension = QString());
     Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void showBrowser();
     Q_INVOKABLE void showHistory();
@@ -172,6 +186,8 @@ private:
     void recordHistory(const QString &path);
     void setError(const QString &error);
     void setLoading(bool loading);
+    QString saveValidationError(const QString &name) const;
+    QString completeSaveFileNameForOpen() const;
 
     Settings *m_settings = nullptr;
     IconStore *m_icons = nullptr;
@@ -181,6 +197,10 @@ private:
     QVariantList m_frequent;
     QString m_mode = QStringLiteral("openFile");
     QString m_filter;
+    QString m_titleOverride;
+    QStringList m_saveExtensions;
+    QString m_defaultExtension = QStringLiteral("png");
+    bool m_saveAnyExtension = false;
     QString m_fileName;
     QString m_path;
     QString m_error;

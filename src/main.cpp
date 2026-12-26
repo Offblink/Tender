@@ -277,6 +277,9 @@ int main(int argc, char **argv)
     QCommandLineOption pickerRequesterOpt(QStringLiteral("picker-requester"),
                                           QStringLiteral("Requester id for --show-picker (e.g. file.openWith)"),
                                           QStringLiteral("requester"));
+    QCommandLineOption pickerIpcNameOpt(QStringLiteral("picker-ipc-name"),
+                                        QStringLiteral("Listen for external picker RPC requests on this local IPC name (default Tender.Picker.v1 for the primary instance; required with --allow-multiple)"),
+                                        QStringLiteral("name"));
     QCommandLineOption showTransferOpt(QStringLiteral("show-transfer"),
                                        QStringLiteral("Show the transfer window with demo tasks on launch"));
     QCommandLineOption transferProbeOpt(QStringLiteral("transfer-probe"),
@@ -584,7 +587,7 @@ int main(int argc, char **argv)
                        fileContextProbeOpt, folderAssocProbeOpt, applyFolderAssocOpt,
                        restoreFolderAssocOpt, redirectProbeOpt, noFolderRedirectOpt,
                        pickerProbeOpt, showPickerOpt, pickerFilterOpt, pickerPathOpt,
-                       pickerRequesterOpt,
+                       pickerRequesterOpt, pickerIpcNameOpt,
                        showTransferOpt, transferProbeOpt, conflictProbeOpt, conflictProbeOutOpt,
                        grabWindowOpt, grabFileOpt, grabDelayOpt, statusProbeOpt, usageProbeOpt, weatherProbeOpt,
                        searchProbeOpt, searchQueryOpt,
@@ -1743,6 +1746,15 @@ int main(int argc, char **argv)
         });
 
         controller.start(!parser.isSet(noHookOpt));
+        const QString pickerIpcName = parser.isSet(pickerIpcNameOpt)
+            ? parser.value(pickerIpcNameOpt).trimmed()
+            : ((!allowMultiple && !galleryOnly) ? QStringLiteral("Tender.Picker.v1")
+                                                : QString());
+        if (!pickerIpcName.isEmpty()) {
+            QString ipcError;
+            if (!controller.startPickerIpc(pickerIpcName, &ipcError))
+                qWarning("Tender picker IPC listen failed: %s", qPrintable(ipcError));
+        }
         systemStatus.start();
         weatherService.start();
         registry.reloadAsync();

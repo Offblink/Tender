@@ -51,6 +51,8 @@ set(APP_SOURCES
     src/core/FileContextMenuClient.cpp
     src/core/FilePickerService.h
     src/core/FilePickerService.cpp
+    src/core/PickerIpcService.h
+    src/core/PickerIpcService.cpp
     src/core/FileTransferService.h
     src/core/FileTransferService.cpp
     src/core/FeelProbe.h
@@ -334,6 +336,7 @@ if(BUILD_TESTING)
         src/core/ContextMenuHost.h src/core/ContextMenuHost.cpp
         src/core/FileContextMenuClient.h src/core/FileContextMenuClient.cpp
         src/core/FilePickerService.h src/core/FilePickerService.cpp
+        src/core/PickerIpcService.h src/core/PickerIpcService.cpp
         src/core/FileTransferService.h src/core/FileTransferService.cpp
         src/core/FeelService.h src/core/FeelService.cpp
         src/core/FeelStore.h src/core/FeelStore.cpp

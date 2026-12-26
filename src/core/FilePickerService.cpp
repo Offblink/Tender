@@ -184,7 +184,9 @@ QStringList FilePickerService::extensionsForMode(const QString &mode)
     return {};
 }
 
-QString FilePickerService::validateSaveFileName(const QString &raw)
+namespace {
+
+QString validateSaveNameBase(const QString &raw)
 {
     const QString name = raw.trimmed();
     if (name.isEmpty())
@@ -214,28 +216,72 @@ QString FilePickerService::validateSaveFileName(const QString &raw)
     };
     if (reserved.contains(stem))
         return QStringLiteral("文件名与系统保留名冲突");
-    const QString ext = QFileInfo(name).suffix().toLower();
-    if (!ext.isEmpty() && ext != QStringLiteral("png") && ext != QStringLiteral("jpg")
-        && ext != QStringLiteral("jpeg"))
-        return QStringLiteral("仅支持 PNG / JPG 扩展名");
     return QString();
+}
+
+QString normalizeSaveExtension(QString ext)
+{
+    ext = ext.trimmed().toLower();
+    while (ext.startsWith(QLatin1Char('.')))
+        ext.remove(0, 1);
+    return ext;
+}
+
+QStringList defaultSaveExtensions()
+{
+    return {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg")};
+}
+
+} // namespace
+
+QString FilePickerService::validateSaveFileName(const QString &raw)
+{
+    return validateSaveFileName(raw, defaultSaveExtensions());
+}
+
+QString FilePickerService::validateSaveFileName(const QString &raw,
+                                                const QStringList &allowedExtensions)
+{
+    const QString baseError = validateSaveNameBase(raw);
+    if (!baseError.isEmpty())
+        return baseError;
+    if (allowedExtensions.isEmpty())
+        return {};
+    const QString ext = QFileInfo(raw.trimmed()).suffix().toLower();
+    if (!ext.isEmpty() && !allowedExtensions.contains(ext, Qt::CaseInsensitive))
+        return QStringLiteral("仅支持 %1 扩展名")
+            .arg(allowedExtensions.join(QStringLiteral(" / ")).toUpper());
+    return {};
 }
 
 QString FilePickerService::completeSaveFileName(const QString &raw)
 {
+    return completeSaveFileName(raw, defaultSaveExtensions(), QStringLiteral("png"));
+}
+
+QString FilePickerService::completeSaveFileName(const QString &raw,
+                                                const QStringList &allowedExtensions,
+                                                const QString &defaultExtension)
+{
     const QString name = raw.trimmed();
-    if (validateSaveFileName(name).size() > 0)
-        return QString();
-    if (QFileInfo(name).suffix().isEmpty())
-        return name + QStringLiteral(".png");
+    if (!validateSaveFileName(name, allowedExtensions).isEmpty())
+        return {};
+    if (QFileInfo(name).suffix().isEmpty() && !defaultExtension.isEmpty())
+        return name + QLatin1Char('.') + normalizeSaveExtension(defaultExtension);
     return name;
 }
 
 QStringList FilePickerService::parseFilter(const QString &filter)
 {
-    QStringList out;
     const QStringList parts = filter.split(QRegularExpression(QStringLiteral("[;,|\\s]+")),
                                            Qt::SkipEmptyParts);
+    for (const QString &raw : parts) {
+        const QString part = raw.trimmed().toLower();
+        if (part == QStringLiteral("*") || part == QStringLiteral("*.*")
+            || part == QStringLiteral("*."))
+            return {}; // explicit "all files" wildcard: no restriction
+    }
+    QStringList out;
     for (QString part : parts) {
         part = part.trimmed().toLower();
         if (part.startsWith(QStringLiteral("*.")))
@@ -609,11 +655,28 @@ void FilePickerService::setFileName(const QString &name)
         emit selectionChanged();
 }
 
+QString FilePickerService::saveValidationError(const QString &name) const
+{
+    if (m_saveAnyExtension)
+        return validateSaveFileName(name, {});
+    return validateSaveFileName(name, m_saveExtensions);
+}
+
+QString FilePickerService::completeSaveFileNameForOpen() const
+{
+    const QString name = m_fileName.trimmed();
+    if (!saveValidationError(name).isEmpty())
+        return {};
+    if (QFileInfo(name).suffix().isEmpty() && !m_defaultExtension.isEmpty())
+        return name + QLatin1Char('.') + m_defaultExtension;
+    return name;
+}
+
 QString FilePickerService::saveFilePath() const
 {
     if (m_mode != QStringLiteral("saveFile") || m_path.isEmpty() || recycleView())
         return {};
-    const QString completed = completeSaveFileName(m_fileName);
+    const QString completed = completeSaveFileNameForOpen();
     if (completed.isEmpty())
         return {};
     return QDir(m_path).filePath(completed);
@@ -656,7 +719,7 @@ QString FilePickerService::statusText() const
     if (m_loading)
         return QStringLiteral("正在加载…");
     if (m_mode == QStringLiteral("saveFile")) {
-        const QString invalid = validateSaveFileName(m_fileName);
+        const QString invalid = saveValidationError(m_fileName);
         if (!invalid.isEmpty())
             return invalid;
         const QString target = saveFilePath();
@@ -870,11 +933,47 @@ void FilePickerService::recordHistory(const QString &path)
 }
 
 void FilePickerService::open(const QString &mode, const QString &filter, const QString &startDir,
-                             const QString &suggestedName)
+                             const QString &suggestedName, const QString &title,
+                             const QString &defaultExtension)
 {
     const QStringList modes = validModes();
     m_mode = modes.contains(mode) ? mode : QStringLiteral("openFile");
     m_filter = filter.trimmed();
+    m_titleOverride = title.trimmed();
+    m_saveExtensions.clear();
+    m_saveAnyExtension = false;
+    m_defaultExtension = QStringLiteral("png");
+    if (m_mode == QStringLiteral("saveFile")) {
+        if (m_filter.isEmpty()) {
+            m_saveExtensions = defaultSaveExtensions();
+        } else {
+            const QStringList rawParts = m_filter.split(
+                QRegularExpression(QStringLiteral("[;,|\\s]+")), Qt::SkipEmptyParts);
+            bool allFiles = false;
+            for (const QString &raw : rawParts) {
+                const QString part = raw.trimmed().toLower();
+                if (part == QStringLiteral("*") || part == QStringLiteral("*.*")
+                    || part == QStringLiteral("*.")) {
+                    allFiles = true;
+                    break;
+                }
+            }
+            if (allFiles) {
+                m_saveAnyExtension = true;
+            } else {
+                m_saveExtensions = parseFilter(m_filter);
+                if (m_saveExtensions.isEmpty())
+                    m_saveExtensions = defaultSaveExtensions();
+            }
+        }
+        const QString requestedExt = normalizeSaveExtension(defaultExtension);
+        if (!requestedExt.isEmpty())
+            m_defaultExtension = requestedExt;
+        else if (!m_saveExtensions.isEmpty())
+            m_defaultExtension = m_saveExtensions.first();
+        else
+            m_defaultExtension.clear();
+    }
     m_fileName = m_mode == QStringLiteral("saveFile") ? suggestedName.trimmed() : QString();
     m_back.clear();
     m_forward.clear();

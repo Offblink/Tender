@@ -53,6 +53,8 @@ class AwayService;
 class FeelService;
 class FileManagerService;
 class FilePickerService;
+class PickerIpcService;
+struct PickerIpcRequest;
 class FileTransferService;
 class FolderAssociation;
 class MediaAssociation;
@@ -275,6 +277,9 @@ public:
     void showDesktopForCli();
     FilePickerService *filePickerService() const { return m_picker; }
     FileTransferService *transferService() const { return m_transfer; }
+    bool startPickerIpc(const QString &serverName, QString *error = nullptr);
+    void stopPickerIpc();
+    bool pickerBusy() const;
     Q_INVOKABLE void openPicker(const QString &mode, const QString &filter = QString(),
                                 const QString &startDir = QString(),
                                 const QString &requester = QString(),
@@ -668,8 +673,12 @@ private:
     QSet<quintptr> m_fileWindowHwnds;
     void openPickerInternal(const QString &mode, const QString &filter, const QString &startDir,
                             const QString &requester, const QString &context,
-                            const QString &suggestedName = QString());
+                            const QString &suggestedName = QString(),
+                            const QRect &ownerRect = QRect(),
+                            const QString &title = QString(),
+                            const QString &defaultExtension = QString());
     void handlePickerResult(bool accepted, const QString &path);
+    void handlePickerIpcRequest(const PickerIpcRequest &request);
     void updateShellWatcher();
     void updateDialogWatcher();
     void beginExternalDialogTakeover(quintptr hwnd, quint32 pid, const QString &kind);
@@ -740,6 +749,8 @@ private:
     QPointer<FileManagerService> m_lastCompletedFileService;
     QPointer<FileManagerService> m_pickerFileOrigin;
     FilePickerService *m_picker = nullptr;
+    PickerIpcService *m_pickerIpc = nullptr;
+    quintptr m_pickerApiOwnerHwnd = 0;
     FileTransferService *m_transfer = nullptr;
     DesktopIconService *m_desktop = nullptr;
     DesktopShellHost *m_desktopHost = nullptr;

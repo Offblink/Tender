@@ -20,6 +20,7 @@
 #include "core/FeelService.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
+#include "core/PickerIpcService.h"
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/MediaAssociation.h"
@@ -75,6 +76,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QWindow>
 #include <QQmlEngine>
 #include <QSettings>
@@ -2086,23 +2088,38 @@ void ShellController::closeUnlockWindow(bool ok)
 
 void ShellController::openPickerInternal(const QString &mode, const QString &filter,
                                          const QString &startDir, const QString &requester,
-                                         const QString &context, const QString &suggestedName)
+                                         const QString &context, const QString &suggestedName,
+                                         const QRect &ownerRect, const QString &title,
+                                         const QString &defaultExtension)
 {
     if (!m_picker || !m_pickerWindow || lockActive())
         return;
     if (m_externalDialogHwnd && requester != QStringLiteral("external.dialog"))
+        return;
+    if (m_picker->active())
         return;
     if (anyFileWindowVisible())
         rememberForeground();
     m_pickerRequester = requester;
     m_pickerContext = context;
     m_picker->setHistoryFirst(requester == QStringLiteral("file.openWith"));
-    m_picker->open(mode, filter, startDir, suggestedName);
-    const QRect avail = primaryGeometry();
+    m_picker->open(mode, filter, startDir, suggestedName, title, defaultExtension);
+    QRect avail = primaryGeometry();
+    if (ownerRect.isValid()) {
+        QScreen *screen = QGuiApplication::screenAt(ownerRect.center());
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        if (screen)
+            avail = screen->availableGeometry();
+    }
     const int w = qMin(920, qMax(720, avail.width() - 80));
     const int h = qMin(640, qMax(480, avail.height() - 80));
-    const QRect startRect(avail.x() + (avail.width() - w) / 2,
-                          avail.y() + (avail.height() - h) / 2, w, h);
+    const QPoint center = ownerRect.isValid() ? ownerRect.center() : avail.center();
+    const int x = qBound(avail.left(), center.x() - w / 2,
+                         qMax(avail.left(), avail.right() - w + 1));
+    const int y = qBound(avail.top(), center.y() - h / 2,
+                         qMax(avail.top(), avail.bottom() - h + 1));
+    const QRect startRect(x, y, w, h);
     cancelWindowGeometryAnimation(m_pickerWindow);
     m_pickerWindow->setProperty("maximized", false);
     m_pickerWindow->setProperty("snapped", false);
@@ -2129,6 +2146,67 @@ void ShellController::openPicker(const QString &mode, const QString &filter,
     openPickerInternal(mode, filter, startDir, requester, QString(), suggestedName);
 }
 
+bool ShellController::startPickerIpc(const QString &serverName, QString *error)
+{
+    if (!m_pickerIpc) {
+        m_pickerIpc = new PickerIpcService(this);
+        connect(m_pickerIpc, &PickerIpcService::pickRequested, this,
+                &ShellController::handlePickerIpcRequest);
+        connect(m_pickerIpc, &PickerIpcService::clientDisconnected, this, [this]() {
+            if (m_picker && m_picker->active()
+                && m_pickerRequester == QStringLiteral("api"))
+                m_picker->cancel();
+        });
+    }
+    return m_pickerIpc->listen(serverName, error);
+}
+
+void ShellController::stopPickerIpc()
+{
+    if (m_pickerIpc)
+        m_pickerIpc->close();
+}
+
+bool ShellController::pickerBusy() const
+{
+    return (m_picker && m_picker->active())
+        || (m_pickerWindow && m_pickerWindow->isVisible())
+        || m_externalDialogHwnd != 0;
+}
+
+void ShellController::handlePickerIpcRequest(const PickerIpcRequest &request)
+{
+    if (!m_pickerIpc)
+        return;
+    if (lockActive()) {
+        m_pickerIpc->finish(QStringLiteral("locked"), {}, QStringLiteral("Tender is locked"));
+        return;
+    }
+    if (pickerBusy()) {
+        m_pickerIpc->finish(QStringLiteral("busy"), {}, QStringLiteral("picker is busy"));
+        return;
+    }
+    QString mode;
+    if (request.mode == QLatin1String("open"))
+        mode = QStringLiteral("openFile");
+    else if (request.mode == QLatin1String("folder"))
+        mode = QStringLiteral("pickFolder");
+    else if (request.mode == QLatin1String("save"))
+        mode = QStringLiteral("saveFile");
+    else {
+        m_pickerIpc->finish(QStringLiteral("error"), {}, QStringLiteral("unsupported mode"));
+        return;
+    }
+    m_pickerApiOwnerHwnd = request.ownerHwnd;
+    openPickerInternal(mode, request.filter, request.startDir, QStringLiteral("api"),
+                       QString(), request.suggestedName, request.ownerRect,
+                       request.title, request.defaultExt);
+    if (!m_picker || !m_picker->active()) {
+        m_pickerApiOwnerHwnd = 0;
+        m_pickerIpc->finish(QStringLiteral("error"), {}, QStringLiteral("picker unavailable"));
+    }
+}
+
 void ShellController::handlePickerResult(bool accepted, const QString &path)
 {
     const QString requester = m_pickerRequester;
@@ -2142,6 +2220,19 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
             m_pickerWindow->hide();
         else
             QMetaObject::invokeMethod(m_pickerWindow, "fadeOutToHide");
+    }
+    if (requester == QStringLiteral("api")) {
+        if (m_pickerIpc) {
+            if (accepted && !path.isEmpty())
+                m_pickerIpc->finish(QStringLiteral("ok"), {path}, QString());
+            else
+                m_pickerIpc->finish(QStringLiteral("cancelled"), {}, QString());
+        }
+        const HWND owner = reinterpret_cast<HWND>(m_pickerApiOwnerHwnd);
+        m_pickerApiOwnerHwnd = 0;
+        if (owner && IsWindow(owner))
+            SetForegroundWindow(owner);
+        return;
     }
     if (requester == QStringLiteral("external.dialog")) {
         finishExternalDialog(accepted, path);
@@ -7402,6 +7493,13 @@ void ShellController::shutdown()
         m_shellChange->stop();
     m_externalFocusTimer.stop();
     m_externalCloseTimer.stop();
+    if (m_pickerIpc) {
+        if (m_picker && m_picker->active()
+            && m_pickerRequester == QStringLiteral("api"))
+            m_pickerIpc->finish(QStringLiteral("error"), {},
+                                QStringLiteral("Tender is shutting down"));
+        m_pickerIpc->close();
+    }
     m_externalDialogHwnd = 0;
     m_externalDialogPid = 0;
     if (m_dialogWatcher)
