@@ -1391,16 +1391,15 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
     m_pinBuffer.clear();
     m_overlayError.clear();
     m_overlayQuestion.clear();
-    updateOverlayGeometry();
-    m_overlayWindow->show();
-    m_overlayWindow->raise();
     m_overlayVisible = true;
-    m_lastForeground = GetForegroundWindow();
-    forceOverlayForeground();
-    emit overlayVisibleChanged();
-    emit overlayChanged();
-    emit changed();
 
+    // Prepare the new lock's state (rule name, face/fingerprint scanning)
+    // BEFORE the window becomes visible. The show() + foreground handoff can
+    // block for hundreds of ms while the target app is still busy starting;
+    // the hidden window keeps its last presented frame until QML renders the
+    // new one, so state set after show() lets the previous lock's last frame
+    // (e.g. the "matched" check mark) linger on screen, then flip to scanning.
+    updateOverlayGeometry();
     m_faceVerifyTarget.clear();
     m_faceOverlayMode = false;
     m_faceIdleMode = false;
@@ -1419,6 +1418,15 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
         m_fingerprintMode = FingerprintMode::None;
         emit fingerprintChanged();
     }
+    emit overlayChanged();
+
+    m_overlayWindow->show();
+    m_overlayWindow->raise();
+    m_lastForeground = GetForegroundWindow();
+
+    forceOverlayForeground();
+    emit overlayVisibleChanged();
+    emit changed();
 }
 
 void LockService::hideOverlay()
@@ -1426,8 +1434,6 @@ void LockService::hideOverlay()
     m_faceSuccessTimer.stop();
     m_faceSuccessPending = false;
     const bool wasVisible = m_overlayVisible;
-    if (m_overlayWindow && m_overlayWindow->isVisible())
-        m_overlayWindow->hide();
     m_overlayVisible = false;
     m_stage = Stage::Pin;
     m_pinBuffer.clear();
@@ -1464,6 +1470,19 @@ void LockService::hideOverlay()
         emit overlayVisibleChanged();
         emit overlayChanged();
         emit changed();
+        // Hide one frame later so Qt Quick repaints the reset (neutral)
+        // state first. A hidden window keeps its last presented frame, and
+        // the next lock's show() would otherwise flash that frame — e.g. the
+        // "matched" check mark left by this unlock — for as long as the
+        // foreground handoff blocks on a still-starting target app.
+        if (m_overlayWindow && m_overlayWindow->isVisible()) {
+            m_overlayWindow->update();
+            QPointer<QQuickWindow> win(m_overlayWindow);
+            QTimer::singleShot(40, this, [this, win]() {
+                if (win && !m_overlayVisible && win->isVisible())
+                    win->hide();
+            });
+        }
     } else if (m_overlayWindow) {
         // keep state consistent even if the window was already hidden
     }
@@ -2777,21 +2796,13 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     m_overlayError.clear();
     m_overlayQuestion.clear();
     m_idleLockVisible = true;
-    m_lastForeground = nullptr;
-    if (m_lockScreenWindow) {
-        m_lockScreenWindow->show();
-        m_lockScreenWindow->raise();
-    }
-    forceOverlayForeground();
-    emit idleLockVisibleChanged();
-    emit overlayChanged();
-    emit changed();
-    emit lockScreenBackgroundChanged();
 
     // The idle lock screen is a lock, not an app-access prompt: unlike the
     // app-lock overlay it must never start face / fingerprint recognition on
     // its own (camera + sensor stay off). Recognition begins only when the
     // user clicks the biometric indicator (beginLockScreenVerify()).
+    // Reset the state BEFORE the window becomes visible so the first frame
+    // is this idle lock, not the hidden window's last presented frame.
     m_faceSuccessTimer.stop();
     m_faceSuccessPending = false;
     m_faceSuccessIdle = false;
@@ -2813,6 +2824,17 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     m_fingerprintState = QStringLiteral("idle");
     m_fingerprintStatusText.clear();
     emit fingerprintChanged();
+
+    m_lastForeground = nullptr;
+    if (m_lockScreenWindow) {
+        m_lockScreenWindow->show();
+        m_lockScreenWindow->raise();
+    }
+    forceOverlayForeground();
+    emit idleLockVisibleChanged();
+    emit overlayChanged();
+    emit changed();
+    emit lockScreenBackgroundChanged();
     return true;
 }
 
@@ -2837,8 +2859,6 @@ void LockService::hideIdleLock()
     m_fingerprintMode = FingerprintMode::None;
     m_fingerprintState = QStringLiteral("idle");
     m_fingerprintStatusText.clear();
-    if (m_lockScreenWindow && m_lockScreenWindow->isVisible())
-        m_lockScreenWindow->hide();
     m_idleLockVisible = false;
     m_stage = Stage::Pin;
     m_pinBuffer.clear();
@@ -2852,6 +2872,17 @@ void LockService::hideIdleLock()
     emit changed();
     emit faceChanged();
     emit fingerprintChanged();
+    // Hide one frame later so Qt Quick repaints the reset state first; the
+    // hidden window's retained frame would otherwise (e.g. the "matched"
+    // check mark) flash when the lock screen is shown again.
+    if (m_lockScreenWindow && m_lockScreenWindow->isVisible()) {
+        m_lockScreenWindow->update();
+        QPointer<QQuickWindow> win(m_lockScreenWindow);
+        QTimer::singleShot(40, this, [this, win]() {
+            if (win && !m_idleLockVisible && win->isVisible())
+                win->hide();
+        });
+    }
 }
 
 // ---------------- Test / debug helpers ----------------
