@@ -272,6 +272,7 @@ public:
     Q_INVOKABLE void hideTooltipWindow(QObject *window);
     Q_INVOKABLE void enterStandby();
     Q_INVOKABLE void exitStandby();
+    Q_INVOKABLE void lockNow();
     Q_INVOKABLE bool standbyVisible() const { return m_standbyVisible; }
     Q_INVOKABLE bool dragOverlayVisible() const { return !m_dragOverlayMode.isEmpty(); }
     QString dragOverlayText() const;
@@ -836,12 +837,16 @@ private:
     QTimer m_standbyWakeTimer;
     bool m_standbyVisible = false;
     qint64 m_standbyEnterMs = 0;
+    qint64 m_idleLockEnterMs = 0;
     DWORD m_standbyInputTick = 0;
     POINT m_standbyCursorPos{0, 0};
     bool m_savedScreenSaverActive = false;
     BOOL m_prevScreenSaverActive = FALSE;
     void onStandbyIdleTick();
     void onStandbyWakeTick();
+    void enterIdleLock();
+    bool idleLockSkip();
+    void updateUsagePause();
     void disableWindowsScreensaver();
     void restoreWindowsScreensaver();
     QString m_pickerRequester;

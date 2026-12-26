@@ -30,6 +30,8 @@
 #include "core/Settings.h"
 #include "core/BatteryAlertService.h"
 #include "core/TrayProbe.h"
+#include "core/FingerprintService.h"
+#include "core/IdleLockPolicy.h"
 #include "core/LockService.h"
 #include "core/NearbyCrypto.h"
 #include "core/NearbyProtocol.h"
@@ -290,6 +292,11 @@ private slots:
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
     void faceTemplatesAndLockPersistence();
+    void lockFingerprintSettingsAndIdleDefaults();
+    void lockIdleGuardAndResetSemantics();
+    void idleLockDecisionPolicy();
+    void fingerprintAvailabilityStateMapping();
+    void hotkeyLockedSwallowsSystemKeysKeepsPin();
     void unlockValidationAndSyncOps();
     void unlockScanFindsChildHandleHolder();
     void unlockScanFindsWorkingDirHolder();
@@ -301,6 +308,7 @@ private slots:
     void transferPromptSerializationAndCancelAll();
     void usageTrackerSegmentsAndMidnight();
     void usageTrackerPauseAndFlush();
+    void usageServiceIdlePauseState();
     void usageStoreQueriesAndLegacyImport();
     void connectivityGlyph();
     void attentionTrackerShellMessages();
@@ -13146,6 +13154,294 @@ void TestCore::modelDownloaderDirectArchiveAndCatalog()
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), tokensBytes);
     }
+}
+
+
+void TestCore::lockFingerprintSettingsAndIdleDefaults()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        LockService lock;
+        QVERIFY(lock.fingerprintEnabled());
+        QVERIFY(lock.idleLockEnabled());
+        QCOMPARE(lock.idleLockTimeoutSec(), 600);
+        QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
+                                   LockService::matrixQuestion(), QStringLiteral("9/4")));
+        QVERIFY(lock.addRule(QStringLiteral("exe"),
+                             QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
+                             QStringLiteral("记事本")));
+        lock.setIdleLockTimeoutSec(5);
+        QCOMPARE(lock.idleLockTimeoutSec(), 60);
+        lock.setIdleLockTimeoutSec(999999);
+        QCOMPARE(lock.idleLockTimeoutSec(), 86400);
+        lock.setIdleLockTimeoutSec(300);
+        QCOMPARE(lock.idleLockTimeoutSec(), 300);
+        lock.setIdleLockEnabled(false);
+        QVERIFY(!lock.idleLockEnabled());
+        lock.setIdleLockEnabled(true);
+        QVERIFY(lock.idleLockEnabled());
+        lock.setFingerprintEnabled(false);
+        QVERIFY(!lock.fingerprintEnabled());
+        lock.setFingerprintEnabled(true);
+        QVERIFY(lock.fingerprintEnabled());
+        QCOMPARE(lock.ruleCount(), 2);
+    }
+    {
+        LockService reloaded;
+        QVERIFY(reloaded.configured());
+        QVERIFY(reloaded.fingerprintEnabled());
+        QVERIFY(reloaded.idleLockEnabled());
+        QCOMPARE(reloaded.idleLockTimeoutSec(), 300);
+        QCOMPARE(reloaded.ruleCount(), 2);
+        QVERIFY(reloaded.verifyPin(QStringLiteral("123456")));
+    }
+    // Old lock.json lacking fingerprint / idleLock keys loads the defaults and
+    // keeps PIN, rules and security question intact.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("lock.json"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        root.remove(QStringLiteral("fingerprint"));
+        root.remove(QStringLiteral("idleLock"));
+        QVERIFY(writeTestFile(path, QJsonDocument(root).toJson()));
+        LockService legacy;
+        QVERIFY(legacy.configured());
+        QVERIFY(legacy.fingerprintEnabled());
+        QVERIFY(legacy.idleLockEnabled());
+        QCOMPARE(legacy.idleLockTimeoutSec(), 600);
+        QCOMPARE(legacy.ruleCount(), 2);
+        QVERIFY(legacy.verifyPin(QStringLiteral("123456")));
+        legacy.setIdleLockTimeoutSec(120);
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject out = QJsonDocument::fromJson(saved.readAll()).object();
+        QVERIFY(out.contains(QStringLiteral("fingerprint")));
+        QVERIFY(out.contains(QStringLiteral("idleLock")));
+        QCOMPARE(out.value(QStringLiteral("idleLock")).toObject().value(QStringLiteral("timeoutSec")).toInt(), 120);
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::lockIdleGuardAndResetSemantics()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    LockService lock;
+    // Keep tests off the real fingerprint sensor.
+    lock.setFingerprintEnabled(false);
+    QVERIFY(!lock.showIdleLock());
+    QVERIFY(!lock.idleLockVisible());
+    QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
+                               LockService::matrixQuestion(), QStringLiteral("9/4")));
+    lock.regenerateRecovery();
+    const QString recoveryCode = lock.lastRecoveryCode();
+    QVERIFY(lock.addRule(QStringLiteral("exe"),
+                         QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
+                         QStringLiteral("记事本")));
+    QString notepadId;
+    for (const QVariant &v : lock.rules()) {
+        if (v.toMap().value(QStringLiteral("match")).toString().contains(
+                QStringLiteral("notepad.exe"), Qt::CaseInsensitive))
+            notepadId = v.toMap().value(QStringLiteral("id")).toString();
+    }
+    QVERIFY(!notepadId.isEmpty());
+    QVERIFY(lock.setRulePin(notepadId, QStringLiteral("abc123")));
+
+    // verifyPin("") consumes the one-shot owner grant for face OR fingerprint only.
+    QVERIFY(!lock.verifyPin(QString()));
+    lock.debugGrantOwnerFace();
+    QVERIFY(lock.verifyPin(QString()));
+    QVERIFY(!lock.verifyPin(QString()));
+    lock.debugGrantOwnerFingerprint();
+    QVERIFY(lock.verifyPin(QString()));
+    QVERIFY(!lock.verifyPin(QString()));
+
+    // A biometric owner grant clears the shared global PIN cooldown.
+    for (int i = 0; i < 5; ++i)
+        QVERIFY(!lock.verifyPin(QStringLiteral("000000")));
+    QVERIFY(!lock.verifyPin(QStringLiteral("123456"))); // cooldown active
+    lock.debugGrantOwnerFingerprint();
+    QVERIFY(lock.verifyPin(QString()));
+    QVERIFY(lock.verifyPin(QStringLiteral("123456")));
+
+    // Idle lock PIN: wrong stays locked, right hides the surface.
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(lock.idleLockVisible());
+    QVERIFY(!lock.simulatePinInput(QStringLiteral("000000")));
+    QVERIFY(lock.idleLockVisible());
+    QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));
+    QVERIFY(!lock.idleLockVisible());
+
+    // Reset through the security question on the idle lock resets the main PIN only.
+    QVERIFY(lock.showIdleLock());
+    lock.forgotPin();
+    QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
+    lock.submitAnswer(QStringLiteral("9/4"));
+    QCOMPARE(lock.overlayStage(), QStringLiteral("newpin"));
+    lock.submitNewPin(QStringLiteral("654321"), QStringLiteral("654321"));
+    QVERIFY(!lock.idleLockVisible());
+    QVERIFY(!lock.verifyPin(QStringLiteral("123456")));
+    QVERIFY(lock.verifyPin(QStringLiteral("654321")));
+    bool stillOwnPin = false;
+    for (const QVariant &v : lock.rules()) {
+        if (v.toMap().value(QStringLiteral("id")).toString() == notepadId)
+            stillOwnPin = v.toMap().value(QStringLiteral("hasOwnPin")).toBool();
+    }
+    QVERIFY(stillOwnPin);
+
+    // Reset through the recovery code.
+    QVERIFY(lock.showIdleLock());
+    lock.forgotPin();
+    lock.recoveryRequest();
+    QCOMPARE(lock.overlayStage(), QStringLiteral("recovery"));
+    lock.submitRecovery(recoveryCode);
+    QCOMPARE(lock.overlayStage(), QStringLiteral("newpin"));
+    lock.submitNewPin(QStringLiteral("111222"), QStringLiteral("111222"));
+    QVERIFY(!lock.idleLockVisible());
+    QVERIFY(!lock.verifyPin(QStringLiteral("654321")));
+    QVERIFY(lock.verifyPin(QStringLiteral("111222")));
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::idleLockDecisionPolicy()
+{
+    {
+        IdleLockInputs in;
+        in.idleMs = 179000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.idleMs = 180000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterStandby);
+        in.idleMs = 599999;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterStandby);
+        in.idleMs = 600000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterIdleLock);
+        in.standbyActive = true;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterIdleLock);
+        in.idleMs = 300000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+    }
+    {
+        IdleLockInputs in;
+        in.idleMs = 700000;
+        in.idleLockEnabled = false;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterStandby);
+        in.idleLockEnabled = true;
+        in.configured = false;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterStandby);
+        in.standbyEnabled = false;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.configured = true;
+        in.standbyEnabled = true;
+        in.standbyTimeoutMs = 180000;
+        in.idleLockTimeoutMs = 90000;
+        in.idleMs = 95000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterIdleLock);
+        in.skip = true;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.skip = false;
+        in.idleLockActive = true;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+    }
+}
+
+void TestCore::fingerprintAvailabilityStateMapping()
+{
+    FingerprintService::Availability a;
+    QCOMPARE(FingerprintService::availabilityState(a, false), QStringLiteral("disabled"));
+    QCOMPARE(FingerprintService::availabilityState(a, true), QStringLiteral("service_unavailable"));
+    a.serviceRunning = true;
+    QCOMPARE(FingerprintService::availabilityState(a, true), QStringLiteral("no_device"));
+    a.devicePresent = true;
+    a.unitCount = 1;
+    QCOMPARE(FingerprintService::availabilityState(a, true), QStringLiteral("not_enrolled"));
+    a.enrolled = true;
+    QCOMPARE(FingerprintService::availabilityState(a, true), QStringLiteral("ready"));
+    QCOMPARE(FingerprintService::availabilityState(a, false), QStringLiteral("disabled"));
+}
+
+void TestCore::hotkeyLockedSwallowsSystemKeysKeepsPin()
+{
+    HotkeyState st;
+    st.setLocked(true);
+    // Win and Win combos are swallowed with no Tender action or injection.
+    auto r = st.onKey(HotkeyState::KeyLWin, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    r = st.onKey(HotkeyState::KeyR, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+    QVERIFY(st.onKey(HotkeyState::KeyR, false, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, false, false).swallow);
+    // Alt+Tab / Alt+F4 swallowed.
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyTab, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(st.onKey(HotkeyState::KeyTab, false, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, false, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, true, false).swallow);
+    QVERIFY(st.onKey(0x73, true, false).swallow); // F4
+    QVERIFY(st.onKey(0x73, false, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLMenu, false, false).swallow);
+    // Ctrl+Esc swallowed (no Start injection); Ctrl key itself passes.
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyEscape, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+    QVERIFY(st.onKey(HotkeyState::KeyEscape, false, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLControl, false, false).swallow);
+    // Ordinary typing (PIN digits/letters, Backspace, Enter, Esc) passes through.
+    for (int vk : {0x31, 0x41, 0x08, 0x0D, HotkeyState::KeyEscape}) {
+        r = st.onKey(vk, true, false);
+        QVERIFY(!r.swallow);
+        QVERIFY(r.action.isEmpty());
+        QVERIFY(r.inject.isEmpty());
+        r = st.onKey(vk, false, false);
+        QVERIFY(!r.swallow);
+    }
+    // Unlocking restores normal handling (Win tap -> Tender start action).
+    st.setLocked(false);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QCOMPARE(r.action, QStringLiteral("start"));
+}
+
+
+void TestCore::usageServiceIdlePauseState()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        Settings settings;
+        UsageService usage(&settings, nullptr);
+        QVERIFY(!usage.paused());
+        QVERIFY(!usage.idlePaused());
+        // Idle pause (standby / lock screen) must not flip the user-facing pause flag.
+        usage.setIdlePaused(true);
+        QVERIFY(usage.idlePaused());
+        QVERIFY(!usage.paused());
+        QCOMPARE(usage.statusText(), QStringLiteral("休眠暂停"));
+        usage.setIdlePaused(false);
+        QVERIFY(!usage.idlePaused());
+        QCOMPARE(usage.statusText(), QStringLiteral("正在统计"));
+        // A manual pause survives a standby enter/exit cycle.
+        usage.setPaused(true);
+        QVERIFY(usage.paused());
+        usage.setIdlePaused(true);
+        usage.setIdlePaused(false);
+        QVERIFY(usage.paused());
+        usage.setPaused(false);
+        QVERIFY(!usage.paused());
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 QTEST_MAIN(TestCore)

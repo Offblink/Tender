@@ -9,6 +9,7 @@
 #include "core/TaskManagerService.h"
 #include "core/StateService.h"
 #include "core/RoutineService.h"
+#include "core/IdleLockPolicy.h"
 #include "core/LockService.h"
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
@@ -348,6 +349,17 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_lock = new LockService(this);
     connect(m_lock, &LockService::overlayVisibleChanged, this,
             &ShellController::updateLockWindowState);
+    connect(m_lock, &LockService::idleLockVisibleChanged, this,
+            &ShellController::updateLockWindowState);
+    connect(m_lock, &LockService::idleLockVisibleChanged, this, [this]() {
+        const bool idleVisible = m_lock && m_lock->idleLockVisible();
+        if (!idleVisible) {
+            m_idleLockEnterMs = 0;
+            if (!m_standbyVisible)
+                SetThreadExecutionState(ES_CONTINUOUS);
+        }
+        updateUsagePause();
+    });
     m_wallpaper = new WallpaperService(m_settings, this);
     m_unlock = new UnlockService(this);
     m_usage = new UsageService(m_settings, icons, this);
@@ -1210,8 +1222,10 @@ void ShellController::initWindows(bool galleryOnly)
                 m_transferWindow->setY(pos.y());
         });
     }
-    if (m_lock)
+    if (m_lock) {
         m_lock->setOverlayWindow(findWindow(QStringLiteral("lockOverlayWindow")));
+        m_lock->setLockScreenWindow(findWindow(QStringLiteral("lockScreenWindow")));
+    }
     applyTheme();
 
     if (galleryOnly) {
@@ -7251,6 +7265,7 @@ void ShellController::createTray()
     auto *menu = new QMenu();
     menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
     menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
+    menu->addAction(QStringLiteral("锁定屏幕"), this, [this]() { lockNow(); });
     menu->addAction(QStringLiteral("进入待机"), this, [this]() { enterStandby(); });
     menu->addSeparator();
     menu->addAction(QStringLiteral("退出"), this, [this]() {
@@ -7329,8 +7344,9 @@ void ShellController::start(bool enableHookAndTray)
     updateDialogWatcher();
     ensureDialogShieldWindow();
     disableWindowsScreensaver();
-    if (m_settings && m_settings->standbyEnabled())
-        m_standbyIdleTimer.start();
+    // Keep the idle ticker running even when standby is off: the idle lock
+    // has its own threshold and can be enabled independently.
+    m_standbyIdleTimer.start();
 }
 
 ShellController *ShellController::s_clickAwayTarget = nullptr;
@@ -7367,6 +7383,80 @@ void ShellController::restoreWindowsScreensaver()
     }
 }
 
+namespace {
+bool inputDesktopIsDefault()
+{
+    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!desk)
+        return false;
+    wchar_t name[64]{};
+    DWORD needed = 0;
+    const BOOL ok = GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &needed);
+    CloseDesktop(desk);
+    if (!ok)
+        return false;
+    return QString::fromWCharArray(name).compare(QStringLiteral("Default"), Qt::CaseInsensitive) == 0;
+}
+} // namespace
+
+bool ShellController::idleLockSkip()
+{
+    if (m_lock && m_lock->overlayVisible())
+        return true;
+    if (m_capture && m_capture->hasActiveOverlay())
+        return true;
+    if (m_away && (m_away->enabled() || m_away->listening()))
+        return true;
+    if (!inputDesktopIsDefault())
+        return true;
+    const HWND fg = GetForegroundWindow();
+    if (fg) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        if (pid != GetCurrentProcessId()) {
+            const QString cls = winutil::windowClass(fg);
+            if (cls != QStringLiteral("Progman") && cls != QStringLiteral("WorkerW")
+                && cls != QStringLiteral("Shell_TrayWnd")) {
+                const HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                if (isFullscreenOnMonitor(fg, mon))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+void ShellController::updateUsagePause()
+{
+    if (m_usage)
+        m_usage->setIdlePaused(m_standbyVisible || (m_lock && m_lock->idleLockVisible()));
+}
+
+void ShellController::enterIdleLock()
+{
+    if (m_shutdown || !m_lock)
+        return;
+    if (m_lock->idleLockVisible() || m_lock->overlayVisible())
+        return;
+    if (!m_lock->configured())
+        return;
+    if (m_standbyVisible)
+        exitStandby();
+    m_idleLockEnterMs = static_cast<qint64>(GetTickCount64());
+    if (!m_lock->showIdleLock())
+        return;
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    updateUsagePause();
+}
+
+void ShellController::lockNow()
+{
+    if (!m_lock || !m_lock->configured() || m_lock->overlayVisible() || m_lock->idleLockVisible())
+        return;
+    exitStandby();
+    enterIdleLock();
+}
+
 void ShellController::enterStandby()
 {
     if (m_shutdown || m_standbyVisible || lockActive())
@@ -7385,6 +7475,8 @@ void ShellController::enterStandby()
     // Keep the display and system awake while the black standby curtain is up:
     // waking is then pure overlay-hide (instant) instead of monitor/SoC resume.
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    // Standby must not count as foreground usage time for 凤辣子.
+    updateUsagePause();
     m_standbyWindow->show();
     if (HWND hwnd = reinterpret_cast<HWND>(m_standbyWindow->winId())) {
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
@@ -7402,47 +7494,69 @@ void ShellController::exitStandby()
     if (m_standbyWindow)
         m_standbyWindow->hide();
     SetThreadExecutionState(ES_CONTINUOUS);
+    updateUsagePause();
 }
 
 void ShellController::onStandbyIdleTick()
 {
-    if (m_shutdown || m_standbyVisible || !m_settings || !m_settings->standbyEnabled())
+    if (m_shutdown)
         return;
-    if (lockActive())
-        return;
-    if (m_capture && m_capture->hasActiveOverlay())
-        return;
-    if (m_away && (m_away->enabled() || m_away->listening()))
-        return;
-    const HWND fg = GetForegroundWindow();
-    if (fg) {
-        const QString cls = winutil::windowClass(fg);
-        if (cls != QStringLiteral("Progman") && cls != QStringLiteral("WorkerW")
-            && cls != QStringLiteral("Shell_TrayWnd")) {
-            const HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-            if (isFullscreenOnMonitor(fg, mon))
-                return;
-        }
-    }
     LASTINPUTINFO lii{};
     lii.cbSize = sizeof(lii);
     if (!GetLastInputInfo(&lii))
         return;
-    const DWORD idleMs = GetTickCount() - lii.dwTime;
-    const DWORD timeoutMs = static_cast<DWORD>(m_settings->standbyTimeoutSec()) * 1000u;
-    if (idleMs >= timeoutMs)
+    const qint64 idleMs = static_cast<qint64>(static_cast<DWORD>(GetTickCount() - lii.dwTime));
+    IdleLockInputs inputs;
+    inputs.idleMs = idleMs;
+    inputs.standbyTimeoutMs =
+        static_cast<qint64>(m_settings ? m_settings->standbyTimeoutSec() : 180) * 1000;
+    inputs.standbyEnabled = m_settings && m_settings->standbyEnabled();
+    inputs.idleLockTimeoutMs =
+        static_cast<qint64>(m_lock ? m_lock->idleLockTimeoutSec() : 600) * 1000;
+    inputs.idleLockEnabled = m_lock && m_lock->idleLockEnabled();
+    inputs.configured = m_lock && m_lock->configured();
+    inputs.standbyActive = m_standbyVisible;
+    inputs.idleLockActive = m_lock && m_lock->idleLockVisible();
+    inputs.skip = idleLockSkip();
+    switch (decideIdleAction(inputs)) {
+    case IdleLockAction::EnterIdleLock:
+        enterIdleLock();
+        break;
+    case IdleLockAction::EnterStandby:
         enterStandby();
+        break;
+    case IdleLockAction::None:
+        break;
+    }
 }
 
 void ShellController::onStandbyWakeTick()
 {
     if (!m_standbyVisible)
         return;
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(lii);
+    const bool haveLii = GetLastInputInfo(&lii) != FALSE;
+    if (haveLii && m_lock && m_lock->idleLockEnabled() && m_lock->configured()) {
+        // While the black standby curtain is up, reaching the idle-lock
+        // threshold upgrades to the lock screen instead of waking to Active.
+        IdleLockInputs inputs;
+        inputs.idleMs = static_cast<qint64>(static_cast<DWORD>(GetTickCount() - lii.dwTime));
+        inputs.idleLockTimeoutMs = static_cast<qint64>(m_lock->idleLockTimeoutSec()) * 1000;
+        inputs.idleLockEnabled = true;
+        inputs.configured = true;
+        inputs.standbyActive = true;
+        inputs.idleLockActive = m_lock->idleLockVisible();
+        if (decideIdleAction(inputs) == IdleLockAction::EnterIdleLock) {
+            enterIdleLock();
+            return;
+        }
+    }
     // Swallowed hotkey releases (Win/Shift/L) still bump the system input
     // tick; ignore them briefly so entering standby does not immediately exit.
     if (static_cast<qint64>(GetTickCount64()) - m_standbyEnterMs < 400)
         return;
-    LASTINPUTINFO lii{};
+    lii = LASTINPUTINFO{};
     lii.cbSize = sizeof(lii);
     if (GetLastInputInfo(&lii) && lii.dwTime != m_standbyInputTick) {
         exitStandby();
@@ -7547,14 +7661,17 @@ void ShellController::handleGlobalMouseDown(int x, int y)
 
 bool ShellController::lockActive() const
 {
-    return m_lock && m_lock->overlayVisible();
+    return m_lock && (m_lock->overlayVisible() || m_lock->idleLockVisible());
 }
 
 void ShellController::updateLockWindowState()
 {
     if (!m_lock)
         return;
-    if (m_lock->overlayVisible()) {
+    const bool locked = lockActive();
+    if (m_hook)
+        m_hook->setLocked(locked);
+    if (locked) {
         if (m_magnifier)
             m_magnifier->cancel();
         if (m_capture)
@@ -7614,6 +7731,8 @@ void ShellController::updateLockWindowState()
                 emit notificationCenterClosingChanged();
             }
         }
+        if (m_standbyWindow && m_standbyWindow->isVisible())
+            m_standbyWindow->hide();
         if (m_taskbarWindow && m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         return;

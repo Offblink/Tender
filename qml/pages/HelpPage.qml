@@ -232,8 +232,17 @@ Rectangle {
                 Bullet { bodyText: "从开始屏幕「铜雀」卡片进入管理页：设置 6 位 PIN、密保问题与备用恢复码，可锁普通程序或商店应用，也能为单个应用设置独立 PIN。" }
                 Bullet { bodyText: "被锁程序切到前台时会盖上一层全屏遮罩：输入 PIN 即可解锁；如果录入了人脸，正对摄像头会自动识别并直接解锁（歪头、轻度侧脸也能识别，遮挡或背光时请用 PIN）。" }
                 Bullet { bodyText: "人脸模型在首次使用时下载（约 39 MB），人脸模板使用当前 Windows 账户加密保存在本机，不保存照片或视频。" }
+                Bullet { bodyText: "指纹解锁复用 Windows Hello 已录入的指纹（在 Windows 设置 → 账户 → 登录选项 中录入），Tender 不采集、不保存任何指纹数据；没有指纹设备或未录入时自动只用 PIN 与人脸。" }
                 Bullet { bodyText: "忘记 PIN 可用密保问题或恢复码重置；「暂停」可在一段时间内临时关掉锁定。" }
                 Bullet { bodyText: "应用锁只遮挡屏幕，不会让程序停止运行；紧急情况可以用任务管理器结束 Tender。" }
+            }
+
+            InfoCard {
+                title: "闲置锁屏"
+                Bullet { bodyText: "设置主 PIN 后，无操作达到设定时间（默认 10 分钟，可在铜雀页面调整或关闭）自动进入 Tender 锁屏：模糊桌面背景、大时钟日期、头像与玻璃卡片；托盘菜单「锁定屏幕」可随时立即锁定。" }
+                Bullet { bodyText: "锁屏支持主 PIN、主人脸与 Windows Hello 指纹三种解锁方式；输入 PIN 时会自动取消摄像头与指纹识别。待机（默认 3 分钟纯黑画面）后继续无操作会从待机进入锁屏。" }
+                Bullet { bodyText: "全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活期间不会自动锁屏；锁屏期间会隐藏 Tender 自己的窗口并拦截 Win 组合键、Alt+Tab、Alt+F4 等系统组合键。" }
+                Bullet { bodyText: "自绘锁屏只遮挡屏幕，不是 Windows 安全锁屏：按 Ctrl+Alt+Del 可以打开 Windows 安全界面，也不会读取或替代 Windows 账户密码。" }
             }
 
             InfoCard {

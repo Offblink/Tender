@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -25,6 +26,7 @@
 
 class QQuickWindow;
 class FaceService;
+class FingerprintService;
 class ModelDownloader;
 
 struct LockPinRecord
@@ -78,6 +80,17 @@ class LockService : public QObject
     Q_PROPERTY(bool migratedFromTongQue READ migratedFromTongQue CONSTANT)
 
     Q_PROPERTY(bool overlayVisible READ overlayVisible NOTIFY overlayVisibleChanged)
+    Q_PROPERTY(bool idleLockVisible READ idleLockVisible NOTIFY idleLockVisibleChanged)
+    Q_PROPERTY(bool idleLockEnabled READ idleLockEnabled NOTIFY changed)
+    Q_PROPERTY(int idleLockTimeoutSec READ idleLockTimeoutSec NOTIFY changed)
+    Q_PROPERTY(bool lockScreenFaceUsable READ lockScreenFaceUsable NOTIFY faceChanged)
+    Q_PROPERTY(quint64 lockScreenBackgroundToken READ lockScreenBackgroundToken NOTIFY lockScreenBackgroundChanged)
+    Q_PROPERTY(QString lockScreenUserName READ lockScreenUserName NOTIFY overlayChanged)
+    Q_PROPERTY(QString lockScreenUserInitial READ lockScreenUserInitial NOTIFY overlayChanged)
+    Q_PROPERTY(int lockScreenOriginX READ lockScreenOriginX NOTIFY overlayChanged)
+    Q_PROPERTY(int lockScreenOriginY READ lockScreenOriginY NOTIFY overlayChanged)
+    Q_PROPERTY(int lockScreenPrimaryWidth READ lockScreenPrimaryWidth NOTIFY overlayChanged)
+    Q_PROPERTY(int lockScreenPrimaryHeight READ lockScreenPrimaryHeight NOTIFY overlayChanged)
     Q_PROPERTY(QString overlayAppName READ overlayAppName NOTIFY overlayChanged)
     Q_PROPERTY(QString overlayStage READ overlayStage NOTIFY overlayChanged)
     Q_PROPERTY(int pinLength READ pinLength NOTIFY overlayChanged)
@@ -88,6 +101,16 @@ class LockService : public QObject
     Q_PROPERTY(int shakeTick READ shakeTick NOTIFY overlayChanged)
     Q_PROPERTY(int overlayCenterX READ overlayCenterX NOTIFY overlayChanged)
     Q_PROPERTY(int overlayCenterY READ overlayCenterY NOTIFY overlayChanged)
+
+    Q_PROPERTY(bool fingerprintAvailable READ fingerprintAvailable NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool fingerprintEnrolled READ fingerprintEnrolled NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool fingerprintEnabled READ fingerprintEnabled NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool fingerprintUsable READ fingerprintUsable NOTIFY fingerprintChanged)
+    Q_PROPERTY(QString fingerprintState READ fingerprintState NOTIFY fingerprintChanged)
+    Q_PROPERTY(QString fingerprintStatusText READ fingerprintStatusText NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool fingerprintVerifyActive READ fingerprintVerifyActive NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool overlayFingerprintUsable READ overlayFingerprintUsable NOTIFY fingerprintChanged)
+    Q_PROPERTY(bool lockScreenFingerprintUsable READ lockScreenFingerprintUsable NOTIFY fingerprintChanged)
 
     Q_PROPERTY(bool faceCameraAvailable READ faceCameraAvailable NOTIFY faceChanged)
     Q_PROPERTY(bool faceEnabled READ faceEnabled NOTIFY faceChanged)
@@ -119,6 +142,7 @@ public:
     void start();
     void stop();
     void setOverlayWindow(QQuickWindow *window);
+    void setLockScreenWindow(QQuickWindow *window);
 
     bool configured() const;
     bool paused() const;
@@ -135,6 +159,19 @@ public:
     bool migratedFromTongQue() const { return m_migrated; }
 
     bool overlayVisible() const { return m_overlayVisible; }
+    bool idleLockVisible() const { return m_idleLockVisible; }
+    bool idleLockEnabled() const { return m_idleLockEnabled; }
+    int idleLockTimeoutSec() const { return m_idleLockTimeoutSec; }
+    bool lockScreenFaceUsable() const;
+    bool lockScreenFingerprintUsable() const;
+    quint64 lockScreenBackgroundToken() const { return m_lockBackgroundToken; }
+    QImage lockScreenBackground() const { return m_lockBackground; }
+    QString lockScreenUserName() const { return m_lockScreenUserName; }
+    QString lockScreenUserInitial() const;
+    int lockScreenOriginX() const { return m_lockScreenOriginX; }
+    int lockScreenOriginY() const { return m_lockScreenOriginY; }
+    int lockScreenPrimaryWidth() const { return m_lockScreenPrimaryWidth; }
+    int lockScreenPrimaryHeight() const { return m_lockScreenPrimaryHeight; }
     QString overlayAppName() const;
     QString overlayStage() const;
     int pinLength() const { return m_pinLength; }
@@ -145,6 +182,15 @@ public:
     int shakeTick() const { return m_shakeTick; }
     int overlayCenterX() const { return m_overlayCenterX; }
     int overlayCenterY() const { return m_overlayCenterY; }
+
+    bool fingerprintAvailable() const;
+    bool fingerprintEnrolled() const;
+    bool fingerprintEnabled() const { return m_fingerprintEnabled; }
+    bool fingerprintUsable() const;
+    QString fingerprintState() const { return m_fingerprintState; }
+    QString fingerprintStatusText() const { return m_fingerprintStatusText; }
+    bool fingerprintVerifyActive() const { return m_fingerprintVerifyActive; }
+    bool overlayFingerprintUsable() const;
 
     bool faceCameraAvailable() const { return m_faceCameraAvailable; }
     bool faceEnabled() const { return m_faceEnabled; }
@@ -193,6 +239,17 @@ public:
     Q_INVOKABLE void retryFaceVerify();
     Q_INVOKABLE void cancelFaceVerify();
     Q_INVOKABLE void clearFaceGrant();
+    Q_INVOKABLE void setFingerprintEnabled(bool enabled);
+    Q_INVOKABLE void beginFingerprintVerify();
+    Q_INVOKABLE void retryFingerprintVerify();
+    Q_INVOKABLE void cancelFingerprintVerify();
+    Q_INVOKABLE void clearFingerprintGrant();
+    Q_INVOKABLE void openSignInOptions();
+    Q_INVOKABLE void setIdleLockEnabled(bool enabled);
+    Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
+    Q_INVOKABLE bool showIdleLock();
+    Q_INVOKABLE void hideIdleLock();
+    Q_INVOKABLE void previewIdleLock();
     Q_INVOKABLE void beginFaceEnroll(const QString &targetId = QString());
     Q_INVOKABLE void cancelFaceEnroll();
     Q_INVOKABLE void downloadFaceModels();
@@ -205,6 +262,11 @@ public:
     // Test / CLI helpers.
     void simulateTarget(const QString &target, int pid = 0);
     void previewOverlay(const QString &appName);
+    /// Feeds a PIN to the active lock surface (test helper; mirrors the
+    /// eventFilter path). Returns true when the surface unlocked.
+    bool simulatePinInput(const QString &pin);
+    void debugGrantOwnerFace();
+    void debugGrantOwnerFingerprint();
 
     static QByteArray derivePbkdf2(const QString &secret, const QByteArray &salt, int iterations);
     static LockPinRecord createRecord(const QString &secret);
@@ -225,6 +287,10 @@ signals:
                          const QString &requester);
     void faceChanged();
     void faceGranted();
+    void fingerprintChanged();
+    void fingerprintGranted();
+    void idleLockVisibleChanged();
+    void lockScreenBackgroundChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -234,6 +300,8 @@ private slots:
     void submitPinBuffer();
 
 private:
+    enum class FingerprintMode { None, OwnerModal, AppOverlay, IdleLock };
+
     struct ForegroundInfo
     {
         HWND hwnd = nullptr;
@@ -268,10 +336,20 @@ private:
     void beginUnlocked(const LockRule &rule, int pid);
     void showOverlay(const LockRule &rule, HWND targetHwnd, int pid);
     void hideOverlay();
+    bool showIdleLockInternal(bool requireConfigured);
+    QQuickWindow *activeSurfaceWindow() const;
     void forceOverlayForeground();
     void reassertOverlay();
     void updateOverlayGeometry();
+    void updateSurfaceGeometry(QQuickWindow *window);
     HWND overlayHwnd() const;
+    void captureLockBackground();
+    void startFingerprintVerify(FingerprintMode mode);
+    void onFingerprintState(const QString &state, const QString &text);
+    void onFingerprintVerified();
+    void onFingerprintRetryTimeout();
+    void finishFingerprintSuccess();
+    bool anySurfaceVisible() const { return m_overlayVisible || m_idleLockVisible; }
     QString stageName() const;
     void setActionError(const QString &error);
     bool validatePinString(const QString &pin) const;
@@ -320,7 +398,18 @@ private:
     bool m_wasPaused = false;
 
     QPointer<QQuickWindow> m_overlayWindow;
+    QPointer<QQuickWindow> m_lockScreenWindow;
     bool m_overlayVisible = false;
+    bool m_idleLockVisible = false;
+    bool m_idleLockEnabled = true;
+    int m_idleLockTimeoutSec = 600;
+    QImage m_lockBackground;
+    quint64 m_lockBackgroundToken = 0;
+    QString m_lockScreenUserName;
+    int m_lockScreenOriginX = 0;
+    int m_lockScreenOriginY = 0;
+    int m_lockScreenPrimaryWidth = 1920;
+    int m_lockScreenPrimaryHeight = 1080;
     QString m_pinBuffer;
     QString m_overlayError;
     QString m_overlayQuestion;
@@ -356,8 +445,23 @@ private:
     QTimer m_faceSuccessTimer;
     bool m_faceSuccessPending = false;
     bool m_faceSuccessOverlay = false;
+    bool m_faceSuccessIdle = false;
+    bool m_faceIdleMode = false;
     QString m_faceSuccessRuleId;
     int m_faceSuccessPid = 0;
+
+    FingerprintService *m_fingerprintService = nullptr;
+    bool m_fingerprintEnabled = true;
+    QString m_fingerprintState = QStringLiteral("idle");
+    QString m_fingerprintStatusText;
+    bool m_fingerprintVerifyActive = false;
+    FingerprintMode m_fingerprintMode = FingerprintMode::None;
+    FingerprintMode m_fingerprintSuccessMode = FingerprintMode::None;
+    QString m_fingerprintSuccessRuleId;
+    int m_fingerprintSuccessPid = 0;
+    QDateTime m_mainFingerprintGrantUntil;
+    QTimer m_fingerprintSuccessTimer;
+    QTimer m_fingerprintRetryTimer;
 
     QTimer m_tick;
 };

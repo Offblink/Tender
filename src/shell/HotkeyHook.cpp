@@ -459,6 +459,19 @@ void HotkeyHook::setVoiceActive(bool active)
     m_state.setVoiceActive(active);
 }
 
+void HotkeyHook::setLocked(bool locked)
+{
+    QVector<HotkeyState::Inject> releases;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMutex);
+        if (m_state.locked() == locked)
+            return;
+        releases = m_state.reset().inject;
+        m_state.setLocked(locked);
+    }
+    applyInjections(releases);
+}
+
 bool HotkeyHook::winDown() const
 {
     std::lock_guard<std::mutex> lock(g_stateMutex);

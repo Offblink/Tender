@@ -25,6 +25,8 @@
 #include "core/FileTransferService.h"
 #include "core/FolderAssociation.h"
 #include "core/IconProvider.h"
+#include "core/FingerprintService.h"
+#include "core/LockBackgroundProvider.h"
 #include "core/LockService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
@@ -375,6 +377,19 @@ int main(int argc, char **argv)
     QCommandLineOption lockTestPidOpt(QStringLiteral("lock-test-pid"),
                                       QStringLiteral("Target pid for --lock-test"),
                                       QStringLiteral("pid"));
+    QCommandLineOption lockScreenPreviewOpt(QStringLiteral("lock-screen-preview"),
+                                            QStringLiteral("Show the idle lock screen preview on launch"));
+    QCommandLineOption fingerprintProbeOpt(
+        QStringLiteral("fingerprint-probe"),
+        QStringLiteral("Probe Windows Hello fingerprint availability, write JSON and exit"));
+    QCommandLineOption fingerprintProbeOutOpt(
+        QStringLiteral("fingerprint-probe-out"),
+        QStringLiteral("Output JSON path for --fingerprint-probe / --fingerprint-verify"),
+        QStringLiteral("file"));
+    QCommandLineOption fingerprintVerifyOpt(
+        QStringLiteral("fingerprint-verify"),
+        QStringLiteral("Wait up to <sec> seconds for a real fingerprint touch, write JSON and exit"),
+        QStringLiteral("sec"));
     QCommandLineOption unlockScanOpt(QStringLiteral("unlock-scan"),
                                      QStringLiteral("Scan file/folder holders and write JSON to a file and exit"),
                                      QStringLiteral("path"));
@@ -614,6 +629,8 @@ int main(int argc, char **argv)
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt, trayProbeOpt,
                        trayActionProbeOpt,
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
+                       lockScreenPreviewOpt, fingerprintProbeOpt, fingerprintProbeOutOpt,
+                       fingerprintVerifyOpt,
                        faceProbeImageOpt, faceProbeImage2Opt, faceProbeOutOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
@@ -641,6 +658,15 @@ int main(int argc, char **argv)
                        awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt,
                        awayHotspotOpt});
     parser.process(app);
+
+    if (parser.isSet(fingerprintProbeOpt) || parser.isSet(fingerprintVerifyOpt)) {
+        const int secs = parser.isSet(fingerprintVerifyOpt)
+            ? qMax(1, parser.value(fingerprintVerifyOpt).toInt()) : 0;
+        const bool ok = FingerprintService::runProbe(
+            parser.isSet(fingerprintProbeOutOpt) ? parser.value(fingerprintProbeOutOpt) : QString(),
+            secs);
+        return ok ? 0 : 1;
+    }
 
     if (parser.isSet(restoreOpt)) {
         NativeTaskbar::restore();
@@ -1715,6 +1741,8 @@ int main(int argc, char **argv)
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
     engine.addImageProvider(QStringLiteral("feelthumb"), new FeelThumbProvider(256));
+    engine.addImageProvider(QStringLiteral("lockbackground"),
+                            new LockBackgroundProvider(controller.lockService()));
     engine.addImageProvider(QStringLiteral("capture"),
                             new CaptureImageProvider(controller.captureService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);
@@ -1784,7 +1812,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1982,6 +2010,8 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(lockPreviewOpt))
             controller.lockService()->previewOverlay(parser.value(lockPreviewNameOpt));
+        if (parser.isSet(lockScreenPreviewOpt))
+            controller.lockService()->previewIdleLock();
         if (parser.isSet(magnifierDemoOpt) && controller.magnifierService()) {
             const int ms = parser.value(magnifierDemoOpt).toInt();
             QTimer::singleShot(150, &controller, [&controller, ms]() {

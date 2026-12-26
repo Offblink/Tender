@@ -37,6 +37,9 @@ public:
     void setDesktopActive(bool active);
     /// Thread-safe: true while dictation is active so Esc cancels it.
     void setVoiceActive(bool active);
+    /// Thread-safe: lock-screen key filtering (swallow OS escape combos,
+    /// keep ordinary typing). Clears latched modifiers when toggled.
+    void setLocked(bool locked);
     /// Thread-safe: true while the hook holds Win down (for Win+wheel).
     bool winDown() const;
     /// Thread-safe: mark the current Win hold as a consumed combo.

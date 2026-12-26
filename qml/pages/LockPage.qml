@@ -18,6 +18,7 @@ Rectangle {
     property var runningApps: []
     property string runningQuery: ""
     property string modalError: ""
+    property string idleCustomError: ""
     property string faceTargetId: ""
     property string faceTargetName: ""
 
@@ -26,18 +27,27 @@ Rectangle {
         modalTitle = title
         modalError = ""
         Lock.clearActionError()
-        if (mode === "pin" && Lock.faceMainUsable) {
-            Qt.callLater(function() {
-                if (page.modalMode === "pin")
-                    Lock.beginFaceVerify("")
-            })
+        if (mode === "pin") {
+            if (Lock.faceMainUsable) {
+                Qt.callLater(function() {
+                    if (page.modalMode === "pin")
+                        Lock.beginFaceVerify("")
+                })
+            }
+            if (Lock.fingerprintUsable) {
+                Qt.callLater(function() {
+                    if (page.modalMode === "pin")
+                        Lock.beginFingerprintVerify()
+                })
+            }
         }
     }
 
     function closeModal() {
-        if (modalMode === "pin")
+        if (modalMode === "pin") {
             Lock.cancelFaceVerify()
-        else if (modalMode === "faceEnroll")
+            Lock.cancelFingerprintVerify()
+        } else if (modalMode === "faceEnroll")
             Lock.cancelFaceEnroll()
         modalMode = ""
         pendingAction = null
@@ -82,6 +92,30 @@ Rectangle {
         return modalError.length > 0 ? modalError : Lock.actionError
     }
 
+    function fingerprintReady() {
+        return Lock.fingerprintEnabled && Lock.fingerprintAvailable && Lock.fingerprintEnrolled
+    }
+
+    function fingerprintStateLabel() {
+        if (!Lock.fingerprintEnabled)
+            return "已关闭"
+        if (!Lock.fingerprintAvailable)
+            return "无指纹设备"
+        if (!Lock.fingerprintEnrolled)
+            return "未录入指纹"
+        return "已启用"
+    }
+
+    function applyIdleCustom() {
+        var mins = parseInt(idleCustomField.text, 10)
+        if (isNaN(mins) || mins < 1 || mins > 1440) {
+            page.idleCustomError = "请输入 1–1440 分钟"
+            return
+        }
+        page.idleCustomError = ""
+        Lock.setIdleLockTimeoutSec(mins * 60)
+    }
+
     function handleTrayAction() {
         var action = App.lockTrayAction
         if (action.length === 0)
@@ -94,6 +128,7 @@ Rectangle {
     Component.onCompleted: Qt.callLater(handleTrayAction)
     Component.onDestruction: {
         Lock.cancelFaceVerify()
+        Lock.cancelFingerprintVerify()
         Lock.cancelFaceEnroll()
     }
 
@@ -114,6 +149,17 @@ Rectangle {
             if (action)
                 action("")
             Lock.clearFaceGrant()
+            Lock.clearFingerprintGrant()
+        }
+        function onFingerprintGranted() {
+            if (page.modalMode !== "pin")
+                return
+            var action = page.pendingAction
+            page.closeModal()
+            if (action)
+                action("")
+            Lock.clearFaceGrant()
+            Lock.clearFingerprintGrant()
         }
     }
 
@@ -264,7 +310,7 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "PIN 为 6 位数字或英文字母。密保问题用于锁定时忘记 PIN 的重置。"
+                        text: "PIN 为 6 位数字或英文字母。密保问题用于锁定时忘记 PIN 的重置。完成设置后会同时启用闲置锁屏（默认 10 分钟无操作进入），可在下方调整。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
@@ -582,6 +628,260 @@ Rectangle {
                             }
                         }
 
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
+                        }
+
+                        // Fingerprint (Windows Hello, verified through WinBio; Tender stores nothing)
+                        Column {
+                            width: parent.width
+                            spacing: 8
+
+                            Row {
+                                spacing: 8
+                                Text {
+                                    text: "指纹解锁"
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                    font.weight: 600
+                                }
+                                Rectangle {
+                                    height: 20
+                                    width: fpStateLabel.implicitWidth + 14
+                                    radius: Expressive.shapeFull
+                                    color: page.fingerprintReady()
+                                        ? Expressive.withAlpha(App.accentColor, 0.18)
+                                        : Expressive.surfaceContainerHighLight
+                                    Text {
+                                        id: fpStateLabel
+                                        anchors.centerIn: parent
+                                        text: page.fingerprintStateLabel()
+                                        color: Expressive.contentVariantLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+                            }
+
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: "使用 Windows Hello 已录入的指纹，Tender 不采集也不保存任何指纹数据。请在 Windows 设置 → 账户 → 登录选项 中录入指纹。"
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: "指纹按当前 Windows 账户识别，对所有应用锁规则与闲置锁屏生效；没有指纹设备或未录入时，锁界面自动只使用 PIN 与人脸。"
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.caption.size
+                            }
+
+                            Item {
+                                width: parent.width
+                                height: 32
+                                Toggle {
+                                    id: fingerprintEnabledToggle
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: Lock.fingerprintEnabled
+                                    onToggled: (c) => Lock.setFingerprintEnabled(c)
+                                }
+                                Text {
+                                    anchors.left: fingerprintEnabledToggle.right
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "锁定后自动识别指纹"
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                }
+                            }
+
+                            Row {
+                                spacing: 8
+                                Button {
+                                    text: "打开 Windows 登录选项"
+                                    buttonRole: 2
+                                    onClicked: Lock.openSignInOptions()
+                                }
+                            }
+                        }
+
+                    }
+                }
+            }
+
+            // Idle lock section
+            Text {
+                text: "闲置锁屏"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            Rectangle {
+                width: parent.width
+                height: idleLockCol.implicitHeight + 32
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    id: idleLockCol
+                    x: 16
+                    y: 16
+                    width: parent.width - 32
+                    spacing: 10
+
+                    Row {
+                        spacing: 8
+                        Text {
+                            text: "闲置后自动锁屏"
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: 600
+                        }
+                        Rectangle {
+                            height: 20
+                            width: idleStateLabel.implicitWidth + 14
+                            radius: Expressive.shapeFull
+                            color: Lock.idleLockEnabled
+                                ? Expressive.withAlpha(App.accentColor, 0.18)
+                                : Expressive.surfaceContainerHighLight
+                            Text {
+                                id: idleStateLabel
+                                anchors.centerIn: parent
+                                text: Lock.idleLockEnabled ? "已启用" : "已关闭"
+                                color: Expressive.contentVariantLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "无操作达到设定时间后进入 Tender 锁屏：模糊桌面背景、大时钟与玻璃卡片，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。待机（默认 3 分钟）后继续无操作会从待机进入锁屏。全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活时自动跳过。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 32
+                        Toggle {
+                            id: idleLockEnabledToggle
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: Lock.idleLockEnabled
+                            onToggled: (c) => Lock.setIdleLockEnabled(c)
+                        }
+                        Text {
+                            anchors.left: idleLockEnabledToggle.right
+                            anchors.leftMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "闲置后自动进入锁屏（需先设置 PIN）"
+                            color: Expressive.contentLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                        }
+                    }
+
+                    Row {
+                        spacing: 8
+                        Repeater {
+                            model: [5, 10, 15, 30]
+                            delegate: Rectangle {
+                                height: 34
+                                width: idleChipLabel.implicitWidth + 26
+                                radius: Expressive.shapeFull
+                                readonly property bool selected: Lock.idleLockTimeoutSec === modelData * 60
+                                color: selected ? App.accentColor : Expressive.surfaceContainerHighLight
+                                Text {
+                                    id: idleChipLabel
+                                    anchors.centerIn: parent
+                                    text: modelData + " 分钟"
+                                    color: parent.selected ? App.onAccentColor : Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.caption.size
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: Lock.setIdleLockTimeoutSec(modelData * 60)
+                                }
+                            }
+                        }
+                    }
+
+                    Row {
+                        spacing: 8
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "自定义（分钟）"
+                            color: Expressive.contentVariantLight
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        InputField {
+                            id: idleCustomField
+                            width: 96
+                            placeholderText: "1–1440"
+                            maxLength: 4
+                            text: String(Math.round(Lock.idleLockTimeoutSec / 60))
+                            onEdited: page.idleCustomError = ""
+                            onAccepted: page.applyIdleCustom()
+                        }
+                        Button {
+                            text: "应用"
+                            buttonRole: 2
+                            onClicked: page.applyIdleCustom()
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: page.idleCustomError.length > 0
+                        text: page.idleCustomError
+                        color: Expressive.error
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Button {
+                        text: "立即锁定屏幕"
+                        buttonRole: 1
+                        onClicked: App.lockNow()
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "自绘锁屏只遮挡屏幕，按 Ctrl+Alt+Del 可打开 Windows 安全界面；它不会替代 Windows 登录锁屏，也不读取 Windows 账户密码。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Connections {
+                        target: Lock
+                        function onChanged() {
+                            if (!idleCustomField.inputFocus)
+                                idleCustomField.text = String(Math.round(Lock.idleLockTimeoutSec / 60))
+                        }
                     }
                 }
             }
@@ -902,10 +1202,87 @@ Rectangle {
                         }
                     }
 
+                    Row {
+                        visible: Lock.fingerprintUsable
+                        width: parent.width
+                        spacing: 12
+
+                        Rectangle {
+                            width: 44
+                            height: 44
+                            radius: 12
+                            color: Expressive.surfaceContainerLowLight
+                            border.width: 1
+                            border.color: Lock.fingerprintState === "matched"
+                                ? App.accentColor
+                                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
+
+                            TenderGlyph {
+                                anchors.centerIn: parent
+                                width: 28
+                                height: 28
+                                kind: Lock.fingerprintState === "matched" ? "check" : "fingerprint"
+                                color: App.accentColor
+                                accentColor: App.accentColor
+                                active: Lock.fingerprintState === "starting"
+                                    || Lock.fingerprintState === "scanning"
+                                hovered: Lock.fingerprintState === "starting"
+                                    || Lock.fingerprintState === "scanning"
+                            }
+                        }
+
+                        Column {
+                            width: parent.width - 44 - 12
+                            spacing: 6
+
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: Lock.fingerprintStatusText.length > 0
+                                    ? Lock.fingerprintStatusText
+                                    : (Lock.fingerprintState === "idle" ? "指纹验证已暂停，请输入 PIN 或重试"
+                                                                        : "请将手指放在指纹传感器上")
+                                color: Expressive.contentLight
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.bodyMedium.size
+                            }
+
+                            Rectangle {
+                                visible: Lock.fingerprintState === "mismatch" || Lock.fingerprintState === "error"
+                                    || Lock.fingerprintState === "unavailable" || Lock.fingerprintState === "idle"
+                                width: pinFpRetryText.implicitWidth + 24
+                                height: 32
+                                radius: Expressive.shapeFull
+                                color: pinFpRetryMouse.containsMouse
+                                    ? Expressive.withAlpha(App.accentColor, 0.22)
+                                    : Expressive.surfaceContainerLowLight
+                                border.width: 1
+                                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                                Text {
+                                    id: pinFpRetryText
+                                    anchors.centerIn: parent
+                                    text: "重试指纹"
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.labelMedium.size
+                                }
+
+                                MouseArea {
+                                    id: pinFpRetryMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Lock.retryFingerprintVerify()
+                                }
+                            }
+                        }
+                    }
+
                     InputField {
                         id: pinModalField
                         width: parent.width
-                        placeholderText: "输入 PIN"
+                        placeholderText: "输入 PIN（也可使用人脸或指纹）"
                         echoMode: TextInput.Password
                         maxLength: 6
                         onAccepted: page.confirmModal()
@@ -914,6 +1291,8 @@ Rectangle {
                             Lock.clearActionError()
                             if (text.length > 0 && Lock.faceVerifyActive)
                                 Lock.cancelFaceVerify()
+                            if (text.length > 0 && Lock.fingerprintVerifyActive)
+                                Lock.cancelFingerprintVerify()
                         }
                     }
                 }

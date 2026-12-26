@@ -115,6 +115,47 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     if (injected)
         return r;
 
+    if (m_locked) {
+        // Lock screen: swallow escape routes while keeping ordinary typing
+        // (PIN / security answers / recovery codes) flowing to the lock window.
+        if (isShiftKey(vk)) {
+            m_shiftDown = down;
+            return r;
+        }
+        if (isCtrlKey(vk)) {
+            if (down)
+                m_ctrlKeys.insert(vk);
+            else
+                m_ctrlKeys.remove(vk);
+            m_ctrlDown = !m_ctrlKeys.isEmpty();
+            return r;
+        }
+        if (isWinKey(vk)) {
+            r.swallow = true;
+            m_winDown = down;
+            if (down)
+                m_winCombo = true;
+            return r;
+        }
+        if (isAltKey(vk)) {
+            r.swallow = true;
+            m_altDown = down;
+            if (down)
+                m_altCombo = true;
+            return r;
+        }
+        if (m_winDown || m_altDown) {
+            r.swallow = true;
+            return r;
+        }
+        if (m_ctrlDown) {
+            if (vk == KeyEscape || vk == KeyTab)
+                r.swallow = true;
+            return r;
+        }
+        return r;
+    }
+
     // Esc cancels an active dictation session before overlays see it.
     if (vk == KeyEscape && down && m_voiceActive) {
         r.swallow = true;

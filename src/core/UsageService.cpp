@@ -633,8 +633,10 @@ QString UsageService::statusText() const
 {
     if (!enabled())
         return QStringLiteral("已关闭");
-    if (m_tracker.isPaused())
+    if (m_userPaused)
         return QStringLiteral("已暂停");
+    if (m_idlePaused)
+        return QStringLiteral("休眠暂停");
     return QStringLiteral("正在统计");
 }
 
@@ -743,9 +745,26 @@ void UsageService::setEnabled(bool value)
 
 void UsageService::setPaused(bool value)
 {
-    if (m_tracker.isPaused() == value)
+    if (m_userPaused == value)
         return;
-    if (value)
+    m_userPaused = value;
+    applyPauseState();
+}
+
+void UsageService::setIdlePaused(bool idle)
+{
+    if (m_idlePaused == idle)
+        return;
+    m_idlePaused = idle;
+    applyPauseState();
+}
+
+void UsageService::applyPauseState()
+{
+    const bool shouldPause = m_userPaused || m_idlePaused;
+    if (m_tracker.isPaused() == shouldPause)
+        return;
+    if (shouldPause)
         m_tracker.pause();
     else
         m_tracker.resume();

@@ -1,6 +1,7 @@
 #include "core/LockService.h"
 
 #include "core/FaceService.h"
+#include "core/FingerprintService.h"
 #include "core/ModelDownloader.h"
 #include "core/Settings.h"
 #include "core/Win32Util.h"
@@ -10,6 +11,7 @@
 #include <QQuickWindow>
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -25,8 +27,10 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QUuid>
+#include <QUrl>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 extern "C" __declspec(dllimport) BOOL WINAPI EndTask(HWND hWnd, BOOL fShutDown, BOOL fForce);
@@ -34,6 +38,8 @@ extern "C" __declspec(dllimport) BOOL WINAPI EndTask(HWND hWnd, BOOL fShutDown, 
 namespace {
 
 const char *kMatrixQuestion = "矩阵乘法的指数 \u03c9 的下界是多少？（填分数，如 a/b）";
+// Display name shown on the idle lock screen (user preference: "Blinvo").
+const char *kLockScreenName = "Blinvo";
 const char *kPresetQuestions[] = {
     "矩阵乘法的指数 \u03c9 的下界是多少？（填分数，如 a/b）",
     "我小学的名字是？",
@@ -100,6 +106,21 @@ LockService::LockService(QObject *parent)
     m_faceSuccessTimer.setSingleShot(true);
     connect(&m_faceSuccessTimer, &QTimer::timeout, this, &LockService::finishFaceSuccess);
     m_faceCameraAvailable = FaceService::cameraPresent();
+
+    m_fingerprintService = new FingerprintService(this);
+    connect(m_fingerprintService, &FingerprintService::availabilityChanged, this, [this]() {
+        emit fingerprintChanged();
+    });
+    connect(m_fingerprintService, &FingerprintService::stateChanged, this,
+            &LockService::onFingerprintState);
+    connect(m_fingerprintService, &FingerprintService::verified, this,
+            &LockService::onFingerprintVerified);
+    m_fingerprintSuccessTimer.setSingleShot(true);
+    connect(&m_fingerprintSuccessTimer, &QTimer::timeout, this,
+            &LockService::finishFingerprintSuccess);
+    m_fingerprintRetryTimer.setSingleShot(true);
+    connect(&m_fingerprintRetryTimer, &QTimer::timeout, this,
+            &LockService::onFingerprintRetryTimeout);
 
     m_faceModelReady = ModelCatalog::filesPresent(ModelCatalog::faceDir(),
                                                   ModelCatalog::faceItems());
@@ -350,6 +371,9 @@ void LockService::loadSettings()
     m_face = FaceTemplateSet();
     m_faceEnabled = true;
     m_faceInheritMain = true;
+    m_fingerprintEnabled = true;
+    m_idleLockEnabled = true;
+    m_idleLockTimeoutSec = 600;
 
     const QString path = QDir(Settings::configDir()).filePath(QStringLiteral("lock.json"));
     const bool usingOverride = !qEnvironmentVariable("TENDER_CONFIG_DIR").isEmpty()
@@ -403,6 +427,15 @@ void LockService::loadSettings()
             fo.value(QStringLiteral("blob")).toString());
         if (decrypted.isValid())
             m_face = decrypted;
+    }
+    const QJsonValue fingerprintValue = root.value(QStringLiteral("fingerprint"));
+    if (fingerprintValue.isObject())
+        m_fingerprintEnabled = fingerprintValue.toObject().value(QStringLiteral("enabled")).toBool(true);
+    const QJsonValue idleLockValue = root.value(QStringLiteral("idleLock"));
+    if (idleLockValue.isObject()) {
+        const QJsonObject il = idleLockValue.toObject();
+        m_idleLockEnabled = il.value(QStringLiteral("enabled")).toBool(true);
+        m_idleLockTimeoutSec = qBound(60, il.value(QStringLiteral("timeoutSec")).toInt(600), 86400);
     }
     const QJsonArray rules = root.value(QStringLiteral("rules")).toArray();
     for (const QJsonValue &rv : rules) {
@@ -468,6 +501,18 @@ void LockService::saveSettings() const
         }
         root.insert(QStringLiteral("face"), fo);
     }
+    {
+        QJsonObject fp;
+        fp.insert(QStringLiteral("version"), 1);
+        fp.insert(QStringLiteral("enabled"), m_fingerprintEnabled);
+        root.insert(QStringLiteral("fingerprint"), fp);
+    }
+    {
+        QJsonObject idle;
+        idle.insert(QStringLiteral("enabled"), m_idleLockEnabled);
+        idle.insert(QStringLiteral("timeoutSec"), m_idleLockTimeoutSec);
+        root.insert(QStringLiteral("idleLock"), idle);
+    }
     QJsonArray rules;
     for (const LockRule &rule : m_rules) {
         QJsonObject ro;
@@ -531,6 +576,17 @@ void LockService::setOverlayWindow(QQuickWindow *window)
         m_overlayWindow->installEventFilter(this);
 }
 
+void LockService::setLockScreenWindow(QQuickWindow *window)
+{
+    if (m_lockScreenWindow == window)
+        return;
+    if (m_lockScreenWindow)
+        m_lockScreenWindow->removeEventFilter(this);
+    m_lockScreenWindow = window;
+    if (m_lockScreenWindow)
+        m_lockScreenWindow->installEventFilter(this);
+}
+
 void LockService::start()
 {
     if (m_started)
@@ -553,6 +609,8 @@ void LockService::start()
             },
             0, 0, WINEVENT_OUTOFCONTEXT);
     }
+    if (m_fingerprintService)
+        m_fingerprintService->refreshAvailability();
     m_tick.start();
 }
 
@@ -571,7 +629,10 @@ void LockService::stop()
     }
     if (m_faceService)
         m_faceService->stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
     hideOverlay();
+    hideIdleLock();
 }
 
 // ---------------- Public state ----------------
@@ -739,9 +800,13 @@ bool LockService::verifyPin(const QString &pin)
         setActionError(QStringLiteral("尚未设置 PIN"));
         return false;
     }
-    if (pin.isEmpty() && m_mainFaceGrantUntil.isValid()
-        && QDateTime::currentDateTime() <= m_mainFaceGrantUntil) {
+    const QDateTime grantNow = QDateTime::currentDateTime();
+    const bool faceGrant = m_mainFaceGrantUntil.isValid() && grantNow <= m_mainFaceGrantUntil;
+    const bool fingerprintGrant =
+        m_mainFingerprintGrantUntil.isValid() && grantNow <= m_mainFingerprintGrantUntil;
+    if (pin.isEmpty() && (faceGrant || fingerprintGrant)) {
         m_mainFaceGrantUntil = QDateTime();
+        m_mainFingerprintGrantUntil = QDateTime();
         m_guards[QStringLiteral("global")] = PinGuard();
         clearActionError();
         return true;
@@ -1241,27 +1306,46 @@ HWND LockService::overlayHwnd() const
     return reinterpret_cast<HWND>(m_overlayWindow->winId());
 }
 
-void LockService::updateOverlayGeometry()
+void LockService::updateSurfaceGeometry(QQuickWindow *window)
 {
-    if (!m_overlayWindow)
+    if (!window)
         return;
     QRect vg;
     for (QScreen *screen : QGuiApplication::screens())
         vg = vg.united(screen->geometry());
     if (vg.isEmpty())
         vg = QRect(0, 0, 1920, 1080);
-    m_overlayWindow->setGeometry(vg);
+    window->setGeometry(vg);
     const QScreen *primary = QGuiApplication::primaryScreen();
     const QRect pg = primary ? primary->geometry() : vg;
     m_overlayCenterX = pg.center().x() - vg.x();
     m_overlayCenterY = pg.center().y() - vg.y();
+    m_lockScreenOriginX = pg.x() - vg.x();
+    m_lockScreenOriginY = pg.y() - vg.y();
+    m_lockScreenPrimaryWidth = pg.width();
+    m_lockScreenPrimaryHeight = pg.height();
+}
+
+void LockService::updateOverlayGeometry()
+{
+    updateSurfaceGeometry(m_overlayWindow);
+}
+
+QQuickWindow *LockService::activeSurfaceWindow() const
+{
+    if (m_idleLockVisible && m_lockScreenWindow)
+        return m_lockScreenWindow;
+    if (m_overlayVisible && m_overlayWindow)
+        return m_overlayWindow;
+    return nullptr;
 }
 
 void LockService::forceOverlayForeground()
 {
-    if (!m_overlayWindow || !m_overlayVisible)
+    QQuickWindow *surface = activeSurfaceWindow();
+    if (!surface)
         return;
-    const HWND hwnd = overlayHwnd();
+    const HWND hwnd = reinterpret_cast<HWND>(surface->winId());
     if (!hwnd)
         return;
     const HWND fg = GetForegroundWindow();
@@ -1277,14 +1361,15 @@ void LockService::forceOverlayForeground()
         AttachThreadInput(cur, fgThread, FALSE);
     if (m_stage == Stage::Pin)
         SetFocus(hwnd);
-    m_overlayWindow->requestActivate();
+    surface->requestActivate();
 }
 
 void LockService::reassertOverlay()
 {
-    if (!m_overlayWindow || !m_overlayVisible)
+    QQuickWindow *surface = activeSurfaceWindow();
+    if (!surface)
         return;
-    const HWND hwnd = overlayHwnd();
+    const HWND hwnd = reinterpret_cast<HWND>(surface->winId());
     if (!hwnd)
         return;
     if (GetForegroundWindow() != hwnd)
@@ -1320,6 +1405,7 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
 
     m_faceVerifyTarget.clear();
     m_faceOverlayMode = false;
+    m_faceIdleMode = false;
     if (faceUsableForRule(rule)) {
         startFaceVerify(rule.id, true, templatesForRule(rule));
     } else {
@@ -1328,6 +1414,13 @@ void LockService::showOverlay(const LockRule &rule, HWND targetHwnd, int pid)
         m_faceStatusText.clear();
     }
     emit faceChanged();
+    cancelFingerprintVerify();
+    if (fingerprintUsable()) {
+        startFingerprintVerify(FingerprintMode::AppOverlay);
+    } else {
+        m_fingerprintMode = FingerprintMode::None;
+        emit fingerprintChanged();
+    }
 }
 
 void LockService::hideOverlay()
@@ -1346,6 +1439,22 @@ void LockService::hideOverlay()
     m_lockedHwnd = nullptr;
     m_lockedPid = 0;
     m_mainFaceGrantUntil = QDateTime();
+    m_mainFingerprintGrantUntil = QDateTime();
+    m_faceSuccessIdle = false;
+    m_fingerprintSuccessTimer.stop();
+    m_fingerprintRetryTimer.stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
+    m_fingerprintVerifyActive = false;
+    m_fingerprintMode = FingerprintMode::None;
+    if (!m_fingerprintState.isEmpty() && m_fingerprintState != QStringLiteral("idle")) {
+        m_fingerprintState = QStringLiteral("idle");
+        m_fingerprintStatusText.clear();
+        emit fingerprintChanged();
+    } else {
+        m_fingerprintState = QStringLiteral("idle");
+        m_fingerprintStatusText.clear();
+    }
     if (m_faceVerifyActive || m_faceOverlayMode) {
         stopFaceVerifyWorker();
         m_faceVerifyActive = false;
@@ -1367,6 +1476,10 @@ void LockService::handleForeground(HWND hwnd)
     if (!m_started || m_shuttingDown || m_forcedTarget)
         return;
     m_lastForeground = hwnd;
+    if (m_idleLockVisible) {
+        reassertOverlay();
+        return;
+    }
     if (!configured() && !m_forcedTarget)
         return;
     if (paused()) {
@@ -1404,6 +1517,8 @@ void LockService::refreshLock()
 {
     if (!m_started || m_shuttingDown || m_forcedTarget)
         return;
+    if (m_idleLockVisible)
+        return;
     if (!configured() || paused() || m_overlayVisible || !m_current.valid)
         return;
     for (const LockRule &rule : m_rules) {
@@ -1437,6 +1552,10 @@ void LockService::onTick()
     if (nowPaused) {
         if (m_overlayVisible)
             hideOverlay();
+        return;
+    }
+    if (m_idleLockVisible) {
+        reassertOverlay();
         return;
     }
     if (!configured() && !m_forcedTarget)
@@ -1535,14 +1654,20 @@ void LockService::reassertOverlayFocus()
 
 bool LockService::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_overlayWindow && event->type() == QEvent::KeyPress && m_overlayVisible
+    const bool watchedOverlay = watched == m_overlayWindow && m_overlayVisible;
+    const bool watchedLockScreen = watched == m_lockScreenWindow && m_idleLockVisible;
+    if ((watchedOverlay || watchedLockScreen) && event->type() == QEvent::KeyPress
         && m_stage == Stage::Pin) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if (ke->isAutoRepeat())
             return true;
         const int key = ke->key();
-        if (m_faceVerifyActive && m_faceOverlayMode)
+        if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
             cancelFaceVerify();
+        if (m_fingerprintVerifyActive
+            && (m_fingerprintMode == FingerprintMode::AppOverlay
+                || m_fingerprintMode == FingerprintMode::IdleLock))
+            cancelFingerprintVerify();
         if (key == Qt::Key_Backspace) {
             if (!m_pinBuffer.isEmpty()) {
                 m_pinBuffer.chop(1);
@@ -1606,7 +1731,30 @@ bool LockService::verifyRulePin(const LockRule &rule, const QString &pin, QStrin
 
 void LockService::submitPinBuffer()
 {
-    if (!m_overlayVisible || !m_lockedRule || m_stage != Stage::Pin)
+    if (!anySurfaceVisible() || m_stage != Stage::Pin)
+        return;
+    if (m_idleLockVisible) {
+        if (m_pinBuffer.size() != m_pinLength) {
+            m_overlayError = QStringLiteral("请输入完整 %1 位 PIN。").arg(m_pinLength);
+            ++m_shakeTick;
+            emit overlayChanged();
+            return;
+        }
+        if (!verifyPin(m_pinBuffer)) {
+            m_overlayError = m_actionError;
+            m_actionError.clear();
+            m_pinBuffer.clear();
+            ++m_shakeTick;
+            emit overlayChanged();
+            emit changed();
+            return;
+        }
+        m_pinBuffer.clear();
+        m_overlayError.clear();
+        hideIdleLock();
+        return;
+    }
+    if (!m_lockedRule)
         return;
     if (m_pinBuffer.size() != m_pinLength) {
         m_overlayError = QStringLiteral("请输入完整 %1 位 PIN。").arg(m_pinLength);
@@ -1629,7 +1777,7 @@ void LockService::submitPinBuffer()
 
 void LockService::forgotPin()
 {
-    if (!m_overlayVisible || m_stage != Stage::Pin)
+    if (!anySurfaceVisible() || m_stage != Stage::Pin)
         return;
     if (!m_question.isValid()) {
         m_overlayError = QStringLiteral("没有设置密保问题，无法在锁定时重置。");
@@ -1653,7 +1801,7 @@ void LockService::forgotPin()
 
 void LockService::recoveryRequest()
 {
-    if (!m_overlayVisible)
+    if (!anySurfaceVisible())
         return;
     if (!m_hasRecovery) {
         m_overlayError = QStringLiteral("没有可用的恢复码。");
@@ -1718,7 +1866,7 @@ bool LockService::verifyRecoveryCode(const QString &code, QString *error)
 
 void LockService::submitAnswer(const QString &answer)
 {
-    if (!m_overlayVisible || m_stage != Stage::ResetQuestion)
+    if (!anySurfaceVisible() || m_stage != Stage::ResetQuestion)
         return;
     if (answer.trimmed().isEmpty()) {
         m_overlayError = QStringLiteral("答案不能为空。");
@@ -1739,7 +1887,7 @@ void LockService::submitAnswer(const QString &answer)
 
 void LockService::submitRecovery(const QString &code)
 {
-    if (!m_overlayVisible || m_stage != Stage::ResetRecovery)
+    if (!anySurfaceVisible() || m_stage != Stage::ResetRecovery)
         return;
     if (code.trimmed().isEmpty()) {
         m_overlayError = QStringLiteral("恢复码不能为空。");
@@ -1760,7 +1908,7 @@ void LockService::submitRecovery(const QString &code)
 
 void LockService::cancelReset()
 {
-    if (!m_overlayVisible)
+    if (!anySurfaceVisible())
         return;
     m_stage = Stage::Pin;
     m_overlayError.clear();
@@ -1787,7 +1935,7 @@ void LockService::resetPinForRule(const LockRule &rule, const QString &newPin)
 
 void LockService::submitNewPin(const QString &pin, const QString &confirm)
 {
-    if (!m_overlayVisible || m_stage != Stage::ResetNewPin || !m_lockedRule)
+    if (!anySurfaceVisible() || m_stage != Stage::ResetNewPin)
         return;
     if (!validatePinString(pin)) {
         m_overlayError = QStringLiteral("PIN 需为 6 位数字或英文字母。");
@@ -1799,6 +1947,18 @@ void LockService::submitNewPin(const QString &pin, const QString &confirm)
         emit overlayChanged();
         return;
     }
+    if (m_idleLockVisible) {
+        // Idle lock only ever resets the main PIN; rule-specific PINs stay untouched.
+        m_pin = createRecord(pin);
+        m_pinLength = pin.size();
+        m_guards.remove(QStringLiteral("global"));
+        saveSettings();
+        m_overlayError.clear();
+        hideIdleLock();
+        return;
+    }
+    if (!m_lockedRule)
+        return;
     const LockRule rule = *m_lockedRule;
     resetPinForRule(rule, pin);
     saveSettings();
@@ -1894,6 +2054,11 @@ bool LockService::overlayFaceUsable() const
         && faceUsableForRule(*m_lockedRule);
 }
 
+bool LockService::lockScreenFaceUsable() const
+{
+    return m_idleLockVisible && m_stage == Stage::Pin && faceMainUsable();
+}
+
 void LockService::stopFaceVerifyWorker()
 {
     if (m_faceService)
@@ -1910,6 +2075,7 @@ void LockService::startFaceVerify(const QString &targetId, bool overlayMode,
     m_mainFaceGrantUntil = QDateTime();
     m_faceVerifyTarget = targetId;
     m_faceOverlayMode = overlayMode;
+    m_faceIdleMode = m_idleLockVisible && !overlayMode;
     m_faceVerifyActive = true;
     m_faceState = QStringLiteral("starting");
     m_faceStatusText = overlayMode ? QStringLiteral("正在启动人脸识别…")
@@ -1954,6 +2120,12 @@ void LockService::retryFaceVerify()
         if (!m_overlayVisible || !m_lockedRule || m_stage != Stage::Pin)
             return;
         startFaceVerify(m_lockedRule->id, true, templatesForRule(*m_lockedRule));
+        return;
+    }
+    if (m_faceIdleMode) {
+        if (!m_idleLockVisible || m_stage != Stage::Pin)
+            return;
+        startFaceVerify(QString(), false, m_face);
         return;
     }
     if (!faceMainUsable()) {
@@ -2188,6 +2360,7 @@ void LockService::onFaceVerified(float similarity)
     constexpr int kFaceSuccessHoldMs = 650;
     m_faceSuccessPending = true;
     m_faceSuccessOverlay = m_faceOverlayMode;
+    m_faceSuccessIdle = m_faceIdleMode;
     m_faceSuccessRuleId = m_lockedRule ? m_lockedRule->id : QString();
     m_faceSuccessPid = m_lockedPid;
     m_faceSuccessTimer.start(kFaceSuccessHoldMs);
@@ -2207,6 +2380,13 @@ void LockService::finishFaceSuccess()
         m_guards.remove(guardKeyForRule(rule));
         beginUnlocked(rule, pid);
         hideOverlay();
+        return;
+    }
+    if (m_faceSuccessIdle) {
+        if (!m_idleLockVisible || m_stage != Stage::Pin)
+            return;
+        m_guards.remove(QStringLiteral("global"));
+        hideIdleLock();
         return;
     }
     m_mainFaceGrantUntil = QDateTime::currentDateTime().addSecs(15);
@@ -2248,3 +2428,428 @@ void LockService::onFaceEnrollDone(const QVector<QVector<float>> &templates)
     emit faceChanged();
 }
 
+// ---------------- Fingerprint factor ----------------
+
+bool LockService::fingerprintAvailable() const
+{
+    if (!m_fingerprintService)
+        return false;
+    const FingerprintService::Availability a = m_fingerprintService->availability();
+    return a.serviceRunning && a.devicePresent;
+}
+
+bool LockService::fingerprintEnrolled() const
+{
+    return m_fingerprintService && m_fingerprintService->availability().enrolled;
+}
+
+bool LockService::fingerprintUsable() const
+{
+    return m_fingerprintEnabled && fingerprintAvailable() && fingerprintEnrolled();
+}
+
+bool LockService::overlayFingerprintUsable() const
+{
+    return m_overlayVisible && m_stage == Stage::Pin && m_lockedRule && fingerprintUsable();
+}
+
+bool LockService::lockScreenFingerprintUsable() const
+{
+    return m_idleLockVisible && m_stage == Stage::Pin && fingerprintUsable();
+}
+
+void LockService::startFingerprintVerify(FingerprintMode mode)
+{
+    if (!m_fingerprintService || !fingerprintUsable())
+        return;
+    if (m_fingerprintVerifyActive)
+        return;
+    m_fingerprintRetryTimer.stop();
+    m_fingerprintSuccessTimer.stop();
+    if (mode == FingerprintMode::OwnerModal)
+        m_mainFingerprintGrantUntil = QDateTime();
+    m_fingerprintMode = mode;
+    m_fingerprintVerifyActive = true;
+    m_fingerprintState = QStringLiteral("starting");
+    m_fingerprintStatusText = QStringLiteral("正在启动指纹验证…");
+    emit fingerprintChanged();
+    m_fingerprintService->beginVerify();
+}
+
+void LockService::beginFingerprintVerify()
+{
+    if (!fingerprintUsable()) {
+        m_fingerprintVerifyActive = false;
+        m_fingerprintState = QStringLiteral("idle");
+        m_fingerprintStatusText.clear();
+        emit fingerprintChanged();
+        return;
+    }
+    if (m_fingerprintService && m_fingerprintService->verifying()) {
+        m_fingerprintService->stop();
+        m_fingerprintVerifyActive = false;
+    }
+    startFingerprintVerify(FingerprintMode::OwnerModal);
+}
+
+void LockService::retryFingerprintVerify()
+{
+    FingerprintMode mode = FingerprintMode::OwnerModal;
+    if (m_overlayVisible && m_stage == Stage::Pin)
+        mode = FingerprintMode::AppOverlay;
+    else if (m_idleLockVisible && m_stage == Stage::Pin)
+        mode = FingerprintMode::IdleLock;
+    if (!fingerprintUsable()) {
+        m_fingerprintVerifyActive = false;
+        m_fingerprintState = QStringLiteral("idle");
+        m_fingerprintStatusText.clear();
+        emit fingerprintChanged();
+        return;
+    }
+    m_fingerprintRetryTimer.stop();
+    if (m_fingerprintService && m_fingerprintService->verifying())
+        m_fingerprintService->stop();
+    m_fingerprintVerifyActive = false;
+    startFingerprintVerify(mode);
+}
+
+void LockService::cancelFingerprintVerify()
+{
+    m_fingerprintSuccessTimer.stop();
+    m_fingerprintRetryTimer.stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
+    m_fingerprintVerifyActive = false;
+    m_fingerprintMode = FingerprintMode::None;
+    m_fingerprintState = QStringLiteral("idle");
+    m_fingerprintStatusText.clear();
+    emit fingerprintChanged();
+}
+
+void LockService::clearFingerprintGrant()
+{
+    m_mainFingerprintGrantUntil = QDateTime();
+}
+
+void LockService::setFingerprintEnabled(bool enabled)
+{
+    if (m_fingerprintEnabled == enabled)
+        return;
+    m_fingerprintEnabled = enabled;
+    if (!enabled) {
+        cancelFingerprintVerify();
+    } else if ((m_overlayVisible || m_idleLockVisible) && m_stage == Stage::Pin
+               && fingerprintUsable() && !m_fingerprintVerifyActive) {
+        startFingerprintVerify(m_overlayVisible ? FingerprintMode::AppOverlay
+                                                : FingerprintMode::IdleLock);
+    }
+    saveSettings();
+    emit changed();
+    emit fingerprintChanged();
+}
+
+void LockService::openSignInOptions()
+{
+    QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:signinoptions")));
+}
+
+void LockService::onFingerprintState(const QString &state, const QString &text)
+{
+    m_fingerprintState = state;
+    m_fingerprintStatusText = text;
+    if (state != QStringLiteral("matched") && state != QStringLiteral("starting")
+        && state != QStringLiteral("scanning")) {
+        m_fingerprintVerifyActive = false;
+    }
+    emit fingerprintChanged();
+    if (state == QStringLiteral("mismatch") && fingerprintUsable()
+        && (m_fingerprintMode == FingerprintMode::OwnerModal
+            || (anySurfaceVisible() && m_stage == Stage::Pin))) {
+        m_fingerprintRetryTimer.start(800);
+    }
+}
+
+void LockService::onFingerprintRetryTimeout()
+{
+    if (!fingerprintUsable())
+        return;
+    if (m_fingerprintMode == FingerprintMode::OwnerModal) {
+        if (!m_fingerprintVerifyActive)
+            startFingerprintVerify(FingerprintMode::OwnerModal);
+        return;
+    }
+    if (m_overlayVisible && m_stage == Stage::Pin) {
+        if (!m_fingerprintVerifyActive)
+            startFingerprintVerify(FingerprintMode::AppOverlay);
+        return;
+    }
+    if (m_idleLockVisible && m_stage == Stage::Pin) {
+        if (!m_fingerprintVerifyActive)
+            startFingerprintVerify(FingerprintMode::IdleLock);
+        return;
+    }
+}
+
+void LockService::onFingerprintVerified()
+{
+    if (!m_fingerprintVerifyActive)
+        return;
+    m_fingerprintVerifyActive = false;
+    m_fingerprintRetryTimer.stop();
+    m_fingerprintSuccessMode = m_fingerprintMode;
+    m_fingerprintSuccessRuleId = m_lockedRule ? m_lockedRule->id : QString();
+    m_fingerprintSuccessPid = m_lockedPid;
+    constexpr int kFingerprintSuccessHoldMs = 650;
+    m_fingerprintSuccessTimer.start(kFingerprintSuccessHoldMs);
+}
+
+void LockService::finishFingerprintSuccess()
+{
+    const FingerprintMode mode = m_fingerprintSuccessMode;
+    m_fingerprintSuccessMode = FingerprintMode::None;
+    if (mode == FingerprintMode::AppOverlay) {
+        if (!m_overlayVisible || m_stage != Stage::Pin || !m_lockedRule
+            || m_lockedRule->id != m_fingerprintSuccessRuleId)
+            return;
+        if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
+            cancelFaceVerify();
+        const LockRule rule = *m_lockedRule;
+        const int pid = m_fingerprintSuccessPid;
+        m_guards.remove(guardKeyForRule(rule));
+        beginUnlocked(rule, pid);
+        hideOverlay();
+        return;
+    }
+    if (mode == FingerprintMode::IdleLock) {
+        if (!m_idleLockVisible || m_stage != Stage::Pin)
+            return;
+        if (m_faceVerifyActive && m_faceIdleMode)
+            cancelFaceVerify();
+        m_guards.remove(QStringLiteral("global"));
+        hideIdleLock();
+        return;
+    }
+    if (mode == FingerprintMode::OwnerModal) {
+        if (m_faceVerifyActive && !m_faceOverlayMode && !m_faceIdleMode)
+            cancelFaceVerify();
+        m_mainFingerprintGrantUntil = QDateTime::currentDateTime().addSecs(15);
+        emit fingerprintGranted();
+    }
+}
+
+// ---------------- Idle lock screen ----------------
+
+QString LockService::lockScreenUserInitial() const
+{
+    const QString name = m_lockScreenUserName.trimmed();
+    if (name.isEmpty())
+        return QStringLiteral("T");
+    return name.left(1).toUpper();
+}
+
+void LockService::setIdleLockEnabled(bool enabled)
+{
+    if (m_idleLockEnabled == enabled)
+        return;
+    m_idleLockEnabled = enabled;
+    saveSettings();
+    emit changed();
+}
+
+void LockService::setIdleLockTimeoutSec(int seconds)
+{
+    const int clamped = qBound(60, seconds, 86400);
+    if (m_idleLockTimeoutSec == clamped)
+        return;
+    m_idleLockTimeoutSec = clamped;
+    saveSettings();
+    emit changed();
+}
+
+void LockService::captureLockBackground()
+{
+    // Snapshot the current virtual desktop before the lock window covers it.
+    // Kept in memory only; never written to disk.
+    QImage image;
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vw > 0 && vh > 0) {
+        HDC screen = GetDC(nullptr);
+        if (screen) {
+            HDC mem = CreateCompatibleDC(screen);
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = vw;
+            bi.bmiHeader.biHeight = -vh;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            void *bits = nullptr;
+            HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (bmp && bits) {
+                HGDIOBJ old = SelectObject(mem, bmp);
+                if (BitBlt(mem, 0, 0, vw, vh, screen, vx, vy, SRCCOPY | CAPTUREBLT)) {
+                    image = QImage(vw, vh, QImage::Format_RGB32);
+                    if (!image.isNull())
+                        std::memcpy(image.bits(), bits, static_cast<size_t>(vw) * vh * 4);
+                }
+                SelectObject(mem, old);
+            }
+            if (bmp)
+                DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(nullptr, screen);
+        }
+    }
+    if (image.isNull()) {
+        wchar_t path[MAX_PATH]{};
+        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) && path[0]) {
+            const QImage wall(QString::fromWCharArray(path));
+            if (!wall.isNull())
+                image = wall;
+        }
+    }
+    if (image.isNull()) {
+        // Last resort: a non-black gradient so the lock screen never goes pure black.
+        image = QImage(64, 64, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            const int r = 27 + (42 - 27) * y / 63;
+            const int g = 26 + (39 - 26) * y / 63;
+            const int b = 34 + (51 - 34) * y / 63;
+            for (int x = 0; x < image.width(); ++x)
+                line[x] = qRgb(r, g, b);
+        }
+    }
+    m_lockBackground = image;
+    ++m_lockBackgroundToken;
+    emit lockScreenBackgroundChanged();
+}
+
+bool LockService::showIdleLock()
+{
+    return showIdleLockInternal(true);
+}
+
+void LockService::previewIdleLock()
+{
+    showIdleLockInternal(false);
+}
+
+bool LockService::showIdleLockInternal(bool requireConfigured)
+{
+    if (m_idleLockVisible)
+        return true;
+    if (m_overlayVisible)
+        return false;
+    if (requireConfigured && !configured())
+        return false;
+    if (m_lockScreenWindow) {
+        captureLockBackground();
+        updateSurfaceGeometry(m_lockScreenWindow);
+    }
+    m_lockScreenUserName = QString::fromUtf8(kLockScreenName);
+    m_stage = Stage::Pin;
+    m_pinBuffer.clear();
+    m_overlayError.clear();
+    m_overlayQuestion.clear();
+    m_idleLockVisible = true;
+    m_lastForeground = nullptr;
+    if (m_lockScreenWindow) {
+        m_lockScreenWindow->show();
+        m_lockScreenWindow->raise();
+    }
+    forceOverlayForeground();
+    emit idleLockVisibleChanged();
+    emit overlayChanged();
+    emit changed();
+    emit lockScreenBackgroundChanged();
+
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
+    m_faceSuccessIdle = false;
+    if (faceMainUsable()) {
+        startFaceVerify(QString(), false, m_face);
+    } else {
+        m_faceVerifyActive = false;
+        m_faceIdleMode = false;
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+    }
+    emit faceChanged();
+
+    m_fingerprintRetryTimer.stop();
+    m_fingerprintSuccessTimer.stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
+    m_fingerprintVerifyActive = false;
+    m_fingerprintMode = FingerprintMode::None;
+    m_fingerprintState = QStringLiteral("idle");
+    m_fingerprintStatusText.clear();
+    if (fingerprintUsable())
+        startFingerprintVerify(FingerprintMode::IdleLock);
+    else
+        emit fingerprintChanged();
+    return true;
+}
+
+void LockService::hideIdleLock()
+{
+    if (!m_idleLockVisible)
+        return;
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
+    m_faceSuccessIdle = false;
+    m_fingerprintSuccessTimer.stop();
+    m_fingerprintRetryTimer.stop();
+    if (m_faceService)
+        m_faceService->stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
+    m_faceVerifyActive = false;
+    m_faceIdleMode = false;
+    m_faceState = QStringLiteral("idle");
+    m_faceStatusText.clear();
+    m_fingerprintVerifyActive = false;
+    m_fingerprintMode = FingerprintMode::None;
+    m_fingerprintState = QStringLiteral("idle");
+    m_fingerprintStatusText.clear();
+    if (m_lockScreenWindow && m_lockScreenWindow->isVisible())
+        m_lockScreenWindow->hide();
+    m_idleLockVisible = false;
+    m_stage = Stage::Pin;
+    m_pinBuffer.clear();
+    m_overlayError.clear();
+    m_overlayQuestion.clear();
+    m_mainFaceGrantUntil = QDateTime();
+    m_mainFingerprintGrantUntil = QDateTime();
+    m_lastForeground = nullptr;
+    emit idleLockVisibleChanged();
+    emit overlayChanged();
+    emit changed();
+    emit faceChanged();
+    emit fingerprintChanged();
+}
+
+// ---------------- Test / debug helpers ----------------
+
+bool LockService::simulatePinInput(const QString &pin)
+{
+    if (!anySurfaceVisible() || m_stage != Stage::Pin)
+        return false;
+    m_pinBuffer = pin;
+    submitPinBuffer();
+    return !anySurfaceVisible();
+}
+
+void LockService::debugGrantOwnerFace()
+{
+    m_mainFaceGrantUntil = QDateTime::currentDateTime().addSecs(15);
+}
+
+void LockService::debugGrantOwnerFingerprint()
+{
+    m_mainFingerprintGrantUntil = QDateTime::currentDateTime().addSecs(15);
+}

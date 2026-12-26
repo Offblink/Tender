@@ -117,6 +117,11 @@ set(APP_SOURCES
     src/core/FaceEngine.cpp
     src/core/FaceService.h
     src/core/FaceService.cpp
+    src/core/FingerprintService.h
+    src/core/FingerprintService.cpp
+    src/core/LockBackgroundProvider.h
+    src/core/LockBackgroundProvider.cpp
+    src/core/IdleLockPolicy.h
     src/core/WallpaperService.h
     src/core/WallpaperService.cpp
     src/core/UnlockService.h
@@ -257,6 +262,7 @@ set(QML_FILES
     qml/components/FacePreview.qml
     qml/components/WindowSnapDrag.qml
     qml/LockOverlay.qml
+    qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
@@ -322,7 +328,7 @@ target_link_libraries(Tender PRIVATE
     runtimeobject windowsapp wlanapi iphlpapi bthprops uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
     mfreadwrite avrt mmdevapi winmm
-    powrprof
+    powrprof winbio
 )
 foreach(_sherpa_dll sherpa-onnx-c-api.dll onnxruntime.dll onnxruntime_providers_shared.dll)
     add_custom_command(TARGET Tender POST_BUILD
@@ -381,6 +387,9 @@ if(BUILD_TESTING)
         src/core/FaceTemplates.h src/core/FaceTemplates.cpp
         src/core/FaceEngine.h src/core/FaceEngine.cpp
         src/core/FaceService.h src/core/FaceService.cpp
+        src/core/FingerprintService.h src/core/FingerprintService.cpp
+        src/core/LockBackgroundProvider.h src/core/LockBackgroundProvider.cpp
+        src/core/IdleLockPolicy.h
         src/core/UnlockService.h src/core/UnlockService.cpp
         src/core/UsageService.h src/core/UsageService.cpp
         src/core/IconProvider.h src/core/IconProvider.cpp
@@ -416,7 +425,7 @@ if(BUILD_TESTING)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
         bcrypt rstrtmgr ntdll shell32 user32 gdi32 dwmapi ole32 advapi32 propsys uuid uiautomationcore
-        windowsapp crypt32 mfplat mf mfuuid powrprof)
+        windowsapp crypt32 mfplat mf mfuuid powrprof winbio)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin;PATH=path_list_prepend:${TENDER_OPENCV_ROOT}/x64/vc16/bin")

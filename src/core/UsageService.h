@@ -125,7 +125,10 @@ public:
     ~UsageService() override;
 
     bool enabled() const;
-    bool paused() const { return m_tracker.isPaused(); }
+    /// User-facing pause flag (UsagePage toggle). Standby / idle-lock pauses
+    /// are tracked separately so exiting standby never resumes a manual pause.
+    bool paused() const { return m_userPaused; }
+    bool idlePaused() const { return m_idlePaused; }
     int todayTotalSeconds() const { return m_todayTotal; }
     QString todayText() const;
     QString currentApp() const;
@@ -141,6 +144,9 @@ public:
     Q_INVOKABLE void setEnabled(bool value);
     Q_INVOKABLE void setPaused(bool value);
     Q_INVOKABLE void refresh();
+    /// Pauses/resumes accounting while the standby curtain or idle lock screen
+    /// is up so idle time is not counted as foreground usage.
+    void setIdlePaused(bool idle);
 
     static bool probeToFile(const QString &file);
     static QString formatDuration(int seconds);
@@ -159,6 +165,7 @@ private slots:
 private:
     void ensureStore();
     void flushNow(const QDateTime &now);
+    void applyPauseState();
     void updateTodayTotal(const QDateTime &now);
     void emitCurrentIfChanged();
     void decorateIcons(QVariantList &rows);
@@ -179,6 +186,8 @@ private:
     QString m_lastCurrentApp;
     QString m_lastCurrentPath;
     QString m_lastStatus;
+    bool m_userPaused = false;
+    bool m_idlePaused = false;
     QVariantList m_todayApps;
     QVariantList m_todayBreakdown;
     QVariantList m_sevenDays;

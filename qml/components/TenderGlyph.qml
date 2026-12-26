@@ -117,7 +117,7 @@ Item {
             return busy
         if (kind === "win")
             return hovered || (launch > 0 && launch < 1)
-        if (kind === "face")
+        if (kind === "face" || kind === "fingerprint")
             return active
         return false
     }
@@ -169,7 +169,7 @@ Item {
         duration: root.reduced ? 1 : 260
         easing.type: Easing.OutCubic
     }
-    readonly property int phaseDuration: kind === "face" ? 1500
+    readonly property int phaseDuration: (kind === "face" || kind === "fingerprint") ? 1500
                                           : (kind === "wifi" ? 1200
                                              : (kind === "win" ? 680 : 1600))
     property double phaseStartedAt: 0
@@ -492,6 +492,8 @@ Item {
             drawWebsearch(ctx)
         else if (k === "face")
             drawFace(ctx)
+        else if (k === "fingerprint")
+            drawFingerprint(ctx)
         else if (k === "check")
             drawCheck(ctx)
         else if (k === "help")
@@ -559,6 +561,42 @@ Item {
         }
         ctx.beginPath()
         ctx.arc(0, 0.4, 4.7, Math.PI * 0.18, Math.PI * 0.82, false)
+        ctx.stroke()
+        ctx.restore()
+    }
+
+    // Circled line-art fingerprint (Windows Hello fingerprint indicator).
+    // While active a highlight arc sweeps around the circle.
+    function drawFingerprint(ctx) {
+        var h = clamp(root.hoverAmt, 0, 1)
+        var active = root.active
+        ctx.save()
+        ctx.scale(1 + 0.04 * h, 1 + 0.04 * h)
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        if (active && !root.reduced) {
+            var a0 = root.phase * Math.PI * 2 - Math.PI / 2
+            ctx.strokeStyle = paintColor(root.accentColor, 0.95)
+            ctx.lineWidth = 1.7
+            ctx.beginPath()
+            ctx.arc(0, 0, 11.2, a0, a0 + Math.PI * 0.5, false)
+            ctx.stroke()
+        }
+        ctx.strokeStyle = paintColor(root.color, 0.95)
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.arc(0, 0, 9.0, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.lineWidth = 1.35
+        for (var i = 0; i < 4; ++i) {
+            var rad = 6.3 - i * 1.5
+            ctx.beginPath()
+            ctx.arc(0, 2.0, rad, Math.PI * 1.08, Math.PI * 1.92, false)
+            ctx.stroke()
+        }
+        ctx.beginPath()
+        ctx.moveTo(0, -1.2)
+        ctx.lineTo(0, 2.6)
         ctx.stroke()
         ctx.restore()
     }

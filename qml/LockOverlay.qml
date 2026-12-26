@@ -23,6 +23,7 @@ Window {
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
     property int seenShake: 0
     property string seenFaceState: ""
+    property string seenFingerprintState: ""
 
     Timer {
         interval: 1000
@@ -76,53 +77,110 @@ Window {
             }
 
             Item {
-                id: faceIcon
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 48
+                width: bioRow.width
                 height: 48
-                visible: Lock.overlayFaceUsable
-                readonly property bool scanning: Lock.faceState === "starting"
-                    || Lock.faceState === "scanning"
-                readonly property bool failed: Lock.faceState === "mismatch"
-                    || Lock.faceState === "timeout" || Lock.faceState === "error"
-                readonly property bool matched: Lock.faceState === "matched"
-                transform: Translate { id: faceShakeShift }
 
-                TenderGlyph {
+                Row {
+                    id: bioRow
                     anchors.centerIn: parent
-                    width: 42
-                    height: 42
-                    kind: faceIcon.matched ? "check" : "face"
-                    color: faceIcon.matched ? win.accent
-                        : (faceIcon.failed ? win.inkVariant : win.accent)
-                    accentColor: win.accent
-                    active: faceIcon.scanning && !faceIcon.matched
-                    hovered: faceIcon.scanning && !faceIcon.matched
-                }
+                    spacing: 12
 
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: !faceIcon.matched
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        Lock.reassertOverlayFocus()
-                        Lock.retryFaceVerify()
+                    Item {
+                        id: faceIcon
+                        width: 48
+                        height: 48
+                        visible: Lock.overlayFaceUsable
+                        readonly property bool scanning: Lock.faceState === "starting"
+                            || Lock.faceState === "scanning"
+                        readonly property bool failed: Lock.faceState === "mismatch"
+                            || Lock.faceState === "timeout" || Lock.faceState === "error"
+                        readonly property bool matched: Lock.faceState === "matched"
+                        transform: Translate { id: faceShakeShift }
+
+                        TenderGlyph {
+                            anchors.centerIn: parent
+                            width: 42
+                            height: 42
+                            kind: faceIcon.matched ? "check" : "face"
+                            color: faceIcon.matched ? win.accent
+                                : (faceIcon.failed ? win.inkVariant : win.accent)
+                            accentColor: win.accent
+                            active: faceIcon.scanning && !faceIcon.matched
+                            hovered: faceIcon.scanning && !faceIcon.matched
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !faceIcon.matched
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                Lock.reassertOverlayFocus()
+                                Lock.retryFaceVerify()
+                            }
+                        }
+
+                        SequentialAnimation {
+                            id: faceShakeAnim
+                            NumberAnimation { target: faceShakeShift; property: "x"; to: 9; duration: 55 }
+                            NumberAnimation { target: faceShakeShift; property: "x"; to: -9; duration: 90 }
+                            NumberAnimation { target: faceShakeShift; property: "x"; to: 7; duration: 70 }
+                            NumberAnimation { target: faceShakeShift; property: "x"; to: -7; duration: 70 }
+                            NumberAnimation { target: faceShakeShift; property: "x"; to: 0; duration: 60 }
+                        }
                     }
-                }
 
-                SequentialAnimation {
-                    id: faceShakeAnim
-                    NumberAnimation { target: faceShakeShift; property: "x"; to: 9; duration: 55 }
-                    NumberAnimation { target: faceShakeShift; property: "x"; to: -9; duration: 90 }
-                    NumberAnimation { target: faceShakeShift; property: "x"; to: 7; duration: 70 }
-                    NumberAnimation { target: faceShakeShift; property: "x"; to: -7; duration: 70 }
-                    NumberAnimation { target: faceShakeShift; property: "x"; to: 0; duration: 60 }
+                    Item {
+                        id: fingerprintIcon
+                        width: 48
+                        height: 48
+                        visible: Lock.overlayFingerprintUsable
+                        readonly property bool scanning: Lock.fingerprintState === "starting"
+                            || Lock.fingerprintState === "scanning"
+                        readonly property bool failed: Lock.fingerprintState === "mismatch"
+                            || Lock.fingerprintState === "error"
+                            || Lock.fingerprintState === "unavailable"
+                        readonly property bool matched: Lock.fingerprintState === "matched"
+                        transform: Translate { id: fpShakeShift }
+
+                        TenderGlyph {
+                            anchors.centerIn: parent
+                            width: 42
+                            height: 42
+                            kind: fingerprintIcon.matched ? "check" : "fingerprint"
+                            color: fingerprintIcon.matched ? win.accent
+                                : (fingerprintIcon.failed ? win.inkVariant : win.accent)
+                            accentColor: win.accent
+                            active: fingerprintIcon.scanning && !fingerprintIcon.matched
+                            hovered: fingerprintIcon.scanning && !fingerprintIcon.matched
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !fingerprintIcon.matched
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                Lock.reassertOverlayFocus()
+                                Lock.retryFingerprintVerify()
+                            }
+                        }
+
+                        SequentialAnimation {
+                            id: fpShakeAnim
+                            NumberAnimation { target: fpShakeShift; property: "x"; to: 9; duration: 55 }
+                            NumberAnimation { target: fpShakeShift; property: "x"; to: -9; duration: 90 }
+                            NumberAnimation { target: fpShakeShift; property: "x"; to: 7; duration: 70 }
+                            NumberAnimation { target: fpShakeShift; property: "x"; to: -7; duration: 70 }
+                            NumberAnimation { target: fpShakeShift; property: "x"; to: 0; duration: 60 }
+                        }
+                    }
                 }
             }
 
             Text {
-                visible: !Lock.overlayFaceUsable
+                visible: !Lock.overlayFaceUsable && !Lock.overlayFingerprintUsable
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "\uE72E"
                 color: win.accent
@@ -193,7 +251,9 @@ Window {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: "输入 " + Lock.pinLength + " 位 PIN 自动解锁"
+                    text: (Lock.overlayFaceUsable || Lock.overlayFingerprintUsable)
+                        ? ("输入 " + Lock.pinLength + " 位 PIN，或使用人脸 / 指纹解锁")
+                        : ("输入 " + Lock.pinLength + " 位 PIN 自动解锁")
                     color: win.inkVariant
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.caption.size
@@ -448,6 +508,15 @@ Window {
             if (failed && Lock.overlayFaceUsable && !App.reducedMotion)
                 faceShakeAnim.restart()
         }
+        function onFingerprintChanged() {
+            var st = Lock.fingerprintState
+            if (st === win.seenFingerprintState)
+                return
+            win.seenFingerprintState = st
+            var failed = st === "mismatch" || st === "error" || st === "unavailable"
+            if (failed && Lock.overlayFingerprintUsable && !App.reducedMotion)
+                fpShakeAnim.restart()
+        }
         function onOverlayVisibleChanged() {
             if (!Lock.overlayVisible) {
                 answerField.clear()
@@ -455,6 +524,7 @@ Window {
                 newPinField.clear()
                 newPinConfirmField.clear()
                 win.seenFaceState = Lock.faceState
+                win.seenFingerprintState = Lock.fingerprintState
             }
         }
     }

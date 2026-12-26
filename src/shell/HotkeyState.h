@@ -65,6 +65,11 @@ public:
                     bool voiceEnabled = false);
     /// True while Tender's voice HUD is listening: Esc cancels dictation.
     void setVoiceActive(bool active) { m_voiceActive = active; }
+    /// True while a Tender lock surface (app lock overlay / idle lock screen)
+    /// is active: swallow OS escape routes (Win combos, Alt+Tab, Alt+F4,
+    /// Ctrl+Esc) but pass ordinary typing through to the lock window.
+    void setLocked(bool locked) { m_locked = locked; }
+    bool locked() const { return m_locked; }
     /// When true, Win+Arrow is handled as Tender file-window snap actions
     /// (left/right half, maximize, restore/minimize) instead of being
     /// forwarded to the OS.
@@ -110,6 +115,7 @@ private:
     bool m_captureEnabled = true;
     bool m_voiceEnabled = false;
     bool m_voiceActive = false;
+    bool m_locked = false;
     bool m_windowSnapEnabled = false;
     bool m_desktopPagingEnabled = false;
     bool m_desktopActive = false;
