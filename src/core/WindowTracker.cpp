@@ -492,6 +492,12 @@ void WindowTracker::activateWindow(HWND hwnd)
 
 void WindowTracker::minimizeWindow(HWND hwnd)
 {
-    if (hwnd && IsWindow(hwnd))
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+    // Use the same WM_SYSCOMMAND path as the native taskbar instead of
+    // ShowWindow(SW_MINIMIZE): apps that animate minimize (e.g. Breezer's
+    // WindowShell fade) intercept SC_MINIMIZE, and DefWindowProc minimizes
+    // every other window as usual.
+    if (!PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0))
         ShowWindow(hwnd, SW_MINIMIZE);
 }

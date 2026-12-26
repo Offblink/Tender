@@ -6253,8 +6253,13 @@ void ShellController::enterShowDesktop()
         WindowTracker::minimizeWindow(hwnd);
         m_showDesktopMinimized.append(hwnd);
     }
-    if (!m_showDesktopMinimized.isEmpty())
+    if (!m_showDesktopMinimized.isEmpty()) {
         m_tracker->refreshNow();
+        QTimer::singleShot(260, this, [this]() {
+            if (m_tracker)
+                m_tracker->refreshNow();
+        });
+    }
 }
 
 void ShellController::leaveShowDesktop()
@@ -6342,8 +6347,15 @@ void ShellController::taskbarWindowClicked(const QString &hwndStr)
         else if (m_feelWindow && m_feelWindow->isVisible()
                  && hwnd == reinterpret_cast<HWND>(m_feelWindow->winId()))
             QMetaObject::invokeMethod(m_feelWindow, "playMinimize");
-        else
+        else {
             WindowTracker::minimizeWindow(hwnd);
+            // The window may fade for ~160ms before it becomes iconic; refresh
+            // once more so the taskbar active state catches up promptly.
+            QTimer::singleShot(260, this, [this]() {
+                if (m_tracker)
+                    m_tracker->refreshNow();
+            });
+        }
     } else {
         WindowTracker::activateWindow(hwnd);
     }
