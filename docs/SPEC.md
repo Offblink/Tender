@@ -75,7 +75,8 @@ Token（从 `shared/tokens.css` 取值，全部收进 `qml/Metro.qml` 单例，�
 - 独占全屏游戏与安全桌面（UAC / Ctrl+Alt+Del）上的覆盖层/切换器：放行给系统。
 - 文件对话框（沿用原生）。
 - 动态壁纸层、桌面图标层。
-- 系统托盘第三方图标**改为新增需求 M-T（见 `docs/SPEC-TRAY.md`，UIA 镜像路线，待确认范围）**；通知中心、锁屏、登录界面仍不做。
+- 系统托盘第三方图标**改为新增需求 M-T（见 `docs/SPEC-TRAY.md`，UIA 镜像路线，待确认范围）**；通知中心、登录界面仍不做。
+  - 2026-12-26 更新：**Tender 自绘闲置锁屏**（非 Windows 登录/安全锁屏）与铜雀应用锁的三种解锁方式（PIN / 指纹 / 人脸）见 `docs/SPEC-IDLE-LOCK.md`。
 - Linux / macOS。
 - Start 屏头像/锁屏背景（已确认不要）。
 
