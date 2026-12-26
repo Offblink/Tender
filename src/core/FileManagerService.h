@@ -68,6 +68,8 @@ public:
     static QString normalizeInputPath(const QString &input);
     static bool isShellPath(const QString &path);
     static bool isRecyclePath(const QString &path);
+    /// Windows 11 File Explorer "Home" page shell item (::{F874310E-...}).
+    static bool isExplorerHomePath(const QString &path);
 
     /// Pure DROPFILES (CF_HDROP) blob helpers (unit-testable, no clipboard).
     static QByteArray encodeDropFiles(const QStringList &paths);

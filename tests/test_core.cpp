@@ -241,6 +241,7 @@ private slots:
     void hotkeyWinE();
     void hotkeyCtrlAlwaysPassThrough();
     void hotkeyResetClearsAllLatches();
+    void hotkeyReconcileStuckModifiers();
     void hotkeyExtendedKeyClassification();
     void hotkeyWinArrowSnapForFileWindow();
     void fileListModelAndFormatting();
@@ -1662,6 +1663,66 @@ void TestCore::hotkeyResetClearsAllLatches()
     QVERIFY(!st.winInjected());
     QVERIFY(!st.altDown());
     QVERIFY(!st.hasLatchedKeys());
+}
+
+void TestCore::hotkeyReconcileStuckModifiers()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, true, true, true, true, true, true, true, true);
+
+    // Missed Shift key-up (secure desktop): Win+E is bypassed into generic
+    // forwarding until physical reconciliation clears the stale latch.
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyE, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+    st.onKey(HotkeyState::KeyE, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(st.shiftDown());
+
+    r = st.reconcileModifiers(false, true);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!st.shiftDown());
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyE, true, false);
+    QCOMPARE(r.action, QStringLiteral("explorer"));
+    st.onKey(HotkeyState::KeyE, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Missed Ctrl key-up: PrtSc is passed through instead of captured until
+    // reconciliation clears Ctrl.
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlDown"));
+    QVERIFY(st.ctrlDown());
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(!r.swallow);
+    QVERIFY(r.action.isEmpty());
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+    QVERIFY(st.ctrlDown());
+
+    r = st.reconcileModifiers(true, false);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!st.ctrlDown());
+    r = st.onKey(HotkeyState::KeySnapshot, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("capture"));
+    st.onKey(HotkeyState::KeySnapshot, false, false);
+
+    // A latched Ctrl-peek (magnifier) is released when Ctrl turns out stale.
+    r = st.onKey(HotkeyState::KeyLControl, true, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlDown"));
+    r = st.reconcileModifiers(true, false);
+    QCOMPARE(r.action, QStringLiteral("magnifierCtrlUp"));
+    QVERIFY(!st.ctrlDown());
+
+    // A physically held Shift must not be cleared.
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    r = st.reconcileModifiers(true, true);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(st.shiftDown());
 }
 
 void TestCore::hotkeyExtendedKeyClassification()

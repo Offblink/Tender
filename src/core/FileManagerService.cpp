@@ -1353,6 +1353,12 @@ bool FileManagerService::isRecyclePath(const QString &path)
     return p.compare(clsid, Qt::CaseInsensitive) == 0;
 }
 
+bool FileManagerService::isExplorerHomePath(const QString &path)
+{
+    static const QString clsid = QStringLiteral("::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}");
+    return path.trimmed().compare(clsid, Qt::CaseInsensitive) == 0;
+}
+
 QByteArray FileManagerService::encodeDropFiles(const QStringList &paths)
 {
     QByteArray out;
@@ -1794,6 +1800,25 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
 
 bool FileManagerService::navigate(const QString &input)
 {
+    // Shell virtual items (Explorer's Home page / This PC / etc.) are not file
+    // system paths. Explorer's Home can arrive via the Explorer-window
+    // redirect on Win+E; map it to Tender's default folder instead of failing
+    // with "找不到该文件夹：::{...}". Other virtual CLSIDs keep opening in
+    // Explorer (with the watcher suppressed for the launched window).
+    QString raw = input.trimmed();
+    if (raw.size() >= 2 && raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')))
+        raw = raw.mid(1, raw.size() - 2).trimmed();
+    if (isExplorerHomePath(raw)) {
+        const QString fallback = defaultFallbackPath(QString());
+        if (!fallback.isEmpty() && !isExplorerHomePath(fallback))
+            return navigate(fallback);
+        setError(QStringLiteral("找不到该文件夹：") + raw);
+        return false;
+    }
+    if (raw.startsWith(QStringLiteral("::{"), Qt::CaseInsensitive) && !isRecyclePath(raw)) {
+        openInExplorer(raw);
+        return true;
+    }
     const QString normalized = normalizeInputPath(input);
     if (normalized.isEmpty()) {
         setError(QStringLiteral("路径无效：") + input);
@@ -2654,7 +2679,8 @@ void FileManagerService::openInExplorer(const QString &target)
             return true;
         });
     };
-    if (isShellPath(target)) {
+    if (isShellPath(target)
+        || target.trimmed().startsWith(QStringLiteral("::{"), Qt::CaseInsensitive)) {
         emit explorerLaunched(target);
         launchExplorer(target);
         return;

@@ -333,27 +333,53 @@ void HotkeyHook::checkWatchdog()
         }
     }
 
+    // Shift/Ctrl are passed through untouched, so their physical state (from
+    // GetAsyncKeyState) tells whether our latch is stale. A key-up typed on
+    // another desktop (UAC prompt, Windows lock screen, Ctrl+Alt+Del) never
+    // reaches the hook; without healing, a missed Shift/Ctrl release silently
+    // disables every Win combo that requires !ctrl && !shift (Win+E, Win+H,
+    // Win+F, PrtSc) until the modifier is pressed and released again.
+    const bool shiftPhys = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool ctrlPhys = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+
     HotkeyState::Result release;
     QString reason;
     {
         std::lock_guard<std::mutex> lock(g_stateMutex);
         const bool silent = last > 0 && (now - last) > kSilentWatchdogMs;
-        if (m_state.winInjected() && !m_state.winDown())
+        bool resetAll = false;
+        if (m_state.winInjected() && !m_state.winDown()) {
             reason = QStringLiteral("win-injected-without-win-down");
-        else if (silent && m_state.winDown())
+            resetAll = true;
+        } else if (silent && m_state.winDown()) {
             reason = QStringLiteral("win-up-missed");
-        else if (silent && m_state.altDown())
+            resetAll = true;
+        } else if (silent && m_state.altDown()) {
             reason = QStringLiteral("alt-up-missed");
-        else if (pendingOld && m_state.hasLatchedKeys())
+            resetAll = true;
+        } else if (pendingOld && m_state.hasLatchedKeys()) {
             reason = QStringLiteral("pending-timeout");
-        if (!reason.isEmpty())
+            resetAll = true;
+        } else if (m_state.shiftDown() && !shiftPhys) {
+            reason = QStringLiteral("stuck-shift");
+        } else if (m_state.ctrlDown() && !ctrlPhys) {
+            reason = QStringLiteral("stuck-ctrl");
+        }
+        if (resetAll)
             release = m_state.reset();
+        else if (!reason.isEmpty())
+            release = m_state.reconcileModifiers(shiftPhys, ctrlPhys);
     }
     if (!reason.isEmpty()) {
         if (!release.inject.isEmpty())
             applyInjections(release.inject);
         flushPendingReleases();
         logProbe(0, false, false, release, QStringLiteral("watchdog=") + reason);
+        if (!release.action.isEmpty()) {
+            const QString action = release.action;
+            QMetaObject::invokeMethod(
+                this, [this, action]() { dispatchAction(action); }, Qt::QueuedConnection);
+        }
     }
 }
 

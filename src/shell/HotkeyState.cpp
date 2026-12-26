@@ -90,6 +90,23 @@ HotkeyState::Result HotkeyState::reset()
     return r;
 }
 
+HotkeyState::Result HotkeyState::reconcileModifiers(bool shiftPhysicallyDown,
+                                                    bool ctrlPhysicallyDown)
+{
+    Result r;
+    if (m_shiftDown && !shiftPhysicallyDown)
+        m_shiftDown = false;
+    if ((m_ctrlDown || !m_ctrlKeys.isEmpty()) && !ctrlPhysicallyDown) {
+        m_ctrlDown = false;
+        m_ctrlKeys.clear();
+        if (m_ctrlPeekOn) {
+            m_ctrlPeekOn = false;
+            r.action = QStringLiteral("magnifierCtrlUp");
+        }
+    }
+    return r;
+}
+
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
                              bool mediaKeysEnabled, bool explorerEnabled, bool captureEnabled,

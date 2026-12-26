@@ -870,11 +870,16 @@ Window {
         if (section === "quick")
             win.sideMenuItems = [{ id: "unpinQuick", label: "取消固定", shortcut: "", enabled: true,
                                    checked: false, separator: false, submenu: [] }]
-        else if (section === "frequent")
-            win.sideMenuItems = [{ id: "removeFrequent", label: "从经常访问中移除", shortcut: "",
-                                   enabled: true, checked: false, separator: false, submenu: [] }]
-        else
+        else if (section === "frequent") {
+            var pinnedQuick = File.isQuickAccessPinned(item.path)
+            win.sideMenuItems = [
+                { id: "pinQuick", label: pinnedQuick ? "取消固定快速访问" : "固定到快速访问",
+                  shortcut: "", enabled: true, checked: false, separator: false, submenu: [] },
+                { id: "removeFrequent", label: "从经常访问中移除", shortcut: "",
+                  enabled: true, checked: false, separator: false, submenu: [] }]
+        } else {
             win.sideMenuItems = []
+        }
         if (win.sideMenuItems.length > 0)
             sideMenu.show(x, y)
     }
@@ -882,6 +887,8 @@ Window {
     function runSideMenuAction(action) {
         var path = win.sideMenuPath
         if (action === "unpinQuick")
+            File.toggleQuickAccessPin(path)
+        else if (action === "pinQuick")
             File.toggleQuickAccessPin(path)
         else if (action === "removeFrequent")
             File.removeFrequent(path)

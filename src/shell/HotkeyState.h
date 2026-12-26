@@ -85,6 +85,12 @@ public:
     /// Release every synthesized key still held and clear tracked state
     /// (hook uninstall, hotkey feature disabled).
     Result reset();
+    /// Clears stale Shift/Ctrl latches after a missed key-up (secure desktop,
+    /// UAC, Windows lock screen). Shift and Ctrl are passed through untouched,
+    /// so the hook can compare against the physical state from
+    /// GetAsyncKeyState. Returns "magnifierCtrlUp" when a latched Ctrl-peek
+    /// was healed.
+    Result reconcileModifiers(bool shiftPhysicallyDown, bool ctrlPhysicallyDown);
 
     bool winDown() const { return m_winDown; }
     bool winInjected() const { return m_winInjected; }
