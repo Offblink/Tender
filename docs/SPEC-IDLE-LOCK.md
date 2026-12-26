@@ -1,7 +1,7 @@
 # Tender 闲置锁屏 + 双锁三因子解锁（PIN / 指纹 / 人脸）SPEC
 
 - 日期：2026-12-26
-- 状态：**设计定稿，未实现**（实现进度与验证见 `C:/tmp/handoff/tender-idle-lock-2026-12-26-handoff.md`）
+- 状态：**已实现并部署（2026-12-26，commit `658d2ac`，dist SHA256 `27CA62E6…`）**；实现与验证记录见 §18。
 - 范围：Tender 仓库内的**两种锁**——
   1. **铜雀应用锁**（Tender 内置模块：`LockService` + `LockOverlay` + `LockPage`）
   2. **闲置锁屏**（新增：待机之后按闲置时间进入的全屏锁屏）
@@ -561,3 +561,18 @@ signals:
 | 独立 TongQue WinUI 3 | 不在本轮 | 需另立 spec（WinUI 人脸方案不同） |
 | Windows 原生锁屏选项 | 不在本轮 | 安全边界写入文档；后续可加 `LockWorkStation()` 真安全模式 |
 | 锁屏背景 | 桌面快照模糊 + 暗角，失败回退壁纸/渐变 | 仅内存，不落盘 |
+
+---
+
+## 18. 实现与验证记录（2026-12-26）
+
+- 实现 commit `658d2ac`：`FingerprintService`（WinBio worker + probe）、`LockBackgroundProvider`、`IdleLockPolicy`、`LockService` 双 Surface + 指纹 + 闲置锁屏配置、`qml/LockScreenWindow.qml`、`ShellController` 闲置状态机 + 托盘「锁定屏幕」+ `lockNow()`、`HotkeyState/HotkeyHook` 锁定态、`LockPage` 指纹区 + 闲置锁屏区、`UsageService`（凤辣子）待机/锁屏期间暂停统计、CLI `--fingerprint-probe`/`--fingerprint-verify`/`--lock-screen-preview` 与 `--grab-window lockScreenWindow`。
+- 锁屏显示名固定为 `Blinvo`（用户 2026-12-26 要求，不读取 Windows 账户显示名）。
+- 实测（scratch `TENDER_CONFIG_DIR` + dist 副本，未改动真实 `%APPDATA%\Tender\lock.json`）：
+  - `--fingerprint-probe`：`serviceRunning=true, devicePresent=true, enrolled=true, factorMask=8, unitCount=1, openSessionHr=0, verifyProbeHr=0x80098004 (WINBIO_E_CANCELED)`。
+  - `--lock-preview`：遮罩显示指纹 glyph（扫描弧）+ PIN 圆点 + 「输入 6 位 PIN，或使用人脸 / 指纹解锁」；无 QML 告警。
+  - `--lock-screen-preview --grab-window lockScreenWindow`：背景非纯黑（模糊桌面快照 + 紫色渐变底；暗画面下平均亮度 26.5），大时钟、日期（星期六）、头像 `B` + Blinvo、玻璃卡片、指纹、PIN 圆点、安全声明齐全；无 QML 告警。
+  - 闲置自动触发：scratch `idleLock.timeoutSec=60`，无输入 68s 后 `lockScreenWindow` 显示并被抓图。
+  - 锁屏 PIN 输入：真实 `keybd_event` 注入 `123456` 后锁屏窗口隐藏（解锁成功）。
+  - ctest：`core` + `tokens` 2/2 通过（含新增 `lockFingerprintSettingsAndIdleDefaults` / `lockIdleGuardAndResetSemantics` / `idleLockDecisionPolicy` / `fingerprintAvailabilityStateMapping` / `hotkeyLockedSwallowsSystemKeysKeepsPin` / `usageServiceIdlePauseState`）。
+- 未自动验收（需用户现场）：真手指触摸得到 `Match=TRUE`（`Tender.exe --fingerprint-verify 10`）、真人人脸在锁屏解锁、锁屏期间真实按 Win/Alt+Tab/Ctrl+Esc 的拦截（单测已覆盖 `HotkeyState` 逻辑）；`Ctrl+Alt+Del` 不可拦为已知限制。
