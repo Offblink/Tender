@@ -1,5 +1,7 @@
 #include "core/Settings.h"
 
+#include "core/BatteryAlertService.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -955,6 +957,38 @@ void Settings::setSoundEnabled(bool value)
     m_settings.setValue(QStringLiteral("sound.enabled"), value);
     m_settings.sync();
     emit soundEnabledChanged();
+}
+
+bool Settings::batteryTakeover() const
+{
+    return m_settings.value(QStringLiteral("battery.takeover"), false).toBool();
+}
+
+void Settings::setBatteryTakeover(bool value)
+{
+    if (batteryTakeover() == value)
+        return;
+    m_settings.setValue(QStringLiteral("battery.takeover"), value);
+    m_settings.sync();
+    emit batteryTakeoverChanged();
+}
+
+int Settings::batteryLowThreshold() const
+{
+    const int value = m_settings.value(QStringLiteral("battery.lowThreshold"),
+                                       BatteryAlertState::kDefaultThreshold).toInt();
+    return qBound(BatteryAlertState::kMinThreshold, value, BatteryAlertState::kMaxThreshold);
+}
+
+void Settings::setBatteryLowThreshold(int value)
+{
+    const int clamped = qBound(BatteryAlertState::kMinThreshold, value,
+                               BatteryAlertState::kMaxThreshold);
+    if (batteryLowThreshold() == clamped)
+        return;
+    m_settings.setValue(QStringLiteral("battery.lowThreshold"), clamped);
+    m_settings.sync();
+    emit batteryLowThresholdChanged();
 }
 
 QStringList Settings::runHistory() const

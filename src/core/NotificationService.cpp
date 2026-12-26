@@ -305,6 +305,27 @@ void writeShowBanner(HKEY key, int value)
                    reinterpret_cast<const BYTE *>(&data), sizeof(data));
 }
 
+bool isNativeBatteryToast(const QVariantMap &map)
+{
+    const QString appId = map.value(QStringLiteral("appId")).toString().toLower();
+    if (appId.startsWith(QStringLiteral("tender.")))
+        return false;
+    const QString title = map.value(QStringLiteral("title")).toString();
+    const QString body = map.value(QStringLiteral("body")).toString();
+    const QString lowerTitle = title.toLower();
+    const QString lowerBody = body.toLower();
+    return title.contains(QStringLiteral("低电量"))
+        || title.contains(QStringLiteral("电量不足"))
+        || lowerTitle.contains(QStringLiteral("low battery"))
+        || lowerTitle.contains(QStringLiteral("battery low"))
+        || lowerTitle.contains(QStringLiteral("battery critically low"))
+        || body.contains(QStringLiteral("低电量"))
+        || body.contains(QStringLiteral("电量不足"))
+        || lowerBody.contains(QStringLiteral("low battery"))
+        || lowerBody.contains(QStringLiteral("battery low"))
+        || lowerBody.contains(QStringLiteral("battery critically low"));
+}
+
 QString accessStatusName(UserNotificationListenerAccessStatus status)
 {
     switch (status) {
@@ -384,6 +405,14 @@ void NotificationService::prependHistoryEntry(const QVariantMap &raw)
     entry.insert(QStringLiteral("timeText"), raw.value(QStringLiteral("timeText")).toString());
     entry.insert(QStringLiteral("iconKey"), raw.value(QStringLiteral("iconKey")).toString());
     entry.insert(QStringLiteral("timestamp"), timestamp);
+    const QString kind = raw.value(QStringLiteral("kind")).toString();
+    if (!kind.isEmpty())
+        entry.insert(QStringLiteral("kind"), kind);
+    for (const char *extra : {"batteryPercent", "batteryThreshold"}) {
+        const QString field = QString::fromLatin1(extra);
+        if (raw.contains(field))
+            entry.insert(field, raw.value(field));
+    }
 
     for (int i = m_history.size() - 1; i >= 0; --i) {
         if (m_history.at(i).toMap().value(QStringLiteral("key")).toString() == key)
@@ -718,6 +747,35 @@ void NotificationService::injectTestNotification()
     emit historyChanged();
 }
 
+void NotificationService::injectBatteryNotification(int percent, int threshold)
+{
+    for (int i = m_notifications.size() - 1; i >= 0; --i) {
+        if (m_notifications.at(i).toMap().value(QStringLiteral("kind")).toString()
+            == QStringLiteral("battery"))
+            m_notifications.removeAt(i);
+    }
+    QVariantMap map;
+    const QDateTime now = QDateTime::currentDateTime();
+    map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+    map.insert(QStringLiteral("kind"), QStringLiteral("battery"));
+    map.insert(QStringLiteral("appId"), QStringLiteral("Tender.Battery"));
+    map.insert(QStringLiteral("appName"), QStringLiteral("电池"));
+    map.insert(QStringLiteral("title"), QStringLiteral("电量不足"));
+    map.insert(QStringLiteral("body"),
+               QStringLiteral("剩余 %1%，低于 %2% 下限").arg(percent).arg(threshold));
+    map.insert(QStringLiteral("timeText"), now.toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("timestamp"), now.toSecsSinceEpoch());
+    map.insert(QStringLiteral("key"), QStringLiteral("battery:%1").arg(now.toMSecsSinceEpoch()));
+    map.insert(QStringLiteral("iconKey"), QString());
+    map.insert(QStringLiteral("batteryPercent"), percent);
+    map.insert(QStringLiteral("batteryThreshold"), threshold);
+    m_notifications.prepend(map);
+    prependHistoryEntry(map);
+    saveHistory();
+    emit notificationsChanged();
+    emit historyChanged();
+}
+
 void NotificationService::workerMain()
 {
     bool initialized = false;
@@ -865,6 +923,10 @@ void NotificationService::handlePoll(const QVariantList &items)
     QSet<uint> currentIds;
     for (const QVariant &value : items) {
         QVariantMap map = value.toMap();
+        // When Tender owns low-battery alerts, drop the native Windows toast
+        // if the listener still surfaces it (avoids a duplicate card).
+        if (m_settings && m_settings->batteryTakeover() && isNativeBatteryToast(map))
+            continue;
         const QByteArray iconData = map.take(QStringLiteral("iconData")).toByteArray();
         const QString iconKey = map.value(QStringLiteral("iconKey")).toString();
         if (!iconKey.isEmpty() && !iconData.isEmpty() && !m_registeredIcons.contains(iconKey)) {

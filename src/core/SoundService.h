@@ -12,6 +12,7 @@ public:
         Transfer,
         Capture,
         CaptureError,
+        BatteryLow,
     };
 
     /// qrc path for a kind, e.g. ":/sounds/reminder.wav".

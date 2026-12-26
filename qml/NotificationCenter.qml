@@ -35,7 +35,9 @@ Window {
             body: src.body || "",
             timeText: src.timeText || "",
             iconKey: src.iconKey || "",
-            timestamp: Number(src.timestamp || 0)
+            timestamp: Number(src.timestamp || 0),
+            batteryPercent: src.batteryPercent !== undefined ? Number(src.batteryPercent) : 0,
+            batteryThreshold: src.batteryThreshold !== undefined ? Number(src.batteryThreshold) : 0
         }
     }
 
@@ -298,6 +300,8 @@ Window {
                         id: card
                         readonly property bool isRoutine: (kind || "") === "routine"
                         readonly property bool isTransfer: (kind || "") === "transfer"
+                        readonly property bool isBattery: (kind || "") === "battery"
+                        readonly property real batteryLevel: batteryPercent !== undefined ? Number(batteryPercent) : 0
                         readonly property bool transferRunning: isTransfer && transferState === "running"
                         readonly property string itemKey: key || ""
                         readonly property string itemIconKey: iconKey || ""
@@ -340,11 +344,20 @@ Window {
                                 visible: card.isTransfer
                                 kind: "tender"
                             }
+                            TenderGlyph {
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                visible: card.isBattery
+                                kind: "battery"
+                                level: card.batteryLevel
+                                available: true
+                                color: card.batteryLevel <= 10 ? Expressive.error : Expressive.content
+                            }
                             Image {
                                 id: appIcon
                                 anchors.fill: parent
                                 anchors.margins: 4
-                                visible: !card.isTransfer && status === Image.Ready
+                                visible: !card.isTransfer && !card.isBattery && status === Image.Ready
                                 source: card.itemIconKey.length > 0
                                     ? "image://icon/" + card.itemIconKey
                                     : ""
@@ -355,7 +368,7 @@ Window {
                             }
                             Text {
                                 anchors.centerIn: parent
-                                visible: !card.isTransfer && !appIcon.visible
+                                visible: !card.isTransfer && !card.isBattery && !appIcon.visible
                                 text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                                 color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                                 font.family: "Segoe MDL2 Assets"
@@ -370,12 +383,12 @@ Window {
                             width: parent.width - x - (card.isRoutine ? 78 : 44) - 88
                             text: appName || "通知"
                             elide: Text.ElideRight
-                            color: (card.isRoutine || card.isTransfer)
+                            color: (card.isRoutine || card.isTransfer || card.isBattery)
                                 ? App.accentColor
                                 : Expressive.contentVariant
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.caption.size
-                            font.weight: (card.isRoutine || card.isTransfer) ? 600 : Expressive.type.caption.weight
+                            font.weight: (card.isRoutine || card.isTransfer || card.isBattery) ? 600 : Expressive.type.caption.weight
                         }
 
                         Text {

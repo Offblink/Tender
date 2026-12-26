@@ -27,6 +27,7 @@
 #include "core/StateService.h"
 #include "core/RoutineService.h"
 #include "core/Settings.h"
+#include "core/BatteryAlertService.h"
 #include "core/TrayProbe.h"
 #include "core/LockService.h"
 #include "core/NearbyCrypto.h"
@@ -349,6 +350,7 @@ private slots:
     void cursorSettingsAndProbe();
     void magnifierHotkeyPeek();
     void magnifierSettingsAndGeometry();
+    void batteryAlertSettingsAndState();
 };
 
 namespace {
@@ -12646,6 +12648,84 @@ void TestCore::magnifierSettingsAndGeometry()
              QRect(0, 0, 88, 88));
     QCOMPARE(MagnifierService::grabPhysicalRect(QPoint(1915, 1075), screen, 88),
              QRect(1832, 992, 88, 88));
+}
+
+void TestCore::batteryAlertSettingsAndState()
+{
+    // Pure state machine: one alert per discharge, hysteresis recovery, AC and
+    // charging resets, no battery, threshold changes.
+    {
+        BatteryAlertState state;
+        QCOMPARE(state.update(false, false, false, 5, 20), false);   // no battery
+        QCOMPARE(state.update(true, true, false, 5, 20), false);     // on AC
+        QCOMPARE(state.update(true, false, true, 5, 20), false);     // charging
+        QCOMPARE(state.update(true, false, false, 21, 20), false);   // above threshold
+        QCOMPARE(state.update(true, false, false, 20, 20), true);    // fires once
+        QVERIFY(state.notified());
+        QCOMPARE(state.update(true, false, false, 19, 20), false);   // no duplicate
+        QCOMPARE(state.update(true, false, false, 23, 20), false);   // hysteresis band keeps notified
+        QVERIFY(state.notified());
+        QCOMPARE(state.update(true, false, false, 24, 20), false);   // threshold + 4 re-arms
+        QVERIFY(!state.notified());
+        QCOMPARE(state.update(true, false, false, 20, 20), true);
+        QCOMPARE(state.update(true, true, false, 20, 20), false);    // AC resets
+        QVERIFY(!state.notified());
+        QCOMPARE(state.update(true, false, false, 19, 20), true);
+        QCOMPARE(state.update(true, false, true, 19, 20), false);    // charging resets
+        QCOMPARE(state.update(true, false, false, 19, 20), true);
+        BatteryAlertState raised;
+        QCOMPARE(raised.update(true, false, false, 25, 20), false);
+        QCOMPARE(raised.update(true, false, false, 25, 30), true);   // threshold raised above level
+        // Repeated updates after firing stay quiet.
+        QCOMPARE(raised.update(true, false, false, 25, 30), false);
+        QCOMPARE(raised.update(true, false, false, 24, 30), false);
+    }
+
+    // Threshold clamp keeps the alert above the Windows critical level.
+    QCOMPARE(BatteryAlertState::minimumForCritical(-1), 5);
+    QCOMPARE(BatteryAlertState::minimumForCritical(3), 5);
+    QCOMPARE(BatteryAlertState::minimumForCritical(10), 12);
+    QCOMPARE(BatteryAlertState::clampThreshold(1, 3), 5);
+    QCOMPARE(BatteryAlertState::clampThreshold(19, 3), 19);
+    QCOMPARE(BatteryAlertState::clampThreshold(100, 3), 50);
+    QCOMPARE(BatteryAlertState::clampThreshold(8, 10), 12);
+    QCOMPARE(BatteryAlertState::clampThreshold(50, 49), 50);
+
+    // Settings persistence / clamping and backup JSON round trip in an isolated dir.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        Settings s;
+        QCOMPARE(s.batteryTakeover(), false);
+        QCOMPARE(s.batteryLowThreshold(), 20);
+        QSignalSpy takeoverSpy(&s, &Settings::batteryTakeoverChanged);
+        QSignalSpy thresholdSpy(&s, &Settings::batteryLowThresholdChanged);
+        s.setBatteryTakeover(true);
+        s.setBatteryTakeover(true); // unchanged -> no signal
+        QCOMPARE(takeoverSpy.count(), 1);
+        s.setBatteryLowThreshold(3);
+        QCOMPARE(s.batteryLowThreshold(), 5);
+        s.setBatteryLowThreshold(99);
+        QCOMPARE(s.batteryLowThreshold(), 50);
+        s.setBatteryLowThreshold(12);
+        QCOMPARE(s.batteryLowThreshold(), 12);
+        QCOMPARE(thresholdSpy.count(), 3);
+    }
+    {
+        Settings s2;
+        QCOMPARE(s2.batteryTakeover(), true);
+        QCOMPARE(s2.batteryLowThreshold(), 12);
+    }
+    QCOMPARE(QFile::exists(BatteryAlertService::backupFilePath()), false);
+    QJsonObject backup;
+    backup.insert(QStringLiteral("scheme"), QStringLiteral("{381b4222-f694-41f0-9685-ff5bb260df2e}"));
+    backup.insert(QStringLiteral("original"), 1);
+    QVERIFY(BatteryAlertService::writeBackup(backup));
+    QCOMPARE(BatteryAlertService::readBackup().value(QStringLiteral("original")).toInt(), 1);
+    QVERIFY(QFile::remove(BatteryAlertService::backupFilePath()));
+    QVERIFY(BatteryAlertService::readBackup().isEmpty());
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 QTEST_MAIN(TestCore)

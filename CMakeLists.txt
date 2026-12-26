@@ -93,6 +93,8 @@ set(APP_SOURCES
     src/core/NotificationService.cpp
     src/core/SoundService.h
     src/core/SoundService.cpp
+    src/core/BatteryAlertService.h
+    src/core/BatteryAlertService.cpp
     src/core/RunMatcher.h
     src/core/RunMatcher.cpp
     src/core/RunService.h
@@ -293,6 +295,7 @@ qt_add_resources(Tender "sounds"
         assets/sounds/transfer.wav
         assets/sounds/capture.wav
         assets/sounds/capture-error.wav
+        assets/sounds/battery-low.wav
 )
 
 add_custom_command(TARGET Tender POST_BUILD
@@ -338,6 +341,7 @@ if(BUILD_TESTING)
     qt_add_executable(TenderTests
         tests/test_core.cpp
         src/core/Settings.h src/core/Settings.cpp
+        src/core/BatteryAlertService.h src/core/BatteryAlertService.cpp
         src/core/VoicePunctuation.h src/core/VoicePunctuation.cpp
         src/core/Win32Util.h src/core/Win32Util.cpp
         src/core/SearchService.h src/core/SearchService.cpp
@@ -410,7 +414,7 @@ if(BUILD_TESTING)
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
         bcrypt rstrtmgr ntdll shell32 user32 gdi32 dwmapi ole32 advapi32 propsys uuid uiautomationcore
-        windowsapp crypt32 mfplat mf mfuuid)
+        windowsapp crypt32 mfplat mf mfuuid powrprof)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin;PATH=path_list_prepend:${TENDER_OPENCV_ROOT}/x64/vc16/bin")

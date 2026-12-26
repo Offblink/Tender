@@ -38,6 +38,7 @@ class AppBar;
 class EverythingSearch;
 class IconStore;
 class NotificationService;
+class BatteryAlertService;
 class RunService;
 class TaskManagerService;
 class StateService;
@@ -122,6 +123,10 @@ class ShellController : public QObject
     Q_PROPERTY(bool soundEnabled READ soundEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool notifyBusy READ notifyBusy NOTIFY notifyStateChanged)
     Q_PROPERTY(QString notifyError READ notifyError NOTIFY notifyStateChanged)
+    Q_PROPERTY(bool batteryTakeover READ batteryTakeover NOTIFY batteryAlertChanged)
+    Q_PROPERTY(int batteryLowThreshold READ batteryLowThreshold NOTIFY batteryAlertChanged)
+    Q_PROPERTY(int batteryLowThresholdMin READ batteryLowThresholdMin NOTIFY batteryAlertChanged)
+    Q_PROPERTY(QString batteryAlertError READ batteryAlertError NOTIFY batteryAlertChanged)
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
     Q_PROPERTY(QVariantList notificationHistory READ notificationHistory NOTIFY notificationsChanged)
     Q_PROPERTY(bool hotkeyRunEnabled READ hotkeyRunEnabled NOTIFY settingsChanged)
@@ -387,6 +392,10 @@ public:
     bool soundEnabled() const;
     bool notifyBusy() const;
     QString notifyError() const;
+    bool batteryTakeover() const;
+    int batteryLowThreshold() const;
+    int batteryLowThresholdMin() const;
+    QString batteryAlertError() const;
     QVariantList notifications() const;
     QVariantList notificationHistory() const;
     bool hotkeyRunEnabled() const;
@@ -478,6 +487,12 @@ public:
     Q_INVOKABLE void activateCaptureNotification();
     Q_INVOKABLE void dismissCaptureToast();
     Q_INVOKABLE void showTestNotification();
+    Q_INVOKABLE void setBatteryTakeover(bool enabled);
+    Q_INVOKABLE void setBatteryLowThreshold(int threshold);
+    Q_INVOKABLE void testBatteryNotification();
+    Q_INVOKABLE void openPowerSettings();
+    void updateBatteryState(bool present, bool acConnected, bool charging, int percent);
+    void showBatterySimulation(int percent);
     Q_INVOKABLE void setHotkeyRunEnabled(bool enabled);
     Q_INVOKABLE void setHotkeyTaskMgrEnabled(bool enabled);
     Q_INVOKABLE bool endTask(int pid);
@@ -571,6 +586,7 @@ signals:
     void fileResultsChanged();
     void fileSearchStateChanged();
     void notifyStateChanged();
+    void batteryAlertChanged();
     void notificationsChanged();
     void captureToastDismissRequested();
     void runStateChanged();
@@ -721,6 +737,7 @@ private:
     AppRegistry *m_registry = nullptr;
     EverythingSearch *m_fileSearch = nullptr;
     NotificationService *m_notifyService = nullptr;
+    BatteryAlertService *m_batteryAlert = nullptr;
     RunService *m_runService = nullptr;
     TaskManagerService *m_taskManager = nullptr;
     StateService *m_states = nullptr;

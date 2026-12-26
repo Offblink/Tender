@@ -33,6 +33,7 @@
 #include "core/VoiceService.h"
 #include "core/WallpaperService.h"
 #include "core/NotificationService.h"
+#include "core/BatteryAlertService.h"
 #include "core/SoundService.h"
 #include "core/RunService.h"
 #include "core/Settings.h"
@@ -326,6 +327,17 @@ int main(int argc, char **argv)
     QCommandLineOption statusProbeOpt(QStringLiteral("status-probe"),
                                       QStringLiteral("Write system status JSON to a file and exit"),
                                       QStringLiteral("file"));
+    QCommandLineOption restoreBatteryNotificationOpt(
+        QStringLiteral("restore-battery-notification"),
+        QStringLiteral("Restore the Windows low-battery notification flag from backup and exit"));
+    QCommandLineOption batteryProbeOpt(
+        QStringLiteral("battery-probe"),
+        QStringLiteral("Write battery status, power plan values and backup state JSON to a file and exit"),
+        QStringLiteral("file"));
+    QCommandLineOption batterySimulateOpt(
+        QStringLiteral("battery-simulate"),
+        QStringLiteral("Show a low-battery notification card with the given percent on launch"),
+        QStringLiteral("percent"));
     QCommandLineOption usageProbeOpt(QStringLiteral("usage-probe"),
                                      QStringLiteral("Write usage statistics JSON to a file and exit"),
                                      QStringLiteral("file"));
@@ -581,6 +593,7 @@ int main(int argc, char **argv)
                        noCursorLayerOpt, magnifierProbeOpt, magnifierDemoOpt, startCloseProbeOpt,
                        restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
+                       restoreBatteryNotificationOpt, batteryProbeOpt, batterySimulateOpt,
                        showNotificationOpt, previewSoundOpt,
                        showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
@@ -659,6 +672,61 @@ int main(int argc, char **argv)
     if (parser.isSet(restoreBannersOpt)) {
         NotificationService::restoreNativeBanners(nullptr);
         return 0;
+    }
+
+    if (parser.isSet(restoreBatteryNotificationOpt)) {
+        QString error;
+        const bool ok = BatteryAlertService::restoreFromBackup(&error);
+        if (!ok)
+            qWarning("Tender restore-battery-notification: %s", qPrintable(error));
+        return ok ? 0 : 1;
+    }
+
+    if (parser.isSet(batteryProbeOpt)) {
+        Settings settings;
+        SYSTEM_POWER_STATUS sps{};
+        const bool gotStatus = GetSystemPowerStatus(&sps) != FALSE;
+        const int percent = gotStatus && sps.BatteryLifePercent != 255
+            ? int(sps.BatteryLifePercent) : -1;
+        const bool ac = gotStatus && sps.ACLineStatus == 1;
+        const bool present = gotStatus && sps.BatteryFlag != 128 && percent >= 0;
+        const bool charging = gotStatus
+            && ((sps.BatteryFlag & 8) != 0 || (ac && present && percent < 100));
+        const BatteryAlertService::PowerSnapshot snap = BatteryAlertService::readPowerSnapshot();
+        QJsonObject status;
+        status.insert(QStringLiteral("ok"), gotStatus);
+        status.insert(QStringLiteral("percent"), percent);
+        status.insert(QStringLiteral("present"), present);
+        status.insert(QStringLiteral("acConnected"), ac);
+        status.insert(QStringLiteral("charging"), charging);
+        status.insert(QStringLiteral("acLineStatus"), gotStatus ? int(sps.ACLineStatus) : -1);
+        status.insert(QStringLiteral("batteryFlag"), gotStatus ? int(sps.BatteryFlag) : -1);
+        status.insert(QStringLiteral("batteryLifeTime"), gotStatus ? int(sps.BatteryLifeTime) : -1);
+        status.insert(QStringLiteral("batteryFullLifeTime"),
+                      gotStatus ? int(sps.BatteryFullLifeTime) : -1);
+        QJsonObject plan;
+        plan.insert(QStringLiteral("activeScheme"), snap.activeScheme);
+        plan.insert(QStringLiteral("flagSlow"), snap.flagSlow);
+        plan.insert(QStringLiteral("flagCrit"), snap.flagCrit);
+        plan.insert(QStringLiteral("levelLow"), snap.levelLow);
+        plan.insert(QStringLiteral("levelCrit"), snap.levelCrit);
+        plan.insert(QStringLiteral("levelReserve"), snap.levelReserve);
+        plan.insert(QStringLiteral("actionLow"), snap.actionLow);
+        plan.insert(QStringLiteral("actionCrit"), snap.actionCrit);
+        plan.insert(QStringLiteral("error"), snap.error);
+        QJsonObject batterySettings;
+        batterySettings.insert(QStringLiteral("takeover"), settings.batteryTakeover());
+        batterySettings.insert(QStringLiteral("lowThreshold"), settings.batteryLowThreshold());
+        const QString backupPath = BatteryAlertService::backupFilePath();
+        QJsonObject root;
+        root.insert(QStringLiteral("powerStatus"), status);
+        root.insert(QStringLiteral("powerPlan"), plan);
+        root.insert(QStringLiteral("settings"), batterySettings);
+        root.insert(QStringLiteral("backupPath"), backupPath);
+        root.insert(QStringLiteral("backupExists"), QFile::exists(backupPath));
+        root.insert(QStringLiteral("backup"),
+                    QJsonObject::fromVariantMap(BatteryAlertService::readBackup().toVariantMap()));
+        return writeJsonFile(parser.value(batteryProbeOpt), root) ? 0 : 1;
     }
 
     auto fallbackExplorer = [](const QString &path) {
@@ -1769,7 +1837,18 @@ int main(int argc, char **argv)
             if (!controller.startPickerIpc(pickerIpcName, &ipcError))
                 qWarning("Tender picker IPC listen failed: %s", qPrintable(ipcError));
         }
+        QObject::connect(&systemStatus, &SystemStatus::batteryChanged, &controller,
+                         [&controller, &systemStatus]() {
+                             controller.updateBatteryState(systemStatus.batteryPresent(),
+                                                           systemStatus.batteryAcConnected(),
+                                                           systemStatus.batteryCharging(),
+                                                           systemStatus.batteryPercent());
+                         });
         systemStatus.start();
+        controller.updateBatteryState(systemStatus.batteryPresent(),
+                                      systemStatus.batteryAcConnected(),
+                                      systemStatus.batteryCharging(),
+                                      systemStatus.batteryPercent());
         weatherService.start();
         registry.reloadAsync();
 
@@ -1881,6 +1960,8 @@ int main(int argc, char **argv)
             controller.desktopPageGo(parser.value(desktopPageOpt).toInt());
         if (parser.isSet(showNotificationOpt))
             controller.showTestNotification();
+        if (parser.isSet(batterySimulateOpt))
+            controller.showBatterySimulation(parser.value(batterySimulateOpt).toInt());
         if (parser.isSet(showNotificationCenterOpt))
             controller.showNotificationCenter();
         if (parser.isSet(showRunOpt))

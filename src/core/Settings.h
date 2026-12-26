@@ -33,6 +33,8 @@ class Settings : public QObject
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
     Q_PROPERTY(bool soundEnabled READ soundEnabled WRITE setSoundEnabled NOTIFY soundEnabledChanged)
+    Q_PROPERTY(bool batteryTakeover READ batteryTakeover WRITE setBatteryTakeover NOTIFY batteryTakeoverChanged)
+    Q_PROPERTY(int batteryLowThreshold READ batteryLowThreshold WRITE setBatteryLowThreshold NOTIFY batteryLowThresholdChanged)
     Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
 
 public:
@@ -156,6 +158,10 @@ public:
     void setNotifyTakeover(bool value);
     bool soundEnabled() const;
     void setSoundEnabled(bool value);
+    bool batteryTakeover() const;
+    void setBatteryTakeover(bool value);
+    int batteryLowThreshold() const;
+    void setBatteryLowThreshold(int value);
     QStringList runHistory() const;
     void setRunHistory(const QStringList &history);
     QString runLast() const;
@@ -302,6 +308,8 @@ signals:
     void weatherCityChanged();
     void notifyTakeoverChanged();
     void soundEnabledChanged();
+    void batteryTakeoverChanged();
+    void batteryLowThresholdChanged();
     void usageEnabledChanged();
     void cursorChanged();
     void magnifierChanged();

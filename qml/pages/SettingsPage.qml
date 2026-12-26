@@ -398,6 +398,109 @@ Rectangle {
                     text: "试听截屏"
                     onClicked: App.previewSound("capture")
                 }
+                Button {
+                    text: "试听低电量"
+                    onClicked: App.previewSound("battery-low")
+                }
+            }
+
+            Item { width: 1; height: 12 }
+
+            Text {
+                text: "电池"
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.titleMedium.size
+                font.weight: Expressive.type.titleMedium.weight
+            }
+
+            ToggleRow {
+                label: "接管低电量提示"
+                checked: App.batteryTakeover
+                onToggled: (c) => App.setBatteryTakeover(c)
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 60
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "低电量提示下限"
+                    color: Expressive.contentLight
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: Expressive.type.bodyMedium.size
+                    font.weight: Expressive.type.bodyMedium.weight
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    Button {
+                        text: "−"
+                        enabled: App.batteryLowThreshold > App.batteryLowThresholdMin
+                        onClicked: App.setBatteryLowThreshold(App.batteryLowThreshold - 1)
+                    }
+                    Text {
+                        width: 56
+                        height: 40
+                        verticalAlignment: Text.AlignVCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        text: App.batteryLowThreshold + "%"
+                        color: Expressive.contentLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.bodyMedium.size
+                        font.weight: 600
+                    }
+                    Button {
+                        text: "+"
+                        enabled: App.batteryLowThreshold < 50
+                        onClicked: App.setBatteryLowThreshold(App.batteryLowThreshold + 1)
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "当前状态：" + (Status.batteryPresent ? Status.batteryStatus
+                                                            : "未检测到电池（接入电池后生效）")
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Text {
+                width: parent.width
+                visible: App.batteryAlertError.length > 0
+                wrapMode: Text.Wrap
+                text: App.batteryAlertError
+                color: Expressive.error
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "电量降到下限时由 Tender 弹出提醒卡片并播放提示音。接管期间会关闭 Windows 的低电量通知（关键电量提醒与自动休眠保持不变），退出 Tender 或关闭此开关后恢复。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Button {
+                text: "测试低电量提醒"
+                onClicked: App.testBatteryNotification()
             }
 
             Item { width: 1; height: 12 }

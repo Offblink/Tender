@@ -1,6 +1,8 @@
-# HANDOFF · 低电量提醒接管（未实现，2026-12-26 设计定稿）
+# HANDOFF · 低电量提醒接管（已实现，2026-12-26）
 
-> 状态：只完成设计与只读取证，**尚未写代码**。相关技能：`skill://tender-battery-low-notification-takeover`。
+> 状态：已实现并通过台式机可验证项。相关技能：`skill://tender-battery-low-notification-takeover`。
+> 实现落点：`src/core/BatteryAlertService.{h,cpp}`（状态机 + 电源方案抑制/备份/恢复）、`Settings` 的 `battery.takeover` / `battery.lowThreshold`、`NotificationService::injectBatteryNotification`（`kind="battery"`，进历史；`notify.takeover` 开启时按标题过滤系统电池 toast）、`SoundService::Kind::BatteryLow`（`assets/sounds/battery-low.wav`）、`NotificationToast.qml` / `NotificationCenter.qml` 的 battery 分支、`SettingsPage.qml` 电池区。
+> CLI：`--battery-probe <file>`、`--battery-simulate <percent>`、`--restore-battery-notification`、`--preview-sound battery-low`。
 
 ## 目标
 
@@ -83,3 +85,12 @@
 - 单测：状态机跨阈值/滞回/插电复位/无电池/阈值修改/重复防抖（不依赖真实电池）。
 - CLI：`--battery-probe` 输出 `GetSystemPowerStatus` + 活动方案 + 四个 powercfg 值；`--battery-simulate 19` 或设置页测试按钮看卡片/历史/截图。
 - 笔记本真机：当前 90% 时临时把阈值设 95% 触发卡片；再调高系统低电量水平并打开 `BATFLAGSLOW` 验证系统不弹；退出 Tender 后 `powercfg /q` 确认 `BATFLAGSLOW` 恢复 1；验证 `BATACTIONCRIT` 没被改。
+
+## 实现后验证记录（2026-12-26，台式机）
+
+- 构建 + `ctest --preset windows-msvc-release --output-on-failure`：2/2 通过（含新增 `batteryAlertSettingsAndState`：阈值钳制、跨阈值只弹一次、滞回/插电/充电复位、无电池、阈值调高、Settings 持久化与信号、备份 JSON 往返）。
+- `--battery-probe`：`flagSlow=1`、`flagCrit=1`、`levelLow=8`、`levelCrit=3`、`levelReserve=6`、`actionLow=0`、`actionCrit=2`，活动方案 `{381B4222-F694-41F0-9685-FF5BB260DF2E}`；本机非管理员即可写 DC 值（`PowerWriteDCValueIndex` / `powercfg /setdcvalueindex` 实测均成功）。
+- 接管生效/退出恢复：scratch 配置 `battery.takeover=true` 启动 → 运行中 probe `flagSlow=0`、备份 `original=1` 且其他值不变 → `--quit-after` 正常退出后 `flagSlow=1`、备份删除。
+- 崩溃残留：强杀进程后 `flagSlow=0` + 备份存在 → `--restore-battery-notification` 恢复 `flagSlow=1` 并删备份；无备份时该命令返回 0。`battery.takeover=false` 启动时发现备份也会自动恢复。
+- 卡片/历史/设置页截图（scratch 隔离配置）：`--battery-simulate 19` 弹出电池图标 + 「电量不足 / 剩余 19%，低于 20% 下限 / 打开电源设置 / 知道了」，写入 `notification-history.json`（`kind=battery`）；`--show-notification-center` 显示电池历史卡；SettingsPage 电池区（开关、下限步进、当前状态、测试按钮）渲染正常，QML 日志无报错。
+- 未验证（需笔记本真机）：真实电池跨阈值自动触发、关闭 `BATFLAGSLOW` 后系统原生低电量 toast/提示音确实不再出现（含 Energy Saver / HP OEM 通知）、`notify.takeover` 同时开启时系统电池 toast 的 AUMID 过滤是否完善。

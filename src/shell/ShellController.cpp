@@ -4,6 +4,7 @@
 #include "core/EverythingSearch.h"
 #include "core/MetroTokens.h"
 #include "core/NotificationService.h"
+#include "core/BatteryAlertService.h"
 #include "core/RunService.h"
 #include "core/TaskManagerService.h"
 #include "core/StateService.h"
@@ -300,6 +301,16 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     });
     connect(m_notifyService, &NotificationService::historyChanged, this,
             &ShellController::notificationsChanged);
+
+    m_batteryAlert = new BatteryAlertService(m_settings, this);
+    connect(m_batteryAlert, &BatteryAlertService::lowBattery, this,
+            [this](int percent, int threshold) {
+                if (m_notifyService)
+                    m_notifyService->injectBatteryNotification(percent, threshold);
+                playNotificationSound(SoundService::Kind::BatteryLow);
+            });
+    connect(m_batteryAlert, &BatteryAlertService::changed, this,
+            &ShellController::batteryAlertChanged);
 
     m_runService = new RunService(m_settings, this);
     connect(m_runService, &RunService::candidatesChanged, this, [this]() {
@@ -1881,6 +1892,17 @@ void ShellController::activateNotificationHistory(const QString &key)
     }
     if (!m_notifyService || key.startsWith(QStringLiteral("routine:")))
         return;
+    for (const QVariant &value : m_notifyService->history()) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("key")).toString() == key) {
+            if (map.value(QStringLiteral("kind")).toString() == QStringLiteral("battery")) {
+                openPowerSettings();
+                closeNotificationCenter();
+                return;
+            }
+            break;
+        }
+    }
     QString appId;
     uint id = 0;
     bool found = false;
@@ -5281,6 +5303,66 @@ void ShellController::showTestNotification()
     MessageBeep(MB_ICONASTERISK);
 }
 
+bool ShellController::batteryTakeover() const
+{
+    return m_settings && m_settings->batteryTakeover();
+}
+
+int ShellController::batteryLowThreshold() const
+{
+    if (m_batteryAlert)
+        return m_batteryAlert->effectiveThreshold();
+    return m_settings ? m_settings->batteryLowThreshold()
+                      : BatteryAlertState::kDefaultThreshold;
+}
+
+int ShellController::batteryLowThresholdMin() const
+{
+    return BatteryAlertState::minimumForCritical(m_batteryAlert ? m_batteryAlert->criticalLevel()
+                                                                : -1);
+}
+
+QString ShellController::batteryAlertError() const
+{
+    return m_batteryAlert ? m_batteryAlert->lastError() : QString();
+}
+
+void ShellController::setBatteryTakeover(bool enabled)
+{
+    if (m_settings)
+        m_settings->setBatteryTakeover(enabled);
+}
+
+void ShellController::setBatteryLowThreshold(int threshold)
+{
+    if (m_settings)
+        m_settings->setBatteryLowThreshold(threshold);
+}
+
+void ShellController::testBatteryNotification()
+{
+    showBatterySimulation(qMax(0, batteryLowThreshold() - 1));
+}
+
+void ShellController::showBatterySimulation(int percent)
+{
+    const int threshold = batteryLowThreshold();
+    if (m_notifyService)
+        m_notifyService->injectBatteryNotification(qBound(0, percent, 100), threshold);
+    playNotificationSound(SoundService::Kind::BatteryLow);
+}
+
+void ShellController::openPowerSettings()
+{
+    ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void ShellController::updateBatteryState(bool present, bool acConnected, bool charging, int percent)
+{
+    if (m_batteryAlert)
+        m_batteryAlert->updateBattery(present, acConnected, charging, percent);
+}
+
 void ShellController::updateNotificationWindow()
 {
     if (!m_notifyWindow)
@@ -7161,6 +7243,8 @@ void ShellController::start(bool enableHookAndTray)
         else
             NotificationService::restoreNativeBanners(m_settings);
     }
+    if (m_batteryAlert)
+        m_batteryAlert->start();
     if (m_wallpaper)
         m_wallpaper->startFromSettings();
     if (m_usage)
@@ -7532,6 +7616,8 @@ void ShellController::shutdown()
         ShowWindow(reinterpret_cast<HWND>(m_dialogShieldHwnd), SW_HIDE);
     restoreFolderAssociationForExit();
     restoreFeelTakeoverForExit();
+    if (m_batteryAlert)
+        m_batteryAlert->shutdown();
     if (m_notifyService)
         m_notifyService->shutdown();
     if (m_routines)

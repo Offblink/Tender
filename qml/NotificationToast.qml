@@ -27,6 +27,8 @@ Window {
             return "transfer:" + (r.transferState || "")
         if (r.kind === "capture")
             return r.captureKey || ("capture:" + (r.body || ""))
+        if (r.kind === "battery")
+            return r.key || ("battery:" + (r.id !== undefined ? r.id : ""))
         return "sys:" + (r.id !== undefined ? r.id : "")
     }
 
@@ -63,7 +65,9 @@ Window {
                 captureKey: src.captureKey || "",
                 captureFolder: src.captureFolder || "",
                 captureFileName: src.captureFileName || "",
-                captureError: src.captureError === true
+                captureError: src.captureError === true,
+                batteryPercent: src.batteryPercent !== undefined ? Number(src.batteryPercent) : 0,
+                batteryThreshold: src.batteryThreshold !== undefined ? Number(src.batteryThreshold) : 0
             }
             var found = -1
             for (var m = 0; m < toastModel.count; ++m) {
@@ -137,6 +141,8 @@ Window {
                 readonly property bool isRoutine: kind === "routine"
                 readonly property bool isTransfer: kind === "transfer"
                 readonly property bool isCapture: kind === "capture"
+                readonly property bool isBattery: kind === "battery"
+                readonly property real batteryLevel: batteryPercent !== undefined ? Number(batteryPercent) : 0
                 readonly property bool transferRunning: isTransfer && transferState === "running"
                 property int snoozeMinutes: 10
                 property bool dismissing: false
@@ -222,7 +228,7 @@ Window {
                 // which asks fadeOutCapture() to fade the card out first.
                 Timer {
                     id: autoHideTimer
-                    interval: 5000
+                    interval: card.isBattery ? 8000 : 5000
                     running: !card.isRoutine && !card.isCapture
                     onTriggered: card.fadeOut(function() {
                         if (card.isTransfer)
@@ -252,7 +258,12 @@ Window {
                     onClicked: {
                         if (card.isRoutine || card.dismissing)
                             return
-                        if (card.isCapture)
+                        if (card.isBattery)
+                            card.fadeOut(function() {
+                                App.dismissNotification(notifId)
+                                App.openPowerSettings()
+                            })
+                        else if (card.isCapture)
                             card.fadeOut(function() { App.activateCaptureNotification() })
                         else if (card.isTransfer)
                             App.openTransferFromNotification()
@@ -276,10 +287,19 @@ Window {
                         visible: card.isTransfer || card.isCapture
                         kind: "tender"
                     }
+                    TenderGlyph {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        visible: card.isBattery
+                        kind: "battery"
+                        level: card.batteryLevel
+                        available: true
+                        color: card.batteryLevel <= 10 ? Expressive.error : Expressive.content
+                    }
                     Image {
                         anchors.fill: parent
                         anchors.margins: 4
-                        visible: !card.isTransfer && !card.isCapture && iconKey.length > 0
+                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && iconKey.length > 0
                         source: iconKey.length > 0 ? "image://icon/" + iconKey : ""
                         sourceSize.width: 96
                         sourceSize.height: 96
@@ -288,7 +308,7 @@ Window {
                     }
                     Text {
                         anchors.centerIn: parent
-                        visible: !card.isTransfer && !card.isCapture && iconKey.length === 0
+                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && iconKey.length === 0
                         text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                         color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                         font.family: "Segoe MDL2 Assets"
@@ -307,7 +327,7 @@ Window {
                         width: parent.width
                         text: appName
                         elide: Text.ElideRight
-                        color: (card.isRoutine || card.isTransfer || card.isCapture)
+                        color: (card.isRoutine || card.isTransfer || card.isCapture || card.isBattery)
                             ? (card.isCapture && captureError ? Expressive.error : App.accentColor)
                             : Expressive.contentVariant
                         font.family: Expressive.fontFamily
@@ -489,6 +509,42 @@ Window {
                     }
                 }
 
+                // Low-battery card: secondary action opens Windows power settings.
+                Rectangle {
+                    id: batterySettingsButton
+                    visible: card.isBattery
+                    anchors.right: getItButton.left
+                    anchors.rightMargin: 8
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 14
+                    width: 112
+                    height: 32
+                    radius: Expressive.shapeFull
+                    color: batterySettingsMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.14)
+                        : Expressive.surfaceContainerLowLight
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "打开电源设置"
+                        color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.labelLarge.size
+                        font.weight: Expressive.type.labelLarge.weight
+                    }
+
+                    MouseArea {
+                        id: batterySettingsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: card.fadeOut(function() {
+                            App.dismissNotification(notifId)
+                            App.openPowerSettings()
+                        })
+                    }
+                }
+
                 // System, finished-transfer and running-transfer cards all show
                 // Get It. For transfers Get It only hides this Toast; the pinned
                 // "transfer:running"/"transfer:done" row stays in Win+N history.
@@ -514,7 +570,7 @@ Window {
                         anchors.centerIn: parent
                         text: card.isCapture
                             ? (captureFolder.length > 0 ? "打开所在位置" : "关闭")
-                            : "Get It"
+                            : (card.isBattery ? "知道了" : "Get It")
                         color: App.onAccentColor
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.labelLarge.size

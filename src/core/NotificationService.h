@@ -37,6 +37,7 @@ public:
     void dismiss(uint id, bool activate);
     void hide(uint id);
     void injectTestNotification();
+    void injectBatteryNotification(int percent, int threshold);
 
     static void suppressNativeBanners(Settings *settings);
     static void restoreNativeBanners(Settings *settings);
