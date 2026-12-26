@@ -799,6 +799,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         else
             enterStandby();
     });
+    connect(m_hook, &HotkeyHook::lockScreenTapped, this, [this]() { lockNow(); });
     connect(m_hook, &HotkeyHook::winTabShow, this, &ShellController::onWinTabShow);
     connect(m_hook, &HotkeyHook::altTabShow, this, &ShellController::onAltTabShow);
     connect(m_hook, &HotkeyHook::altTabStep, this, &ShellController::onAltTabStep);

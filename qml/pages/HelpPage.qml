@@ -193,10 +193,12 @@ Rectangle {
                 KeyRow { keys: ["Alt", "Tab"]; desc: "竖排卡片切换窗口" }
                 KeyRow { keys: ["Win", "Tab"]; desc: "粘性卡片网格切换窗口" }
                 KeyRow { keys: ["Win", "PgUp / PgDn"]; desc: "桌面翻页（需在设置 → 桌面里开启「桌面翻页」）" }
+                KeyRow { keys: ["Win", "Shift", "P"]; desc: "立即进入 Tender 锁屏（需先设置主 PIN；Win+L 由 Windows 保留，无法接管）" }
+                KeyRow { keys: ["Win", "Shift", "L"]; desc: "进入 / 退出 Tender 待机" }
                 Text {
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "以上热键都能在「设置 → 热键与切换器」里单独关闭，关闭后使用 Windows 原生行为。按住 Ctrl 约 0.2 秒可临时放大光标附近（设置 → 鼠标）。"
+                    text: "除待机 / 锁屏外，以上热键都能在「设置 → 热键与切换器」里单独关闭，关闭后使用 Windows 原生行为。按住 Ctrl 约 0.2 秒可临时放大光标附近（设置 → 鼠标）。"
                     color: Expressive.contentVariantLight
                     font.family: Expressive.fontFamily
                     font.pixelSize: Expressive.type.caption.size
@@ -239,7 +241,7 @@ Rectangle {
 
             InfoCard {
                 title: "闲置锁屏"
-                Bullet { bodyText: "设置主 PIN 后，无操作达到设定时间（默认 10 分钟，可在铜雀页面调整或关闭）自动进入 Tender 锁屏：模糊桌面背景、大时钟日期、头像与玻璃卡片；托盘菜单「锁定屏幕」可随时立即锁定。" }
+                Bullet { bodyText: "设置主 PIN 后，无操作达到设定时间（默认 10 分钟，可在铜雀页面调整或关闭）自动进入 Tender 锁屏：模糊桌面背景、大时钟日期、头像与玻璃卡片；按 Win+Shift+P 或点托盘菜单「锁定屏幕」可随时立即锁定。" }
                 Bullet { bodyText: "锁屏支持主 PIN、主人脸与 Windows Hello 指纹三种解锁方式；输入 PIN 时会自动取消摄像头与指纹识别。待机（默认 3 分钟纯黑画面）后继续无操作会从待机进入锁屏。" }
                 Bullet { bodyText: "全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活期间不会自动锁屏；锁屏期间会隐藏 Tender 自己的窗口并拦截 Win 组合键、Alt+Tab、Alt+F4 等系统组合键。" }
                 Bullet { bodyText: "自绘锁屏只遮挡屏幕，不是 Windows 安全锁屏：按 Ctrl+Alt+Del 可以打开 Windows 安全界面，也不会读取或替代 Windows 账户密码。" }

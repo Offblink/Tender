@@ -488,6 +488,19 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
         return r;
     }
 
+    // Win+Shift+P -> Tender lock screen now (handled, not forwarded).
+    // Win+L stays Windows' kernel-reserved workstation lock; this is Tender's
+    // own idle-lock surface (needs a configured master PIN).
+    if (m_winDown && m_shiftDown && !m_altDown && !m_ctrlDown && vk == KeyP) {
+        r.swallow = true;
+        if (down && !m_swallowUps.contains(KeyP)) {
+            m_swallowUps.insert(KeyP);
+            m_winCombo = true;
+            r.action = QStringLiteral("lockScreen");
+        }
+        return r;
+    }
+
     // Win+Arrow -> Tender file window snap (only while the file window is
     // active; otherwise the generic forwarding below injects Win+Arrow so
     // other applications keep their native snap behavior).

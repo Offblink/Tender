@@ -165,7 +165,7 @@
 | FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；自动启动可用的生物识别；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
 | FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
-| FR-10 | 立即锁定入口 | 托盘菜单新增「锁定屏幕」；`ShellController::lockNow()` 立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；便于用户与验收 |
+| FR-10 | 立即锁定入口 | 托盘菜单「锁定屏幕」与全局热键 `Win+Shift+P`（`HotkeyState` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`）立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；`Win+L` 为 Windows 保留无法接管；便于用户与验收 |
 | FR-11 | 锁屏/应用锁输入隔离 | 锁屏期间：隐藏 Tender 自己的窗口/任务栏/待机窗；低层钩子吞掉会绕过锁屏的系统组合键（Win 及 Win 组合、Alt+Tab/Alt+Esc/Alt+F4、Ctrl+Esc、Win+L、Win+Shift+L），**普通字符/退格/回车必须送达锁屏窗口**；`Ctrl+Alt+Del` 不可拦（文档说明） |
 | FR-12 | 应用锁与锁屏互斥 | 锁屏显示期间不弹应用锁遮罩；锁屏关闭后重新评估当前前台（若命中规则应及时上锁）；锁屏解锁不改变应用锁解锁会话 |
 | FR-13 | 配置持久化 | `lock.json` 新增 `fingerprint{version,enabled}`、`idleLock{enabled,timeoutSec}`；旧配置缺字段走默认值；保存不丢规则/人脸/PIN/密保/恢复码；`autostart/logLevel` 现状保持 |
@@ -220,7 +220,7 @@ Active ── idle ≥ standby.timeoutSec ──▶ Standby ── idle ≥ idle
 
 - `StandbyWindow.qml` 本轮**保持现状**（纯黑时钟，不属于锁屏视觉范围；后续若统一再另改）。
 - 进入 `IdleLock` 时隐藏 Standby 窗口并停止 `m_standbyWakeTimer`；解锁后不自动回到 Standby（回到 Active，闲置计时重新开始）。
-- 现有 `Win+Shift+L` 仍切换待机；新增托盘「锁定屏幕」作为手动锁屏入口（不抢占现有热键）。
+- 现有 `Win+Shift+L` 仍切换待机；新增托盘「锁定屏幕」与全局热键 `Win+Shift+P` 作为手动锁屏入口（`Win+L` 由 Windows 内核保留，低级钩子无法拦截）。
 
 ---
 
@@ -580,4 +580,5 @@ signals:
 
 - 2026-12-26 收尾：系统托盘原生菜单去掉「打开开始屏幕」；所有打开 Windows 设置的入口统一走 `ShellController::openSystemSettings(section)`，先收起开始屏/页面（含铜雀页）/Flyout/托盘菜单/通知中心/Run/Charms 再 `ms-settings:` 拉起并置前（登录选项、Wi-Fi、蓝牙、热点、电源、声音、显示、Charms 设备）；移除 `SystemStatus::open*Settings`、`LockService::openSignInOptions`、`ShellController::openPowerSettings`。
 
+- 2026-12-27 新增全局热键：`Win+Shift+P` 立即进入闲置锁屏（`HotkeyState::KeyP` → action `lockScreen` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`），与托盘「锁定屏幕」同一路径（未设主 PIN / 应用锁遮罩显示中 / 已锁屏时不动作）；锁屏态下该组合仍被吞掉不触发；`Win+L` 由 Windows 保留无法接管；单测 `hotkeyLockScreenShortcut`。
 - 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。同日 `LockPage.qml` 的 `askPin` 弹窗也将人脸预览卡片与指纹行合并为同一套单一图标（状态文本与重试按钮随当前方式切换）。

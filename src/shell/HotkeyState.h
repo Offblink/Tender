@@ -30,6 +30,7 @@ public:
     static constexpr int KeyT = 0x54;
     static constexpr int KeyN = 0x4E;
     static constexpr int KeyH = 0x48;
+    static constexpr int KeyP = 0x50;
     static constexpr int KeySnapshot = 0x2C;
     static constexpr int KeyVolumeMute = 0xAD;
     static constexpr int KeyVolumeDown = 0xAE;

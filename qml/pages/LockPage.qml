@@ -910,6 +910,15 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
+                        text: "全局快捷键：Win+Shift+P 可随时立即锁屏（Win+L 由 Windows 保留，无法被接管）。"
+                        color: Expressive.contentVariantLight
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                    }
+
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.Wrap
                         text: "自绘锁屏只遮挡屏幕，按 Ctrl+Alt+Del 可打开 Windows 安全界面；它不会替代 Windows 登录锁屏，也不读取 Windows 账户密码。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily

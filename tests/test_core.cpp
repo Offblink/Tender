@@ -298,6 +298,7 @@ private slots:
     void idleLockDecisionPolicy();
     void fingerprintAvailabilityStateMapping();
     void hotkeyLockedSwallowsSystemKeysKeepsPin();
+    void hotkeyLockScreenShortcut();
     void unlockValidationAndSyncOps();
     void unlockScanFindsChildHandleHolder();
     void unlockScanFindsWorkingDirHolder();
@@ -13423,6 +13424,50 @@ void TestCore::fingerprintAvailabilityStateMapping()
     a.enrolled = true;
     QCOMPARE(FingerprintService::availabilityState(a, true), QStringLiteral("ready"));
     QCOMPARE(FingerprintService::availabilityState(a, false), QStringLiteral("disabled"));
+}
+
+void TestCore::hotkeyLockScreenShortcut()
+{
+    HotkeyState st;
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyP, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("lockScreen"));
+    QVERIFY(r.inject.isEmpty());
+    // Auto-repeat while the key is held must not fire a second time.
+    r = st.onKey(HotkeyState::KeyP, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(st.onKey(HotkeyState::KeyP, false, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, false, false).swallow);
+    // Releasing Win after the combo must not also tap Start.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Plain Win+P (no Shift) keeps the native projection behavior untouched.
+    HotkeyState plain;
+    QVERIFY(plain.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = plain.onKey(HotkeyState::KeyP, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty()); // forwarded as a synthesized Win+P
+    QVERIFY(plain.onKey(HotkeyState::KeyP, false, false).swallow);
+    QVERIFY(plain.onKey(HotkeyState::KeyLWin, false, false).swallow);
+
+    // While locked, Win+Shift+P is swallowed with no Tender action.
+    HotkeyState locked;
+    locked.setLocked(true);
+    QVERIFY(locked.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    locked.onKey(HotkeyState::KeyLShift, true, false);
+    r = locked.onKey(HotkeyState::KeyP, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+    locked.onKey(HotkeyState::KeyP, false, false);
+    locked.onKey(HotkeyState::KeyLShift, false, false);
+    locked.onKey(HotkeyState::KeyLWin, false, false);
 }
 
 void TestCore::hotkeyLockedSwallowsSystemKeysKeepsPin()
