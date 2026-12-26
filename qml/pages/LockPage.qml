@@ -480,14 +480,19 @@ Rectangle {
                                     width: faceStateLabel.implicitWidth + 14
                                     radius: Expressive.shapeFull
                                     color: Lock.faceMainEnrolled && Lock.faceEnabled && Lock.faceCameraAvailable
+                                        && Lock.faceModelReady
                                         ? Expressive.withAlpha(App.accentColor, 0.18)
                                         : Expressive.surfaceContainerHighLight
                                     Text {
                                         id: faceStateLabel
                                         anchors.centerIn: parent
                                         text: !Lock.faceCameraAvailable ? "无摄像头"
-                                            : (!Lock.faceMainEnrolled ? "未录入"
-                                                : (Lock.faceEnabled ? "已启用" : "已关闭"))
+                                            : (!Lock.faceModelReady
+                                                ? (Lock.faceModelDownloading
+                                                    ? ("下载中 " + Lock.faceModelProgress + "%")
+                                                    : "模型未下载")
+                                                : (!Lock.faceMainEnrolled ? "未录入"
+                                                    : (Lock.faceEnabled ? "已启用" : "已关闭")))
                                         color: Expressive.contentVariantLight
                                         font.family: Expressive.fontFamily
                                         font.pixelSize: 11
@@ -500,9 +505,11 @@ Rectangle {
                                 wrapMode: Text.Wrap
                                 text: !Lock.faceCameraAvailable
                                     ? "未检测到摄像头。锁定时仍可直接输入 PIN 解锁。"
-                                    : (!Lock.faceMainEnrolled
-                                        ? "录入人脸后，被锁程序出现时会自动识别并解锁；PIN、密保与恢复码始终可用。"
-                                        : "锁定后正对摄像头即可自动解锁；模板以当前 Windows 用户加密保存，不保存照片。")
+                                    : (!Lock.faceModelReady
+                                        ? Lock.faceModelStatusText
+                                        : (!Lock.faceMainEnrolled
+                                            ? "录入人脸后，被锁程序出现时会自动识别并解锁；PIN、密保与恢复码始终可用。"
+                                            : "锁定后正对摄像头即可自动解锁；模板以当前 Windows 用户加密保存，不保存照片。"))
                                 color: Expressive.contentVariantLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
@@ -512,7 +519,9 @@ Rectangle {
                                 spacing: 8
                                 Button {
                                     visible: Lock.faceCameraAvailable
-                                    text: Lock.faceMainEnrolled ? "重新录入" : "录入人脸"
+                                    text: Lock.faceMainEnrolled
+                                        ? "重新录入"
+                                        : (Lock.faceModelReady ? "录入人脸" : "下载模型并录入人脸")
                                     buttonRole: 2
                                     onClicked: page.askPin("录入人脸需要先验证主 PIN。", function() {
                                         page.openFaceEnroll("", "主人脸")
@@ -1095,9 +1104,13 @@ Rectangle {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        text: Lock.faceStatusText.length > 0
-                            ? Lock.faceStatusText
-                            : "按提示分别保持正面、稍向左转、稍向右转"
+                        text: Lock.faceState === "downloading"
+                            ? (Lock.faceStatusText.length > 0
+                                ? Lock.faceStatusText
+                                : Lock.faceModelStatusText)
+                            : (Lock.faceStatusText.length > 0
+                                ? Lock.faceStatusText
+                                : "按提示分别保持正面、稍向左转、稍向右转")
                         color: Lock.faceState === "error" || Lock.faceState === "unavailable"
                             ? Expressive.error : Expressive.contentLight
                         font.family: Expressive.fontFamily

@@ -1,6 +1,7 @@
 #include "core/LockService.h"
 
 #include "core/FaceService.h"
+#include "core/ModelDownloader.h"
 #include "core/Settings.h"
 #include "core/Win32Util.h"
 
@@ -99,6 +100,51 @@ LockService::LockService(QObject *parent)
     m_faceSuccessTimer.setSingleShot(true);
     connect(&m_faceSuccessTimer, &QTimer::timeout, this, &LockService::finishFaceSuccess);
     m_faceCameraAvailable = FaceService::cameraPresent();
+
+    m_faceModelReady = ModelCatalog::filesPresent(ModelCatalog::faceDir(),
+                                                  ModelCatalog::faceItems());
+    m_faceModelDownloader =
+        new ModelDownloader(ModelCatalog::faceDir(), ModelCatalog::faceItems(), this);
+    connect(m_faceModelDownloader, &ModelDownloader::stateChanged, this, [this]() {
+        if (m_faceModelDownloader->state() == QStringLiteral("done"))
+            m_faceModelReady = true;
+        if (m_enrolling && m_faceState == QStringLiteral("downloading")) {
+            m_faceStatusText = m_faceModelDownloader->statusText();
+        }
+        emit faceChanged();
+    });
+    connect(m_faceModelDownloader, &ModelDownloader::progressChanged, this, [this]() {
+        if (!m_faceModelDownloader->active())
+            return;
+        if (m_enrolling && m_faceState == QStringLiteral("downloading"))
+            m_faceStatusText = m_faceModelDownloader->statusText();
+        emit faceChanged();
+    });
+    connect(m_faceModelDownloader, &ModelDownloader::finished, this, [this](bool ok) {
+        if (ok) {
+            m_faceModelReady = true;
+            const bool pending = m_faceDownloadPendingEnroll;
+            const QString target = m_faceEnrollTarget;
+            m_faceDownloadPendingEnroll = false;
+            emit faceChanged();
+            if (pending)
+                beginFaceEnroll(target);
+            return;
+        }
+        if (!m_faceDownloadPendingEnroll)
+            return;
+        m_faceDownloadPendingEnroll = false;
+        m_enrolling = false;
+        m_faceEnrollStage = -1;
+        if (m_faceModelDownloader->state() == QStringLiteral("error")) {
+            m_faceState = QStringLiteral("error");
+            m_faceStatusText = m_faceModelDownloader->errorText();
+        } else {
+            m_faceState = QStringLiteral("idle");
+            m_faceStatusText.clear();
+        }
+        emit faceChanged();
+    });
 }
 
 LockService::~LockService()
@@ -1783,12 +1829,63 @@ FaceTemplateSet LockService::templatesForRule(const LockRule &rule) const
 
 bool LockService::faceUsableForRule(const LockRule &rule) const
 {
-    return m_faceEnabled && m_faceCameraAvailable && templatesForRule(rule).isValid();
+    return m_faceModelReady && m_faceEnabled && m_faceCameraAvailable
+        && templatesForRule(rule).isValid();
 }
 
 bool LockService::faceMainUsable() const
 {
-    return configured() && m_faceEnabled && m_faceCameraAvailable && m_face.isValid();
+    return configured() && m_faceModelReady && m_faceEnabled && m_faceCameraAvailable
+        && m_face.isValid();
+}
+
+bool LockService::faceModelDownloading() const
+{
+    return m_faceModelDownloader && m_faceModelDownloader->active();
+}
+
+int LockService::faceModelProgress() const
+{
+    return m_faceModelDownloader ? m_faceModelDownloader->progress() : 0;
+}
+
+QString LockService::faceModelStatusText() const
+{
+    if (m_faceModelReady)
+        return QStringLiteral("人脸模型已就绪");
+    if (!m_faceModelDownloader)
+        return QStringLiteral("首次使用人脸识别将下载人脸模型（约 39 MB）");
+    if (m_faceModelDownloader->active())
+        return m_faceModelDownloader->statusText();
+    if (!m_faceModelDownloader->errorText().isEmpty())
+        return m_faceModelDownloader->errorText();
+    return QStringLiteral("首次使用人脸识别将下载人脸模型（约 39 MB）");
+}
+
+void LockService::downloadFaceModels()
+{
+    if (m_faceModelReady) {
+        emit faceChanged();
+        return;
+    }
+    if (!m_faceModelDownloader)
+        return;
+    m_faceModelDownloader->start();
+    emit faceChanged();
+}
+
+void LockService::cancelFaceModelDownload()
+{
+    m_faceDownloadPendingEnroll = false;
+    if (m_faceModelDownloader && m_faceModelDownloader->active())
+        m_faceModelDownloader->cancel();
+    if (m_enrolling) {
+        m_enrolling = false;
+        m_faceEnrollStage = -1;
+        m_faceState = QStringLiteral("idle");
+        m_faceStatusText.clear();
+    }
+    emit faceChanged();
 }
 
 bool LockService::overlayFaceUsable() const
@@ -1918,8 +2015,6 @@ void LockService::beginFaceEnroll(const QString &targetId)
     m_faceEnrollStage = 0;
     m_faceEnrollCaptured = 0;
     m_enrolling = true;
-    m_faceState = QStringLiteral("starting");
-    m_faceStatusText = QStringLiteral("正在启动摄像头…");
     if (!m_faceCameraAvailable) {
         m_enrolling = false;
         m_faceState = QStringLiteral("unavailable");
@@ -1927,16 +2022,34 @@ void LockService::beginFaceEnroll(const QString &targetId)
         emit faceChanged();
         return;
     }
+    if (!m_faceModelReady) {
+        m_faceDownloadPendingEnroll = true;
+        m_faceState = QStringLiteral("downloading");
+        m_faceStatusText = QStringLiteral("首次使用，正在下载人脸模型…");
+        emit faceChanged();
+        if (m_faceModelDownloader)
+            m_faceModelDownloader->start();
+        return;
+    }
+    m_faceState = QStringLiteral("starting");
+    m_faceStatusText = QStringLiteral("正在启动摄像头…");
     emit faceChanged();
     m_faceService->beginEnroll();
 }
 
 void LockService::cancelFaceEnroll()
 {
-    if (m_enrolling || m_faceState == QStringLiteral("enrolling")
+    const bool downloadingEnroll =
+        m_faceDownloadPendingEnroll || m_faceState == QStringLiteral("downloading");
+    if (m_enrolling || downloadingEnroll || m_faceState == QStringLiteral("enrolling")
         || m_faceState == QStringLiteral("starting")) {
         if (m_faceService)
             m_faceService->stop();
+        if (downloadingEnroll && m_faceModelDownloader
+            && m_faceModelDownloader->active()) {
+            m_faceModelDownloader->cancel();
+        }
+        m_faceDownloadPendingEnroll = false;
         m_enrolling = false;
         m_faceEnrollStage = -1;
         m_faceEnrollTarget.clear();
@@ -1985,6 +2098,14 @@ void LockService::setFaceEnabled(bool enabled)
             m_faceState = QStringLiteral("idle");
             m_faceStatusText.clear();
         }
+    } else if (!m_faceModelReady) {
+        bool hasTemplate = m_face.isValid();
+        for (const LockRule &rule : m_rules) {
+            if (rule.face && rule.face->isValid())
+                hasTemplate = true;
+        }
+        if (hasTemplate && m_faceModelDownloader)
+            m_faceModelDownloader->start();
     }
     saveSettings();
     emit changed();

@@ -73,6 +73,8 @@ set(APP_SOURCES
     src/shell/FeelPreviewItem.cpp
     src/core/FolderAssociation.h
     src/core/FolderAssociation.cpp
+    src/core/ModelDownloader.h
+    src/core/ModelDownloader.cpp
     src/core/MediaAssociation.h
     src/core/MediaAssociation.cpp
     third_party/UserChoiceLatestHash/HashTables.cpp
@@ -283,14 +285,6 @@ qt_add_qml_module(Tender
     SOURCES ${APP_SOURCES}
 )
 
-qt_add_resources(Tender "face_models"
-    PREFIX "/face"
-    BASE "assets/models"
-    FILES
-        assets/models/face_detection_yunet_2023mar.onnx
-        assets/models/face_recognition_sface_2021dec.onnx
-)
-
 qt_add_resources(Tender "sounds"
     PREFIX "/sounds"
     BASE "assets/sounds"
@@ -368,6 +362,7 @@ if(BUILD_TESTING)
         src/core/MagnifierService.h src/core/MagnifierService.cpp
         src/shell/MagnifierItem.h src/shell/MagnifierItem.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
+        src/core/ModelDownloader.h src/core/ModelDownloader.cpp
         src/core/MediaAssociation.h src/core/MediaAssociation.cpp
         third_party/UserChoiceLatestHash/HashTables.cpp
         third_party/UserChoiceLatestHash/HashCodec.cpp

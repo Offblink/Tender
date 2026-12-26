@@ -25,6 +25,7 @@
 
 class QQuickWindow;
 class FaceService;
+class ModelDownloader;
 
 struct LockPinRecord
 {
@@ -100,6 +101,10 @@ class LockService : public QObject
     Q_PROPERTY(int faceEnrollStage READ faceEnrollStage NOTIFY faceChanged)
     Q_PROPERTY(QString faceEnrollTarget READ faceEnrollTarget NOTIFY faceChanged)
     Q_PROPERTY(int faceEnrollCaptured READ faceEnrollCaptured NOTIFY faceChanged)
+    Q_PROPERTY(bool faceModelReady READ faceModelReady NOTIFY faceChanged)
+    Q_PROPERTY(bool faceModelDownloading READ faceModelDownloading NOTIFY faceChanged)
+    Q_PROPERTY(int faceModelProgress READ faceModelProgress NOTIFY faceChanged)
+    Q_PROPERTY(QString faceModelStatusText READ faceModelStatusText NOTIFY faceChanged)
 
 public:
     struct PinGuard
@@ -153,6 +158,10 @@ public:
     int faceEnrollStage() const { return m_faceEnrollStage; }
     QString faceEnrollTarget() const { return m_faceEnrollTarget; }
     int faceEnrollCaptured() const { return m_faceEnrollCaptured; }
+    bool faceModelReady() const { return m_faceModelReady; }
+    bool faceModelDownloading() const;
+    int faceModelProgress() const;
+    QString faceModelStatusText() const;
 
     Q_INVOKABLE void clearActionError() { setActionError(QString()); }
     Q_INVOKABLE bool completeSetup(const QString &pin, const QString &confirm,
@@ -186,6 +195,8 @@ public:
     Q_INVOKABLE void clearFaceGrant();
     Q_INVOKABLE void beginFaceEnroll(const QString &targetId = QString());
     Q_INVOKABLE void cancelFaceEnroll();
+    Q_INVOKABLE void downloadFaceModels();
+    Q_INVOKABLE void cancelFaceModelDownload();
     Q_INVOKABLE void deleteFace(const QString &targetId = QString());
     Q_INVOKABLE void setFaceEnabled(bool enabled);
     Q_INVOKABLE void setFaceInheritMain(bool inherit);
@@ -337,6 +348,9 @@ private:
     QString m_faceEnrollTarget;
     int m_faceEnrollCaptured = 0;
     bool m_enrolling = false;
+    ModelDownloader *m_faceModelDownloader = nullptr;
+    bool m_faceModelReady = false;
+    bool m_faceDownloadPendingEnroll = false;
     QDateTime m_mainFaceGrantUntil;
     void finishFaceSuccess();
     QTimer m_faceSuccessTimer;

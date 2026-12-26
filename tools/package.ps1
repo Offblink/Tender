@@ -2,8 +2,7 @@ param(
     [string]$Qt = "C:/Qt/6.8.3/msvc2022_64",
     [string]$Out = "dist",
     [string]$OpenCV = "C:/Users/37549/Tools/opencv-4.10.0/opencv/build/x64/vc16/bin",
-    [string]$Sherpa = "C:/Users/37549/Tools/sherpa-onnx-2.0.4",
-    [string]$VoiceModels = "C:/Users/37549/Tools/tender-voice-models"
+    [string]$Sherpa = "C:/Users/37549/Tools/sherpa-onnx-2.0.4"
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,14 +29,6 @@ try {
     if (Test-Path "assets/cursors") {
         New-Item -ItemType Directory -Force -Path "$Out/cursors" | Out-Null
         Copy-Item -Recurse -Force "assets/cursors/*" "$Out/cursors/"
-    }
-    if (Test-Path "$VoiceModels/sensevoice/model.int8.onnx") {
-        New-Item -ItemType Directory -Force -Path "$Out/models/voice" | Out-Null
-        foreach ($sub in @("sensevoice", "punct", "vad")) {
-            if (Test-Path "$VoiceModels/$sub") {
-                Copy-Item -Recurse -Force "$VoiceModels/$sub" "$Out/models/voice/"
-            }
-        }
     }
     & "$Qt/bin/windeployqt.exe" --release --no-translations --qmldir "qml" "$Out/Tender.exe"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

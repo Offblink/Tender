@@ -15,6 +15,7 @@
 
 #include <sherpa-onnx/c-api/c-api.h>
 
+#include "core/ModelDownloader.h"
 #include "core/Settings.h"
 #include "core/VoicePunctuation.h"
 
@@ -1077,19 +1078,49 @@ VoiceService::VoiceService(Settings *settings, QObject *parent)
             emit settingsChanged();
         });
     }
-    m_modelDir = resolveModelDir();
-    QString error;
-    m_modelReady = modelFilesPresent(m_modelDir, &error);
-    if (m_modelReady) {
-        const ModelPaths paths = locateModels(m_modelDir);
-        if (paths.punctModel.isEmpty())
-            m_modelStatusText = QStringLiteral("本地语音模型已就绪（未配置标点模型，使用规则补标点）");
-        else
-            m_modelStatusText = QStringLiteral("本地语音模型已就绪（SenseVoice + 自动标点）");
-    } else {
-        m_modelStatusText = QStringLiteral("未找到语音模型：%1（目录 %2）")
-                                .arg(error, QDir::toNativeSeparators(m_modelDir));
-    }
+    const QString voiceEnvDir = qEnvironmentVariable("TENDER_VOICE_DIR");
+    const QString voiceDownloadDir = voiceEnvDir.isEmpty()
+        ? ModelCatalog::voiceDir()
+        : QDir::cleanPath(voiceEnvDir);
+    m_modelDownloader =
+        new ModelDownloader(voiceDownloadDir, ModelCatalog::voiceItems(), this);
+    connect(m_modelDownloader, &ModelDownloader::stateChanged, this, [this]() {
+        if (m_modelDownloader->active() || m_modelDownloader->state() == QStringLiteral("done")
+            || m_modelDownloader->state() == QStringLiteral("error")) {
+            if (m_state == QStringLiteral("downloading") && m_modelDownloader->active())
+                setStatus(m_modelDownloader->statusText());
+            refreshModelStatus();
+        }
+    });
+    connect(m_modelDownloader, &ModelDownloader::progressChanged, this, [this]() {
+        if (m_modelDownloader->active()) {
+            if (m_state == QStringLiteral("downloading"))
+                setStatus(m_modelDownloader->statusText());
+            emit modelStatusChanged();
+        }
+    });
+    connect(m_modelDownloader, &ModelDownloader::finished, this, [this](bool ok) {
+        const QString downloaderError = m_modelDownloader->errorText();
+        refreshModelStatus();
+        const bool pending = m_pendingStart;
+        m_pendingStart = false;
+        if (ok) {
+            if (m_state == QStringLiteral("downloading"))
+                setState(QStringLiteral("idle"));
+            if (winHijackEnabled() && !pending)
+                d->requestPrewarm();
+            if (pending)
+                start();
+        } else if (m_state == QStringLiteral("downloading")) {
+            if (m_modelDownloader->state() == QStringLiteral("error")) {
+                setState(QStringLiteral("error"),
+                         QStringLiteral("语音模型下载失败：%1").arg(downloaderError));
+            } else {
+                setState(QStringLiteral("idle"));
+            }
+        }
+    });
+    refreshModelStatus();
     // Warm the local models and the WASAPI client in the background shortly
     // after startup; the mic stream itself stays stopped until Win+H. Skip
     // automation/probe launches (--allow-multiple/--no-hook/--gallery) so
@@ -1132,7 +1163,64 @@ QString VoiceService::resolveModelDir()
         if (!paths.senseModel.isEmpty() && !paths.tokens.isEmpty() && !paths.vadModel.isEmpty())
             return QDir::cleanPath(candidate);
     }
-    return candidates.isEmpty() ? QString() : QDir::cleanPath(candidates.first());
+    return QDir::cleanPath(ModelCatalog::voiceDir());
+}
+
+bool VoiceService::modelDownloading() const
+{
+    return m_modelDownloader && m_modelDownloader->active();
+}
+
+int VoiceService::modelProgress() const
+{
+    return m_modelDownloader ? m_modelDownloader->progress() : 0;
+}
+
+void VoiceService::refreshModelStatus()
+{
+    m_modelDir = resolveModelDir();
+    QString error;
+    const bool ready = modelFilesPresent(m_modelDir, &error);
+    const bool changed = (ready != m_modelReady) || (m_modelStatusText.isEmpty());
+    m_modelReady = ready;
+    if (m_modelReady) {
+        const ModelPaths paths = locateModels(m_modelDir);
+        if (paths.punctModel.isEmpty())
+            m_modelStatusText = QStringLiteral("本地语音模型已就绪（未配置标点模型，使用规则补标点）");
+        else
+            m_modelStatusText = QStringLiteral("本地语音模型已就绪（SenseVoice + 自动标点）");
+    } else if (m_modelDownloader && m_modelDownloader->active()) {
+        m_modelStatusText = m_modelDownloader->statusText();
+    } else if (m_modelDownloader
+               && m_modelDownloader->state() == QStringLiteral("error")) {
+        m_modelStatusText = QStringLiteral("语音模型下载失败：%1")
+                                .arg(m_modelDownloader->errorText());
+    } else {
+        m_modelStatusText = QStringLiteral("语音模型未下载（约 300 MB），首次使用时自动下载");
+    }
+    Q_UNUSED(changed);
+    emit modelStatusChanged();
+}
+
+void VoiceService::downloadModels()
+{
+    if (m_modelReady)
+        return;
+    if (!m_modelDownloader)
+        return;
+    if (!m_modelDownloader->active())
+        m_modelDownloader->start();
+    refreshModelStatus();
+}
+
+void VoiceService::cancelModelDownload()
+{
+    m_pendingStart = false;
+    if (m_modelDownloader && m_modelDownloader->active())
+        m_modelDownloader->cancel();
+    if (m_state == QStringLiteral("downloading"))
+        setState(QStringLiteral("idle"));
+    refreshModelStatus();
 }
 
 bool VoiceService::modelFilesPresent(const QString &dir, QString *errorOut)
@@ -1406,6 +1494,10 @@ void VoiceService::toggle()
         stop();
         return;
     }
+    if (m_state == QStringLiteral("downloading")) {
+        cancelModelDownload();
+        return;
+    }
     if (m_state == QStringLiteral("loading") || m_state == QStringLiteral("finishing")) {
         cancel();
         return;
@@ -1416,12 +1508,17 @@ void VoiceService::toggle()
 void VoiceService::start()
 {
     if (m_state == QStringLiteral("listening") || m_state == QStringLiteral("loading")
-        || m_state == QStringLiteral("finishing")) {
+        || m_state == QStringLiteral("finishing") || m_state == QStringLiteral("downloading")) {
         return;
     }
+    m_modelDir = resolveModelDir();
     QString error;
     if (!modelFilesPresent(m_modelDir, &error)) {
-        applyError(++m_session, error);
+        m_pendingStart = true;
+        setState(QStringLiteral("downloading"), QStringLiteral("首次使用，正在下载语音模型…"));
+        if (m_modelDownloader && !m_modelDownloader->active())
+            m_modelDownloader->start();
+        refreshModelStatus();
         return;
     }
     const quint64 session = ++m_session;
@@ -1473,6 +1570,10 @@ void VoiceService::cancel()
 {
     if (m_state == QStringLiteral("idle"))
         return;
+    if (m_state == QStringLiteral("downloading")) {
+        cancelModelDownload();
+        return;
+    }
     d->cancelSession.store(m_session);
     d->stopSession.store(m_session);
     ++m_session;

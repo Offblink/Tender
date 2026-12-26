@@ -9,6 +9,7 @@
 class Settings;
 class QQuickWindow;
 class QPropertyAnimation;
+class ModelDownloader;
 
 /// Offline Win+H dictation: WASAPI mic capture -> Silero VAD -> SenseVoice
 /// offline ASR -> CT-Transformer punctuation -> SendInput unicode injection.
@@ -21,6 +22,8 @@ class VoiceService : public QObject
     Q_PROPERTY(QString displayText READ displayText NOTIFY textChanged)
     Q_PROPERTY(bool speaking READ speaking NOTIFY speakingChanged)
     Q_PROPERTY(bool modelReady READ modelReady NOTIFY modelStatusChanged)
+    Q_PROPERTY(bool modelDownloading READ modelDownloading NOTIFY modelStatusChanged)
+    Q_PROPERTY(int modelProgress READ modelProgress NOTIFY modelStatusChanged)
     Q_PROPERTY(QString modelStatusText READ modelStatusText NOTIFY modelStatusChanged)
     Q_PROPERTY(QString modelDir READ modelDir NOTIFY modelStatusChanged)
     Q_PROPERTY(bool winHijackEnabled READ winHijackEnabled WRITE setWinHijackEnabled NOTIFY settingsChanged)
@@ -42,6 +45,8 @@ public:
     QString displayText() const { return m_displayText; }
     bool speaking() const { return m_speaking; }
     bool modelReady() const { return m_modelReady; }
+    bool modelDownloading() const;
+    int modelProgress() const;
     QString modelStatusText() const { return m_modelStatusText; }
     QString modelDir() const { return m_modelDir; }
 
@@ -54,6 +59,8 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void cancel();
+    Q_INVOKABLE void downloadModels();
+    Q_INVOKABLE void cancelModelDownload();
     /// Probe-only: run a session from a WAV file instead of the microphone.
     void startWithWavForProbe(const QString &wavPath);
 
@@ -82,11 +89,14 @@ private:
     void setSpeaking(bool speaking);
     void updateHud();
     void injectCommitted(const QString &text);
+    void refreshModelStatus();
     static QString unicodeInject(const QString &text, QString *errorOut);
     static QString backspaceInject(int count, QString *errorOut);
 
     Settings *m_settings = nullptr;
     std::unique_ptr<VoiceServiceImpl> d;
+    ModelDownloader *m_modelDownloader = nullptr;
+    bool m_pendingStart = false;
     QQuickWindow *m_hudWindow = nullptr;
     QPropertyAnimation *m_hudAnim = nullptr;
     QString m_state = QStringLiteral("idle");

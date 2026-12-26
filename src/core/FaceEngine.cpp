@@ -1,5 +1,6 @@
 #include "core/FaceEngine.h"
 
+#include "core/ModelDownloader.h"
 #include "core/Settings.h"
 
 #ifndef NOMINMAX
@@ -36,8 +37,6 @@
 
 namespace {
 
-const char kYunetResource[] = ":/face/face_detection_yunet_2023mar.onnx";
-const char kSfaceResource[] = ":/face/face_recognition_sface_2021dec.onnx";
 const char kYunetFile[] = "face_detection_yunet_2023mar.onnx";
 const char kSfaceFile[] = "face_recognition_sface_2021dec.onnx";
 
@@ -54,43 +53,15 @@ struct Models
     bool tried = false;
 };
 
-bool copyResourceToFile(const QString &resource, const QString &target, QString *error)
+bool modelsDownloaded(QString *error)
 {
-    QFile src(resource);
-    if (!src.open(QIODevice::ReadOnly)) {
+    const QString dir = ModelCatalog::faceDir();
+    QString detail;
+    if (!ModelCatalog::filesPresent(dir, ModelCatalog::faceItems(), &detail)) {
         if (error)
-            *error = QStringLiteral("缺少人脸模型资源");
+            *error = QStringLiteral("人脸模型未下载（%1）").arg(detail);
         return false;
     }
-    const qint64 size = src.size();
-    QFileInfo info(target);
-    if (info.exists() && info.size() == size)
-        return true;
-    QDir().mkpath(info.absolutePath());
-    QSaveFile out(target);
-    if (!out.open(QIODevice::WriteOnly)) {
-        if (error)
-            *error = QStringLiteral("无法写入人脸模型缓存");
-        return false;
-    }
-    const QByteArray data = src.readAll();
-    if (data.size() != size || out.write(data) != data.size() || !out.commit()) {
-        if (error)
-            *error = QStringLiteral("无法写入人脸模型缓存");
-        return false;
-    }
-    return true;
-}
-
-bool ensureModelFiles(QString *error)
-{
-    const QString dir = QDir(Settings::configDir()).filePath(QStringLiteral("face-models"));
-    if (!copyResourceToFile(QString::fromLatin1(kYunetResource),
-                            QDir(dir).filePath(QString::fromLatin1(kYunetFile)), error))
-        return false;
-    if (!copyResourceToFile(QString::fromLatin1(kSfaceResource),
-                            QDir(dir).filePath(QString::fromLatin1(kSfaceFile)), error))
-        return false;
     return true;
 }
 
@@ -101,10 +72,10 @@ bool loadModels(Models &models, QString *error)
     if (models.tried)
         return false;
     models.tried = true;
-    if (!ensureModelFiles(error))
+    if (!modelsDownloaded(error))
         return false;
     try {
-        const QString dir = QDir(Settings::configDir()).filePath(QStringLiteral("face-models"));
+        const QString dir = ModelCatalog::faceDir();
         const QByteArray yunet = QDir(dir).filePath(QString::fromLatin1(kYunetFile)).toLocal8Bit();
         const QByteArray sface = QDir(dir).filePath(QString::fromLatin1(kSfaceFile)).toLocal8Bit();
         models.detector = cv::FaceDetectorYN::create(yunet.constData(), "", cv::Size(kFrameWidth, kFrameHeight),
@@ -342,7 +313,11 @@ void FaceEngine::startVerify(const FaceTemplateSet &templates)
     d->emitState(QStringLiteral("starting"), QStringLiteral("正在启动人脸识别…"), this);
     QString error;
     if (!loadModels(d->models, &error)) {
-        d->emitState(QStringLiteral("error"), QStringLiteral("人脸模型加载失败，请输入 PIN"), this);
+        d->emitState(QStringLiteral("error"),
+                     error.contains(QStringLiteral("未下载"))
+                         ? QStringLiteral("人脸模型未下载，请输入 PIN")
+                         : QStringLiteral("人脸模型加载失败，请输入 PIN"),
+                     this);
         return;
     }
     if (!d->comInitialized) {
@@ -382,7 +357,10 @@ void FaceEngine::startEnroll()
     d->emitState(QStringLiteral("starting"), QStringLiteral("正在启动摄像头…"), this);
     QString error;
     if (!loadModels(d->models, &error)) {
-        emit stateChanged(QStringLiteral("error"), QStringLiteral("人脸模型加载失败"));
+        emit stateChanged(QStringLiteral("error"),
+                          error.contains(QStringLiteral("未下载"))
+                              ? QStringLiteral("人脸模型未下载")
+                              : QStringLiteral("人脸模型加载失败"));
         return;
     }
     if (!d->comInitialized) {

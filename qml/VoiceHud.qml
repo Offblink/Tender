@@ -89,9 +89,9 @@ Window {
 
             Text {
                 id: hint
-                visible: Voice.state === "listening"
+                visible: Voice.state === "listening" || Voice.state === "downloading"
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Win+H 停止 · Esc 取消"
+                text: Voice.state === "downloading" ? "Win+H 取消下载" : "Win+H 停止 · Esc 取消"
                 color: Expressive.contentVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: 11

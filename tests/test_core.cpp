@@ -15,6 +15,7 @@
 #include "core/FeelService.h"
 #include "core/FeelThumbProvider.h"
 #include "core/MediaAssociation.h"
+#include "core/ModelDownloader.h"
 #include "core/FolderAssociation.h"
 #include "core/FileShellWatcher.h"
 #include "core/ShellChangeWatcher.h"
@@ -68,6 +69,9 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QProcess>
+#include <QEventLoop>
+#include <QCryptographicHash>
+#include <QTimer>
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -304,6 +308,7 @@ private slots:
     void settingsCaptureDefaultsAndPersistence();
     void hotkeyVoiceWinH();
     void voicePunctuationRules();
+    void modelDownloaderDirectArchiveAndCatalog();
     void settingsVoiceDefaultsAndPersistence();
     void captureModelUndoEraseAndRender();
     void captureWindowFilterPredicate();
@@ -12979,6 +12984,168 @@ void TestCore::batteryAlertSettingsAndState()
     QVERIFY(QFile::remove(BatteryAlertService::backupFilePath()));
     QVERIFY(BatteryAlertService::readBackup().isEmpty());
     qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::modelDownloaderDirectArchiveAndCatalog()
+{
+    const QList<ModelDownloadItem> face = ModelCatalog::faceItems();
+    QCOMPARE(face.size(), 2);
+    QCOMPARE(face.first().files.first().size, qint64(232589));
+    QCOMPARE(face.at(1).files.first().size, qint64(38696353));
+    const QList<ModelDownloadItem> voice = ModelCatalog::voiceItems();
+    QCOMPARE(voice.size(), 3);
+    QCOMPARE(voice.at(0).files.at(0).size, qint64(237115547));
+    QCOMPARE(voice.at(1).files.at(0).size, qint64(75519198));
+    QCOMPARE(voice.at(2).files.at(0).size, qint64(643854));
+    QVERIFY(ModelCatalog::mirrorUrls(face.first().urls).size() > 1);
+    QVERIFY(ModelCatalog::formatBytes(313594493).contains(QStringLiteral("MB")));
+
+    QTemporaryDir presenceDir;
+    QVERIFY(presenceDir.isValid());
+    ModelDownloadItem smallItem;
+    smallItem.label = QStringLiteral("小文件");
+    smallItem.tempName = QStringLiteral("small.bin");
+    smallItem.files = {ModelFileExpectation{
+        QStringLiteral("small/out.bin"), QString(), 5, QString()}};
+    QVERIFY(!ModelCatalog::filesPresent(presenceDir.path(), {smallItem}));
+    QDir().mkpath(QDir(presenceDir.path()).filePath(QStringLiteral("small")));
+    QFile smallFile(QDir(presenceDir.path()).filePath(QStringLiteral("small/out.bin")));
+    QVERIFY(smallFile.open(QIODevice::WriteOnly));
+    smallFile.write("12345");
+    smallFile.close();
+    QVERIFY(ModelCatalog::filesPresent(presenceDir.path(), {smallItem}));
+    smallFile.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    smallFile.write("123");
+    smallFile.close();
+    QVERIFY(!ModelCatalog::filesPresent(presenceDir.path(), {smallItem}));
+
+    // Local HTTP server serving a direct file and a real tar.bz2 archive.
+    QByteArray directBody;
+    for (int i = 0; i < 8192; ++i)
+        directBody.append(char((i * 37 + 11) & 0xFF));
+    const QString directSha = QString::fromLatin1(
+        QCryptographicHash::hash(directBody, QCryptographicHash::Sha256).toHex());
+
+    QTemporaryDir archiveSrc;
+    QVERIFY(archiveSrc.isValid());
+    QDir().mkpath(QDir(archiveSrc.path()).filePath(QStringLiteral("sensevoice")));
+    const QByteArray modelBytes = QByteArrayLiteral("voice-model-content-0123456789");
+    const QByteArray tokensBytes = QByteArrayLiteral("tok1\ntok2\n");
+    {
+        QFile f(QDir(archiveSrc.path()).filePath(QStringLiteral("sensevoice/model.bin")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(modelBytes);
+    }
+    {
+        QFile f(QDir(archiveSrc.path()).filePath(QStringLiteral("sensevoice/tokens.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(tokensBytes);
+    }
+    const QString archivePath = QDir(archiveSrc.path()).filePath(QStringLiteral("voice.tar.bz2"));
+    QProcess tar;
+    tar.start(QStringLiteral("tar.exe"),
+              QStringList{QStringLiteral("-cjf"), archivePath, QStringLiteral("-C"),
+                          archiveSrc.path(), QStringLiteral("sensevoice")});
+    QVERIFY2(tar.waitForFinished(15000) && tar.exitCode() == 0, "tar.exe failed");
+    QFile archiveFile(archivePath);
+    QVERIFY(archiveFile.open(QIODevice::ReadOnly));
+    const QByteArray archiveBody = archiveFile.readAll();
+    QVERIFY(!archiveBody.isEmpty());
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            auto respond = [sock, directBody, archiveBody]() {
+                QByteArray request = sock->property("reqBuf").toByteArray();
+                request += sock->readAll();
+                sock->setProperty("reqBuf", request);
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                const QByteArray path = request.split(' ').value(1);
+                const QByteArray body = path == "/direct.bin" ? directBody : archiveBody;
+                QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: "
+                    + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                sock->write(response);
+                sock->flush();
+                sock->disconnectFromHost();
+            };
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, respond);
+            if (sock->bytesAvailable() > 0)
+                respond();
+        }
+    });
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+
+    auto waitDownload = [](ModelDownloader *downloader, bool *ok) {
+        bool finished = false;
+        QEventLoop loop;
+        QObject::connect(downloader, &ModelDownloader::finished, &loop,
+                         [&](bool result) {
+                             finished = true;
+                             if (ok)
+                                 *ok = result;
+                             loop.quit();
+                         });
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        downloader->start();
+        loop.exec();
+        return finished;
+    };
+
+    QTemporaryDir directTarget;
+    QVERIFY(directTarget.isValid());
+    ModelDownloadItem directItem;
+    directItem.label = QStringLiteral("测试模型");
+    directItem.tempName = QStringLiteral("direct.bin");
+    directItem.urls = QStringList{baseUrl + QStringLiteral("/direct.bin")};
+    directItem.files = {ModelFileExpectation{
+        QStringLiteral("nested/direct.bin"), QString(), qint64(directBody.size()), directSha}};
+    ModelDownloader directDownloader(directTarget.path(), {directItem});
+    bool directOk = false;
+    QVERIFY(waitDownload(&directDownloader, &directOk));
+    QVERIFY(directOk);
+    QCOMPARE(directDownloader.state(), QStringLiteral("done"));
+    QCOMPARE(directDownloader.progress(), 100);
+    QVERIFY(ModelCatalog::filesPresent(directTarget.path(), {directItem}));
+    {
+        QFile f(QDir(directTarget.path()).filePath(QStringLiteral("nested/direct.bin")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), directBody);
+    }
+
+    QTemporaryDir archiveTarget;
+    QVERIFY(archiveTarget.isValid());
+    ModelDownloadItem archiveItem;
+    archiveItem.label = QStringLiteral("归档模型");
+    archiveItem.tempName = QStringLiteral("voice.tar.bz2");
+    archiveItem.urls = QStringList{baseUrl + QStringLiteral("/voice.tar.bz2")};
+    archiveItem.archive = true;
+    archiveItem.files = {
+        ModelFileExpectation{
+            QStringLiteral("sensevoice/model.bin"), QStringLiteral("model.bin"),
+            qint64(modelBytes.size()),
+            QString::fromLatin1(QCryptographicHash::hash(modelBytes, QCryptographicHash::Sha256).toHex())},
+        ModelFileExpectation{
+            QStringLiteral("sensevoice/tokens.txt"), QStringLiteral("tokens.txt"),
+            qint64(tokensBytes.size()),
+            QString::fromLatin1(QCryptographicHash::hash(tokensBytes, QCryptographicHash::Sha256).toHex())},
+    };
+    ModelDownloader archiveDownloader(archiveTarget.path(), {archiveItem});
+    bool archiveOk = false;
+    QVERIFY(waitDownload(&archiveDownloader, &archiveOk));
+    QVERIFY(archiveOk);
+    QVERIFY(ModelCatalog::filesPresent(archiveTarget.path(), {archiveItem}));
+    {
+        QFile f(QDir(archiveTarget.path()).filePath(QStringLiteral("sensevoice/model.bin")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), modelBytes);
+    }
+    {
+        QFile f(QDir(archiveTarget.path()).filePath(QStringLiteral("sensevoice/tokens.txt")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), tokensBytes);
+    }
 }
 
 QTEST_MAIN(TestCore)
