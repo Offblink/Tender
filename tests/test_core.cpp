@@ -12610,10 +12610,23 @@ void TestCore::mediaAssociationApplyRestore()
                 values.remove(k);
             return true;
         }
+        bool lastWriteTime(const QString &subKey, quint64 *fileTime) const override
+        {
+            if (!keys.contains(subKey))
+                return false;
+            *fileTime = 0x01DD934B2CBE9260ULL;
+            return true;
+        }
 
         QSet<QString> keys;
         QHash<QString, QHash<QString, QString>> values;
     };
+
+    QCOMPARE(MediaAssociation::computeLatestHashForCanonical(QStringLiteral(
+                 "copyright (c) microsoft. all rights reserved {3822b7ca-c2f4-4889-b8cc-4ce39a8fb81c}"
+                 ".pdd01dcb06ea49f32a0b4deb148-0249-44c4-a8d3-5409e822c599msedgepdf"
+                 "s-1-5-21-673349297-2269585490-1023937497-500")),
+             QStringLiteral("JOBZ2dl4dKM="));
 
     QTemporaryDir cfg;
     QVERIFY(cfg.isValid());
@@ -12669,7 +12682,14 @@ void TestCore::mediaAssociationApplyRestore()
                  qPrintable(ext));
         QCOMPARE(data, MediaAssociation::progId());
         QVERIFY2(!reg.keyExists(MediaAssociation::userChoiceSubKey(ext)), qPrintable(ext));
-        QVERIFY2(!reg.keyExists(MediaAssociation::userChoiceLatestSubKey(ext)), qPrintable(ext));
+        QVERIFY2(reg.readString(MediaAssociation::userChoiceLatestProgIdSubKey(ext),
+                                QStringLiteral("ProgId"), &data),
+                 qPrintable(ext));
+        QCOMPARE(data, MediaAssociation::progId());
+        QVERIFY2(reg.readString(MediaAssociation::userChoiceLatestSubKey(ext),
+                                QStringLiteral("Hash"), &data),
+                 qPrintable(ext));
+        QVERIFY2(!data.isEmpty(), qPrintable(ext));
     }
     MediaAssociationResult probe = assoc.probe();
     QVERIFY(probe.ok);

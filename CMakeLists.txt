@@ -75,6 +75,8 @@ set(APP_SOURCES
     src/core/FolderAssociation.cpp
     src/core/MediaAssociation.h
     src/core/MediaAssociation.cpp
+    third_party/UserChoiceLatestHash/HashTables.cpp
+    third_party/UserChoiceLatestHash/HashCodec.cpp
     src/core/FileShellWatcher.h
     src/core/FileShellWatcher.cpp
     src/core/ShellChangeWatcher.h
@@ -272,7 +274,7 @@ qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc)
 set_source_files_properties(assets/tender.rc PROPERTIES
     COMPILE_FLAGS "/I \"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
 set_target_properties(Tender PROPERTIES OUTPUT_NAME "Tender")
-target_include_directories(Tender PRIVATE src)
+target_include_directories(Tender PRIVATE src third_party/UserChoiceLatestHash)
 
 qt_add_qml_module(Tender
     URI Tender
@@ -367,6 +369,8 @@ if(BUILD_TESTING)
         src/shell/MagnifierItem.h src/shell/MagnifierItem.cpp
         src/core/FolderAssociation.h src/core/FolderAssociation.cpp
         src/core/MediaAssociation.h src/core/MediaAssociation.cpp
+        third_party/UserChoiceLatestHash/HashTables.cpp
+        third_party/UserChoiceLatestHash/HashCodec.cpp
         src/core/FileShellWatcher.h src/core/FileShellWatcher.cpp
         src/core/ShellChangeWatcher.h src/core/ShellChangeWatcher.cpp
         src/core/FileDialogWatcher.h src/core/FileDialogWatcher.cpp
@@ -406,7 +410,7 @@ if(BUILD_TESTING)
         src/core/AwayAgent.h src/core/AwayAgent.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
-    target_include_directories(TenderTests PRIVATE src "${TENDER_OPENCV_ROOT}/include")
+    target_include_directories(TenderTests PRIVATE src third_party/UserChoiceLatestHash "${TENDER_OPENCV_ROOT}/include")
     if(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
         set(_cppwinrt_inc_tests "${_winsdk_inc}/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
         if(EXISTS "${_cppwinrt_inc_tests}")

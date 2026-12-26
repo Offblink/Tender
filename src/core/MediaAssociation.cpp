@@ -2,12 +2,15 @@
 
 #include "core/Settings.h"
 
+#include "HashCommon.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSaveFile>
 
+#include <sddl.h>
 #include <shlobj.h>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -147,6 +150,25 @@ bool WinMediaRegistry::deleteTree(const QString &subKey)
     return removeHkcuTree(subKey);
 }
 
+bool WinMediaRegistry::lastWriteTime(const QString &subKey, quint64 *fileTime) const
+{
+    if (!fileTime)
+        return false;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey.toStdWString().c_str(), 0, KEY_QUERY_VALUE,
+                      &key) != ERROR_SUCCESS)
+        return false;
+    FILETIME ft{};
+    const LONG rc = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                     nullptr, nullptr, nullptr, nullptr, &ft);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS)
+        return false;
+    *fileTime = (static_cast<quint64>(ft.dwHighDateTime) << 32)
+        | static_cast<quint64>(ft.dwLowDateTime);
+    return true;
+}
+
 // ---------------- MediaAssociation ----------------
 
 MediaAssociation::MediaAssociation(MediaRegistry *registry, const QString &exePath,
@@ -251,6 +273,112 @@ QString MediaAssociation::expectedCommand(const QString &exePath)
         + QStringLiteral("\" --feel-open \"%1\"");
 }
 
+QString MediaAssociation::normalizeFileTimeHex(quint64 fileTime)
+{
+    FILETIME ft{static_cast<DWORD>(fileTime & 0xFFFFFFFFULL),
+                static_cast<DWORD>((fileTime >> 32) & 0xFFFFFFFFULL)};
+    SYSTEMTIME st{};
+    FILETIME normalized{};
+    if (!FileTimeToSystemTime(&ft, &st) || !SystemTimeToFileTime(&st, &normalized))
+        return QString();
+    return (QStringLiteral("%1%2")
+                .arg(normalized.dwHighDateTime, 8, 16, QLatin1Char('0'))
+                .arg(normalized.dwLowDateTime, 8, 16, QLatin1Char('0')))
+        .toLower();
+}
+
+QString MediaAssociation::machineId()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\SQMClient", 0, KEY_READ, &key)
+        != ERROR_SUCCESS)
+        return QString();
+    DWORD type = 0;
+    DWORD size = 0;
+    QString out;
+    if (RegQueryValueExW(key, L"MachineID", nullptr, &type, nullptr, &size) == ERROR_SUCCESS
+        && (type == REG_SZ || type == REG_EXPAND_SZ) && size > 0) {
+        QByteArray buf(static_cast<int>(size), 0);
+        if (RegQueryValueExW(key, L"MachineID", nullptr, &type,
+                             reinterpret_cast<LPBYTE>(buf.data()), &size) == ERROR_SUCCESS) {
+            out = QString::fromWCharArray(reinterpret_cast<const wchar_t *>(buf.constData()),
+                                          static_cast<int>(size / sizeof(wchar_t)));
+            while (out.endsWith(QChar('\0')))
+                out.chop(1);
+        }
+    }
+    RegCloseKey(key);
+    out = out.trimmed();
+    if (out.startsWith(QLatin1Char('{')) && out.endsWith(QLatin1Char('}')))
+        out = out.mid(1, out.size() - 2);
+    return out;
+}
+
+QString MediaAssociation::currentUserSid()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return QString();
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    QString out;
+    if (size > 0) {
+        QByteArray buffer(static_cast<int>(size), 0);
+        if (GetTokenInformation(token, TokenUser, buffer.data(), size, &size)) {
+            const TOKEN_USER *user = reinterpret_cast<const TOKEN_USER *>(buffer.constData());
+            LPWSTR sidText = nullptr;
+            if (ConvertSidToStringSidW(user->User.Sid, &sidText) && sidText) {
+                out = QString::fromWCharArray(sidText).toLower();
+                LocalFree(sidText);
+            }
+        }
+    }
+    CloseHandle(token);
+    return out;
+}
+
+QString MediaAssociation::canonicalLatestInput(const QString &ext, const QString &progId,
+                                               const QString &timestampHex, const QString &sid,
+                                               const QString &machineIdValue)
+{
+    const QString mid = machineIdValue.trimmed();
+    if (ext.isEmpty() || progId.isEmpty() || sid.isEmpty() || mid.isEmpty()
+        || timestampHex.isEmpty())
+        return {};
+    static const QString salt0 =
+        QStringLiteral("Copyright (C) Microsoft. All rights reserved {3822B7CA-C2F4-4889-B8CC-4CE39A8FB81C}");
+    static const QString salt1 =
+        QStringLiteral("Copyright (C) Microsoft. All rights reserved {D185E0A1-E265-4724-AA21-3A17B038D72E}");
+    static const QString salt2 =
+        QStringLiteral("Copyright (C) Microsoft. All rights reserved {97B6BCF4-C367-4577-95BE-73BD3053A5E0}");
+    const int modClass = mid.at(mid.size() - 1).unicode() % 3;
+    if (modClass == 0)
+        return salt0 + ext + timestampHex + mid + progId + sid;
+    if (modClass == 1)
+        return salt1 + timestampHex + ext + sid + mid + progId;
+    return sid + timestampHex + salt2 + ext + mid + progId;
+}
+
+QString MediaAssociation::computeLatestHashForCanonical(const QString &canonical)
+{
+    if (canonical.isEmpty())
+        return QString();
+    UserChoiceLatestHash::WorkingSeeds seeds;
+    UserChoiceLatestHash::LoadProvidedSeeds(&seeds);
+    std::wstring hash;
+    if (!UserChoiceLatestHash::ComputeHash(canonical.toStdWString(), seeds, false, &hash, nullptr))
+        return QString();
+    return QString::fromStdWString(hash);
+}
+
+QString MediaAssociation::computeLatestHash(const QString &ext, const QString &progId,
+                                            const QString &timestampHex, const QString &sid,
+                                            const QString &machineIdValue)
+{
+    return computeLatestHashForCanonical(
+        canonicalLatestInput(ext, progId, timestampHex, sid, machineIdValue));
+}
+
 bool MediaAssociation::readSnapshot(MediaAssociationSnapshot *out, bool *present) const
 {
     if (present)
@@ -344,6 +472,8 @@ bool MediaAssociation::appliedState() const
         return false;
     if (data != expected)
         return false;
+    const QString sid = currentUserSid();
+    const QString mid = machineId();
     for (const QString &ext : defaultExtensions()) {
         if (!m_registry->readString(extSubKey(ext), QString(), &data, &expand))
             return false;
@@ -351,7 +481,22 @@ bool MediaAssociation::appliedState() const
             return false;
         if (m_registry->keyExists(userChoiceSubKey(ext)))
             return false;
-        if (m_registry->keyExists(userChoiceLatestSubKey(ext)))
+        QString latestProgId;
+        if (!m_registry->readString(userChoiceLatestProgIdSubKey(ext),
+                                    QStringLiteral("ProgId"), &latestProgId)
+            || latestProgId != progId())
+            return false;
+        QString latestHash;
+        if (!m_registry->readString(userChoiceLatestSubKey(ext), QStringLiteral("Hash"),
+                                    &latestHash))
+            return false;
+        quint64 fileTime = 0;
+        if (!m_registry->lastWriteTime(userChoiceLatestProgIdSubKey(ext), &fileTime))
+            return false;
+        const QString expected = computeLatestHash(ext, progId(), normalizeFileTimeHex(fileTime),
+                                                   sid, mid);
+        if (expected.isEmpty()
+            || QString::compare(expected, latestHash, Qt::CaseInsensitive) != 0)
             return false;
     }
     return true;
@@ -432,16 +577,35 @@ MediaAssociationResult MediaAssociation::apply()
                                  QLatin1Char('"') + QDir::toNativeSeparators(m_exePath)
                                      + QStringLiteral("\",0"), false) && ok;
     ok = m_registry->writeString(commandSubKey(), QString(), expected, false) && ok;
+    const QString sid = currentUserSid();
+    const QString mid = machineId();
+    bool hashFailed = false;
     for (const QString &ext : extensions) {
         ok = m_registry->writeString(extSubKey(ext), QString(), progId(), false) && ok;
         ok = m_registry->deleteTree(userChoiceSubKey(ext)) && ok;
         ok = m_registry->deleteTree(userChoiceLatestSubKey(ext)) && ok;
+        // Win11 24H2+: UserChoiceLatest with a valid hash is what Shell honours.
+        const QString progKey = userChoiceLatestProgIdSubKey(ext);
+        ok = m_registry->writeString(progKey, QStringLiteral("ProgId"), progId(), false) && ok;
+        quint64 fileTime = 0;
+        const bool hasTime = m_registry->lastWriteTime(progKey, &fileTime);
+        const QString hash = (hasTime && !sid.isEmpty() && !mid.isEmpty())
+            ? computeLatestHash(ext, progId(), normalizeFileTimeHex(fileTime), sid, mid)
+            : QString();
+        if (hash.isEmpty()) {
+            hashFailed = true;
+            ok = false;
+        } else {
+            ok = m_registry->writeString(userChoiceLatestSubKey(ext), QStringLiteral("Hash"),
+                                         hash, false) && ok;
+        }
         ok = m_registry->writeString(openWithSubKey(ext), progId(), QString(), false) && ok;
     }
     if (!ok) {
         // Roll back any partial registry changes; keep the backup until restore.
         restore();
-        result.error = QStringLiteral("写入 HKCU 媒体关联失败");
+        result.error = hashFailed ? QStringLiteral("无法计算 UserChoiceLatest 哈希")
+                                  : QStringLiteral("写入 HKCU 媒体关联失败");
         return result;
     }
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);

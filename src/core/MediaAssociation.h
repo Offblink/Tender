@@ -20,6 +20,8 @@ public:
                              bool expand = false) = 0;
     virtual bool deleteValue(const QString &subKey, const QString &name) = 0;
     virtual bool deleteTree(const QString &subKey) = 0;
+    /// Windows FILETIME (100ns since 1601) of the key's last write.
+    virtual bool lastWriteTime(const QString &subKey, quint64 *fileTime) const = 0;
 };
 
 class WinMediaRegistry : public MediaRegistry
@@ -32,6 +34,7 @@ public:
                      bool expand = false) override;
     bool deleteValue(const QString &subKey, const QString &name) override;
     bool deleteTree(const QString &subKey) override;
+    bool lastWriteTime(const QString &subKey, quint64 *fileTime) const override;
 };
 
 struct MediaAssociationValue {
@@ -97,6 +100,16 @@ public:
     static QString userChoiceLatestProgIdSubKey(const QString &ext);
     static QString defaultBackupFile();
     static QString expectedCommand(const QString &exePath);
+    static QString normalizeFileTimeHex(quint64 fileTime);
+    static QString machineId();
+    static QString currentUserSid();
+    static QString canonicalLatestInput(const QString &ext, const QString &progId,
+                                        const QString &timestampHex, const QString &sid,
+                                        const QString &machineId);
+    static QString computeLatestHashForCanonical(const QString &canonical);
+    static QString computeLatestHash(const QString &ext, const QString &progId,
+                                     const QString &timestampHex, const QString &sid,
+                                     const QString &machineId);
 
     MediaAssociationResult apply();
     MediaAssociationResult reconcile(bool repair);
