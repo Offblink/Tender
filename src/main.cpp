@@ -33,6 +33,7 @@
 #include "core/VoiceService.h"
 #include "core/WallpaperService.h"
 #include "core/NotificationService.h"
+#include "core/SoundService.h"
 #include "core/RunService.h"
 #include "core/Settings.h"
 #include "core/SystemStatus.h"
@@ -197,6 +198,9 @@ int main(int argc, char **argv)
                                       QStringLiteral("file"));
     QCommandLineOption showNotificationOpt(QStringLiteral("show-notification"),
                                            QStringLiteral("Show a sample custom notification toast on launch"));
+    QCommandLineOption previewSoundOpt(QStringLiteral("preview-sound"),
+                                       QStringLiteral("Play a Tender ringtone and exit (reminder|transfer|capture|capture-error)"),
+                                       QStringLiteral("kind"));
     QCommandLineOption showNotificationCenterOpt(QStringLiteral("show-notification-center"),
                                                  QStringLiteral("Show the Win+N notification history panel on launch"));
     QCommandLineOption showRunOpt(QStringLiteral("show-run"),
@@ -577,7 +581,7 @@ int main(int argc, char **argv)
                        noCursorLayerOpt, magnifierProbeOpt, magnifierDemoOpt, startCloseProbeOpt,
                        restoreDesktopOpt, desktopProbeOpt, showDesktopOpt,
                        desktopPageOpt, noDesktopLayerOpt, restoreNotifyOpt, restoreBannersOpt, notifyProbeOpt,
-                       showNotificationOpt,
+                       showNotificationOpt, previewSoundOpt,
                        showNotificationCenterOpt,
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        taskProbeOpt, taskEndOpt,
@@ -885,6 +889,16 @@ int main(int argc, char **argv)
 
     if (parser.isSet(notifyProbeOpt)) {
         return NotificationService::probeToFile(parser.value(notifyProbeOpt)) ? 0 : 1;
+    }
+
+    if (parser.isSet(previewSoundOpt)) {
+        if (!SoundService::playByName(parser.value(previewSoundOpt))) {
+            qWarning("Tender preview-sound: kind must be reminder|transfer|capture|capture-error");
+            return 2;
+        }
+        // PlaySound(SND_ASYNC) returns immediately; keep the process alive for the clip.
+        QThread::msleep(1700);
+        return 0;
     }
 
     if (parser.isSet(launchProbeOpt)) {

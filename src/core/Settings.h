@@ -32,6 +32,7 @@ class Settings : public QObject
     Q_PROPERTY(QStringList startAppOrder READ startAppOrder WRITE setStartAppOrder NOTIFY startAppOrderChanged)
     Q_PROPERTY(QString weatherCity READ weatherCity WRITE setWeatherCity NOTIFY weatherCityChanged)
     Q_PROPERTY(bool notifyTakeover READ notifyTakeover WRITE setNotifyTakeover NOTIFY notifyTakeoverChanged)
+    Q_PROPERTY(bool soundEnabled READ soundEnabled WRITE setSoundEnabled NOTIFY soundEnabledChanged)
     Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
 
 public:
@@ -153,6 +154,8 @@ public:
 
     bool notifyTakeover() const;
     void setNotifyTakeover(bool value);
+    bool soundEnabled() const;
+    void setSoundEnabled(bool value);
     QStringList runHistory() const;
     void setRunHistory(const QStringList &history);
     QString runLast() const;
@@ -298,6 +301,7 @@ signals:
     void startAppOrderChanged();
     void weatherCityChanged();
     void notifyTakeoverChanged();
+    void soundEnabledChanged();
     void usageEnabledChanged();
     void cursorChanged();
     void magnifierChanged();

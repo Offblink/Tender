@@ -91,6 +91,8 @@ set(APP_SOURCES
     src/core/TrayProbe.cpp
     src/core/NotificationService.h
     src/core/NotificationService.cpp
+    src/core/SoundService.h
+    src/core/SoundService.cpp
     src/core/RunMatcher.h
     src/core/RunMatcher.cpp
     src/core/RunService.h
@@ -283,6 +285,16 @@ qt_add_resources(Tender "face_models"
         assets/models/face_recognition_sface_2021dec.onnx
 )
 
+qt_add_resources(Tender "sounds"
+    PREFIX "/sounds"
+    BASE "assets/sounds"
+    FILES
+        assets/sounds/reminder.wav
+        assets/sounds/transfer.wav
+        assets/sounds/capture.wav
+        assets/sounds/capture-error.wav
+)
+
 add_custom_command(TARGET Tender POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors"
@@ -308,7 +320,8 @@ target_link_libraries(Tender PRIVATE
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
     runtimeobject windowsapp wlanapi iphlpapi bthprops uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
-    mfreadwrite avrt mmdevapi
+    mfreadwrite avrt mmdevapi winmm
+    powrprof
 )
 foreach(_sherpa_dll sherpa-onnx-c-api.dll onnxruntime.dll onnxruntime_providers_shared.dll)
     add_custom_command(TARGET Tender POST_BUILD

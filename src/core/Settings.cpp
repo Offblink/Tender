@@ -943,6 +943,20 @@ void Settings::setNotifyTakeover(bool value)
     emit notifyTakeoverChanged();
 }
 
+bool Settings::soundEnabled() const
+{
+    return m_settings.value(QStringLiteral("sound.enabled"), true).toBool();
+}
+
+void Settings::setSoundEnabled(bool value)
+{
+    if (soundEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("sound.enabled"), value);
+    m_settings.sync();
+    emit soundEnabledChanged();
+}
+
 QStringList Settings::runHistory() const
 {
     return m_settings.value(QStringLiteral("run.history")).toStringList();

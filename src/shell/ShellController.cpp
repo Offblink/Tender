@@ -275,6 +275,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherWinTabChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::notifyTakeoverChanged, this, &ShellController::notifyStateChanged);
+    connect(m_settings, &Settings::soundEnabledChanged, this, &ShellController::settingsChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);
@@ -328,8 +329,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         emit notificationsChanged();
         updateNotificationWindow();
     });
-    connect(m_routines, &RoutineService::reminderTriggered, this, []() {
-        MessageBeep(MB_ICONASTERISK);
+    connect(m_routines, &RoutineService::reminderTriggered, this, [this]() {
+        playNotificationSound(SoundService::Kind::Reminder);
     });
     m_routines->start();
 
@@ -400,7 +401,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_capture, &CaptureService::toastChanged, this, [this]() {
         if (m_capture && m_capture->toastVisible()) {
             ++m_captureToastSerial;
-            MessageBeep(m_capture->toastError() ? MB_ICONHAND : MB_ICONASTERISK);
+            playNotificationSound(m_capture->toastError()
+                                      ? SoundService::Kind::CaptureError
+                                      : SoundService::Kind::Capture);
         }
         emit notificationsChanged();
         updateNotificationWindow();
@@ -2665,7 +2668,7 @@ void ShellController::onTransferTasksChanged()
         m_transferNoticeState = QStringLiteral("done");
         m_transferToastVisible = true;
         m_transferNoticeTimestamp = QDateTime::currentSecsSinceEpoch();
-        MessageBeep(MB_ICONASTERISK);
+        playNotificationSound(SoundService::Kind::Transfer);
         emit notificationsChanged();
         updateNotificationWindow();
     } else if (m_transferNoticeState == QStringLiteral("done") && busy) {
@@ -4824,6 +4827,11 @@ bool ShellController::notifyTakeover() const
     return m_settings->notifyTakeover();
 }
 
+bool ShellController::soundEnabled() const
+{
+    return m_settings->soundEnabled();
+}
+
 bool ShellController::hotkeyRunEnabled() const
 {
     return m_settings->hotkeyRun() == QStringLiteral("win+r");
@@ -5218,6 +5226,22 @@ void ShellController::setNotifyTakeover(bool enabled)
 {
     if (m_notifyService)
         m_notifyService->setEnabled(enabled);
+}
+
+void ShellController::setSoundEnabled(bool enabled)
+{
+    m_settings->setSoundEnabled(enabled);
+}
+
+void ShellController::previewSound(const QString &kind)
+{
+    SoundService::playByName(kind);
+}
+
+void ShellController::playNotificationSound(SoundService::Kind kind)
+{
+    if (m_settings && m_settings->soundEnabled())
+        SoundService::play(kind);
 }
 
 void ShellController::activateNotification(uint id)

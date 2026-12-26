@@ -369,6 +369,37 @@ Rectangle {
                 onClicked: App.showTestNotification()
             }
 
+            ToggleRow {
+                label: "通知铃声"
+                checked: App.soundEnabled
+                onToggled: (c) => App.setSoundEnabled(c)
+            }
+
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: "提醒、文件传输完成与截屏/录屏保存使用各自专属铃声（截屏失败为低沉提示音）。"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.caption.size
+            }
+
+            Row {
+                spacing: 8
+                Button {
+                    text: "试听提醒"
+                    onClicked: App.previewSound("reminder")
+                }
+                Button {
+                    text: "试听传输"
+                    onClicked: App.previewSound("transfer")
+                }
+                Button {
+                    text: "试听截屏"
+                    onClicked: App.previewSound("capture")
+                }
+            }
+
             Item { width: 1; height: 12 }
 
             Text {
