@@ -157,6 +157,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | 项目 | 简介 |
 |---|---|
 | [MDPad](https://github.com/Offblink/MDPad) | 独立 Markdown 编辑器（PySide6 + Fluent）：实时预览与导出、字体颜色标记、Mermaid / KaTeX、划线笔记、字体设置与文件关联 |
+| [Breezer](https://github.com/Offblink/Breezer) | Tender 的默认浏览器（C++ / Qt 6 QML + WebView2）：多标签与收藏夹、分段续传下载、路由与代理、密码库与 Edge Cookie 导入、通过 Tender Picker API 接入网页文件选择（单选 / 多选） |
 
 ## 已知限制
 
