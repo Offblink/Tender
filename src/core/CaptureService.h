@@ -3,6 +3,7 @@
 #include "core/CaptureModel.h"
 #include "core/CaptureWindowList.h"
 #include "core/ScreenSnapshot.h"
+#include "core/ScrollCapture.h"
 
 #include <QColor>
 #include <QHash>
@@ -64,6 +65,9 @@ class CaptureService : public QObject
     Q_PROPERTY(qint64 recElapsedMs READ recElapsedMs NOTIFY recordingChanged)
     Q_PROPERTY(QString recError READ recError NOTIFY recordingChanged)
     Q_PROPERTY(QPoint recordBarPos READ recordBarPos WRITE setRecordBarPos NOTIFY recordBarPosChanged)
+    Q_PROPERTY(QPoint topBarPos READ topBarPos WRITE setTopBarPos NOTIFY topBarPosChanged)
+    Q_PROPERTY(int scrollStep READ scrollStep NOTIFY scrollChanged)
+    Q_PROPERTY(int scrollHeight READ scrollHeight NOTIFY scrollChanged)
     Q_PROPERTY(bool toastVisible READ toastVisible NOTIFY toastChanged)
     Q_PROPERTY(QString toastText READ toastText NOTIFY toastChanged)
     Q_PROPERTY(QString toastFolder READ toastFolder NOTIFY toastChanged)
@@ -123,6 +127,10 @@ public:
     bool recorderRunning() const { return m_recorderRunning; }
     QPoint recordBarPos() const;
     void setRecordBarPos(const QPoint &pos);
+    QPoint topBarPos() const;
+    void setTopBarPos(const QPoint &pos);
+    int scrollStep() const { return m_scrollStep; }
+    int scrollHeight() const { return m_scrollHeight; }
     bool toastVisible() const { return m_toastVisible; }
     QString toastText() const { return m_toastText; }
     QString toastFolder() const { return m_toastFolder; }
@@ -217,6 +225,9 @@ public:
     Q_INVOKABLE void recordingScreenshot();
     Q_INVOKABLE void recordingOcr();
 
+    // Scrolling capture (long screenshot)
+    Q_INVOKABLE void stopScrollCapture();
+
     // CLI probe helpers
     bool hasActiveOverlay() const { return m_state != QStringLiteral("idle"); }
     Q_INVOKABLE void debugPreviewSetup(const QString &state, double x, double y, double w,
@@ -240,6 +251,8 @@ signals:
     void toastChanged();
     void previewPopoverChanged();
     void recordBarPosChanged();
+    void topBarPosChanged();
+    void scrollChanged();
     void lastErrorChanged();
     void overlayShowRequested();
     void overlayHideRequested();
@@ -251,6 +264,7 @@ signals:
 private slots:
     void onCountdownTick();
     void onRecordingElapsed();
+    void onScrollTimer();
     void onOcrFinished(const QVariantMap &result);
     void onRecorderFinished(bool ok, const QString &path);
     void onToastTimeout();
@@ -279,6 +293,14 @@ private:
     void beginNestedCapture(const QString &mode);
     void returnToRecordingFromNested();
     QPoint screenshotDir() const;
+
+    // Scrolling capture (long screenshot)
+    void startScrollCapture();
+    bool ensureScrollTargetForeground();
+    void scrollProcessFrame(const QImage &frame);
+    void finishScrollCapture(const QString &reason);
+    void clearScrollSession();
+    void restoreScrollCursor();
 
     Settings *m_settings = nullptr;
     CaptureModel m_model;
@@ -317,6 +339,21 @@ private:
     QTimer m_countdownTimer;
     int m_countdownValue = 0;
     int m_countdownMs = 3000;
+
+    enum class ScrollPhase { Initial, Idle, WaitFirst, Polling };
+    ScrollCapture m_scrollStitcher;
+    QTimer m_scrollTimer;
+    ScrollPhase m_scrollPhase = ScrollPhase::Idle;
+    QImage m_scrollSettlePrev;
+    QImage m_scrollLastFrame;
+    int m_scrollSettleTicks = 0;
+    int m_scrollForegroundRetries = 0;
+    int m_scrollStep = 0;
+    int m_scrollHeight = 0;
+    quintptr m_scrollTargetHwnd = 0;
+    QPoint m_scrollSavedCursor;
+    bool m_scrollCursorSaved = false;
+    bool m_scrollStopRequested = false;
 
     QTimer m_elapsedTimer;
     bool m_recPaused = false;

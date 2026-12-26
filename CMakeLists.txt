@@ -125,6 +125,8 @@ set(APP_SOURCES
     src/core/CaptureWindowList.cpp
     src/core/ScreenSnapshot.h
     src/core/ScreenSnapshot.cpp
+    src/core/ScrollCapture.h
+    src/core/ScrollCapture.cpp
     src/core/OcrService.h
     src/core/OcrService.cpp
     src/core/ScreenRecorder.h
@@ -388,6 +390,7 @@ if(BUILD_TESTING)
         src/core/CaptureModel.h src/core/CaptureModel.cpp
         src/core/CaptureWindowList.h src/core/CaptureWindowList.cpp
         src/core/ScreenSnapshot.h src/core/ScreenSnapshot.cpp
+        src/core/ScrollCapture.h src/core/ScrollCapture.cpp
         src/core/OcrService.h src/core/OcrService.cpp
         src/core/NearbyCrypto.h src/core/NearbyCrypto.cpp
         src/core/NearbyProtocol.h src/core/NearbyProtocol.cpp

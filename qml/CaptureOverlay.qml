@@ -62,8 +62,18 @@ Window {
     component DropletBar: Rectangle {
         id: db
         property var labels: []
+        property var glyphs: []
+        property var badges: []
         property int current: 0
         signal selected(int index)
+        signal hovered(int index)
+
+        function glyphAt(i) {
+            return (i >= 0 && i < glyphs.length && glyphs[i]) ? String(glyphs[i]) : ""
+        }
+        function badgeAt(i) {
+            return (i >= 0 && i < badges.length && badges[i]) ? String(badges[i]) : ""
+        }
 
         implicitWidth: row.implicitWidth + 8
         implicitHeight: 38
@@ -140,11 +150,12 @@ Window {
                 model: db.labels
                 Item {
                     property int idx: index
-                    width: Math.max(44, lbl.implicitWidth + 24)
+                    width: db.glyphAt(index).length > 0 ? 44 : Math.max(44, lbl.implicitWidth + 24)
                     height: 30
                     Text {
                         id: lbl
                         anchors.centerIn: parent
+                        visible: db.glyphAt(index).length === 0
                         text: modelData
                         color: db.current === index ? App.onAccentColor : Expressive.content
                         font.family: Expressive.fontFamily
@@ -152,11 +163,39 @@ Window {
                         font.weight: Font.Medium
                         Behavior on color { ColorAnimation { duration: App.reducedMotion ? 1 : 160 } }
                     }
+                    Item {
+                        visible: db.glyphAt(index).length > 0
+                        anchors.centerIn: parent
+                        width: 24
+                        height: 24
+                        Text {
+                            anchors.centerIn: parent
+                            text: db.glyphAt(index)
+                            color: db.current === index ? App.onAccentColor : Expressive.content
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 16
+                            Behavior on color { ColorAnimation { duration: App.reducedMotion ? 1 : 160 } }
+                        }
+                        Text {
+                            visible: db.badgeAt(index).length > 0
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: -3
+                            anchors.bottomMargin: -3
+                            text: db.badgeAt(index)
+                            color: db.current === index ? App.onAccentColor : Expressive.content
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 9
+                            Behavior on color { ColorAnimation { duration: App.reducedMotion ? 1 : 160 } }
+                        }
+                    }
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: db.selected(index)
+                        onEntered: db.hovered(index)
+                        onExited: db.hovered(-1)
                     }
                 }
             }
@@ -167,6 +206,7 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visibility: Window.Hidden
+    onVisibleChanged: if (!win.visible) win.scrollShrunk = false
     x: 0
     y: 0
     width: 800
@@ -188,6 +228,10 @@ Window {
     readonly property bool isRecording: captureState === "recording"
     readonly property bool isOcrRunning: captureState === "ocrRunning"
     readonly property bool isOcrResult: captureState === "ocrResult"
+    readonly property bool isScrolling: captureState === "scrolling"
+    readonly property var modeHints: ["截屏", "录屏", "OCR", "滚动截屏"]
+    property int hoveredModeIndex: -1
+    property bool scrollShrunk: false
 
     // Selection / tool drag state (physical coordinates).
     property string selDragMode: ""
@@ -203,6 +247,21 @@ Window {
     property var textDragStart: null
     property var textDragDelta: ({ x: 0, y: 0 })
     property var mousePhys: ({ x: 0, y: 0 })
+
+    // Floating bar drag state: selecting top capsule (persisted via
+    // Capture.topBarPos) and editing toolbar (offset from its selection dock,
+    // reset when leaving editing).
+    property real topBarDragX: NaN
+    property real topBarDragY: NaN
+    property bool editorBarDragging: false
+    property real editorBarPressX: 0
+    property real editorBarPressY: 0
+    property real editorBarStartX: 4
+    property real editorBarStartY: 4
+    property real editorBarOffX: 0
+    property real editorBarOffY: 0
+    readonly property real screenLogicalX: physX / overlayDpr
+    readonly property real screenLogicalY: physY / overlayDpr
 
     property int pressedHwnd: 0
     property bool pressedMoved: false
@@ -251,6 +310,57 @@ Window {
         win.height = bh
         win.x = x
         win.y = y
+    }
+
+    // While a long screenshot scrolls, the full-screen overlay shrinks to the
+    // progress bar so the target window is visible and stays interactive.
+    function fitToScrollBar() {
+        if (!win.isScrolling)
+            return
+        win.scrollShrunk = true
+        if (!win.isPrimary) {
+            win.hide()
+            return
+        }
+        var bw = Math.ceil(scrollBar.width)
+        var bh = Math.ceil(scrollBar.height)
+        if (bw < 80 || bh < 24)
+            return
+        var sx = win.physX / win.overlayDpr
+        var sy = win.physY / win.overlayDpr
+        var sw = win.physW / win.overlayDpr
+        var sh = win.physH / win.overlayDpr
+        var x = Math.round(sx + Math.max(0, (sw - bw) / 2))
+        var y = Math.round(sy + 20)
+        win.minimumWidth = bw
+        win.maximumWidth = bw
+        win.minimumHeight = bh
+        win.maximumHeight = bh
+        win.width = bw
+        win.height = bh
+        win.x = x
+        win.y = y
+    }
+
+    function restoreFromScrollBar() {
+        if (!win.scrollShrunk)
+            return
+        win.scrollShrunk = false
+        var sx = win.physX / win.overlayDpr
+        var sy = win.physY / win.overlayDpr
+        var sw = win.physW / win.overlayDpr
+        var sh = win.physH / win.overlayDpr
+        win.minimumWidth = 0
+        win.maximumWidth = 16777215
+        win.minimumHeight = 0
+        win.maximumHeight = 16777215
+        win.x = Math.round(sx)
+        win.y = Math.round(sy)
+        win.width = Math.round(sw)
+        win.height = Math.round(sh)
+        win.show()
+        win.raise()
+        rootItem.forceActiveFocus()
     }
 
     readonly property bool hasSelection: Capture.hasSelection
@@ -331,7 +441,7 @@ Window {
     }
 
     function cycleMode() {
-        var modes = ["screenshot", "record", "ocr"]
+        var modes = ["screenshot", "record", "ocr", "scroll"]
         var i = modes.indexOf(Capture.mode)
         Capture.setMode(modes[(i + 1) % modes.length])
     }
@@ -527,6 +637,7 @@ Window {
         }
         function sep() { items.push({ id: "sep", sep: true }) }
 
+        add("grip", "", { grip: true })
         add("save", "保存")
         add("saveAs", "另存")
         add("copy", "仅复制")
@@ -1288,6 +1399,7 @@ Window {
                 win.popover = Capture.previewPopover
         }
         function onStateChanged() {
+            win.hoveredModeIndex = -1
             if (win.captureState !== "selecting") {
                 win.windowDropdownOpen = false
                 win.resetSelectionDrag()
@@ -1295,6 +1407,9 @@ Window {
             if (win.captureState !== "editing") {
                 win.popover = ""
                 win.resetToolDrag()
+                win.editorBarDragging = false
+                win.editorBarOffX = 0
+                win.editorBarOffY = 0
                 if (win.textEditing) {
                     win.textEditing = false
                     win.textEditIndex = -1
@@ -1304,6 +1419,11 @@ Window {
             }
             if (win.captureState === "recording")
                 Qt.callLater(win.fitToRecordingBar)
+            if (win.captureState === "scrolling")
+                Qt.callLater(win.fitToScrollBar)
+            else if (win.scrollShrunk && (win.captureState === "editing"
+                                          || win.captureState === "selecting"))
+                win.restoreFromScrollBar()
             canvas.requestPaint()
         }
         function onToolChanged() { canvas.requestPaint() }
@@ -1330,13 +1450,13 @@ Window {
 
         Rectangle {
             anchors.fill: parent
-            visible: !win.isRecording && win.captureState !== "idle"
+            visible: !win.isRecording && !win.isScrolling && win.captureState !== "idle"
             color: "#101014"
         }
 
         Image {
             anchors.fill: parent
-            visible: !win.isRecording
+            visible: !win.isRecording && !win.isScrolling
             source: (Capture.sessionToken > 0 && Capture.state !== "idle")
                 ? ("image://capture/screen/" + win.overlayScreenIndex + "?t=" + Capture.sessionToken)
                 : ""
@@ -1349,7 +1469,7 @@ Window {
         Canvas {
             id: canvas
             anchors.fill: parent
-            visible: !win.isRecording
+            visible: !win.isRecording && !win.isScrolling
             renderStrategy: Canvas.Immediate
             onPaint: win.paintCanvas()
         }
@@ -1368,6 +1488,8 @@ Window {
                         width: {
                             if (modelData.sep)
                                 return 1
+                            if (modelData.grip)
+                                return 14
                             var hasColor = (modelData.color || "").length > 0
                             return Math.max(36, Math.ceil(measureLbl.implicitWidth)
                                                 + (hasColor ? 40 : 22))
@@ -1389,7 +1511,7 @@ Window {
         MouseArea {
             id: surface
             anchors.fill: parent
-            visible: !win.isRecording
+            visible: !win.isRecording && !win.isScrolling
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton
             cursorShape: win.cursorFor(win.mousePhys.x, win.mousePhys.y)
@@ -1496,9 +1618,27 @@ Window {
 
         Rectangle {
             id: topBar
+            objectName: "captureTopBar"
             visible: win.isSelecting && win.isPrimary
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 20
+            x: {
+                if (!isNaN(win.topBarDragX))
+                    return Math.max(8, Math.min(win.width - width - 8, win.topBarDragX))
+                var saved = Capture.topBarPos
+                if (saved && saved.x > -90000 && saved.y > -90000)
+                    return Math.max(8, Math.min(win.width - width - 8,
+                                               Math.round(saved.x - win.screenLogicalX)))
+                return Math.max(8, (win.width - width) / 2)
+            }
+            y: {
+                var maxY = Math.max(8, win.height - height - 8)
+                if (!isNaN(win.topBarDragY))
+                    return Math.max(8, Math.min(maxY, win.topBarDragY))
+                var saved = Capture.topBarPos
+                if (saved && saved.x > -90000 && saved.y > -90000)
+                    return Math.max(8, Math.min(maxY,
+                                               Math.round(saved.y - win.screenLogicalY)))
+                return 20
+            }
             width: topRow.implicitWidth + 20
             height: topRow.implicitHeight + 16
             radius: 24
@@ -1507,19 +1647,79 @@ Window {
             border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
             z: 7
 
+            MouseArea {
+                id: topBarDrag
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: Qt.SizeAllCursor
+                property bool moved: false
+                property real pressX: 0
+                property real pressY: 0
+                property real startX: 0
+                property real startY: 0
+                onPressed: function(mouse) {
+                    var p = mapToItem(rootItem, mouse.x, mouse.y)
+                    pressX = p.x
+                    pressY = p.y
+                    startX = topBar.x
+                    startY = topBar.y
+                    moved = false
+                    win.topBarDragX = startX
+                    win.topBarDragY = startY
+                }
+                onPositionChanged: function(mouse) {
+                    if (!topBarDrag.pressed)
+                        return
+                    var p = mapToItem(rootItem, mouse.x, mouse.y)
+                    moved = true
+                    win.topBarDragX = Math.max(8, Math.min(win.width - topBar.width - 8,
+                                                           startX + p.x - pressX))
+                    win.topBarDragY = Math.max(8, Math.min(win.height - topBar.height - 8,
+                                                           startY + p.y - pressY))
+                }
+                onReleased: {
+                    if (moved)
+                        Capture.topBarPos = Qt.point(
+                            Math.round(win.screenLogicalX + topBar.x),
+                            Math.round(win.screenLogicalY + topBar.y))
+                    win.topBarDragX = NaN
+                    win.topBarDragY = NaN
+                }
+                onCanceled: {
+                    win.topBarDragX = NaN
+                    win.topBarDragY = NaN
+                }
+            }
+
             Row {
                 id: topRow
                 anchors.centerIn: parent
                 spacing: 8
 
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\uE784"
+                    color: Expressive.withAlpha(Expressive.contentVariant, 0.8)
+                    font.family: "Segoe MDL2 Assets"
+                    font.pixelSize: 13
+                }
+
                 DropletBar {
-                    labels: ["截屏", "录屏", "OCR"]
+                    id: modeBar
+                    labels: win.modeHints
+                    glyphs: ["\uE7A8", "\uE7C8", "\uE8D2", "\uE7C3"]
+                    badges: ["", "", "", "\uE70D"]
                     current: Capture.mode === "screenshot" ? 0
-                        : (Capture.mode === "record" ? 1 : 2)
+                        : (Capture.mode === "record" ? 1
+                        : (Capture.mode === "ocr" ? 2 : 3))
                     onSelected: function(index) {
                         Capture.setMode(index === 0 ? "screenshot"
-                                        : (index === 1 ? "record" : "ocr"))
+                                        : (index === 1 ? "record"
+                                        : (index === 2 ? "ocr" : "scroll")))
                     }
+                    onHovered: function(index) { win.hoveredModeIndex = index }
                 }
 
                 DropletBar {
@@ -1546,10 +1746,35 @@ Window {
 
                 OverlayButton {
                     visible: Capture.selectMode === "rect" && Capture.hasSelection
-                    label: "确认"
+                    label: Capture.mode === "scroll" ? "开始滚动" : "确认"
                     active: true
                     onClicked: Capture.confirmSelection()
                 }
+            }
+        }
+
+        // Hover hint for the icon-only mode switcher.
+        Rectangle {
+            visible: win.isSelecting && win.isPrimary && win.hoveredModeIndex >= 0
+            x: Math.max(8, Math.min(parent.width - width - 8,
+                                    topBar.x + (topBar.width - width) / 2))
+            y: topBar.y + topBar.height + 8
+            width: modeHintText.implicitWidth + 20
+            height: 26
+            radius: 9
+            color: Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.96)
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+            z: 8
+            Text {
+                id: modeHintText
+                anchors.centerIn: parent
+                text: (win.hoveredModeIndex >= 0 && win.hoveredModeIndex < win.modeHints.length)
+                      ? win.modeHints[win.hoveredModeIndex] : ""
+                color: Expressive.content
+                font.family: Expressive.fontFamily
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
 
@@ -1699,8 +1924,10 @@ Window {
             id: editorBar
             objectName: "captureEditorBar"
             visible: win.isEditing && win.selectionOnThisScreen
-            x: win.editorBarTargetX(width)
-            y: win.editorBarTargetY(height)
+            x: Math.max(8, Math.min(win.width - width - 8,
+                                    win.editorBarTargetX(width) + win.editorBarOffX))
+            y: Math.max(8, Math.min(win.height - height - 8,
+                                    win.editorBarTargetY(height) + win.editorBarOffY))
             width: win.barData.width
             height: win.barData.height
             radius: 20
@@ -1710,11 +1937,38 @@ Window {
             z: 5
 
             // Absorb clicks on the bar's own background so they never fall
-            // through to the selection surface underneath.
+            // through to the selection surface underneath; dragging the
+            // background (or the grip) moves the bar.
             MouseArea {
+                id: editorBarDrag
                 anchors.fill: parent
                 acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
                 preventStealing: true
+                cursorShape: Qt.SizeAllCursor
+                onPressed: function(mouse) {
+                    if (mouse.button !== Qt.LeftButton)
+                        return
+                    var p = mapToItem(rootItem, mouse.x, mouse.y)
+                    win.editorBarPressX = p.x
+                    win.editorBarPressY = p.y
+                    win.editorBarStartX = editorBar.x
+                    win.editorBarStartY = editorBar.y
+                    win.editorBarDragging = true
+                }
+                onPositionChanged: function(mouse) {
+                    if (!win.editorBarDragging)
+                        return
+                    var p = mapToItem(rootItem, mouse.x, mouse.y)
+                    var nx = Math.max(8, Math.min(win.width - editorBar.width - 8,
+                                                   win.editorBarStartX + p.x - win.editorBarPressX))
+                    var ny = Math.max(8, Math.min(win.height - editorBar.height - 8,
+                                                   win.editorBarStartY + p.y - win.editorBarPressY))
+                    win.editorBarOffX = nx - win.editorBarTargetX(editorBar.width)
+                    win.editorBarOffY = ny - win.editorBarTargetY(editorBar.height)
+                }
+                onReleased: win.editorBarDragging = false
+                onCanceled: win.editorBarDragging = false
             }
 
             Flow {
@@ -1729,6 +1983,14 @@ Window {
                     delegate: Item {
                         width: (index < win.barData.widths.length) ? win.barData.widths[index] : 48
                         height: 34
+                        Text {
+                            visible: modelData.grip === true
+                            anchors.centerIn: parent
+                            text: "\uE784"
+                            color: Expressive.withAlpha(Expressive.contentVariant, 0.8)
+                            font.family: "Segoe MDL2 Assets"
+                            font.pixelSize: 13
+                        }
                         Rectangle {
                             visible: modelData.sep
                             width: 1
@@ -1737,7 +1999,7 @@ Window {
                             color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
                         }
                         OverlayButton {
-                            visible: !modelData.sep
+                            visible: !modelData.sep && modelData.grip !== true
                             anchors.fill: parent
                             label: modelData.sep ? "" : modelData.label
                             active: !modelData.sep && (modelData.active === true)
@@ -2140,6 +2402,78 @@ Window {
                 OverlayButton {
                     label: "放弃"
                     onClicked: Capture.discardRecording()
+                }
+            }
+        }
+
+        // ---------------- Scroll capture progress bar ----------------
+
+        Rectangle {
+            id: scrollBar
+            objectName: "captureScrollBar"
+            visible: win.isScrolling && win.isPrimary
+            x: win.isScrolling ? 0
+                               : Math.max(12, Math.min(parent.width - width - 12,
+                                                       (parent.width - width) / 2))
+            y: win.isScrolling ? 0 : 20
+            width: scrollRow.implicitWidth + 20
+            height: scrollRow.implicitHeight + 16
+            onWidthChanged: if (win.isScrolling && win.isPrimary) Qt.callLater(win.fitToScrollBar)
+            onHeightChanged: if (win.isScrolling && win.isPrimary) Qt.callLater(win.fitToScrollBar)
+            radius: 22
+            color: Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.97)
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+            z: 9
+
+            Row {
+                id: scrollRow
+                anchors.centerIn: parent
+                spacing: 8
+                Item {
+                    width: 22
+                    height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "\uE7C3"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 14
+                    }
+                    Text {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: -2
+                        anchors.bottomMargin: -2
+                        text: "\uE70D"
+                        color: Expressive.content
+                        font.family: "Segoe MDL2 Assets"
+                        font.pixelSize: 8
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "滚动截屏中 · 第 " + Capture.scrollStep + " 屏 · "
+                          + Capture.scrollHeight + " px"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
+                Rectangle {
+                    width: 1; height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
+                }
+                OverlayButton {
+                    label: "停止"
+                    active: true
+                    onClicked: Capture.stopScrollCapture()
+                }
+                OverlayButton {
+                    label: "取消"
+                    onClicked: Capture.discard()
                 }
             }
         }

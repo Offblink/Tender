@@ -2,8 +2,8 @@
 
 - 日期：2026-12-21（第一版基础实现同日落地；第二轮交互修订见 §17，待实现）
 - 状态：M1–M5 基础版已实现并通过探针验收；**§17 第二轮交互修订（R1–R16）已实现，并通过单测、探针与合成桌面 E2E 验证**（未提交/未部署，因共享工作区有并发 Voice 功能改动，见 `docs/HANDOFF-CAPTURE.md` 与 §19）；§16 的默认决定除被 §17 明确修订的条目外继续有效。
-- 范围：全局 PrtSc 入口；矩形 / 窗口选区；截屏标注编辑器；录屏控制条；Windows 本地 OCR。
-- 非范围：滚动截屏、长截图、GIF、视频剪辑、摄像头画中画、直播、云 OCR、OCR 表格还原、接管 Win+Shift+S / Win+PrtSc。
+- 范围：全局 PrtSc 入口；矩形 / 窗口选区；截屏标注编辑器；录屏控制条；Windows 本地 OCR；滚动截屏（长截图，见 §24）。
+- 非范围：GIF、视频剪辑、摄像头画中画、直播、云 OCR、OCR 表格还原、接管 Win+Shift+S / Win+PrtSc。
 
 ## 1. 可行性评估（结论）
 
@@ -812,3 +812,28 @@ runp() { # 例：抓编辑态+字号弹层
   - 修法：delegate 增加 `appearStarted` + `startAppear()`；窗口已可见时 `Qt.callLater(card.startAppear)`，否则等 `win.frameSwapped` 首帧呈现后再启动；`fadeOut()` 标记 `appearStarted=true` 防止淡出中重启渐显。C++ 淡出链不变。
   - 验证（scratch 副本人 `app/Tender.exe`，`--capture-preview-key S` 进程内触发保存，`PrintWindow(PW_RENDERFULLCONTENT)` 逐帧读卡片亮度，不抢焦点）：渐显 `0 → 72.5 → 144.7 → 150.8`（约 220ms 后到满亮）；2.5s 后淡出 `74.7 → 10.4 → 0`，约 2.74s 窗口隐藏；写出 PNG 落在 scratch `shots/`，`toastText=截图已保存`。
   - 探针新增：`--capture-probe-file` 增加 `activeTool`；新增 `--capture-preview-key <Escape|Return|Tab|A-Z>` 与 `--capture-preview-key-delay <ms>`（进程内向 capture overlay 发送合成 QKeyEvent，用于无鼠标/无抢焦点验证）。
+
+## 24. 滚动截屏（长截图，2026-12-25）
+
+- **入口**：顶部选择胶囊的模式切换由 3 段文字改为 **4 段图标**（`DropletBar` 支持 `glyphs` / `badges` + 悬停提示「截屏 / 录屏 / OCR / 滚动截屏」）：
+  - 截屏 `\uE7A8`（裁剪框）、录屏 `\uE7C8`（录制圆点）、OCR `\uE8D2`（AA）、滚动截屏 `\uE7C3` 页面 + `\uE70D` 下箭头徽标。
+  - 编辑工具条**不新增按钮**；模式 `Capture.mode === "scroll"`，Tab 循环顺序 `screenshot → record → ocr → scroll`，`capture.lastMode` 照旧持久化。
+- **流程**：滚动模式下发选区（矩形拖拽后顶部按钮变「开始滚动」，Enter 等效；窗口模式点窗口直接开始）→ `CaptureService::confirmSelection()` 分支 `startScrollCapture()`。
+  - 目标窗口：窗口模式用 `m_selectedHwnd`；矩形模式取 `CaptureWindowList::enumerate(excludedOwn)` 中第一个包含选区中心的窗口（排除自身/桌面/任务栏，自动忽略覆盖全屏的截屏遮罩）。
+  - 选区高度 < 120px 或找不到窗口：toast 报错并留在 selecting。
+- **循环**（`CaptureService::onScrollTimer`，QTimer 单步状态机 `Initial → Idle → WaitFirst → Polling`，不阻塞主线程）：
+  1. `raiseWindowForCapture(target)` 提前台，overlay 缩成顶部进度条（`ScrollPhase::Initial` 等 280ms，QML `fitToScrollBar` 同录屏 `fitToRecordingBar` 思路；`WDA_EXCLUDEFROMCAPTURE` 保证 BitBlt 抓不到它）；
+  2. 光标移到选区中心，`SendInput(MOUSEEVENTF_WHEEL, -120)` 一格；
+  3. 等停稳：170ms 后每 55ms 抓一次 `ScreenSnapshot::capturePhysicalRegion(selection)`，与上一帧近似相同且有位移（或 16 次轮询超时）后处理该帧；
+  4. 前景不是目标窗口（用户点到别处）时最多 3 次重新 `raiseWindowForCapture`，仍失败则结束。
+- **算法**（`src/core/ScrollCapture.{h,cpp}`，纯 QImage、可单测）：
+  - `framesSimilar()`：96×64 采样，差异像素（任一通道 >12）≤1% 即视为同一帧（容忍光标闪烁/小动画；滚动本身差异远大于 1%）。
+  - `detectShift()`：候选位移 1..H-16，32 行 × ≤40 列采样（排除左右边缘滚动条/边框），先算**固定行掩码**（prev/cur 同一 y 采样差 ≤3 视为 sticky 顶栏/底栏或空白行，跳过不参与比较），取行差中位数 ≤8 且合格行占比 ≥55%，并列时取覆盖率高的；覆盖固定顶栏/底栏与小块动画。
+  - `staticBottomBand()`：从底部向上连续固定行（上限 min(H/3, H-shift-minOverlap)）；首次追加时同时从首帧裁掉该带（不保留在长图中），每次追加只取新帧 `[H-bottom-shift, H-bottom)` 的 shift 行。
+  - 上限：25 屏 / 16000 px；`Unchanged`（到底/不可滚）与 `NoOverlap`（变化过大）结束，保留已拼部分。
+- **结束**：
+  - 已拼 ≥2 帧：`ScrollCapture::result()` 合成，写 `Screenshot_yyyyMMdd_HHmmss.png` 到截图目录 + 写剪贴板 + toast「长截图已保存」，`finishSession()` 退出；`result()` 在追加前不进编辑态（长图高 ≠ 选区高，现有编辑器按选区尺寸渲染）。
+  - 一帧未滚（`none`）/输入失败/目标丢失：toast 原因，`setState("editing")` + QML `restoreFromScrollBar()` 恢复全屏 overlay，原单帧截图可继续保存/复制。
+  - 进度条「停止」= `Capture.stopScrollCapture()` 保留已拼部分并保存；「取消」/ Esc = `discard()`/`abortCapture()` 丢弃并回收光标位置。结束时恢复原光标位置（不恢复页面滚动位置）。
+- **已知边界（v1）**：仅向下滚、仅竖向；管理员窗口被 UIPI 挡 SendInput（报「目标窗口可能以管理员身份运行」）；独占全屏/DRM 不支持；滚动条滑块在长图中会随每段出现（匹配时已排除右缘）；非整行的悬浮按钮/小动画贴片会随段重复；页面持续无限加载由 25 屏/16000px 上限与「停止」兜底。
+- **探针/验证**：`--capture-probe-file` 增 `scrollStep / scrollHeight / scrollBar{x,y,w,h,visible} / scrollShrunk`，并连 `scrollChanged`；新增 `--capture-scroll-rect x,y,w,h`（等 overlay 进 selecting 后自动 `setMode("scroll")` + `rectPicked` + `confirmSelection`）；单测 `scrollCaptureStitchAndBands`（合成 320×300 视口：精确位移拼接、Unchanged、NoOverlap、帧数/高度上限、sticky 顶 50 + 底 30 带精确还原、小块动画容忍）。四图标胶囊用 `--capture-preview screenshot --capture-preview-state selecting` + `--grab-window captureOverlayWindow` 验收。

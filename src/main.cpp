@@ -497,6 +497,9 @@ int main(int argc, char **argv)
                                            QStringLiteral("file"));
     QCommandLineOption captureNowOpt(QStringLiteral("capture-now"),
                                      QStringLiteral("Open the capture overlay immediately on launch (real desktop)"));
+    QCommandLineOption captureScrollRectOpt(QStringLiteral("capture-scroll-rect"),
+                                            QStringLiteral("Auto-select rect x,y,w,h in scroll mode and start (probe)"),
+                                            QStringLiteral("rect"));
     QCommandLineOption captureRebeginOpt(QStringLiteral("capture-rebegin-ms"),
                                          QStringLiteral("Trigger a fresh capture request N ms after launch (probe)"),
                                          QStringLiteral("ms"));
@@ -626,6 +629,7 @@ int main(int argc, char **argv)
                        recordProbeOpt, recordRectOpt, recordWindowOpt, recordMicOpt,
                        recordSystemAudioOpt, recordPauseMsOpt, recordCountdownMsOpt,
                        captureCountdownMsOpt, recordProbeOutOpt, feelProbeOpt, captureProbeFileOpt, captureNowOpt,
+                       captureScrollRectOpt,
                        captureRebeginOpt, pickerNameOpt, feelOpenOpt, feelSectionOpt, feelSelectionOpt,
                        nearbyHostOpt, nearbyDirOpt, nearbySecondsOpt, nearbyAutoAcceptOpt,
                        nearbySendOpt, nearbyDeviceOpt, nearbyAutoConfirmOpt, nearbyProbeOpt,
@@ -2020,6 +2024,11 @@ int main(int argc, char **argv)
                 const QPoint recordBarPos = cap->recordBarPos();
                 root.insert(QStringLiteral("recordBarPosSaved"),
                             recordBarPos.x() > -90000 && recordBarPos.y() > -90000);
+                const QPoint topBarPos = cap->topBarPos();
+                root.insert(QStringLiteral("topBarPosSaved"),
+                            topBarPos.x() > -90000 && topBarPos.y() > -90000);
+                root.insert(QStringLiteral("scrollStep"), cap->scrollStep());
+                root.insert(QStringLiteral("scrollHeight"), cap->scrollHeight());
                 QJsonArray winTitles;
                 const QVariantList capWindows = cap->windowList();
                 for (const QVariant &value : capWindows) {
@@ -2074,6 +2083,26 @@ int main(int argc, char **argv)
                         recObj.insert(QStringLiteral("visible"), rec->property("visible").toBool());
                         root.insert(QStringLiteral("recBar"), recObj);
                     }
+                    if (QObject *top = ov->findChild<QObject *>(QStringLiteral("captureTopBar"))) {
+                        QJsonObject topObj;
+                        topObj.insert(QStringLiteral("x"), top->property("x").toDouble());
+                        topObj.insert(QStringLiteral("y"), top->property("y").toDouble());
+                        topObj.insert(QStringLiteral("w"), top->property("width").toDouble());
+                        topObj.insert(QStringLiteral("h"), top->property("height").toDouble());
+                        topObj.insert(QStringLiteral("visible"), top->property("visible").toBool());
+                        root.insert(QStringLiteral("topBar"), topObj);
+                    }
+                    if (QObject *sb = ov->findChild<QObject *>(QStringLiteral("captureScrollBar"))) {
+                        QJsonObject sbObj;
+                        sbObj.insert(QStringLiteral("x"), sb->property("x").toDouble());
+                        sbObj.insert(QStringLiteral("y"), sb->property("y").toDouble());
+                        sbObj.insert(QStringLiteral("w"), sb->property("width").toDouble());
+                        sbObj.insert(QStringLiteral("h"), sb->property("height").toDouble());
+                        sbObj.insert(QStringLiteral("visible"), sb->property("visible").toBool());
+                        root.insert(QStringLiteral("scrollBar"), sbObj);
+                    }
+                    root.insert(QStringLiteral("scrollShrunk"),
+                                ov->property("scrollShrunk").toBool());
                 }
                 root.insert(QStringLiteral("timestamp"),
                             QDateTime::currentDateTime().toString(Qt::ISODateWithMs));
@@ -2082,6 +2111,7 @@ int main(int argc, char **argv)
             QObject::connect(cap, &CaptureService::stateChanged, &controller, writeProbe);
             QObject::connect(cap, &CaptureService::selectionChanged, &controller, writeProbe);
             QObject::connect(cap, &CaptureService::toastChanged, &controller, writeProbe);
+            QObject::connect(cap, &CaptureService::scrollChanged, &controller, writeProbe);
             auto *probeTimer = new QTimer(&controller);
             probeTimer->setInterval(150);
             QObject::connect(probeTimer, &QTimer::timeout, &controller, writeProbe);
@@ -2091,6 +2121,33 @@ int main(int argc, char **argv)
 
         if (parser.isSet(captureNowOpt))
             controller.requestCapture(false);
+
+        if (parser.isSet(captureScrollRectOpt) && controller.captureService()) {
+            CaptureService *cap = controller.captureService();
+            const QStringList parts =
+                parser.value(captureScrollRectOpt).split(QLatin1Char(','));
+            if (parts.size() == 4) {
+                const QRect rect(parts.at(0).toInt(), parts.at(1).toInt(),
+                                 parts.at(2).toInt(), parts.at(3).toInt());
+                controller.requestCapture(false);
+                auto *boot = new QTimer(&controller);
+                boot->setInterval(100);
+                QObject::connect(boot, &QTimer::timeout, &controller,
+                                 [cap, rect, boot, tries = 0]() mutable {
+                    if (cap->state() != QStringLiteral("selecting")) {
+                        if (++tries > 50)
+                            boot->stop();
+                        return;
+                    }
+                    boot->stop();
+                    boot->deleteLater();
+                    cap->setMode(QStringLiteral("scroll"));
+                    cap->rectPicked(rect.x(), rect.y(), rect.width(), rect.height());
+                    cap->confirmSelection();
+                });
+                boot->start();
+            }
+        }
 
         if (parser.isSet(captureRebeginOpt)) {
             const int rebeginMs = qMax(50, parser.value(captureRebeginOpt).toInt());

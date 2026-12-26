@@ -64,7 +64,28 @@ QString timestamp()
 bool validMode(const QString &mode)
 {
     return mode == QStringLiteral("screenshot") || mode == QStringLiteral("record")
-        || mode == QStringLiteral("ocr");
+        || mode == QStringLiteral("ocr") || mode == QStringLiteral("scroll");
+}
+
+// Scrolling capture tuning (long screenshot).
+constexpr int kScrollMaxFrames = 25;
+constexpr int kScrollMaxHeight = 16000;
+constexpr int kScrollMinSelectionHeight = 120;
+constexpr int kScrollFirstDelayMs = 280;   // overlay shrink + raised target paint
+constexpr int kScrollNextStepMs = 40;
+constexpr int kScrollForegroundRetryMs = 120;
+constexpr int kScrollSettleDelayMs = 170;  // first look after the wheel input
+constexpr int kScrollSettlePollMs = 55;
+constexpr int kScrollSettleMaxPolls = 16;
+constexpr int kScrollWheelDelta = -WHEEL_DELTA;
+
+bool sendWheelDown()
+{
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    input.mi.mouseData = static_cast<DWORD>(kScrollWheelDelta);
+    return SendInput(1, &input, sizeof(INPUT)) == 1;
 }
 
 bool validSelect(const QString &mode)
@@ -92,6 +113,8 @@ CaptureService::CaptureService(Settings *settings, QObject *parent)
     m_toastDismissGuard.setSingleShot(true);
     m_toastDismissGuard.setInterval(600);
     connect(&m_toastDismissGuard, &QTimer::timeout, this, &CaptureService::onToastDismissGuard);
+    m_scrollTimer.setSingleShot(true);
+    connect(&m_scrollTimer, &QTimer::timeout, this, &CaptureService::onScrollTimer);
 
     if (m_settings) {
         const QString textColor = m_settings->captureColor(QStringLiteral("text"));
@@ -117,6 +140,13 @@ void CaptureService::shutdown()
     m_elapsedTimer.stop();
     m_toastTimer.stop();
     m_toastDismissGuard.stop();
+    m_scrollTimer.stop();
+    restoreScrollCursor();
+    m_scrollPhase = ScrollPhase::Idle;
+    m_scrollStep = 0;
+    m_scrollHeight = 0;
+    m_scrollTargetHwnd = 0;
+    m_scrollStopRequested = false;
     if (m_ocr)
         m_ocr->cancel();
     if (m_recorder && m_recorder->recording()) {
@@ -227,6 +257,21 @@ void CaptureService::setRecordBarPos(const QPoint &pos)
     emit recordBarPosChanged();
 }
 
+QPoint CaptureService::topBarPos() const
+{
+    return m_settings ? m_settings->captureTopBarPos() : QPoint(-100000, -100000);
+}
+
+void CaptureService::setTopBarPos(const QPoint &pos)
+{
+    if (!m_settings)
+        return;
+    if (topBarPos() == pos)
+        return;
+    m_settings->setCaptureTopBarPos(pos);
+    emit topBarPosChanged();
+}
+
 QImage CaptureService::screenImage(int screenIndex)
 {
     if (m_sessionToken <= 0)
@@ -331,6 +376,7 @@ void CaptureService::begin(bool windowMode)
         return;
     // Clear every trace of the previous session before capturing anything; the
     // overlay stays hidden until a fresh frame + token are published in one go.
+    clearScrollSession();
     clearSessionImages();
     m_model.clear();
     m_selection = QRect();
@@ -396,6 +442,7 @@ void CaptureService::beginPreview(const QString &mode, const QImage &syntheticDe
 {
     if (m_state != QStringLiteral("idle"))
         return;
+    clearScrollSession();
     clearSessionImages();
     m_model.clear();
     m_selection = QRect();
@@ -447,6 +494,7 @@ void CaptureService::abortCapture()
         returnToRecordingFromNested();
         return;
     }
+    clearScrollSession();
     m_countdownTimer.stop();
     m_countdownValue = 0;
     m_elapsedTimer.stop();
@@ -490,6 +538,7 @@ void CaptureService::finishSession()
         returnToRecordingFromNested();
         return;
     }
+    clearScrollSession();
     m_countdownTimer.stop();
     m_countdownValue = 0;
     m_elapsedTimer.stop();
@@ -530,6 +579,8 @@ void CaptureService::escape()
         cancelCountdown();
     } else if (m_state == QStringLiteral("recording")) {
         discardRecording();
+    } else if (m_state == QStringLiteral("scrolling")) {
+        abortCapture();
     } else if (m_state == QStringLiteral("ocrRunning")) {
         if (m_ocr)
             m_ocr->cancel();
@@ -778,6 +829,8 @@ void CaptureService::confirmSelection()
     } else if (m_mode == QStringLiteral("ocr")) {
         m_ocrFromEditor = false;
         startOcr();
+    } else if (m_mode == QStringLiteral("scroll")) {
+        startScrollCapture();
     }
 }
 
@@ -860,7 +913,8 @@ void CaptureService::selectWindowIndex(int index)
     emit selectionChanged();
     emit hoverChanged();
     confirmSelection();
-    emit overlayFocusRequested();
+    if (m_state != QStringLiteral("scrolling"))
+        emit overlayFocusRequested();
 }
 
 void CaptureService::selectWindowAt(int physicalX, int physicalY)
@@ -1855,4 +1909,263 @@ void CaptureService::returnToRecordingFromNested()
     emit ocrChanged();
     setState(QStringLiteral("recording"));
     emit recordingChanged();
+}
+
+// ---------------- Scrolling capture (long screenshot) ----------------
+
+void CaptureService::restoreScrollCursor()
+{
+    if (!m_scrollCursorSaved)
+        return;
+    m_scrollCursorSaved = false;
+    SetCursorPos(m_scrollSavedCursor.x(), m_scrollSavedCursor.y());
+}
+
+void CaptureService::clearScrollSession()
+{
+    const bool hadState = m_scrollTimer.isActive() || m_scrollPhase != ScrollPhase::Idle
+        || m_scrollStep != 0 || m_scrollHeight != 0 || m_scrollTargetHwnd != 0
+        || m_scrollCursorSaved || m_scrollStopRequested;
+    m_scrollTimer.stop();
+    m_scrollPhase = ScrollPhase::Idle;
+    m_scrollStep = 0;
+    m_scrollHeight = 0;
+    m_scrollSettleTicks = 0;
+    m_scrollForegroundRetries = 0;
+    m_scrollTargetHwnd = 0;
+    m_scrollStopRequested = false;
+    m_scrollSettlePrev = QImage();
+    m_scrollLastFrame = QImage();
+    restoreScrollCursor();
+    m_scrollStitcher = ScrollCapture(kScrollMaxFrames, kScrollMaxHeight);
+    if (hadState)
+        emit scrollChanged();
+}
+
+void CaptureService::startScrollCapture()
+{
+    if (m_state != QStringLiteral("selecting") || !hasSelection())
+        return;
+    if (m_selection.height() < kScrollMinSelectionHeight) {
+        showToast(QStringLiteral("选区太矮，请选择至少 %1 px 高的区域")
+                      .arg(kScrollMinSelectionHeight),
+                  QString(), QString(), true);
+        return;
+    }
+    quintptr target = m_windowSelection ? m_selectedHwnd : 0;
+    if (!target) {
+        const QPoint center = m_selection.center();
+        const QVector<CaptureWindowInfo> windows =
+            CaptureWindowList::enumerate(m_excludedWindowHwnds);
+        for (const CaptureWindowInfo &info : windows) {
+            if (info.rect.contains(center)) {
+                target = info.hwnd;
+                break;
+            }
+        }
+    }
+    if (!target) {
+        showToast(QStringLiteral("未找到可滚动的窗口，请选择窗口或页面区域"), QString(), QString(),
+                  true);
+        return;
+    }
+    clearScrollSession();
+    m_scrollTargetHwnd = target;
+    m_scrollSavedCursor = QCursor::pos();
+    m_scrollCursorSaved = true;
+    m_scrollStopRequested = false;
+    m_scrollForegroundRetries = 0;
+    m_scrollStep = 1;
+    m_scrollHeight = m_selection.height();
+    emit scrollChanged();
+    raiseWindowForCapture(target);
+    setState(QStringLiteral("scrolling"));
+    m_scrollPhase = ScrollPhase::Initial;
+    m_scrollTimer.start(kScrollFirstDelayMs);
+}
+
+bool CaptureService::ensureScrollTargetForeground()
+{
+    const HWND target = reinterpret_cast<HWND>(m_scrollTargetHwnd);
+    if (!target || !IsWindow(target)) {
+        finishScrollCapture(QStringLiteral("target-lost"));
+        return false;
+    }
+    const HWND fg = GetForegroundWindow();
+    if (fg && GetAncestor(fg, GA_ROOT) == target) {
+        m_scrollForegroundRetries = 0;
+        return true;
+    }
+    if (m_scrollForegroundRetries >= 3) {
+        finishScrollCapture(QStringLiteral("target-lost"));
+        return false;
+    }
+    ++m_scrollForegroundRetries;
+    raiseWindowForCapture(m_scrollTargetHwnd);
+    m_scrollTimer.start(kScrollForegroundRetryMs);
+    return false;
+}
+
+void CaptureService::onScrollTimer()
+{
+    if (m_state != QStringLiteral("scrolling"))
+        return;
+    if (m_scrollStopRequested) {
+        stopScrollCapture();
+        return;
+    }
+    switch (m_scrollPhase) {
+    case ScrollPhase::Initial: {
+        if (!ensureScrollTargetForeground())
+            return;
+        const QPoint center = m_selection.center();
+        if (QCursor::pos() != center)
+            SetCursorPos(center.x(), center.y());
+        const QImage first = ScreenSnapshot::capturePhysicalRegion(m_selection);
+        if (first.isNull() || first.size() != m_selection.size()
+            || !m_scrollStitcher.start(first)) {
+            finishScrollCapture(QStringLiteral("capture-failed"));
+            return;
+        }
+        m_scrollLastFrame = first;
+        m_scrollStep = m_scrollStitcher.frameCount();
+        m_scrollHeight = m_scrollStitcher.totalHeight();
+        emit scrollChanged();
+        m_scrollPhase = ScrollPhase::Idle;
+        m_scrollTimer.start(kScrollNextStepMs);
+        break;
+    }
+    case ScrollPhase::Idle: {
+        if (!m_scrollStitcher.active()) {
+            finishScrollCapture(QStringLiteral("capture-failed"));
+            return;
+        }
+        if (!ensureScrollTargetForeground())
+            return;
+        const QPoint center = m_selection.center();
+        if (QCursor::pos() != center)
+            SetCursorPos(center.x(), center.y());
+        if (!sendWheelDown()) {
+            finishScrollCapture(QStringLiteral("input-failed"));
+            return;
+        }
+        m_scrollPhase = ScrollPhase::WaitFirst;
+        m_scrollTimer.start(kScrollSettleDelayMs);
+        break;
+    }
+    case ScrollPhase::WaitFirst: {
+        const QImage cur = ScreenSnapshot::capturePhysicalRegion(m_selection);
+        if (cur.isNull() || cur.size() != m_selection.size()) {
+            finishScrollCapture(cur.isNull() ? QStringLiteral("capture-failed")
+                                             : QStringLiteral("resized"));
+            return;
+        }
+        m_scrollSettlePrev = cur;
+        m_scrollSettleTicks = 0;
+        m_scrollPhase = ScrollPhase::Polling;
+        m_scrollTimer.start(kScrollSettlePollMs);
+        break;
+    }
+    case ScrollPhase::Polling: {
+        const QImage cur = ScreenSnapshot::capturePhysicalRegion(m_selection);
+        if (cur.isNull() || cur.size() != m_selection.size()) {
+            finishScrollCapture(cur.isNull() ? QStringLiteral("capture-failed")
+                                             : QStringLiteral("resized"));
+            return;
+        }
+        ++m_scrollSettleTicks;
+        const bool moved = !m_scrollLastFrame.isNull()
+            && !ScrollCapture::framesSimilar(m_scrollLastFrame, cur);
+        const bool stable = ScrollCapture::framesSimilar(m_scrollSettlePrev, cur);
+        if (m_scrollSettleTicks < kScrollSettleMaxPolls && (!moved || !stable)) {
+            m_scrollSettlePrev = cur;
+            m_scrollTimer.start(kScrollSettlePollMs);
+            return;
+        }
+        scrollProcessFrame(cur);
+        break;
+    }
+    }
+}
+
+void CaptureService::scrollProcessFrame(const QImage &frame)
+{
+    const ScrollCapture::Step step = m_scrollStitcher.addFrame(frame);
+    switch (step.status) {
+    case ScrollCapture::StepStatus::Appended:
+        m_scrollLastFrame = frame;
+        m_scrollStep = m_scrollStitcher.frameCount();
+        m_scrollHeight = m_scrollStitcher.totalHeight();
+        emit scrollChanged();
+        m_scrollPhase = ScrollPhase::Idle;
+        m_scrollForegroundRetries = 0;
+        m_scrollTimer.start(kScrollNextStepMs);
+        break;
+    case ScrollCapture::StepStatus::Unchanged:
+        finishScrollCapture(m_scrollStitcher.frameCount() <= 1 ? QStringLiteral("none")
+                                                               : QStringLiteral("bottom"));
+        break;
+    case ScrollCapture::StepStatus::NoOverlap:
+        finishScrollCapture(m_scrollStitcher.frameCount() <= 1 ? QStringLiteral("none")
+                                                               : QStringLiteral("no-overlap"));
+        break;
+    case ScrollCapture::StepStatus::LimitReached:
+        finishScrollCapture(QStringLiteral("limit"));
+        break;
+    }
+}
+
+void CaptureService::stopScrollCapture()
+{
+    if (m_state != QStringLiteral("scrolling"))
+        return;
+    m_scrollTimer.stop();
+    finishScrollCapture(m_scrollStitcher.frameCount() > 1 ? QStringLiteral("stopped")
+                                                          : QStringLiteral("none"));
+}
+
+void CaptureService::finishScrollCapture(const QString &reason)
+{
+    if (m_state != QStringLiteral("scrolling"))
+        return;
+    m_scrollTimer.stop();
+    m_scrollPhase = ScrollPhase::Idle;
+    m_scrollStopRequested = false;
+    const bool hadFrames = m_scrollStitcher.active() && m_scrollStitcher.frameCount() > 1;
+    QImage stitched;
+    if (hadFrames)
+        stitched = m_scrollStitcher.result();
+    clearScrollSession();
+    if (hadFrames && !stitched.isNull()) {
+        const QString dir = defaultDirectory();
+        QDir().mkpath(dir);
+        const QString path = uniquePath(dir, QStringLiteral("Screenshot_") + timestamp(),
+                                        QStringLiteral(".png"));
+        QString error;
+        if (writeImage(path, stitched, &error)) {
+            setClipboardImage(stitched);
+            showToast(QStringLiteral("长截图已保存"), dir, QFileInfo(path).fileName(), false);
+        } else {
+            setError(error);
+            showToast(QStringLiteral("长截图保存失败：%1").arg(error), QString(), QString(), true);
+        }
+        finishSession();
+        return;
+    }
+    QString message = QStringLiteral("滚动截屏失败");
+    if (reason == QStringLiteral("none"))
+        message = QStringLiteral("未检测到滚动（已到页底或该区域不可滚动）");
+    else if (reason == QStringLiteral("input-failed"))
+        message = QStringLiteral("无法发送滚动输入（目标窗口可能以管理员身份运行）");
+    else if (reason == QStringLiteral("capture-failed"))
+        message = QStringLiteral("无法读取屏幕，滚动截屏已结束");
+    else if (reason == QStringLiteral("resized"))
+        message = QStringLiteral("窗口尺寸发生变化，滚动截屏已结束");
+    else if (reason == QStringLiteral("target-lost"))
+        message = QStringLiteral("无法滚动目标窗口（已失去焦点或已关闭）");
+    else if (reason == QStringLiteral("no-overlap"))
+        message = QStringLiteral("页面变化过大，无法继续拼接");
+    showToast(message, QString(), QString(), true);
+    setState(QStringLiteral("editing"));
+    emit overlayFocusRequested();
 }

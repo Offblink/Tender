@@ -206,6 +206,8 @@ public:
     void setCaptureColor(const QString &tool, const QString &hex);
     QPoint captureRecBarPos() const;
     void setCaptureRecBarPos(const QPoint &pos);
+    QPoint captureTopBarPos() const;
+    void setCaptureTopBarPos(const QPoint &pos);
 
     // Nearby transfer
     bool nearbyEnabled() const;

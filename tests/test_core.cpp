@@ -52,6 +52,7 @@
 #include "core/CaptureEscape.h"
 #include "core/OcrService.h"
 #include "core/ScreenSnapshot.h"
+#include "core/ScrollCapture.h"
 #include "core/SelectionGeometry.h"
 #include "core/WeatherProtocol.h"
 #include "core/WindowFilter.h"
@@ -311,6 +312,7 @@ private slots:
     void selectionGeometryMoveResize();
     void captureModelTextEditMoveAndBatch();
     void captureEscapeLayering();
+    void scrollCaptureStitchAndBands();
     void nearbyCryptoPrimitives();
     void nearbyProtocolFramesAndNames();
     void nearbyStoreIdentityTrustAndPersistence();
@@ -7339,6 +7341,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#FFFFFF"));
         QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
         QVERIFY(s.captureRecBarPos().x() < -90000);
+        QVERIFY(s.captureTopBarPos().x() < -90000);
 
         s.setCapturePrtsc(false);
         s.setCaptureLastMode(QStringLiteral("record"));
@@ -7353,6 +7356,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         s.setCaptureOcrLanguage(QStringLiteral("zh-Hans-CN"));
         s.setCaptureColor(QStringLiteral("text"), QStringLiteral("#123456"));
         s.setCaptureRecBarPos(QPoint(320, 48));
+        s.setCaptureTopBarPos(QPoint(140, 260));
     }
     {
         Settings s;
@@ -7368,6 +7372,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#123456"));
         QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
         QCOMPARE(s.captureRecBarPos(), QPoint(320, 48));
+        QCOMPARE(s.captureTopBarPos(), QPoint(140, 260));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }
@@ -7651,6 +7656,132 @@ void TestCore::captureEscapeLayering()
     QCOMPARE(resolve(s), Action::ExitTool);
     s.toolActive = false;
     QCOMPARE(resolve(s), Action::DiscardEditing);
+}
+
+void TestCore::scrollCaptureStitchAndBands()
+{
+    const int W = 320;
+    const int VIEW = 300;
+    // Deterministic non-periodic tall "document" (row colour + bright blocks).
+    QImage doc(W, 1600, QImage::Format_RGB32);
+    for (int y = 0; y < doc.height(); ++y) {
+        quint32 s = static_cast<quint32>(y) * 2654435761u + 17u;
+        auto next = [&s]() {
+            s = s * 1664525u + 1013904223u;
+            return (s >> 16) & 0xFF;
+        };
+        const QRgb base = qRgb(40 + next() / 3, 40 + next() / 3, 40 + next() / 3);
+        for (int x = 0; x < W; ++x)
+            doc.setPixel(x, y, base);
+        const int blocks = 2 + static_cast<int>(next() % 3);
+        for (int k = 0; k < blocks; ++k) {
+            const int x0 = static_cast<int>(next() % (W - 40));
+            const int len = 8 + static_cast<int>(next() % 30);
+            const QRgb fg = qRgb(150 + next() % 100, 150 + next() % 100, 150 + next() % 100);
+            for (int x = x0; x < x0 + len && x < W; ++x)
+                doc.setPixel(x, y, fg);
+        }
+    }
+    auto frameAt = [&doc](int offset) { return doc.copy(0, offset, W, VIEW); };
+
+    ScrollCapture sc(10, 8000);
+    QVERIFY(sc.start(frameAt(0)));
+    QCOMPARE(sc.frameCount(), 1);
+    QCOMPARE(sc.addFrame(frameAt(0)).status, ScrollCapture::StepStatus::Unchanged);
+    {
+        const auto step = sc.addFrame(frameAt(130));
+        QCOMPARE(step.status, ScrollCapture::StepStatus::Appended);
+        QCOMPARE(step.shift, 130);
+    }
+    {
+        const auto step = sc.addFrame(frameAt(260));
+        QCOMPARE(step.status, ScrollCapture::StepStatus::Appended);
+        QCOMPARE(step.shift, 130);
+    }
+    {
+        const auto step = sc.addFrame(frameAt(410));
+        QCOMPARE(step.status, ScrollCapture::StepStatus::Appended);
+        QCOMPARE(step.shift, 150);
+    }
+    QCOMPARE(sc.frameCount(), 4);
+    QCOMPARE(sc.totalHeight(), 410 + VIEW);
+    QVERIFY(sc.result() == doc.copy(0, 0, W, 410 + VIEW));
+    QCOMPARE(sc.addFrame(frameAt(1200)).status, ScrollCapture::StepStatus::NoOverlap);
+
+    // Frame-count and height limits stop before appending.
+    {
+        ScrollCapture limitedFrames(2, 8000);
+        QVERIFY(limitedFrames.start(frameAt(0)));
+        QCOMPARE(limitedFrames.addFrame(frameAt(130)).status,
+                 ScrollCapture::StepStatus::Appended);
+        QCOMPARE(limitedFrames.addFrame(frameAt(260)).status,
+                 ScrollCapture::StepStatus::LimitReached);
+    }
+    {
+        ScrollCapture limitedHeight(10, VIEW + 100);
+        QVERIFY(limitedHeight.start(frameAt(0)));
+        QCOMPARE(limitedHeight.addFrame(frameAt(130)).status,
+                 ScrollCapture::StepStatus::LimitReached);
+    }
+
+    // Sticky header + footer bands: matching ignores fixed rows, the footer is
+    // trimmed from the base frame, and the stitched result equals header + doc.
+    auto bandFrame = [&doc](int offset, int header, int footer) {
+        QImage f(W, VIEW, QImage::Format_RGB32);
+        f.fill(QColor(0, 0, 0));
+        for (int y = 0; y < header; ++y)
+            for (int x = 0; x < W; ++x)
+                f.setPixel(x, y, qRgb(200, 200, 200));
+        const int content = VIEW - header - footer;
+        for (int y = 0; y < content; ++y)
+            std::memcpy(f.scanLine(header + y), doc.constScanLine(offset + y),
+                        static_cast<size_t>(W) * 4);
+        for (int y = VIEW - footer; y < VIEW; ++y)
+            for (int x = 0; x < W; ++x)
+                f.setPixel(x, y, qRgb(90, 90, 90));
+        return f;
+    };
+    {
+        const int header = 50;
+        const int footer = 30;
+        const int content = VIEW - header - footer;
+        ScrollCapture banded(10, 8000);
+        QVERIFY(banded.start(bandFrame(0, header, footer)));
+        const auto s1 = banded.addFrame(bandFrame(140, header, footer));
+        QCOMPARE(s1.status, ScrollCapture::StepStatus::Appended);
+        QCOMPARE(s1.shift, 140);
+        const auto s2 = banded.addFrame(bandFrame(280, header, footer));
+        QCOMPARE(s2.status, ScrollCapture::StepStatus::Appended);
+        QCOMPARE(s2.shift, 140);
+        QCOMPARE(banded.totalHeight(), header + 280 + content);
+        QImage expected(W, header + 280 + content, QImage::Format_RGB32);
+        for (int y = 0; y < header; ++y)
+            for (int x = 0; x < W; ++x)
+                expected.setPixel(x, y, qRgb(200, 200, 200));
+        for (int y = 0; y < 280 + content; ++y)
+            std::memcpy(expected.scanLine(header + y), doc.constScanLine(y),
+                        static_cast<size_t>(W) * 4);
+        QVERIFY(banded.result() == expected);
+    }
+
+    // Small animated patch inside the overlap does not break shift detection;
+    // a small patch on an unchanged frame still counts as the same frame.
+    {
+        QImage a = frameAt(0);
+        QImage b = frameAt(130);
+        for (int y = 150; y < 166; ++y)
+            for (int x = 100; x < 116; ++x)
+                b.setPixel(x, y, qRgb(255, 0, 255));
+        QCOMPARE(ScrollCapture::detectShift(a, b).shift, 130);
+    }
+    {
+        QImage a = frameAt(0);
+        QImage b = frameAt(0);
+        for (int y = 50; y < 66; ++y)
+            for (int x = 100; x < 116; ++x)
+                b.setPixel(x, y, qRgb(255, 0, 255));
+        QVERIFY(ScrollCapture::framesSimilar(a, b));
+    }
 }
 
 void TestCore::nearbyCryptoPrimitives()
