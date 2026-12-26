@@ -407,6 +407,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             &ShellController::captureToastDismissRequested);
     connect(m_settings, &Settings::captureChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::cursorChanged, this, &ShellController::onSettingsChanged);
+    connect(m_settings, &Settings::magnifierChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::accentChanged, this, [this]() {
         if (m_capture)
             m_capture->setAccentColor(accentColor());
