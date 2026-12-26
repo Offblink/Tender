@@ -491,7 +491,7 @@ public:
     Q_INVOKABLE void setBatteryTakeover(bool enabled);
     Q_INVOKABLE void setBatteryLowThreshold(int threshold);
     Q_INVOKABLE void testBatteryNotification();
-    Q_INVOKABLE void openPowerSettings();
+    Q_INVOKABLE void openSystemSettings(const QString &section);
     void updateBatteryState(bool present, bool acConnected, bool charging, int percent);
     void showBatterySimulation(int percent);
     Q_INVOKABLE void setHotkeyRunEnabled(bool enabled);
@@ -668,6 +668,8 @@ private:
     void discardTransferResults();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
+    void closePageInternal(bool restoreForeground);
+    void dismissTransientSurfaces();
     void updateLockWindowState();
     struct FileWindowEntry {
         QQuickWindow *window = nullptr;

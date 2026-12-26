@@ -616,7 +616,7 @@ Window {
                 }
                 PillButton {
                     label: "系统设置"
-                    onClicked: Status.openWifiSettings()
+                    onClicked: App.openSystemSettings("wifi")
                 }
             }
         }
@@ -792,7 +792,7 @@ Window {
                 }
                 PillButton {
                     label: "系统设置"
-                    onClicked: Status.openBluetoothSettings()
+                    onClicked: App.openSystemSettings("bluetooth")
                 }
             }
         }
@@ -905,7 +905,7 @@ Window {
                 }
                 PillButton {
                     label: "电源设置"
-                    onClicked: Status.openPowerSettings()
+                    onClicked: App.openSystemSettings("batterysaver")
                 }
             }
         }
@@ -977,7 +977,7 @@ Window {
                 }
                 PillButton {
                     label: "声音设置"
-                    onClicked: Status.openSoundSettings()
+                    onClicked: App.openSystemSettings("sound")
                 }
             }
         }
@@ -1044,7 +1044,7 @@ Window {
 
                 PillButton {
                     label: "显示器设置"
-                    onClicked: Status.openDisplaySettings()
+                    onClicked: App.openSystemSettings("display")
                 }
             }
         }
@@ -2393,7 +2393,7 @@ Window {
                 }
                 PillButton {
                     label: "系统设置"
-                    onClicked: Status.openHotspotSettings()
+                    onClicked: App.openSystemSettings("hotspot")
                 }
             }
         }

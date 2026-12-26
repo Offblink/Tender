@@ -244,7 +244,6 @@ public:
     Q_INVOKABLE void retryFingerprintVerify();
     Q_INVOKABLE void cancelFingerprintVerify();
     Q_INVOKABLE void clearFingerprintGrant();
-    Q_INVOKABLE void openSignInOptions();
     Q_INVOKABLE void setIdleLockEnabled(bool enabled);
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
     Q_INVOKABLE bool showIdleLock();

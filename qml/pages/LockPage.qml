@@ -710,7 +710,7 @@ Rectangle {
                                 Button {
                                     text: "打开 Windows 登录选项"
                                     buttonRole: 2
-                                    onClicked: Lock.openSignInOptions()
+                                    onClicked: App.openSystemSettings("signinoptions")
                                 }
                             }
                         }

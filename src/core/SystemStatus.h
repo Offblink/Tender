@@ -92,25 +92,19 @@ public:
     Q_INVOKABLE void scanWifi();
     Q_INVOKABLE void setWifiEnabled(bool enabled);
     Q_INVOKABLE void connectWifi(const QString &ssid);
-    Q_INVOKABLE void openWifiSettings();
     Q_INVOKABLE void refreshBluetooth();
     Q_INVOKABLE void setBluetoothEnabled(bool enabled);
-    Q_INVOKABLE void openBluetoothSettings();
     Q_INVOKABLE void refreshBattery();
-    Q_INVOKABLE void openPowerSettings();
     Q_INVOKABLE void refreshVolume();
     Q_INVOKABLE void setVolume(int percent);
     Q_INVOKABLE void stepVolume(int delta);
     Q_INVOKABLE void toggleMute();
-    Q_INVOKABLE void openSoundSettings();
     Q_INVOKABLE void refreshBrightness();
     Q_INVOKABLE void setBrightness(int percent);
     Q_INVOKABLE void stepBrightness(int delta);
-    Q_INVOKABLE void openDisplaySettings();
     Q_INVOKABLE void refreshHotspot();
     Q_INVOKABLE void setHotspotEnabled(bool enabled);
     Q_INVOKABLE void toggleHotspot();
-    Q_INVOKABLE void openHotspotSettings();
     void setHotspotExternalBusy(bool busy);
 
     QString dumpJson() const;

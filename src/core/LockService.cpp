@@ -11,7 +11,6 @@
 #include <QQuickWindow>
 
 #include <QCoreApplication>
-#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -27,7 +26,6 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QUuid>
-#include <QUrl>
 
 #include <algorithm>
 #include <cstring>
@@ -2546,11 +2544,6 @@ void LockService::setFingerprintEnabled(bool enabled)
     saveSettings();
     emit changed();
     emit fingerprintChanged();
-}
-
-void LockService::openSignInOptions()
-{
-    QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:signinoptions")));
 }
 
 void LockService::onFingerprintState(const QString &state, const QString &text)

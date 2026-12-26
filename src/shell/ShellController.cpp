@@ -1912,8 +1912,7 @@ void ShellController::activateNotificationHistory(const QString &key)
         const QVariantMap map = value.toMap();
         if (map.value(QStringLiteral("key")).toString() == key) {
             if (map.value(QStringLiteral("kind")).toString() == QStringLiteral("battery")) {
-                openPowerSettings();
-                closeNotificationCenter();
+                openSystemSettings(QStringLiteral("batterysaver"));
                 return;
             }
             break;
@@ -2065,9 +2064,7 @@ void ShellController::charmsAction(const QString &action)
             WindowTracker::activateWindow(target);
         performShare(target);
     } else if (action == QStringLiteral("device")) {
-        hideCharms(true);
-        ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr,
-                      SW_SHOWNORMAL);
+        openSystemSettings(QStringLiteral("bluetooth"));
     }
 }
 
@@ -4801,6 +4798,11 @@ void ShellController::pageBack()
 
 void ShellController::closePage()
 {
+    closePageInternal(true);
+}
+
+void ShellController::closePageInternal(bool restoreForeground)
+{
     if (!m_pageWindow || !m_pageWindow->isVisible())
         return;
     m_pageBackPending = false;
@@ -4813,7 +4815,8 @@ void ShellController::closePage()
     m_pageBackStack.clear();
     setSettingsScrollY(0);
     emit pageChanged();
-    restorePreviousForeground();
+    if (restoreForeground)
+        restorePreviousForeground();
 }
 
 // ---------------- Settings setters (QML) ----------------
@@ -5403,9 +5406,69 @@ void ShellController::showBatterySimulation(int percent)
     playNotificationSound(SoundService::Kind::BatteryLow);
 }
 
-void ShellController::openPowerSettings()
+void ShellController::dismissTransientSurfaces()
 {
-    ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL);
+    if (m_startClosing) {
+        m_startClosing = false;
+        m_startRestoreForeground = true;
+        emit startClosingChanged();
+    }
+    if (m_startWindow && m_startWindow->isVisible())
+        m_startWindow->hide();
+    if (m_charmsClosing) {
+        m_charmsClosing = false;
+        emit charmsClosingChanged();
+    }
+    if (m_charmsWindow && m_charmsWindow->isVisible())
+        m_charmsWindow->hide();
+    if (m_switcherWindow && m_switcherWindow->isVisible())
+        hideSwitcher();
+    m_flyoutAutoHideTimer.stop();
+    m_flyoutQuick = false;
+    if (m_flyoutClosing) {
+        m_flyoutClosing = false;
+        emit flyoutClosingChanged();
+    }
+    if (m_flyoutWindow && m_flyoutWindow->isVisible())
+        m_flyoutWindow->hide();
+    if (m_trayMenuClosing) {
+        m_trayMenuClosing = false;
+        emit trayMenuClosingChanged();
+    }
+    if (m_trayMenuWindow && m_trayMenuWindow->isVisible())
+        m_trayMenuWindow->hide();
+    if (m_notificationCenterClosing) {
+        m_notificationCenterClosing = false;
+        emit notificationCenterClosingChanged();
+    }
+    if (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        m_notificationCenterWindow->hide();
+    if (m_runWindow && m_runWindow->isVisible())
+        hideRunWindow(false);
+    closePageInternal(false);
+}
+
+void ShellController::openSystemSettings(const QString &section)
+{
+    QString uri;
+    if (section == QStringLiteral("wifi"))
+        uri = QStringLiteral("ms-settings:network-wifi");
+    else if (section == QStringLiteral("bluetooth"))
+        uri = QStringLiteral("ms-settings:bluetooth");
+    else if (section == QStringLiteral("batterysaver"))
+        uri = QStringLiteral("ms-settings:batterysaver");
+    else if (section == QStringLiteral("sound"))
+        uri = QStringLiteral("ms-settings:sound");
+    else if (section == QStringLiteral("display"))
+        uri = QStringLiteral("ms-settings:display");
+    else if (section == QStringLiteral("hotspot"))
+        uri = QStringLiteral("ms-settings:network-mobilehotspot");
+    else if (section == QStringLiteral("signinoptions"))
+        uri = QStringLiteral("ms-settings:signinoptions");
+    if (uri.isEmpty())
+        return;
+    dismissTransientSurfaces();
+    winraise::launchAndRaise([uri](DWORD *) { return QDesktopServices::openUrl(QUrl(uri)); });
 }
 
 void ShellController::updateBatteryState(bool present, bool acConnected, bool charging, int percent)
@@ -7263,7 +7326,6 @@ void ShellController::createTray()
     if (m_tray)
         return;
     auto *menu = new QMenu();
-    menu->addAction(QStringLiteral("打开开始屏幕"), this, &ShellController::showStart);
     menu->addAction(QStringLiteral("设置"), this, [this]() { openPage(QStringLiteral("settings")); });
     menu->addAction(QStringLiteral("锁定屏幕"), this, [this]() { lockNow(); });
     menu->addAction(QStringLiteral("进入待机"), this, [this]() { enterStandby(); });

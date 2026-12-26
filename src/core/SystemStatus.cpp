@@ -783,11 +783,6 @@ void SystemStatus::connectWifi(const QString &ssid)
     }
 }
 
-void SystemStatus::openWifiSettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);
-}
-
 void SystemStatus::applyBluetooth(bool enabled, bool busy, const QString &message,
                                   const QVariantList &devices)
 {
@@ -832,11 +827,6 @@ void SystemStatus::setBluetoothEnabled(bool enabled)
         applyBluetooth(false, false, QStringLiteral("蓝牙已关闭"), QVariantList());
 }
 
-void SystemStatus::openBluetoothSettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr, SW_SHOWNORMAL);
-}
-
 void SystemStatus::refreshBattery()
 {
     SYSTEM_POWER_STATUS sps{};
@@ -871,11 +861,6 @@ void SystemStatus::refreshBattery()
     m_batteryPresent = present;
     m_batteryStatus = status;
     emit batteryChanged();
-}
-
-void SystemStatus::openPowerSettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void SystemStatus::refreshVolume()
@@ -924,11 +909,6 @@ void SystemStatus::toggleMute()
         refreshVolume();
 }
 
-void SystemStatus::openSoundSettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:sound", nullptr, nullptr, SW_SHOWNORMAL);
-}
-
 void SystemStatus::refreshBrightness()
 {
     const int percent = queryBrightnessState();
@@ -964,11 +944,6 @@ void SystemStatus::stepBrightness(int delta)
     if (!m_brightnessSupported)
         return;
     setBrightness(m_brightness + delta);
-}
-
-void SystemStatus::openDisplaySettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:display", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void SystemStatus::refreshHotspot()
@@ -1032,11 +1007,6 @@ void SystemStatus::toggleHotspot()
     if (!m_hotspotAvailable)
         return;
     setHotspotEnabled(!m_hotspotEnabled);
-}
-
-void SystemStatus::openHotspotSettings()
-{
-    ShellExecuteW(nullptr, L"open", L"ms-settings:network-mobilehotspot", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 QString SystemStatus::dumpJson() const

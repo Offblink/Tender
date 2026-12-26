@@ -261,7 +261,7 @@ Window {
                         if (card.isBattery)
                             card.fadeOut(function() {
                                 App.dismissNotification(notifId)
-                                App.openPowerSettings()
+                                App.openSystemSettings("batterysaver")
                             })
                         else if (card.isCapture)
                             card.fadeOut(function() { App.activateCaptureNotification() })
@@ -540,7 +540,7 @@ Window {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: card.fadeOut(function() {
                             App.dismissNotification(notifId)
-                            App.openPowerSettings()
+                            App.openSystemSettings("batterysaver")
                         })
                     }
                 }

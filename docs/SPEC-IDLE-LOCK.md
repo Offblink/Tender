@@ -273,7 +273,7 @@ signals:
 - 方法：`Q_INVOKABLE void setFingerprintEnabled(bool)`（保存 `lock.json` 并发 `changed/fingerprintChanged`）、`Q_INVOKABLE void retryFingerprintVerify()`、`Q_INVOKABLE void beginFingerprintVerify()`（OwnerModal 用）、`Q_INVOKABLE void cancelFingerprintVerify()`、`Q_INVOKABLE void clearFingerprintGrant()`。
 - 信号：`fingerprintChanged()`、`fingerprintGranted()`、`idleLockVisibleChanged()`。
 - `setFingerprintEnabled(false)`：取消当前指纹验证；反之若界面正显示且在 PIN 阶段、可用则启动。
-- 设备未录入时设置页的开关仍可保存，但锁界面不显示指纹图标；按钮「打开 Windows 登录选项」用 `QDesktopServices::openUrl(QUrl("ms-settings:signinoptions"))`（`Q_INVOKABLE` 暴露给 QML）。
+- 设备未录入时设置页的开关仍可保存，但锁界面不显示指纹图标；按钮「打开 Windows 登录选项」调用 `App.openSystemSettings("signinoptions")`（`ShellController::openSystemSettings` 统一下发 `ms-settings:`，先收起 Tender 浮层再拉起系统设置）。
 
 ---
 
@@ -349,7 +349,7 @@ signals:
 - 新增 `qml/LockScreenWindow.qml`：`objectName: "lockScreenWindow"`，`flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool`（**不带** `WindowDoesNotAcceptFocus`），`visibility: Window.Hidden`，铺满虚拟桌面；绑定 `Lock.idleLockVisible`、`Lock.overlayStage`、`Lock.pinLength/pinFilled`、`Lock.overlayError`、`Lock.overlayQuestion`、`Lock.overlayHasRecovery`、`Lock.shakeTick`、`Lock.faceState`、`Lock.fingerprintState`、`Lock.lockScreenFaceUsable`、`Lock.lockScreenFingerprintUsable` 等。
 - `qml/LockOverlay.qml`：在现有卡片时钟下方放生物识别行（人脸 + 指纹两个图标）；保留原人脸行为；新增指纹图标及点击重试；PIN 输入时由 C++ 取消；`Connections` 的 `faceChanged` 扩展 `fingerprintChanged` 处理抖动；保持现有 PIN/密保/恢复码/新 PIN 四阶段不变（`overlayFingerprintUsable` 控制图标）。
 - `qml/pages/LockPage.qml`：
-  - 人脸区后新增「指纹解锁」区（状态徽标、说明、Toggle `Lock.fingerprintEnabled`、按钮 `App.openWindowsSignInOptions()` 或 `Lock.openSignInOptions()`）；
+  - 人脸区后新增「指纹解锁」区（状态徽标、说明、Toggle `Lock.fingerprintEnabled`、按钮 `App.openSystemSettings("signinoptions")`）；
   - 新增「闲置锁屏」区（Toggle、时长选择、说明/安全提示、「立即锁定」按钮调用 `App.lockNow()`；用 `Item` 包裹行内锚点，避免 Column 内 Row 子项全部 verticalCenter 崩布局的旧坑）；
   - 规则卡片说明更新（人脸/独立 PIN 语义不变；指纹全局生效提示）；
   - 模态 `modalMode === "pin"` 加指纹图标/状态/重试；`onEdited` 同时取消 `Lock.cancelFaceVerify()` 与 `Lock.cancelFingerprintVerify()`；`Connections` 加 `onFingerprintGranted` 与 `onFaceGranted` 相同流程。
@@ -429,7 +429,7 @@ signals:
 1. **指纹解锁**（放在人脸区后）
    - 标题 + 状态徽标：`已启用` / `已关闭` / `未录入指纹` / `无指纹设备` / `服务不可用`（映射 `fingerprintAvailable/enrolled/enabled`）。
    - 说明：「使用 Windows Hello 已录入的指纹，Tender 不保存指纹数据。请在 Windows 设置 → 账户 → 登录选项 中录入指纹。」
-   - 按钮「打开 Windows 登录选项」→ `ms-settings:signinoptions`。
+   - 按钮「打开 Windows 登录选项」→ `App.openSystemSettings("signinoptions")` → `ms-settings:signinoptions`（收起 Tender 浮层）。
    - Toggle「锁定后自动识别指纹」（全局，应用锁+闲置锁屏）。
    - 提示：「指纹按当前 Windows 账户识别，对所有应用锁规则与闲置锁屏生效」。
 2. **闲置锁屏**（放在安全设置区/规则区上方或下方，保持现有页面风格）
@@ -576,3 +576,5 @@ signals:
   - 锁屏 PIN 输入：真实 `keybd_event` 注入 `123456` 后锁屏窗口隐藏（解锁成功）。
   - ctest：`core` + `tokens` 2/2 通过（含新增 `lockFingerprintSettingsAndIdleDefaults` / `lockIdleGuardAndResetSemantics` / `idleLockDecisionPolicy` / `fingerprintAvailabilityStateMapping` / `hotkeyLockedSwallowsSystemKeysKeepsPin` / `usageServiceIdlePauseState`）。
 - 未自动验收（需用户现场）：真手指触摸得到 `Match=TRUE`（`Tender.exe --fingerprint-verify 10`）、真人人脸在锁屏解锁、锁屏期间真实按 Win/Alt+Tab/Ctrl+Esc 的拦截（单测已覆盖 `HotkeyState` 逻辑）；`Ctrl+Alt+Del` 不可拦为已知限制。
+
+- 2026-12-26 收尾：系统托盘原生菜单去掉「打开开始屏幕」；所有打开 Windows 设置的入口统一走 `ShellController::openSystemSettings(section)`，先收起开始屏/页面（含铜雀页）/Flyout/托盘菜单/通知中心/Run/Charms 再 `ms-settings:` 拉起并置前（登录选项、Wi-Fi、蓝牙、热点、电源、声音、显示、Charms 设备）；移除 `SystemStatus::open*Settings`、`LockService::openSignInOptions`、`ShellController::openPowerSettings`。
