@@ -347,7 +347,7 @@ signals:
 ### 10.5 QML / 组件
 
 - 新增 `qml/LockScreenWindow.qml`：`objectName: "lockScreenWindow"`，`flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool`（**不带** `WindowDoesNotAcceptFocus`），`visibility: Window.Hidden`，铺满虚拟桌面；绑定 `Lock.idleLockVisible`、`Lock.overlayStage`、`Lock.pinLength/pinFilled`、`Lock.overlayError`、`Lock.overlayQuestion`、`Lock.overlayHasRecovery`、`Lock.shakeTick`、`Lock.faceState`、`Lock.fingerprintState`、`Lock.lockScreenFaceUsable`、`Lock.lockScreenFingerprintUsable` 等。
-- `qml/LockOverlay.qml`：在现有卡片时钟下方放生物识别行（人脸 + 指纹两个图标）；保留原人脸行为；新增指纹图标及点击重试；PIN 输入时由 C++ 取消；`Connections` 的 `faceChanged` 扩展 `fingerprintChanged` 处理抖动；保持现有 PIN/密保/恢复码/新 PIN 四阶段不变（`overlayFingerprintUsable` 控制图标）。
+- `qml/LockOverlay.qml`：在现有卡片时钟下方放统一生物识别图标（单一 `TenderGlyph`，内部图标区分人脸/指纹）；点击重试当前方式；PIN 输入时由 C++ 取消；`Connections` 的 `faceChanged` 扩展 `fingerprintChanged` 处理抖动；保持现有 PIN/密保/恢复码/新 PIN 四阶段不变。
 - `qml/pages/LockPage.qml`：
   - 人脸区后新增「指纹解锁」区（状态徽标、说明、Toggle `Lock.fingerprintEnabled`、按钮 `App.openSystemSettings("signinoptions")`）；
   - 新增「闲置锁屏」区（Toggle、时长选择、说明/安全提示、「立即锁定」按钮调用 `App.lockNow()`；用 `Item` 包裹行内锚点，避免 Column 内 Row 子项全部 verticalCenter 崩布局的旧坑）；
@@ -415,14 +415,14 @@ signals:
 - 顶部：日期（如「2026年12月26日 星期六」）+ 大号时间 `HH:mm`（每秒更新）；位置左上留白 64/72px（参考 Win11 锁屏但用 Expressive）。
 - 用户区：圆形头像占位（首字母或 Tender 头像，不新增图片资源依赖）+ 当前 Windows 显示名（`GetUserNameW`/`GetUserNameExW(NameDisplay)`，回退 `USERNAME`）。
 - 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#331F1D26` + 细边框 `#33FFFFFF`；内含：
-  - 生物识别行：人脸图标（`TenderGlyph kind:"face"`，可用 `check`）、指纹图标（`TenderGlyph kind:"fingerprint"`），扫描态 accent 高亮 + 轻呼吸，失败态抖动，成功态 check；
+  - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；两个识别仍在后台并行，选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；点击图标重试当前显示的方式。
   - PIN 圆点（`●/○`，accent 已填充）+ 「输入 6 位 PIN 自动解锁」提示；
   - 错误文本（`danger` 色）；
   - 「忘记 PIN」链接（进入重置阶段）。
 - 重置阶段复用 `LockOverlay` 的密保/恢复码/新 PIN 表单样式，但放在锁屏玻璃卡片内，背景仍保持非黑壁纸。
 - 动效：进入锁屏淡入/上浮 180–240ms `Expressive.curveMain`；时钟秒变化不做抖动；错误抖动同现有 5 段；`App.reducedMotion` 时 duration=1。
 - 多屏：窗口几何覆盖全部屏幕并集；背景按虚拟屏抓取对齐；内容在主屏居中/左上布局（按主屏几何换算）。
-- 应用锁遮罩：在现有 `faceIcon` 旁新增指纹图标（同一行，间距约 12px）；指纹状态绑定；点击重试；保持现有圆角卡片和布局，不改成锁屏风格。
+- 应用锁遮罩：将原人脸/指纹两个图标合并为单一生物识别图标（内部图标按当前方式切换，点击重试）；保持现有圆角卡片和布局，不改成锁屏风格。
 
 ### 12.3 设置页（`LockPage.qml`）新增区
 
@@ -578,3 +578,5 @@ signals:
 - 未自动验收（需用户现场）：真手指触摸得到 `Match=TRUE`（`Tender.exe --fingerprint-verify 10`）、真人人脸在锁屏解锁、锁屏期间真实按 Win/Alt+Tab/Ctrl+Esc 的拦截（单测已覆盖 `HotkeyState` 逻辑）；`Ctrl+Alt+Del` 不可拦为已知限制。
 
 - 2026-12-26 收尾：系统托盘原生菜单去掉「打开开始屏幕」；所有打开 Windows 设置的入口统一走 `ShellController::openSystemSettings(section)`，先收起开始屏/页面（含铜雀页）/Flyout/托盘菜单/通知中心/Run/Charms 再 `ms-settings:` 拉起并置前（登录选项、Wi-Fi、蓝牙、热点、电源、声音、显示、Charms 设备）；移除 `SystemStatus::open*Settings`、`LockService::openSignInOptions`、`ShellController::openPowerSettings`。
+
+- 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。

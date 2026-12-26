@@ -76,106 +76,126 @@ Window {
                 font.weight: 300
             }
 
+            // Unified biometric loader: one loading ring, face/fingerprint glyph
+            // distinguishes the current method. Both recognitions still run.
             Item {
+                id: bioIndicator
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: bioRow.width
+                width: 48
                 height: 48
+                visible: Lock.overlayFaceUsable || Lock.overlayFingerprintUsable
 
-                Row {
-                    id: bioRow
+                property string pinnedMode: ""
+                property bool pinned: false
+                property string lastFailureMode: "face"
+                property string lastActivityMode: "face"
+
+                readonly property bool faceScanning: Lock.faceState === "starting"
+                    || Lock.faceState === "scanning"
+                readonly property bool faceFailed: Lock.faceState === "mismatch"
+                    || Lock.faceState === "timeout" || Lock.faceState === "error"
+                readonly property bool faceMatched: Lock.faceState === "matched"
+                readonly property bool fpScanning: Lock.fingerprintState === "starting"
+                    || Lock.fingerprintState === "scanning"
+                readonly property bool fpFailed: Lock.fingerprintState === "mismatch"
+                    || Lock.fingerprintState === "error"
+                    || Lock.fingerprintState === "unavailable"
+                readonly property bool fpMatched: Lock.fingerprintState === "matched"
+
+                function modeUsable(mode) {
+                    return mode === "face" ? Lock.overlayFaceUsable : Lock.overlayFingerprintUsable
+                }
+                function resolveMode() {
+                    var faceUsable = Lock.overlayFaceUsable
+                    var fpUsable = Lock.overlayFingerprintUsable
+                    if (!faceUsable && !fpUsable)
+                        return ""
+                    if (!faceUsable)
+                        return "fingerprint"
+                    if (!fpUsable)
+                        return "face"
+                    if (faceMatched)
+                        return "face"
+                    if (fpMatched)
+                        return "fingerprint"
+                    if (pinned && modeUsable(pinnedMode))
+                        return pinnedMode
+                    if (faceFailed && !fpFailed && !faceScanning)
+                        return "face"
+                    if (fpFailed && !faceFailed && !fpScanning)
+                        return "fingerprint"
+                    if (faceFailed && fpFailed)
+                        return lastFailureMode
+                    if (faceScanning && !fpScanning)
+                        return "face"
+                    if (fpScanning && !faceScanning)
+                        return "fingerprint"
+                    if (faceScanning && fpScanning)
+                        return "face"
+                    return lastActivityMode === "fingerprint" ? "fingerprint" : "face"
+                }
+
+                readonly property string mode: resolveMode()
+                readonly property bool matched: mode === "face" ? faceMatched
+                    : (mode === "fingerprint" ? fpMatched : false)
+                readonly property bool scanning: mode === "face" ? faceScanning
+                    : (mode === "fingerprint" ? fpScanning : false)
+                readonly property bool failed: mode === "face" ? faceFailed
+                    : (mode === "fingerprint" ? fpFailed : false)
+                readonly property string glyphKind: matched ? "check"
+                    : (mode === "fingerprint" ? "fingerprint" : "face")
+
+                transform: Translate { id: bioShakeShift }
+
+                TenderGlyph {
                     anchors.centerIn: parent
-                    spacing: 12
+                    width: 42
+                    height: 42
+                    kind: bioIndicator.glyphKind
+                    color: bioIndicator.matched ? win.accent
+                        : (bioIndicator.failed ? win.inkVariant : win.accent)
+                    accentColor: win.accent
+                    active: bioIndicator.scanning && !bioIndicator.matched
+                    hovered: bioIndicator.scanning && !bioIndicator.matched
+                }
 
-                    Item {
-                        id: faceIcon
-                        width: 48
-                        height: 48
-                        visible: Lock.overlayFaceUsable
-                        readonly property bool scanning: Lock.faceState === "starting"
-                            || Lock.faceState === "scanning"
-                        readonly property bool failed: Lock.faceState === "mismatch"
-                            || Lock.faceState === "timeout" || Lock.faceState === "error"
-                        readonly property bool matched: Lock.faceState === "matched"
-                        transform: Translate { id: faceShakeShift }
-
-                        TenderGlyph {
-                            anchors.centerIn: parent
-                            width: 42
-                            height: 42
-                            kind: faceIcon.matched ? "check" : "face"
-                            color: faceIcon.matched ? win.accent
-                                : (faceIcon.failed ? win.inkVariant : win.accent)
-                            accentColor: win.accent
-                            active: faceIcon.scanning && !faceIcon.matched
-                            hovered: faceIcon.scanning && !faceIcon.matched
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: !faceIcon.matched
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                Lock.reassertOverlayFocus()
-                                Lock.retryFaceVerify()
-                            }
-                        }
-
-                        SequentialAnimation {
-                            id: faceShakeAnim
-                            NumberAnimation { target: faceShakeShift; property: "x"; to: 9; duration: 55 }
-                            NumberAnimation { target: faceShakeShift; property: "x"; to: -9; duration: 90 }
-                            NumberAnimation { target: faceShakeShift; property: "x"; to: 7; duration: 70 }
-                            NumberAnimation { target: faceShakeShift; property: "x"; to: -7; duration: 70 }
-                            NumberAnimation { target: faceShakeShift; property: "x"; to: 0; duration: 60 }
-                        }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: !bioIndicator.matched
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        Lock.reassertOverlayFocus()
+                        var m = bioIndicator.mode
+                        if (m.length === 0)
+                            return
+                        bioIndicator.pinnedMode = m
+                        bioIndicator.pinned = true
+                        bioPinTimer.restart()
+                        if (m === "face")
+                            Lock.retryFaceVerify()
+                        else
+                            Lock.retryFingerprintVerify()
                     }
+                }
 
-                    Item {
-                        id: fingerprintIcon
-                        width: 48
-                        height: 48
-                        visible: Lock.overlayFingerprintUsable
-                        readonly property bool scanning: Lock.fingerprintState === "starting"
-                            || Lock.fingerprintState === "scanning"
-                        readonly property bool failed: Lock.fingerprintState === "mismatch"
-                            || Lock.fingerprintState === "error"
-                            || Lock.fingerprintState === "unavailable"
-                        readonly property bool matched: Lock.fingerprintState === "matched"
-                        transform: Translate { id: fpShakeShift }
-
-                        TenderGlyph {
-                            anchors.centerIn: parent
-                            width: 42
-                            height: 42
-                            kind: fingerprintIcon.matched ? "check" : "fingerprint"
-                            color: fingerprintIcon.matched ? win.accent
-                                : (fingerprintIcon.failed ? win.inkVariant : win.accent)
-                            accentColor: win.accent
-                            active: fingerprintIcon.scanning && !fingerprintIcon.matched
-                            hovered: fingerprintIcon.scanning && !fingerprintIcon.matched
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: !fingerprintIcon.matched
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                Lock.reassertOverlayFocus()
-                                Lock.retryFingerprintVerify()
-                            }
-                        }
-
-                        SequentialAnimation {
-                            id: fpShakeAnim
-                            NumberAnimation { target: fpShakeShift; property: "x"; to: 9; duration: 55 }
-                            NumberAnimation { target: fpShakeShift; property: "x"; to: -9; duration: 90 }
-                            NumberAnimation { target: fpShakeShift; property: "x"; to: 7; duration: 70 }
-                            NumberAnimation { target: fpShakeShift; property: "x"; to: -7; duration: 70 }
-                            NumberAnimation { target: fpShakeShift; property: "x"; to: 0; duration: 60 }
-                        }
+                Timer {
+                    id: bioPinTimer
+                    interval: 3000
+                    repeat: false
+                    onTriggered: {
+                        bioIndicator.pinned = false
+                        bioIndicator.pinnedMode = ""
                     }
+                }
+
+                SequentialAnimation {
+                    id: bioShakeAnim
+                    NumberAnimation { target: bioShakeShift; property: "x"; to: 9; duration: 55 }
+                    NumberAnimation { target: bioShakeShift; property: "x"; to: -9; duration: 90 }
+                    NumberAnimation { target: bioShakeShift; property: "x"; to: 7; duration: 70 }
+                    NumberAnimation { target: bioShakeShift; property: "x"; to: -7; duration: 70 }
+                    NumberAnimation { target: bioShakeShift; property: "x"; to: 0; duration: 60 }
                 }
             }
 
@@ -505,8 +525,13 @@ Window {
                 return
             win.seenFaceState = st
             var failed = st === "mismatch" || st === "timeout" || st === "error"
-            if (failed && Lock.overlayFaceUsable && !App.reducedMotion)
-                faceShakeAnim.restart()
+            if (st === "starting" || st === "scanning" || st === "matched" || failed)
+                bioIndicator.lastActivityMode = "face"
+            if (failed && Lock.overlayFaceUsable) {
+                bioIndicator.lastFailureMode = "face"
+                if (!App.reducedMotion)
+                    bioShakeAnim.restart()
+            }
         }
         function onFingerprintChanged() {
             var st = Lock.fingerprintState
@@ -514,8 +539,13 @@ Window {
                 return
             win.seenFingerprintState = st
             var failed = st === "mismatch" || st === "error" || st === "unavailable"
-            if (failed && Lock.overlayFingerprintUsable && !App.reducedMotion)
-                fpShakeAnim.restart()
+            if (st === "starting" || st === "scanning" || st === "matched" || failed)
+                bioIndicator.lastActivityMode = "fingerprint"
+            if (failed && Lock.overlayFingerprintUsable) {
+                bioIndicator.lastFailureMode = "fingerprint"
+                if (!App.reducedMotion)
+                    bioShakeAnim.restart()
+            }
         }
         function onOverlayVisibleChanged() {
             if (!Lock.overlayVisible) {
@@ -525,6 +555,9 @@ Window {
                 newPinConfirmField.clear()
                 win.seenFaceState = Lock.faceState
                 win.seenFingerprintState = Lock.fingerprintState
+                bioIndicator.pinned = false
+                bioIndicator.pinnedMode = ""
+                bioPinTimer.stop()
             }
         }
     }
