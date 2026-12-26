@@ -595,7 +595,7 @@ Rectangle {
                                         ? Lock.faceModelStatusText
                                         : (!Lock.faceMainEnrolled
                                             ? "录入人脸后，被锁程序出现时会自动识别并解锁；PIN、密保与恢复码始终可用。"
-                                            : "锁定后正对摄像头即可自动解锁；模板以当前 Windows 用户加密保存，不保存照片。"))
+                                            : "应用锁遮罩出现时正对摄像头即可自动解锁；Tender 闲置锁屏不会自动开启摄像头，需点击识别图标才开始人脸识别。模板以当前 Windows 用户加密保存，不保存照片。"))
                                 color: Expressive.contentVariantLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
@@ -637,7 +637,7 @@ Rectangle {
                                     anchors.left: faceEnabledToggle.right
                                     anchors.leftMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "锁定后自动识别人脸"
+                                    text: "启用人脸解锁（应用锁自动识别，锁屏点击开始）"
                                     color: Expressive.contentLight
                                     font.family: Expressive.fontFamily
                                     font.pixelSize: Expressive.type.bodyMedium.size
@@ -718,7 +718,7 @@ Rectangle {
                             Text {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "指纹按当前 Windows 账户识别，对所有应用锁规则与闲置锁屏生效；没有指纹设备或未录入时，锁界面自动只使用 PIN 与人脸。"
+                                text: "指纹按当前 Windows 账户识别，对所有应用锁规则与闲置锁屏生效；应用锁遮罩会自动开始识别，闲置锁屏需点击识别图标才开始。没有指纹设备或未录入时，锁界面自动只使用 PIN 与人脸。"
                                 color: Expressive.contentVariantLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size
@@ -738,7 +738,7 @@ Rectangle {
                                     anchors.left: fingerprintEnabledToggle.right
                                     anchors.leftMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "锁定后自动识别指纹"
+                                    text: "启用指纹解锁（应用锁自动识别，锁屏点击开始）"
                                     color: Expressive.contentLight
                                     font.family: Expressive.fontFamily
                                     font.pixelSize: Expressive.type.bodyMedium.size
@@ -813,7 +813,7 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "无操作达到设定时间后进入 Tender 锁屏：模糊桌面背景、大时钟与玻璃卡片，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。待机（默认 3 分钟）后继续无操作会从待机进入锁屏。全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活时自动跳过。"
+                        text: "无操作达到设定时间后进入 Tender 锁屏：模糊桌面背景、大时钟与玻璃卡片，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。进入锁屏时不会自动开启摄像头或指纹识别，点击卡片上的识别图标后才开始；直接输入 PIN 即可解锁。待机（默认 3 分钟）后继续无操作会从待机进入锁屏。全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活时自动跳过。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size

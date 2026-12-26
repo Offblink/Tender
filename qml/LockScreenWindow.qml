@@ -247,7 +247,8 @@ Window {
                 }
 
                 // Unified biometric loader: one loading ring, face/fingerprint
-                // glyph distinguishes the current method. Both recognitions run.
+                // glyph distinguishes the current method. The idle lock never
+                // auto-starts recognition; a click starts every usable factor.
                 Item {
                     id: bioIndicator
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -343,10 +344,9 @@ Window {
                             bioIndicator.pinnedMode = m
                             bioIndicator.pinned = true
                             bioPinTimer.restart()
-                            if (m === "face")
-                                Lock.retryFaceVerify()
-                            else
-                                Lock.retryFingerprintVerify()
+                            // Unlike the app-lock overlay, idle lock recognition
+                            // starts only here, on an explicit click.
+                            Lock.beginLockScreenVerify()
                         }
                     }
 
@@ -423,7 +423,7 @@ Window {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: (Lock.lockScreenFaceUsable || Lock.lockScreenFingerprintUsable)
-                            ? ("输入 " + Lock.pinLength + " 位 PIN，或使用人脸 / 指纹解锁")
+                            ? ("输入 " + Lock.pinLength + " 位 PIN 解锁，或点击上方图标开始人脸 / 指纹识别")
                             : ("输入 " + Lock.pinLength + " 位 PIN 解锁")
                         color: win.inkVariant
                         font.family: Expressive.fontFamily

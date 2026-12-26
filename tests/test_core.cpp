@@ -13334,6 +13334,15 @@ void TestCore::lockIdleGuardAndResetSemantics()
     // Idle lock PIN: wrong stays locked, right hides the surface.
     QVERIFY(lock.showIdleLock());
     QVERIFY(lock.idleLockVisible());
+    // Unlike the app-lock overlay, showing the idle lock must not auto-start
+    // biometric recognition (camera/sensor stay off until the icon is clicked).
+    QCOMPARE(lock.faceState(), QStringLiteral("idle"));
+    QVERIFY(!lock.faceVerifyActive());
+    QCOMPARE(lock.fingerprintState(), QStringLiteral("idle"));
+    QVERIFY(!lock.fingerprintVerifyActive());
+    lock.beginLockScreenVerify();
+    QCOMPARE(lock.faceState(), QStringLiteral("idle"));
+    QCOMPARE(lock.fingerprintState(), QStringLiteral("idle"));
     QVERIFY(!lock.simulatePinInput(QStringLiteral("000000")));
     QVERIFY(lock.idleLockVisible());
     QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));

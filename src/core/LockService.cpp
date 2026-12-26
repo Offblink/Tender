@@ -1794,6 +1794,12 @@ void LockService::forgotPin()
     m_overlayQuestion = m_question.question;
     m_overlayError.clear();
     m_pinBuffer.clear();
+    // Reset stages hide the biometric indicator: stop any recognition the
+    // user started with a click (camera / fingerprint sensor must not linger).
+    if (m_faceVerifyActive)
+        cancelFaceVerify();
+    if (m_fingerprintVerifyActive)
+        cancelFingerprintVerify();
     emit overlayChanged();
 }
 
@@ -2511,6 +2517,29 @@ void LockService::retryFingerprintVerify()
     startFingerprintVerify(mode);
 }
 
+void LockService::beginLockScreenVerify()
+{
+    if (!m_idleLockVisible || m_stage != Stage::Pin)
+        return;
+    if (faceMainUsable()) {
+        if (m_faceVerifyActive)
+            stopFaceVerifyWorker();
+        m_faceSuccessTimer.stop();
+        m_faceSuccessPending = false;
+        m_faceVerifyActive = false;
+        m_faceVerifyTarget.clear();
+        m_faceOverlayMode = false;
+        startFaceVerify(QString(), false, m_face);
+    }
+    if (fingerprintUsable()) {
+        if (m_fingerprintService && m_fingerprintService->verifying())
+            m_fingerprintService->stop();
+        m_fingerprintRetryTimer.stop();
+        m_fingerprintVerifyActive = false;
+        startFingerprintVerify(FingerprintMode::IdleLock);
+    }
+}
+
 void LockService::cancelFingerprintVerify()
 {
     m_fingerprintSuccessTimer.stop();
@@ -2536,10 +2565,9 @@ void LockService::setFingerprintEnabled(bool enabled)
     m_fingerprintEnabled = enabled;
     if (!enabled) {
         cancelFingerprintVerify();
-    } else if ((m_overlayVisible || m_idleLockVisible) && m_stage == Stage::Pin
+    } else if (m_overlayVisible && m_stage == Stage::Pin
                && fingerprintUsable() && !m_fingerprintVerifyActive) {
-        startFingerprintVerify(m_overlayVisible ? FingerprintMode::AppOverlay
-                                                : FingerprintMode::IdleLock);
+        startFingerprintVerify(FingerprintMode::AppOverlay);
     }
     saveSettings();
     emit changed();
@@ -2760,17 +2788,20 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     emit changed();
     emit lockScreenBackgroundChanged();
 
+    // The idle lock screen is a lock, not an app-access prompt: unlike the
+    // app-lock overlay it must never start face / fingerprint recognition on
+    // its own (camera + sensor stay off). Recognition begins only when the
+    // user clicks the biometric indicator (beginLockScreenVerify()).
     m_faceSuccessTimer.stop();
     m_faceSuccessPending = false;
     m_faceSuccessIdle = false;
-    if (faceMainUsable()) {
-        startFaceVerify(QString(), false, m_face);
-    } else {
-        m_faceVerifyActive = false;
-        m_faceIdleMode = false;
-        m_faceState = QStringLiteral("idle");
-        m_faceStatusText.clear();
-    }
+    if (m_faceService)
+        m_faceService->stop();
+    m_faceVerifyActive = false;
+    m_faceIdleMode = false;
+    m_faceOverlayMode = false;
+    m_faceState = QStringLiteral("idle");
+    m_faceStatusText.clear();
     emit faceChanged();
 
     m_fingerprintRetryTimer.stop();
@@ -2781,10 +2812,7 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     m_fingerprintMode = FingerprintMode::None;
     m_fingerprintState = QStringLiteral("idle");
     m_fingerprintStatusText.clear();
-    if (fingerprintUsable())
-        startFingerprintVerify(FingerprintMode::IdleLock);
-    else
-        emit fingerprintChanged();
+    emit fingerprintChanged();
     return true;
 }
 

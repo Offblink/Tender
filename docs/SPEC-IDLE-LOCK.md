@@ -137,7 +137,7 @@
 
 | 事件 | 人脸 | 指纹 | PIN |
 |---|---|---|---|
-| 任一锁界面显示（PIN 阶段） | 可用则自动开始 | 可用则自动开始 | 接收键盘 |
+| 任一锁界面显示（PIN 阶段） | 应用锁：可用则自动开始；闲置锁屏：不自动开始，点击生物识别图标才启动 | 同左（闲置锁屏点击图标才启动） | 接收键盘 |
 | 输入 PIN 第一个字符 / 退格 | **取消**（`FaceService::stop`） | **取消**（`WinBioCancel`） | 进入 buffer |
 | 生物识别失败（mismatch / no match / bad capture） | 状态提示，自动或点击重试 | 延迟约 800ms 重新 `WinBioVerify` 等待下一次触摸；点击图标立即重试 | 不受影响 |
 | Face 成功 | 650ms 保持 check → 解锁当前 Surface | — | — |
@@ -162,7 +162,7 @@
 | FR-04 | 敏感操作弹窗支持指纹 | `askPin()` 的 PIN 弹窗显示人脸 + 指纹；指纹匹配后走一次性 grant → 执行 pendingAction 一次；关闭取消释放；不能跨 grant 复用 |
 | FR-05 | 闲置锁屏触发 | 已设主 PIN 且 `idleLock.enabled` 时，无输入达到 `idleLock.timeoutSec` 进入锁屏；待机中到达阈值则 Standby → IdleLock；跳过全屏应用、录屏/截屏遮罩、Away、应用锁遮罩、Windows 安全桌面/已锁；不误锁未配置 PIN 的配置 |
 | FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；非纯黑壁纸/模糊背景 + 时钟日期 + 头像 + 半透明玻璃卡片；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
-| FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；自动启动可用的生物识别；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
+| FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏**不自动启动**生物识别（不碰摄像头/指纹传感器），点击生物识别图标才启动可用因子（`beginLockScreenVerify()`）；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
 | FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
 | FR-10 | 立即锁定入口 | 托盘菜单「锁定屏幕」与全局热键 `Win+Shift+P`（`HotkeyState` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`）立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；`Win+L` 为 Windows 保留无法接管；便于用户与验收 |
@@ -281,7 +281,7 @@ signals:
 
 - 复用现有 `FaceService/FaceEngine` 与 `m_face`（主人脸模板）。不新增模型、不新增录入流程；无主人脸时锁屏不显示人脸图标。
 - 可用性：`lockScreenFaceUsable = idleLockVisible && stage == Pin && faceMainUsable()`；`overlayFaceUsable` 保持现有定义。
-- 启动：`showIdleLock()` 在 PIN 阶段自动 `startFaceVerify("", /*mode*/ IdleLock, m_face)`；模型未就绪（未下载）时不自动下载、不启动。
+- 启动：闲置锁屏进入时**不自动启动**人脸/指纹（与应用锁遮罩不同）：`showIdleLock()` 只把状态重置为 idle；用户点击生物识别图标 → `beginLockScreenVerify()` 才 `startFaceVerify("", false, m_face)`（并启动可用的指纹）；模型未就绪（未下载）时不自动下载、不启动。
 - 状态：`faceState/faceStatusText` 共享给当前 Surface 的 QML；成功沿用 650ms hold（`kFaceSuccessHoldMs`）→ 解锁；`finishFaceSuccess()` 按当前 Surface 分支：`AppOverlay` → `beginUnlocked`+`hideOverlay`；`IdleLock` → `hideIdleLock()`；`OwnerModal` → 设置 `m_mainFaceGrantUntil` + `emit faceGranted()`（现状）。
 - 互斥：同一时间只能有一个 `FaceService` 验证任务；启动新任务前先 `stop()` 旧的；指纹成功或 PIN 输入时 `cancelFaceVerify()`。
 - 现有 `FacePreview`（无摄像头预览，仅笑脸 + 状态环）继续用于 `LockPage` 模态；锁屏用独立布局（不嵌入 FacePreview 预览图）。
@@ -415,7 +415,7 @@ signals:
 - 顶部：日期（如「2026年12月26日 星期六」）+ 大号时间 `HH:mm`（每秒更新）；位置左上留白 64/72px（参考 Win11 锁屏但用 Expressive）。
 - 用户区：圆形头像占位（首字母或 Tender 头像，不新增图片资源依赖）+ 当前 Windows 显示名（`GetUserNameW`/`GetUserNameExW(NameDisplay)`，回退 `USERNAME`）。
 - 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#331F1D26` + 细边框 `#33FFFFFF`；内含：
-  - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；两个识别仍在后台并行，选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；点击图标重试当前显示的方式。
+  - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；进入锁屏时不自动开始识别（图标静止），点击图标后才启动所有可用因子并并行识别，选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；再次点击图标重试。
   - PIN 圆点（`●/○`，accent 已填充）+ 「输入 6 位 PIN 自动解锁」提示；
   - 错误文本（`danger` 色）；
   - 「忘记 PIN」链接（进入重置阶段）。
@@ -580,5 +580,6 @@ signals:
 
 - 2026-12-26 收尾：系统托盘原生菜单去掉「打开开始屏幕」；所有打开 Windows 设置的入口统一走 `ShellController::openSystemSettings(section)`，先收起开始屏/页面（含铜雀页）/Flyout/托盘菜单/通知中心/Run/Charms 再 `ms-settings:` 拉起并置前（登录选项、Wi-Fi、蓝牙、热点、电源、声音、显示、Charms 设备）；移除 `SystemStatus::open*Settings`、`LockService::openSignInOptions`、`ShellController::openPowerSettings`。
 
+- 2026-12-27 闲置锁屏改为「点击才开始识别」：`showIdleLockInternal()` 不再自动启动人脸/指纹（重置为 idle、不打开摄像头/指纹传感器）；新增 `LockService::beginLockScreenVerify()`（QML `LockScreenWindow.qml` 生物识别图标点击调用）按可用性启动主人脸 + IdleLock 指纹；`setFingerprintEnabled(true)` 的自动启动仅保留给应用锁遮罩；铜雀应用锁遮罩（`showOverlay()`）保持自动识别不变；测试断言 `showIdleLock()` 后 `faceState`/`fingerprintState` 为 idle 且未激活；LockPage/HelpPage/README/SPEC 文案同步（锁屏提示改为「点击上方图标开始人脸 / 指纹识别」）。
 - 2026-12-27 新增全局热键：`Win+Shift+P` 立即进入闲置锁屏（`HotkeyState::KeyP` → action `lockScreen` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`），与托盘「锁定屏幕」同一路径（未设主 PIN / 应用锁遮罩显示中 / 已锁屏时不动作）；锁屏态下该组合仍被吞掉不触发；`Win+L` 由 Windows 保留无法接管；单测 `hotkeyLockScreenShortcut`。
 - 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。同日 `LockPage.qml` 的 `askPin` 弹窗也将人脸预览卡片与指纹行合并为同一套单一图标（状态文本与重试按钮随当前方式切换）。

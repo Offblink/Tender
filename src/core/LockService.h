@@ -243,6 +243,9 @@ public:
     Q_INVOKABLE void beginFingerprintVerify();
     Q_INVOKABLE void retryFingerprintVerify();
     Q_INVOKABLE void cancelFingerprintVerify();
+    /// Idle lock screen only: start every usable biometric factor explicitly
+    /// (the lock screen never auto-starts recognition when it appears).
+    Q_INVOKABLE void beginLockScreenVerify();
     Q_INVOKABLE void clearFingerprintGrant();
     Q_INVOKABLE void setIdleLockEnabled(bool enabled);
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
