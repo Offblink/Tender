@@ -110,7 +110,12 @@ set(APP_SOURCES
     src/core/RoutineService.h
     src/core/RoutineService.cpp
     src/core/LockService.h
+    src/core/LockServiceInternal.h
     src/core/LockService.cpp
+    src/core/LockServiceOverlay.cpp
+    src/core/LockServiceAuth.cpp
+    src/core/LockServiceBiometric.cpp
+    src/core/LockServiceIdle.cpp
     src/core/FaceTemplates.h
     src/core/FaceTemplates.cpp
     src/core/FaceEngine.h
@@ -128,6 +133,8 @@ set(APP_SOURCES
     src/core/UnlockService.cpp
     src/core/UsageService.h
     src/core/UsageService.cpp
+    src/core/ClipboardService.h
+    src/core/ClipboardService.cpp
     src/core/CaptureModel.h
     src/core/CaptureModel.cpp
     src/core/CaptureWindowList.h
@@ -205,7 +212,17 @@ set(APP_SOURCES
     src/shell/AppBar.h
     src/shell/AppBar.cpp
     src/shell/ShellController.h
+    src/shell/ShellControllerSupport.h
+    src/shell/ShellControllerSupport.cpp
     src/shell/ShellController.cpp
+    src/shell/ShellControllerCapture.cpp
+    src/shell/ShellControllerOverlays.cpp
+    src/shell/ShellControllerPages.cpp
+    src/shell/ShellControllerFiles.cpp
+    src/shell/ShellControllerState.cpp
+    src/shell/ShellControllerTaskbar.cpp
+    src/shell/ShellControllerSystem.cpp
+    src/shell/ShellControllerClipboard.cpp
 )
 
 set(QML_FILES
@@ -221,6 +238,7 @@ set(QML_FILES
     qml/NotificationToast.qml
     qml/NotificationCenter.qml
     qml/RunWindow.qml
+    qml/ClipboardPanel.qml
     qml/UnlockWindow.qml
     qml/StandbyWindow.qml
     qml/CaptureOverlay.qml
@@ -263,6 +281,21 @@ set(QML_FILES
     qml/components/TenderGlyph.qml
     qml/components/FacePreview.qml
     qml/components/WindowSnapDrag.qml
+    qml/components/CardHoverTint.qml
+    qml/components/StartClockCard.qml
+    qml/components/StartRoutineCard.qml
+    qml/components/StartWeatherCard.qml
+    qml/components/StartStateCard.qml
+    qml/components/StartLockCard.qml
+    qml/components/StartUsageCard.qml
+    qml/components/StartNearbyCard.qml
+    qml/components/StartAwayCard.qml
+    qml/components/StartHelpCard.qml
+    qml/components/FileTitleBar.qml
+    qml/components/FileSidebar.qml
+    qml/components/FileStatusBar.qml
+    qml/components/FileHoverTip.qml
+    qml/components/FileSideRow.qml
     qml/LockOverlay.qml
     qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml
@@ -385,7 +418,7 @@ if(BUILD_TESTING)
         src/core/WeatherProtocol.h src/core/WeatherProtocol.cpp
         src/core/StateService.h src/core/StateService.cpp
         src/core/RoutineService.h src/core/RoutineService.cpp
-        src/core/LockService.h src/core/LockService.cpp
+        src/core/LockService.h src/core/LockService.cpp src/core/LockServiceOverlay.cpp src/core/LockServiceAuth.cpp src/core/LockServiceBiometric.cpp src/core/LockServiceIdle.cpp
         src/core/FaceTemplates.h src/core/FaceTemplates.cpp
         src/core/FaceEngine.h src/core/FaceEngine.cpp
         src/core/FaceService.h src/core/FaceService.cpp

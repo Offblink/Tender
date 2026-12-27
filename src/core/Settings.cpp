@@ -449,6 +449,22 @@ void Settings::setHotkeyExplorer(const QString &value)
     emit hotkeyExplorerChanged();
 }
 
+QString Settings::hotkeyClipboard() const
+{
+    const QString v = m_settings.value(QStringLiteral("hotkey.clipboard"),
+                                       QStringLiteral("win+v")).toString();
+    return v == QStringLiteral("off") ? v : QStringLiteral("win+v");
+}
+
+void Settings::setHotkeyClipboard(const QString &value)
+{
+    const QString v = (value == QStringLiteral("off")) ? value : QStringLiteral("win+v");
+    if (hotkeyClipboard() == v)
+        return;
+    m_settings.setValue(QStringLiteral("hotkey.clipboard"), v);
+    emit hotkeyClipboardChanged();
+}
+
 QString Settings::fileManagerLastPath() const
 {
     return m_settings.value(QStringLiteral("fileManager.lastPath"), QString()).toString();

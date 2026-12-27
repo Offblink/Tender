@@ -28,6 +28,7 @@ public:
     static constexpr int KeyS = 0x53;
     static constexpr int KeyR = 0x52;
     static constexpr int KeyT = 0x54;
+    static constexpr int KeyV = 0x56;
     static constexpr int KeyN = 0x4E;
     static constexpr int KeyH = 0x48;
     static constexpr int KeyP = 0x50;
@@ -63,7 +64,7 @@ public:
                     bool taskMgrEnabled = false, bool settingsEnabled = false,
                     bool notificationsEnabled = false, bool mediaKeysEnabled = true,
                     bool explorerEnabled = false, bool captureEnabled = true,
-                    bool voiceEnabled = false);
+                    bool voiceEnabled = false, bool clipboardEnabled = false);
     /// True while Tender's voice HUD is listening: Esc cancels dictation.
     void setVoiceActive(bool active) { m_voiceActive = active; }
     /// True while a Tender lock surface (app lock overlay / idle lock screen)
@@ -121,6 +122,7 @@ private:
     bool m_explorerEnabled = false;
     bool m_captureEnabled = true;
     bool m_voiceEnabled = false;
+    bool m_clipboardEnabled = false;
     bool m_voiceActive = false;
     bool m_locked = false;
     bool m_windowSnapEnabled = false;
@@ -135,6 +137,7 @@ private:
     bool m_explorerKeyDown = false;
     bool m_settingsKeyDown = false;
     bool m_runKeyDown = false;
+    bool m_clipboardKeyDown = false;
     bool m_notificationsKeyDown = false;
     bool m_showDesktopKeyDown = false;
     bool m_snapshotKeyDown = false;

@@ -70,6 +70,7 @@ HotkeyState::Result HotkeyState::reset()
     m_explorerKeyDown = false;
     m_settingsKeyDown = false;
     m_runKeyDown = false;
+    m_clipboardKeyDown = false;
     m_notificationsKeyDown = false;
     m_showDesktopKeyDown = false;
     m_snapshotKeyDown = false;
@@ -110,7 +111,7 @@ HotkeyState::Result HotkeyState::reconcileModifiers(bool shiftPhysicallyDown,
 void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, bool runEnabled,
                              bool taskMgrEnabled, bool settingsEnabled, bool notificationsEnabled,
                              bool mediaKeysEnabled, bool explorerEnabled, bool captureEnabled,
-                             bool voiceEnabled)
+                             bool voiceEnabled, bool clipboardEnabled)
 {
     m_startEnabled = start;
     m_charmsEnabled = charms;
@@ -124,6 +125,7 @@ void HotkeyState::setEnabled(bool start, bool charms, bool winTab, bool altTab, 
     m_explorerEnabled = explorerEnabled;
     m_captureEnabled = captureEnabled;
     m_voiceEnabled = voiceEnabled;
+    m_clipboardEnabled = clipboardEnabled;
 }
 
 HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
@@ -199,7 +201,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
     }
 
     const bool winFeature = m_startEnabled || m_charmsEnabled || m_winTabEnabled || m_settingsEnabled
-        || m_notificationsEnabled || m_explorerEnabled || m_voiceEnabled;
+        || m_notificationsEnabled || m_explorerEnabled || m_voiceEnabled || m_clipboardEnabled;
 
     // PrtSc / Alt+PrtSc -> Tender Capture overlay. Win+Shift+S and Win+PrtSc
     // keep the native Windows behavior; Win/Ctrl/Shift combos fall through.
@@ -269,6 +271,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_explorerKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
+            m_clipboardKeyDown = false;
             m_notificationsKeyDown = false;
             m_showDesktopKeyDown = false;
             m_snapshotKeyDown = false;
@@ -294,6 +297,7 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_explorerKeyDown = false;
             m_settingsKeyDown = false;
             m_runKeyDown = false;
+            m_clipboardKeyDown = false;
             m_notificationsKeyDown = false;
             m_showDesktopKeyDown = false;
             m_snapshotKeyDown = false;
@@ -348,6 +352,8 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             m_settingsKeyDown = false;
         else if (vk == KeyR)
             m_runKeyDown = false;
+        else if (vk == KeyV)
+            m_clipboardKeyDown = false;
         else if (vk == KeyN)
             m_notificationsKeyDown = false;
         else if (vk == KeyH)
@@ -554,6 +560,23 @@ HotkeyState::Result HotkeyState::onKey(int vk, bool down, bool injected)
             }
         } else {
             m_explorerKeyDown = false;
+        }
+        return r;
+    }
+
+    // Win+V -> Tender clipboard history (handled, not forwarded).
+    if (m_winDown && !m_altDown && !m_ctrlDown && !m_shiftDown && vk == KeyV
+        && m_clipboardEnabled) {
+        r.swallow = true;
+        if (down) {
+            m_swallowUps.insert(KeyV);
+            if (!m_clipboardKeyDown) {
+                m_clipboardKeyDown = true;
+                m_winCombo = true;
+                r.action = QStringLiteral("clipboard");
+            }
+        } else {
+            m_clipboardKeyDown = false;
         }
         return r;
     }

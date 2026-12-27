@@ -48,9 +48,12 @@ public:
     /// hook passes it through and Windows applies native snapping to the
     /// current foreground window (used by Snap Assist for external windows).
     static bool synthesizeWinArrow(bool right);
+    /// Injects Ctrl+V tagged as synthetic input (clipboard history paste).
+    static bool synthesizeCtrlV();
 
 signals:
     void startTapped();
+    void clipboardTapped();
     void charmsTapped();
     void settingsTapped();
     void runTapped();

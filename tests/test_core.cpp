@@ -239,6 +239,7 @@ private slots:
     void hotkeyDisabledPassThrough();
     void hotkeyMediaKeys();
     void hotkeyWinE();
+    void hotkeyWinV();
     void hotkeyCtrlAlwaysPassThrough();
     void hotkeyResetClearsAllLatches();
     void hotkeyReconcileStuckModifiers();
@@ -1598,6 +1599,64 @@ void TestCore::hotkeyWinE()
     QVERIFY(r.swallow);
     QCOMPARE(r.action, QStringLiteral("explorer"));
     only.onKey(HotkeyState::KeyE, false, false);
+    only.onKey(HotkeyState::KeyLWin, false, false);
+}
+
+void TestCore::hotkeyWinV()
+{
+    HotkeyState st;
+    st.setEnabled(true, true, true, true, false, false, false, false, true, true, true, false, true);
+
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    auto r = st.onKey(HotkeyState::KeyV, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("clipboard"));
+    QVERIFY(r.inject.isEmpty());
+
+    // Auto-repeat while Win is held must not fire again.
+    r = st.onKey(HotkeyState::KeyV, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    r = st.onKey(HotkeyState::KeyV, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+
+    // Releasing Win after the combo must not also tap Start.
+    r = st.onKey(HotkeyState::KeyLWin, false, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(r.inject.isEmpty());
+
+    // Modified combo (Win+Shift+V) is not hijacked.
+    QVERIFY(st.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    QVERIFY(!st.onKey(HotkeyState::KeyLShift, true, false).swallow);
+    r = st.onKey(HotkeyState::KeyV, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+    st.onKey(HotkeyState::KeyV, false, false);
+    st.onKey(HotkeyState::KeyLShift, false, false);
+    st.onKey(HotkeyState::KeyLWin, false, false);
+
+    // Disabled: Win+V is forwarded to the OS (native clipboard history).
+    HotkeyState off;
+    off.setEnabled(true, true, true, true, false, false, false, false, true, true, true, false, false);
+    QVERIFY(off.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = off.onKey(HotkeyState::KeyV, true, false);
+    QVERIFY(r.swallow);
+    QVERIFY(r.action.isEmpty());
+    QVERIFY(!r.inject.isEmpty());
+
+    // Clipboard enabled with every other Win feature off: Win is still captured
+    // only to route Win+V, and Win+V fires.
+    HotkeyState only;
+    only.setEnabled(false, false, false, false, false, false, false, false, true, false, true, false, true);
+    QVERIFY(only.onKey(HotkeyState::KeyLWin, true, false).swallow);
+    r = only.onKey(HotkeyState::KeyV, true, false);
+    QVERIFY(r.swallow);
+    QCOMPARE(r.action, QStringLiteral("clipboard"));
+    only.onKey(HotkeyState::KeyV, false, false);
     only.onKey(HotkeyState::KeyLWin, false, false);
 }
 

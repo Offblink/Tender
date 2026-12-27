@@ -2,6 +2,7 @@
 #include "core/CaptureModel.h"
 #include "core/CaptureService.h"
 #include "core/CursorService.h"
+#include "core/ClipboardService.h"
 #include "core/MagnifierService.h"
 #include "shell/MagnifierItem.h"
 #include "core/CaptureWindowList.h"
@@ -315,6 +316,14 @@ int main(int argc, char **argv)
     QCommandLineOption quitAfterOpt(QStringLiteral("quit-after"),
                                     QStringLiteral("Quit after N ms (smoke tests)"),
                                     QStringLiteral("ms"));
+    QCommandLineOption showClipboardOpt(QStringLiteral("show-clipboard"),
+                                        QStringLiteral("Show Tender clipboard history on launch"));
+    QCommandLineOption clipboardProbeOpt(QStringLiteral("clipboard-probe"),
+                                         QStringLiteral("Write clipboard history JSON to a file and exit"),
+                                         QStringLiteral("file"));
+    QCommandLineOption clipboardCaptureOpt(
+        QStringLiteral("clipboard-capture"),
+        QStringLiteral("Capture the current system clipboard into Tender clipboard history and exit"));
     QCommandLineOption allowMultiOpt(QStringLiteral("allow-multiple"),
                                      QStringLiteral("Skip the single-instance guard"));
     QCommandLineOption grabWindowOpt(QStringLiteral("grab-window"),
@@ -617,6 +626,7 @@ int main(int argc, char **argv)
                        showRunOpt, runQueryOpt, runProbeOpt, runExecuteOpt,
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
+                       showClipboardOpt, clipboardProbeOpt, clipboardCaptureOpt,
                        pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
                        fileContextProbeOpt, folderAssocProbeOpt, applyFolderAssocOpt,
@@ -1508,6 +1518,17 @@ int main(int argc, char **argv)
         return writeJsonFile(parser.value(awayProbeOpt), root) ? 0 : 1;
     }
 
+    if (parser.isSet(clipboardProbeOpt) || parser.isSet(clipboardCaptureOpt)) {
+        Settings settings;
+        IconStore icons;
+        ClipboardService clipboard(&settings, &icons);
+        if (parser.isSet(clipboardCaptureOpt))
+            clipboard.captureCurrent(true);
+        if (parser.isSet(clipboardProbeOpt))
+            return writeJsonFile(parser.value(clipboardProbeOpt), clipboard.probeJson()) ? 0 : 1;
+        return 0;
+    }
+
     if (parser.isSet(usageProbeOpt))
         return UsageService::probeToFile(parser.value(usageProbeOpt)) ? 0 : 1;
     if (parser.isSet(faceProbeImageOpt)) {
@@ -1761,6 +1782,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
     engine.rootContext()->setContextProperty(QStringLiteral("Feel"), controller.feelService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Clipboard"), controller.clipboardService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
         AwayService *away = controller.awayService();
         auto syncHotspotBusy = [nearby, away, &systemStatus]() {
@@ -1812,7 +1834,7 @@ int main(int argc, char **argv)
             return 1;
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "ClipboardPanel", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -1886,6 +1908,8 @@ int main(int argc, char **argv)
 
         if (parser.isSet(showStartOpt))
             controller.showStart();
+        if (parser.isSet(showClipboardOpt))
+            controller.showClipboardPanel();
         if (parser.isSet(startCloseProbeOpt)) {
             const QString probeFile = parser.value(startCloseProbeOpt);
             QTimer::singleShot(900, &app, [&controller, &app, probeFile]() {

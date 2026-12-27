@@ -35,6 +35,7 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 - **壁纸（设置 → 扩展工具）**：允许动态壁纸（GIF 动图）与静态图片（PNG / JPG / BMP / TIFF）做桌面壁纸，挂在图标层与系统壁纸层之间（D3D11 + DirectComposition），图标照常显示点击；支持在预览上拖出裁切选区、整图居中铺满、停止后恢复原壁纸。选择图片作为壁纸时，Tender 会把图片复制到 `%APPDATA%\Tender\dyn-wallpaper\` 并由副本渲染，原图片不会被占用，可自由移动 / 删除 / 重命名；旧配置启动时自动迁移为副本。
 - **文件解锁**：文件操作因占用冲突（移动 / 删除 / 重命名）时自动弹出解锁窗口，扫描占用进程（Restart Manager + 句柄表），支持强制删除 / 重命名 / 移动到；先请求占用窗口正常关闭，仍占用则结束进程；无法结束时请求管理员权限排入重启队列。
 - **凤辣子 · 使用时长统计（开始屏卡片 / 设置 → 扩展工具）**：原生移植 feng-lazi 前台应用使用时长统计，1 秒粒度按 exe 完整路径累计连续使用段（精确起止时刻、跨午夜拆分、亚秒余量累计、暂停/继续），排除桌面、任务栏、锁屏、系统外壳与 Tender 自身；使用时段（24 小时甘特图）、各应用占比、近 7 天三页统计；数据保存于 `%APPDATA%\Tender\usage.db`（SQLite，与旧凤辣子同 schema），首次启动自动从 `%LOCALAPPDATA%\UsageTrackerV4\usage.db`（或 V5 / 经典版最新库）只读导入，源库不动；开关与暂停状态在统计页控制。
+- **剪贴板历史（Win+V）**：接管 Win+V 打开 Tender 自绘剪贴板历史面板（默认开启，可在设置 → 热键与切换器关闭）；记录文本、图片与文件列表，文件项显示路径与对应图标、图片文件以缩略图作为图标，图片项显示缩略图与尺寸；支持 ↑/↓ 选择、Enter 粘贴、Del 删除单条、Esc 关闭与清空全部。选择条目会把它写回系统剪贴板、恢复原前台窗口并注入 Ctrl+V。历史保存于 `%APPDATA%\Tender\clipboard`（最多 40 条，图片另存 PNG），尊重 `ExcludeClipboardContentFromMonitorProcessing` 与 `CanIncludeInClipboardHistory` 剪贴板格式（密码管理器等可要求不记录）。
 - **主题与设置**：`system` / `light` / `dark` 主题、20 色强调色、减少动效、热键/切换器/任务栏/自启开关、设置页与组件画廊。
 - **键盘钩子**：`WH_KEYBOARD_LL` 拦截 Win/Alt，需要系统组合时用 `SendInput` 转发；各开关可在设置页关闭恢复原生行为。
 - **音量 / 静音键接管**：拦截键盘音量 + / 音量 − / 静音键，不再弹出 Windows 原生 OSD；音量键调整系统音量 2% 并弹出 Tender 音量卡片，静音键直接切换（任务栏音量图标立即变化，不弹卡片）。设置页「热键与切换器」可关闭（`hotkey.mediaKeys`）。亮度键在部分笔记本上走 ACPI / HID 系统通道（不经过键盘钩子），无法在用户态拦截，仍由 Windows 原生处理。
@@ -87,6 +88,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `--battery-probe <file>` / `--battery-simulate <percent>` / `--restore-battery-notification` | 低电量状态探针 / 模拟电量 / 恢复系统电池通知 |
 | `--nearby-probe <file>` / `--away-probe <file>` | 输出附近传输 / 离开一下状态 JSON 后退出 |
 | `--show-notification-center` | 启动时显示 Win+N 通知历史面板 |
+| `--show-clipboard` / `--clipboard-capture` / `--clipboard-probe <file>` | 显示剪贴板历史面板 / 把当前系统剪贴板收进历史（探针）/ 输出剪贴板历史 JSON（探针） |
 | `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` / `--usage-probe <file>` | 写出通知 / 系统状态 / 天气 / 使用时长 JSON 后退出 |
 | `--search-probe <file> --search-query <q>` | 通过 Everything 搜索并写出 JSON 后退出 |
 | `--lock-preview [--lock-preview-name <name>]` / `--lock-test <exe>` | 显示应用锁遮罩预览 / 模拟被锁程序 |
@@ -107,6 +109,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `taskbar.mode` | `native` | `native` / `metro`（启用替代任务栏） |
 | `accent` / `theme.mode` | `cobalt` / `system` | 20 色强调色；主题 `system` / `light` / `dark` |
 | `hotkey.start` / `hotkey.charms` / `hotkey.settings` / `hotkey.notifications` / `hotkey.run` / `hotkey.taskmgr` | `win` / `win+c` / `win+s` / `win+n` / `win+r` / `win+t` | 设为 `off` 放行原生行为 |
+| `hotkey.clipboard` | `win+v` | 接管 Win+V 打开 Tender 剪贴板历史；设为 `off` 恢复系统 Win+V 且停止记录 |
 | `hotkey.mediaKeys` | `true` | 接管音量 +/− 与静音键（Tender 卡片，不弹原生 OSD） |
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |

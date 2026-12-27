@@ -71,6 +71,7 @@ HotkeyHook::HotkeyHook(Settings *settings, QObject *parent)
     connect(m_settings, &Settings::switcherWinTabChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::mediaKeysEnabledChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::hotkeyExplorerChanged, this, &HotkeyHook::updateEnabled);
+    connect(m_settings, &Settings::hotkeyClipboardChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::captureChanged, this, &HotkeyHook::updateEnabled);
     connect(m_settings, &Settings::voiceChanged, this, &HotkeyHook::updateEnabled);
 }
@@ -107,7 +108,8 @@ void HotkeyHook::updateEnabled()
                            m_settings->mediaKeysEnabled(),
                            m_settings->hotkeyExplorer() == QStringLiteral("win+e"),
                            m_settings->capturePrtsc(),
-                           m_settings->voiceWinH());
+                           m_settings->voiceWinH(),
+                           m_settings->hotkeyClipboard() == QStringLiteral("win+v"));
     }
     applyInjections(releases);
     if (!resetAction.isEmpty()) {
@@ -256,6 +258,15 @@ bool HotkeyHook::synthesizeWinArrow(bool right)
     const bool arrowUp = sendTaggedKey(arrow, false);
     const bool winUp = sendTaggedKey(HotkeyState::KeyLWin, false);
     return winDown && arrowDown && arrowUp && winUp;
+}
+
+bool HotkeyHook::synthesizeCtrlV()
+{
+    const bool ctrlDown = sendTaggedKey(HotkeyState::KeyLControl, true);
+    const bool vDown = sendTaggedKey(HotkeyState::KeyV, true);
+    const bool vUp = sendTaggedKey(HotkeyState::KeyV, false);
+    const bool ctrlUp = sendTaggedKey(HotkeyState::KeyLControl, false);
+    return ctrlDown && vDown && vUp && ctrlUp;
 }
 
 void HotkeyHook::applyInjections(const QVector<HotkeyState::Inject> &injects)
@@ -518,6 +529,8 @@ void HotkeyHook::dispatchAction(const QString &action)
     }
     if (action == QStringLiteral("start"))
         emit startTapped();
+    else if (action == QStringLiteral("clipboard"))
+        emit clipboardTapped();
     else if (action == QStringLiteral("charms"))
         emit charmsTapped();
     else if (action == QStringLiteral("settings"))

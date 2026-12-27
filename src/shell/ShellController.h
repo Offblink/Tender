@@ -33,6 +33,7 @@ class QSystemTrayIcon;
 class Settings;
 class AppRegistry;
 class WindowTracker;
+class ClipboardService;
 class HotkeyHook;
 class AppBar;
 class EverythingSearch;
@@ -155,6 +156,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
     Q_PROPERTY(QString fileWindowTitle READ fileWindowTitle NOTIFY fileWindowTitleChanged)
     Q_PROPERTY(bool hotkeyExplorerEnabled READ hotkeyExplorerEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool hotkeyClipboardEnabled READ hotkeyClipboardEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool folderHandlerEnabled READ folderHandlerEnabled NOTIFY assocChanged)
     Q_PROPERTY(bool redirectWindowsEnabled READ redirectWindowsEnabled NOTIFY assocChanged)
     Q_PROPERTY(bool takeoverFileDialogsEnabled READ takeoverFileDialogsEnabled NOTIFY dialogTakeoverChanged)
@@ -304,6 +306,13 @@ public:
     Q_INVOKABLE void seedDemoTransfer();
     QString fileWindowTitle() const;
     bool hotkeyExplorerEnabled() const;
+    bool hotkeyClipboardEnabled() const;
+    ClipboardService *clipboardService() const { return m_clipboard; }
+    void showClipboardPanel();
+    Q_INVOKABLE void toggleClipboardPanel();
+    Q_INVOKABLE void closeClipboardPanel();
+    Q_INVOKABLE void finishHideClipboardPanel();
+    Q_INVOKABLE void pasteClipboardItem(const QString &id);
     Q_INVOKABLE void openFileWindow(const QString &path = QString(), const QString &select = QString());
     Q_INVOKABLE void closeFileWindow(QObject *window = nullptr);
     Q_INVOKABLE void finishCloseFileWindow(QObject *window = nullptr);
@@ -315,6 +324,7 @@ public:
     QQuickWindow *findQmlWindow(const QString &objectName) const;
     bool filterNativeMessage(void *message, qintptr *result);
     Q_INVOKABLE void setHotkeyExplorerEnabled(bool value);
+    Q_INVOKABLE void setHotkeyClipboardEnabled(bool value);
     Q_INVOKABLE void setFolderHandlerEnabled(bool enabled);
     Q_INVOKABLE void setRedirectWindowsEnabled(bool enabled);
     Q_INVOKABLE void setTakeoverFileDialogsEnabled(bool enabled);
@@ -670,6 +680,7 @@ private:
     void discardTransferResults();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
+    void hideClipboardPanelInternal(bool restoreForeground);
     void closePageInternal(bool restoreForeground);
     void dismissTransientSurfaces();
     void updateLockWindowState();
@@ -761,6 +772,7 @@ private:
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
     FeelService *m_feel = nullptr;
+    ClipboardService *m_clipboard = nullptr;
     QQuickWindow *m_feelWindow = nullptr;
     quintptr m_feelWindowHwnd = 0;
     QRect m_feelNormalGeometry;
@@ -819,6 +831,9 @@ private:
     QQuickWindow *m_notifyWindow = nullptr;
     QQuickWindow *m_notificationCenterWindow = nullptr;
     QQuickWindow *m_runWindow = nullptr;
+    QQuickWindow *m_clipboardWindow = nullptr;
+    bool m_clipboardHadFocus = false;
+    bool m_clipboardPasting = false;
     QQuickWindow *m_unlockWindow = nullptr;
     QPoint m_unlockSavedPos;
     bool m_unlockHasSavedPos = false;

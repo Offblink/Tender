@@ -17,6 +17,7 @@ class Settings : public QObject
     Q_PROPERTY(QString hotkeySettings READ hotkeySettings WRITE setHotkeySettings NOTIFY hotkeySettingsChanged)
     Q_PROPERTY(QString hotkeyNotifications READ hotkeyNotifications WRITE setHotkeyNotifications NOTIFY hotkeyNotificationsChanged)
     Q_PROPERTY(QString hotkeyExplorer READ hotkeyExplorer WRITE setHotkeyExplorer NOTIFY hotkeyExplorerChanged)
+    Q_PROPERTY(QString hotkeyClipboard READ hotkeyClipboard WRITE setHotkeyClipboard NOTIFY hotkeyClipboardChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled WRITE setMediaKeysEnabled NOTIFY mediaKeysEnabledChanged)
     Q_PROPERTY(QString taskbarMode READ taskbarMode WRITE setTaskbarMode NOTIFY taskbarModeChanged)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
@@ -67,6 +68,8 @@ public:
     void setHotkeyTaskMgr(const QString &value);
     QString hotkeyExplorer() const;
     void setHotkeyExplorer(const QString &value);
+    QString hotkeyClipboard() const;
+    void setHotkeyClipboard(const QString &value);
     QString fileManagerLastPath() const;
     void setFileManagerLastPath(const QString &value);
     QString fileManagerLastPickerDir() const;
@@ -294,6 +297,7 @@ signals:
     void hotkeyRunChanged();
     void hotkeyTaskMgrChanged();
     void hotkeyExplorerChanged();
+    void hotkeyClipboardChanged();
     void mediaKeysEnabledChanged();
     void taskbarModeChanged();
     void autostartChanged();

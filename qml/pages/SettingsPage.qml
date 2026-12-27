@@ -549,6 +549,11 @@ Rectangle {
                 onToggled: (c) => App.setHotkeyExplorerEnabled(c)
             }
             ToggleRow {
+                label: "Win+V 打开 Tender 剪贴板历史"
+                checked: App.hotkeyClipboardEnabled
+                onToggled: (c) => App.setHotkeyClipboardEnabled(c)
+            }
+            ToggleRow {
                 label: "接管音量 / 静音键"
                 checked: App.mediaKeysEnabled
                 onToggled: (c) => App.setMediaKeysEnabled(c)
