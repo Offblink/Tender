@@ -1633,13 +1633,39 @@ int ShellController::desktopSafeBottom() const
 void ShellController::rememberForeground()
 {
     const HWND fg = GetForegroundWindow();
-    if (fg && IsWindow(fg) && !winutil::isWindowOurs(fg))
+    if (!fg || !IsWindow(fg)) {
+        m_prevForeground = nullptr;
+        return;
+    }
+    // Focus on the desktop (Tender's own desktop layer, or the native shell /
+    // desktop when the layer is off) means there is no app window to return
+    // to. Drop any stale app remembered earlier, otherwise closing the start
+    // screen while all windows are minimized would SW_RESTORE that old window
+    // (and show it maximized again if it was maximized before).
+    const HWND ownDesktop = m_desktopWindow
+        ? reinterpret_cast<HWND>(m_desktopWindow->winId()) : nullptr;
+    const QString cls = winutil::windowClass(fg);
+    const bool desktopShell = fg == ownDesktop || fg == GetDesktopWindow()
+        || fg == GetShellWindow()
+        || cls == QStringLiteral("Progman") || cls == QStringLiteral("WorkerW")
+        || cls == QStringLiteral("Shell_TrayWnd")
+        || cls == QStringLiteral("Shell_SecondaryTrayWnd");
+    if (desktopShell) {
+        m_prevForeground = nullptr;
+        return;
+    }
+    if (!winutil::isWindowOurs(fg))
         m_prevForeground = fg;
 }
 
 void ShellController::restorePreviousForeground()
 {
     if (!m_prevForeground || !IsWindow(m_prevForeground))
+        return;
+    // A window minimized since it was remembered (e.g. Show Desktop ran while
+    // the Tender surface was open) must stay minimized: SW_RESTORE would pop
+    // it back, maximized if that was its pre-minimize state.
+    if (IsIconic(m_prevForeground))
         return;
     const HWND fg = GetForegroundWindow();
     if (!fg || winutil::isWindowOurs(fg))
