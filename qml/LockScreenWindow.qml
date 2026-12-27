@@ -140,21 +140,32 @@ Window {
         hoverEnabled: true
         cursorShape: win.revealed ? Qt.ArrowCursor : Qt.PointingHandCursor
         property real pressY: 0
+        property bool swiped: false
         onPressed: function(mouse) {
             pressY = mouse.y
+            swiped = false
             if (Lock.overlayStage === "pin")
                 Lock.reassertOverlayFocus()
         }
         onReleased: function(mouse) {
             // Swipe up on the cover reveals the unlock panel (mouse drag or
             // touch); swiping down on the revealed panel is the reverse action
-            // and goes back to the quiet cover page.
-            if (!win.revealed && (pressY - mouse.y) > 48)
-                Lock.revealLockScreen()
-            else if (win.revealed && (mouse.y - pressY) > 48)
-                Lock.collapseLockScreen()
+            // and goes back to the quiet cover page. MouseArea still emits
+            // clicked after a drag, so remember the swipe and let onClicked
+            // ignore the release (otherwise a swipe-down collapse would be
+            // immediately undone by onClicked revealing the panel again).
+            var dy = mouse.y - pressY
+            if (Math.abs(dy) > 48) {
+                swiped = true
+                if (!win.revealed && dy < 0)
+                    Lock.revealLockScreen()
+                else if (win.revealed && dy > 0)
+                    Lock.collapseLockScreen()
+            }
         }
         onClicked: {
+            if (swiped)
+                return
             if (!win.revealed)
                 Lock.revealLockScreen()
         }
