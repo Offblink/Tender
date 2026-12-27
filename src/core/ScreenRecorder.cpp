@@ -1,5 +1,7 @@
 #include "core/ScreenRecorder.h"
 
+#include "core/CaptureLog.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -1539,6 +1541,8 @@ struct ScreenRecorder::Impl {
                 break;
             if (req.hwnd != 0 && !::IsWindow(reinterpret_cast<HWND>(static_cast<uintptr_t>(req.hwnd)))) {
                 // Target window was destroyed: stop and keep what was recorded.
+                CaptureLog::write(QStringLiteral("录屏目标窗口已关闭（hwnd=%1），自动结束并保存")
+                                      .arg(req.hwnd));
                 stopRequested.store(true);
                 break;
             }
@@ -1630,6 +1634,10 @@ struct ScreenRecorder::Impl {
             return;
         }
         finishInit(true);
+        CaptureLog::write(QStringLiteral("ScreenRecorder 线程开始：path=%1 out=%2x%3 fps=%4 useTemp=%5")
+                              .arg(req.outputPath)
+                              .arg(outW).arg(outH).arg(fps)
+                              .arg(req.useTemp ? 1 : 0));
 
         bool finalOk = false;
         try {
@@ -1641,10 +1649,19 @@ struct ScreenRecorder::Impl {
         }
         cleanupAll();
         if (!finalOk) {
+            CaptureLog::write(QStringLiteral("录制线程失败：%1 | discard=%2 stop=%3")
+                                  .arg(lastError())
+                                  .arg(discardRequested.load() ? 1 : 0)
+                                  .arg(stopRequested.load() ? 1 : 0));
             removeWriteFile();
         } else {
             const QFileInfo fi(req.outputPath);
             fileSizeAtomic.store(fi.exists() ? fi.size() : 0);
+            CaptureLog::write(QStringLiteral("ScreenRecorder 线程完成：path=%1 duration=%2ms frames=%3 size=%4")
+                                  .arg(req.outputPath,
+                                       QString::number(elapsedMsAtomic.load()),
+                                       QString::number(framesAtomic.load()),
+                                       QString::number(fileSizeAtomic.load())));
         }
         try {
             winrt::uninit_apartment();

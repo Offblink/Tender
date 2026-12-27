@@ -1,5 +1,6 @@
 #include "core/CaptureService.h"
 
+#include "core/CaptureLog.h"
 #include "core/OcrService.h"
 #include "core/ScreenRecorder.h"
 #include "core/SelectionGeometry.h"
@@ -150,11 +151,14 @@ void CaptureService::shutdown()
     if (m_ocr)
         m_ocr->cancel();
     if (m_recorder && m_recorder->recording()) {
+        CaptureLog::write(QStringLiteral("shutdown：丢弃正在进行的录屏 path=%1 state=%2")
+                              .arg(m_recordingPath, m_state));
         m_discarding = true;
         m_recorder->discard();
         m_discarding = false;
     }
     if (m_state != QStringLiteral("idle")) {
+        CaptureLog::write(QStringLiteral("shutdown：关闭捕获会话 state=%1").arg(m_state));
         m_state = QStringLiteral("idle");
         emit stateChanged();
         emit overlayHideRequested();
@@ -499,6 +503,8 @@ void CaptureService::abortCapture()
     m_countdownValue = 0;
     m_elapsedTimer.stop();
     if (m_recorder && m_recorder->recording()) {
+        CaptureLog::write(QStringLiteral("abortCapture：丢弃录屏 path=%1 state=%2")
+                              .arg(m_recordingPath, m_state));
         m_discarding = true;
         m_recorder->discard();
         m_discarding = false;
@@ -507,6 +513,7 @@ void CaptureService::abortCapture()
         m_ocr->cancel();
     m_recorderRunning = false;
     m_recordingNested = false;
+    m_recLockSuspended = false;
     m_ocrBusy = false;
     m_selection = QRect();
     m_selDragActive = false;
@@ -578,6 +585,8 @@ void CaptureService::escape()
     } else if (m_state == QStringLiteral("countdown")) {
         cancelCountdown();
     } else if (m_state == QStringLiteral("recording")) {
+        CaptureLog::write(QStringLiteral("Esc：录制中触发放弃（路径：CaptureService::escape）path=%1")
+                              .arg(m_recordingPath));
         discardRecording();
     } else if (m_state == QStringLiteral("scrolling")) {
         abortCapture();
@@ -1607,6 +1616,7 @@ void CaptureService::cancelCountdown()
 {
     if (m_state != QStringLiteral("countdown"))
         return;
+    CaptureLog::write(QStringLiteral("用户取消录屏倒计时"));
     m_countdownTimer.stop();
     m_countdownValue = 0;
     emit countdownChanged();
@@ -1615,8 +1625,11 @@ void CaptureService::cancelCountdown()
 
 void CaptureService::startRecording()
 {
-    if (!hasSelection())
+    if (!hasSelection()) {
+        CaptureLog::write(QStringLiteral("startRecording：无有效选区，中止"));
+        abortCapture();
         return;
+    }
     QString dir = m_settings ? m_settings->captureRecordDir() : QString();
     if (dir.trimmed().isEmpty())
         dir = QDir(QDir::homePath()).filePath(QStringLiteral("Videos/Captures"));
@@ -1640,6 +1653,7 @@ void CaptureService::startRecording()
     m_recElapsedMs = 0;
     m_recError.clear();
     m_discarding = false;
+    m_recLockSuspended = false;
     m_recordingPath = path;
     m_recordingNested = false;
     m_recSelection = m_selection;
@@ -1649,9 +1663,16 @@ void CaptureService::startRecording()
 
     QString error;
     if (!m_recorder->begin(request, &error)) {
+        CaptureLog::write(QStringLiteral("录屏启动失败：%1 | path=%2 rect=%3,%4,%5x%6 hwnd=%7 fps=%8 mic=%9 sys=%10")
+                              .arg(error, path)
+                              .arg(request.rect.x()).arg(request.rect.y())
+                              .arg(request.rect.width()).arg(request.rect.height())
+                              .arg(request.hwnd).arg(request.fps)
+                              .arg(request.mic ? 1 : 0).arg(request.systemAudio ? 1 : 0));
         m_recError = QStringLiteral("录屏初始化失败：%1").arg(error);
         setError(m_recError);
         emit recordingChanged();
+        showToast(m_recError, QString(), QString(), true);
         abortCapture();
         return;
     }
@@ -1663,6 +1684,13 @@ void CaptureService::startRecording()
         m_recSystemAudioOn = false;
     m_recorderRunning = true;
     m_elapsedTimer.start();
+    CaptureLog::write(QStringLiteral("录屏开始：path=%1 rect=%2,%3,%4x%5 hwnd=%6 fps=%7 mic=%8/%9 sys=%10/%11")
+                          .arg(path)
+                          .arg(request.rect.x()).arg(request.rect.y())
+                          .arg(request.rect.width()).arg(request.rect.height())
+                          .arg(request.hwnd).arg(request.fps)
+                          .arg(request.mic ? 1 : 0).arg(m_recMicAvailable ? 1 : 0)
+                          .arg(request.systemAudio ? 1 : 0).arg(m_recSystemAudioAvailable ? 1 : 0));
     setState(QStringLiteral("recording"));
     emit recordingChanged();
 }
@@ -1682,9 +1710,13 @@ void CaptureService::onRecorderFinished(bool ok, const QString &path)
 {
     m_elapsedTimer.stop();
     m_recorderRunning = false;
+    m_recLockSuspended = false;
     if (m_recordingNested) {
         // Recorder stopped while a nested capture/OCR session is open: keep
         // the nested session as a normal standalone capture.
+        CaptureLog::write(QStringLiteral("录屏在嵌套捕获期间结束：ok=%1 error=%2 state=%3")
+                              .arg(ok ? 1 : 0)
+                              .arg(m_recorder ? m_recorder->lastError() : QString(), m_state));
         m_recordingNested = false;
         emit recordingChanged();
         return;
@@ -1692,11 +1724,13 @@ void CaptureService::onRecorderFinished(bool ok, const QString &path)
     const bool discarding = m_discarding;
     m_discarding = false;
     const QString error = m_recorder ? m_recorder->lastError() : QString();
+    const QVariantMap stats = m_recorder ? m_recorder->stats() : QVariantMap();
     if (m_state == QStringLiteral("recording")) {
         setState(QStringLiteral("idle"));
         emit overlayHideRequested();
     }
     if (discarding) {
+        CaptureLog::write(QStringLiteral("录屏已放弃（未保存）：path=%1").arg(m_recordingPath));
         m_selection = QRect();
         emit selectionChanged();
         emit recordingChanged();
@@ -1704,12 +1738,22 @@ void CaptureService::onRecorderFinished(bool ok, const QString &path)
     }
     if (ok) {
         m_recordingPath = path;
+        CaptureLog::write(QStringLiteral("录屏结束并保存：path=%1 duration=%2ms frames=%3 size=%4")
+                              .arg(path,
+                                   QString::number(stats.value(QStringLiteral("durationMs")).toLongLong()),
+                                   QString::number(stats.value(QStringLiteral("frames")).toLongLong()),
+                                   QString::number(QFileInfo(path).size())));
         showToast(QStringLiteral("录屏已保存"),
                   QFileInfo(path).absolutePath(), QFileInfo(path).fileName(), false);
-    } else if (!error.isEmpty()) {
-        m_recError = error;
-        setError(error);
-        showToast(QStringLiteral("录屏失败：%1").arg(error), QString(), QString(), true);
+    } else {
+        const QString reason = error.isEmpty() ? QStringLiteral("未知错误") : error;
+        CaptureLog::write(QStringLiteral("录屏失败：%1 | path=%2 duration=%3ms frames=%4")
+                              .arg(reason, m_recordingPath,
+                                   QString::number(stats.value(QStringLiteral("durationMs")).toLongLong()),
+                                   QString::number(stats.value(QStringLiteral("frames")).toLongLong())));
+        m_recError = reason;
+        setError(reason);
+        showToast(QStringLiteral("录屏失败：%1").arg(reason), QString(), QString(), true);
     }
     m_selection = QRect();
     m_model.clear();
@@ -1729,8 +1773,11 @@ void CaptureService::togglePauseRecording()
     m_recPaused = !m_recPaused;
     if (m_recPaused)
         m_recorder->pause();
-    else
+    else if (!m_recLockSuspended)
         m_recorder->resume();
+    CaptureLog::write(QStringLiteral("用户%1录屏（锁屏挂起=%2）")
+                          .arg(m_recPaused ? QStringLiteral("暂停") : QStringLiteral("继续"))
+                          .arg(m_recLockSuspended ? 1 : 0));
     emit recordingChanged();
 }
 
@@ -1738,6 +1785,7 @@ void CaptureService::stopRecording()
 {
     if (m_state != QStringLiteral("recording") || !m_recorder)
         return;
+    CaptureLog::write(QStringLiteral("用户结束录屏 path=%1").arg(m_recordingPath));
     m_elapsedTimer.stop();
     m_recElapsedMs = m_recorder->elapsedMs();
     m_recorder->stop(); // emits finished synchronously -> onRecorderFinished
@@ -1747,9 +1795,53 @@ void CaptureService::discardRecording()
 {
     if (m_state != QStringLiteral("recording") || !m_recorder)
         return;
+    CaptureLog::write(QStringLiteral("用户放弃录屏 path=%1").arg(m_recordingPath));
     m_elapsedTimer.stop();
     m_discarding = true;
     m_recorder->discard();
+}
+
+void CaptureService::handleLockState(bool locked)
+{
+    if (locked) {
+        // A lock surface appearing must never destroy an active recording:
+        // return from a nested screenshot/OCR capture first, then keep the
+        // recorder session alive and simply pause its timeline while locked.
+        if (m_recordingNested) {
+            CaptureLog::write(QStringLiteral("锁屏出现：从嵌套捕获退回录屏 path=%1")
+                                  .arg(m_recordingPath));
+            returnToRecordingFromNested();
+        }
+        if (m_state == QStringLiteral("recording") && m_recorder && m_recorder->recording()) {
+            if (!m_recLockSuspended) {
+                m_recLockSuspended = true;
+                if (!m_recPaused)
+                    m_recorder->pause();
+                CaptureLog::write(QStringLiteral("锁屏出现：暂停录屏并保留会话 path=%1 userPaused=%2")
+                                      .arg(m_recordingPath).arg(m_recPaused ? 1 : 0));
+            }
+            return;
+        }
+        if (m_state != QStringLiteral("idle")) {
+            CaptureLog::write(QStringLiteral("锁屏出现：中止非录屏捕获会话 state=%1").arg(m_state));
+            abortCapture();
+        }
+        return;
+    }
+    if (!m_recLockSuspended)
+        return;
+    m_recLockSuspended = false;
+    if (m_state == QStringLiteral("recording") && m_recorder && m_recorder->recording()) {
+        if (!m_recPaused)
+            m_recorder->resume();
+        CaptureLog::write(QStringLiteral("锁屏解除：恢复录屏 path=%1 userPaused=%2")
+                              .arg(m_recordingPath).arg(m_recPaused ? 1 : 0));
+    } else {
+        CaptureLog::write(QStringLiteral("锁屏解除：录屏会话已不存在 state=%1 running=%2 path=%3")
+                              .arg(m_state)
+                              .arg(m_recorder && m_recorder->recording() ? 1 : 0)
+                              .arg(m_recordingPath));
+    }
 }
 
 void CaptureService::toggleMic()
@@ -1758,6 +1850,8 @@ void CaptureService::toggleMic()
         return;
     m_recMicOn = !m_recMicOn;
     m_recorder->setMicEnabled(m_recMicOn);
+    if (m_settings)
+        m_settings->setCaptureRecordMic(m_recMicOn);
     emit recordingChanged();
 }
 
@@ -1778,6 +1872,8 @@ void CaptureService::setMicEnabled(bool enabled)
         return;
     m_recMicOn = enabled;
     m_recorder->setMicEnabled(enabled);
+    if (m_settings)
+        m_settings->setCaptureRecordMic(enabled);
     emit recordingChanged();
 }
 
@@ -1810,6 +1906,8 @@ void CaptureService::beginNestedCapture(const QString &mode)
 {
     if (m_state != QStringLiteral("recording") || m_recordingNested)
         return;
+    CaptureLog::write(QStringLiteral("录屏中进入嵌套捕获 mode=%1 path=%2")
+                          .arg(mode, m_recordingPath));
     m_recordingNested = true;
 
     clearSessionImages();

@@ -228,6 +228,11 @@ public:
     // Scrolling capture (long screenshot)
     Q_INVOKABLE void stopScrollCapture();
 
+    /// Called when a Tender lock surface (idle lock screen or app-lock
+    /// overlay) appears/disappears. An active recording is paused for the
+    /// locked period and resumed on unlock instead of being discarded.
+    void handleLockState(bool locked);
+
     // CLI probe helpers
     bool hasActiveOverlay() const { return m_state != QStringLiteral("idle"); }
     Q_INVOKABLE void debugPreviewSetup(const QString &state, double x, double y, double w,
@@ -369,6 +374,7 @@ private:
     // session runs in the same overlays (nested capture).
     bool m_recordingNested = false;
     bool m_recorderRunning = false;
+    bool m_recLockSuspended = false;
     QRect m_recSelection;
     bool m_recWindowSelection = false;
     quintptr m_recSelectedHwnd = 0;

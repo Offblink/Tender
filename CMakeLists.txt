@@ -138,6 +138,8 @@ set(APP_SOURCES
     src/core/ScrollCapture.cpp
     src/core/OcrService.h
     src/core/OcrService.cpp
+    src/core/CaptureLog.h
+    src/core/CaptureLog.cpp
     src/core/ScreenRecorder.h
     src/core/ScreenRecorder.cpp
     src/core/CaptureService.h

@@ -14,6 +14,7 @@
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
 #include "core/UsageService.h"
+#include "core/CaptureLog.h"
 #include "core/CaptureService.h"
 #include "core/CursorService.h"
 #include "core/MagnifierService.h"
@@ -1473,6 +1474,37 @@ void ShellController::endCaptureBarDrag()
     QQuickWindow *win = m_captureOverlays.value(m_capture->primaryScreenIndex());
     if (win && win->isVisible())
         m_capture->setRecordBarPos(QPoint(win->x(), win->y()));
+}
+
+void ShellController::hideCaptureWindowsForLock()
+{
+    // Lock surfaces must cover the capture control bar without ending the
+    // recording; the overlays and frame borders come back on unlock.
+    for (QQuickWindow *win : m_captureOverlays) {
+        if (win && win->isVisible())
+            win->hide();
+    }
+    for (QQuickWindow *win : m_captureFrames) {
+        if (win && win->isVisible())
+            win->hide();
+    }
+}
+
+void ShellController::showCaptureWindowsAfterLock()
+{
+    if (!m_capture || m_capture->state() != QStringLiteral("recording")
+        || !m_capture->hasSelection())
+        return;
+    const int activeIndex = m_capture->primaryScreenIndex();
+    if (QQuickWindow *bar = m_captureOverlays.value(activeIndex)) {
+        if (!bar->isVisible())
+            bar->show();
+        bar->raise();
+        const HWND hwnd = reinterpret_cast<HWND>(bar->winId());
+        if (hwnd)
+            SetWindowDisplayAffinity(hwnd, 0x11); // WDA_EXCLUDEFROMCAPTURE
+    }
+    updateCaptureFrameWindows();
 }
 
 void ShellController::updateCaptureWindowExclusions()
@@ -7747,8 +7779,15 @@ void ShellController::updateLockWindowState()
     if (locked) {
         if (m_magnifier)
             m_magnifier->cancel();
-        if (m_capture)
-            m_capture->abortCapture();
+        if (m_capture) {
+            CaptureLog::write(QStringLiteral("锁屏状态=locked idleLock=%1 appLock=%2 captureState=%3 recorderRunning=%4")
+                                  .arg(m_lock->idleLockVisible() ? 1 : 0)
+                                  .arg(m_lock->overlayVisible() ? 1 : 0)
+                                  .arg(m_capture->state())
+                                  .arg(m_capture->recorderRunning() ? 1 : 0));
+            m_capture->handleLockState(true);
+        }
+        hideCaptureWindowsForLock();
         if (m_startWindow && m_startWindow->isVisible())
             m_startWindow->hide();
         if (m_pageWindow && m_pageWindow->isVisible()) {
@@ -7811,6 +7850,13 @@ void ShellController::updateLockWindowState()
         return;
     }
     // Restore taskbar according to mode / fullscreen state when the lock is released.
+    if (m_capture) {
+        CaptureLog::write(QStringLiteral("锁屏状态=unlocked captureState=%1 recorderRunning=%2")
+                              .arg(m_capture->state())
+                              .arg(m_capture->recorderRunning() ? 1 : 0));
+        m_capture->handleLockState(false);
+    }
+    showCaptureWindowsAfterLock();
     applyTaskbarMode();
 }
 
