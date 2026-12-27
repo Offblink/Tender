@@ -294,21 +294,59 @@ Window {
                                         spacing: 8
                                         width: contentColumn.width - 8
 
-                                        Rectangle {
+                                        Item {
                                             width: 28
                                             height: 28
-                                            radius: Expressive.shapeSm
-                                            color: Expressive.surfaceContainerHigh
-                                            clip: true
 
-                                            Image {
+                                            Rectangle {
                                                 anchors.fill: parent
-                                                source: fileRow.modelData.iconKey
-                                                    ? "image://icon/" + fileRow.modelData.iconKey : ""
-                                                fillMode: Image.PreserveAspectFit
-                                                sourceSize.width: 82
-                                                sourceSize.height: 82
-                                                asynchronous: true
+                                                radius: Expressive.shapeSm
+                                                color: Expressive.surfaceContainerHigh
+                                                clip: true
+
+                                                Image {
+                                                    id: fileIconImg
+                                                    anchors.fill: parent
+                                                    visible: !!fileRow.modelData.iconKey
+                                                        && fileRow.modelData.iconKey.length > 0
+                                                        && status !== Image.Error
+                                                    source: fileRow.modelData.iconKey
+                                                        ? "image://icon/" + fileRow.modelData.iconKey : ""
+                                                    fillMode: Image.PreserveAspectFit
+                                                    sourceSize.width: 82
+                                                    sourceSize.height: 82
+                                                    asynchronous: true
+                                                }
+
+                                                FileGlyph {
+                                                    visible: !fileIconImg.visible
+                                                    anchors.centerIn: parent
+                                                    width: 20
+                                                    height: 20
+                                                    kind: fileRow.modelData.glyph || "file"
+                                                }
+                                            }
+
+                                            // Shortcut badge (bottom-left), matching FileCard.
+                                            Rectangle {
+                                                visible: fileRow.modelData.isLnk === true
+                                                x: -3
+                                                y: 14
+                                                width: 15
+                                                height: 15
+                                                radius: 7.5
+                                                color: Expressive.withAlpha(Expressive.surfaceContainerHighest, 0.94)
+                                                border.width: 1
+                                                border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.8)
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "↗"
+                                                    color: Expressive.content
+                                                    font.family: Expressive.fontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: 700
+                                                }
                                             }
                                         }
 

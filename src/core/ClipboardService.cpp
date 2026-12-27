@@ -1,6 +1,7 @@
 #include "core/ClipboardService.h"
 
 #include "core/FileManagerService.h"
+#include "core/FileIconTheme.h"
 #include "core/IconProvider.h"
 #include "core/Settings.h"
 
@@ -461,12 +462,32 @@ QVariantMap ClipboardService::itemToVariant(const Item &item) const
         for (int i = 0; i < item.paths.size(); ++i) {
             const QString &path = item.paths.at(i);
             QVariantMap f;
+            const QFileInfo fi(path);
+            const QString ext = fi.suffix().toLower();
+            const bool isLnk = ext == QStringLiteral("lnk");
+            const bool isDir = fi.isDir();
+            QString resolvedTarget;
+            if (isLnk)
+                resolvedTarget = winutil::resolveShortcutTarget(path);
+            const bool isDirShortcut =
+                isLnk && !resolvedTarget.isEmpty() && QFileInfo(resolvedTarget).isDir();
+            // Folders and folder shortcuts use Tender's own folder glyph (with
+            // the shortcut badge) — never a blank or native Shell folder icon.
+            const QString iconKey = QStringLiteral("clipfile:%1:%2").arg(item.id).arg(i);
+            const bool hasShellIcon = !isDir && !isDirShortcut && m_icons
+                && m_icons->contains(iconKey);
             f.insert(QStringLiteral("path"), path);
-            f.insert(QStringLiteral("name"), QFileInfo(path).fileName());
-            const QString ext = QFileInfo(path).suffix().toLower();
-            f.insert(QStringLiteral("isImage"), FileManagerService::isImageExtension(ext));
-            f.insert(QStringLiteral("iconKey"),
-                     QStringLiteral("clipfile:%1:%2").arg(item.id).arg(i));
+            f.insert(QStringLiteral("name"), fi.fileName());
+            f.insert(QStringLiteral("isImage"), !isDir && !isLnk
+                     && FileManagerService::isImageExtension(ext));
+            f.insert(QStringLiteral("isDir"), isDir);
+            f.insert(QStringLiteral("isLnk"), isLnk);
+            f.insert(QStringLiteral("isDirShortcut"), isDirShortcut);
+            f.insert(QStringLiteral("glyph"),
+                     (isDir || isDirShortcut)
+                         ? QStringLiteral("folder")
+                         : FileIconTheme::kindFor(fi.fileName(), false, ext, isLnk));
+            f.insert(QStringLiteral("iconKey"), hasShellIcon ? iconKey : QString());
             files.append(f);
         }
         m.insert(QStringLiteral("files"), files);
@@ -497,11 +518,17 @@ void ClipboardService::ensureVisuals(const Item &item)
             if (m_icons->contains(key))
                 continue;
             const QFileInfo fi(path);
-            if (!fi.exists())
+            if (!fi.exists() || fi.isDir())
                 continue;
-            QImage icon;
             const QString ext = fi.suffix().toLower();
-            if (!fi.isDir() && FileManagerService::isImageExtension(ext))
+            const bool isLnk = ext == QStringLiteral("lnk");
+            if (isLnk) {
+                const QString target = winutil::resolveShortcutTarget(path);
+                if (!target.isEmpty() && QFileInfo(target).isDir())
+                    continue; // folder shortcut: Tender folder glyph + shortcut badge
+            }
+            QImage icon;
+            if (!isLnk && FileManagerService::isImageExtension(ext))
                 icon = FileManagerService::shellThumbnail(path, 128);
             if (icon.isNull())
                 icon = FileManagerService::shellFileTypeIcon(path, ext, true);
