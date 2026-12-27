@@ -13415,18 +13415,34 @@ void TestCore::lockIdleGuardAndResetSemantics()
     QVERIFY(!lock.faceVerifyActive());
     QCOMPARE(lock.fingerprintState(), QStringLiteral("idle"));
     QVERIFY(!lock.fingerprintVerifyActive());
+    // Space on the idle lock screen is the keyboard shortcut for starting
+    // recognition (same path as clicking the biometric indicator); auto-repeat
+    // must not restart it, and PIN keys still go to the PIN buffer.
+    const int verifyStarts = lock.lockScreenVerifyStartCount();
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
+    QCOMPARE(lock.lockScreenVerifyStartCount(), verifyStarts + 1);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" "), true));
+    QCOMPARE(lock.lockScreenVerifyStartCount(), verifyStarts + 1);
+    QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QCOMPARE(lock.pinFilled(), 1);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Backspace));
+    QCOMPARE(lock.pinFilled(), 0);
     lock.beginLockScreenVerify();
+    QCOMPARE(lock.lockScreenVerifyStartCount(), verifyStarts + 2);
     QCOMPARE(lock.faceState(), QStringLiteral("idle"));
     QCOMPARE(lock.fingerprintState(), QStringLiteral("idle"));
     QVERIFY(!lock.simulatePinInput(QStringLiteral("000000")));
     QVERIFY(lock.idleLockVisible());
     QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));
     QVERIFY(!lock.idleLockVisible());
+    QVERIFY(!lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
 
     // Reset through the security question on the idle lock resets the main PIN only.
     QVERIFY(lock.showIdleLock());
     lock.forgotPin();
     QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
+    QVERIFY(!lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
     lock.submitAnswer(QStringLiteral("9/4"));
     QCOMPARE(lock.overlayStage(), QStringLiteral("newpin"));
     lock.submitNewPin(QStringLiteral("654321"), QStringLiteral("654321"));

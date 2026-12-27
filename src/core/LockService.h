@@ -25,6 +25,7 @@
 #include <windows.h>
 
 class QQuickWindow;
+class QKeyEvent;
 class FaceService;
 class FingerprintService;
 class ModelDownloader;
@@ -267,6 +268,11 @@ public:
     /// Feeds a PIN to the active lock surface (test helper; mirrors the
     /// eventFilter path). Returns true when the surface unlocked.
     bool simulatePinInput(const QString &pin);
+    /// Feeds a key to the active idle lock screen (test helper; mirrors the
+    /// eventFilter path). Returns true when handled.
+    bool simulateLockScreenKey(int key, const QString &text = QString(),
+                               bool autoRepeat = false);
+    int lockScreenVerifyStartCount() const { return m_lockScreenVerifyStarts; }
     void debugGrantOwnerFace();
     void debugGrantOwnerFingerprint();
 
@@ -346,6 +352,7 @@ private:
     void updateSurfaceGeometry(QQuickWindow *window);
     HWND overlayHwnd() const;
     void captureLockBackground();
+    bool handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface);
     void startFingerprintVerify(FingerprintMode mode);
     void onFingerprintState(const QString &state, const QString &text);
     void onFingerprintVerified();
@@ -416,6 +423,7 @@ private:
     QString m_overlayError;
     QString m_overlayQuestion;
     int m_shakeTick = 0;
+    int m_lockScreenVerifyStarts = 0;
     int m_overlayCenterX = 0;
     int m_overlayCenterY = 0;
 

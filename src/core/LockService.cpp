@@ -1676,44 +1676,56 @@ bool LockService::eventFilter(QObject *watched, QEvent *event)
     if ((watchedOverlay || watchedLockScreen) && event->type() == QEvent::KeyPress
         && m_stage == Stage::Pin) {
         auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->isAutoRepeat())
-            return true;
-        const int key = ke->key();
-        if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
-            cancelFaceVerify();
-        if (m_fingerprintVerifyActive
-            && (m_fingerprintMode == FingerprintMode::AppOverlay
-                || m_fingerprintMode == FingerprintMode::IdleLock))
-            cancelFingerprintVerify();
-        if (key == Qt::Key_Backspace) {
-            if (!m_pinBuffer.isEmpty()) {
-                m_pinBuffer.chop(1);
-                emit overlayChanged();
-            }
-            return true;
-        }
-        if (key == Qt::Key_Return || key == Qt::Key_Enter) {
-            submitPinBuffer();
-            return true;
-        }
-        if (key == Qt::Key_Escape)
-            return true;
-        const QString text = ke->text();
-        if (text.size() == 1) {
-            const QChar c = text.at(0);
-            if (isAsciiAlnum(c)) {
-                if (m_pinBuffer.size() < m_pinLength) {
-                    m_pinBuffer.append(c);
-                    emit overlayChanged();
-                    if (m_pinBuffer.size() >= m_pinLength)
-                        submitPinBuffer();
-                }
-                return true;
-            }
+        return handlePinKeyPress(ke, watchedLockScreen);
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
+{
+    if (ke->isAutoRepeat())
+        return true;
+    const int key = ke->key();
+    if (key == Qt::Key_Space && lockScreenSurface) {
+        // Idle lock screen shortcut: Space starts every usable biometric factor,
+        // exactly like clicking the indicator (never on the app-lock overlay,
+        // which starts recognition automatically).
+        beginLockScreenVerify();
+        return true;
+    }
+    if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
+        cancelFaceVerify();
+    if (m_fingerprintVerifyActive
+        && (m_fingerprintMode == FingerprintMode::AppOverlay
+            || m_fingerprintMode == FingerprintMode::IdleLock))
+        cancelFingerprintVerify();
+    if (key == Qt::Key_Backspace) {
+        if (!m_pinBuffer.isEmpty()) {
+            m_pinBuffer.chop(1);
+            emit overlayChanged();
         }
         return true;
     }
-    return QObject::eventFilter(watched, event);
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        submitPinBuffer();
+        return true;
+    }
+    if (key == Qt::Key_Escape)
+        return true;
+    const QString text = ke->text();
+    if (text.size() == 1) {
+        const QChar c = text.at(0);
+        if (isAsciiAlnum(c)) {
+            if (m_pinBuffer.size() < m_pinLength) {
+                m_pinBuffer.append(c);
+                emit overlayChanged();
+                if (m_pinBuffer.size() >= m_pinLength)
+                    submitPinBuffer();
+            }
+            return true;
+        }
+    }
+    return true;
 }
 
 bool LockService::verifyRulePin(const LockRule &rule, const QString &pin, QString *error)
@@ -2540,6 +2552,7 @@ void LockService::beginLockScreenVerify()
 {
     if (!m_idleLockVisible || m_stage != Stage::Pin)
         return;
+    ++m_lockScreenVerifyStarts;
     if (faceMainUsable()) {
         if (m_faceVerifyActive)
             stopFaceVerifyWorker();
@@ -2894,6 +2907,14 @@ bool LockService::simulatePinInput(const QString &pin)
     m_pinBuffer = pin;
     submitPinBuffer();
     return !anySurfaceVisible();
+}
+
+bool LockService::simulateLockScreenKey(int key, const QString &text, bool autoRepeat)
+{
+    if (!m_idleLockVisible || m_stage != Stage::Pin)
+        return false;
+    QKeyEvent ke(QEvent::KeyPress, key, Qt::NoModifier, text, autoRepeat);
+    return handlePinKeyPress(&ke, true);
 }
 
 void LockService::debugGrantOwnerFace()
