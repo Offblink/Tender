@@ -178,6 +178,11 @@ public:
     Q_INVOKABLE bool moveSelectedTo(const QString &destDir);
     Q_INVOKABLE QString openSelected();
     Q_INVOKABLE void togglePlayback();
+    /// Pause audio/video if currently playing (no-op otherwise).
+    Q_INVOKABLE void pausePlayback();
+    /// Window visibility tracking: hidden/minimized pauses playback and blocks
+    /// auto-advance so audio never restarts in the background.
+    Q_INVOKABLE void setWindowVisible(bool visible);
     Q_INVOKABLE void seekTo(qint64 ms);
     Q_INVOKABLE void cyclePlayMode();
     Q_INVOKABLE void cyclePlaybackRate(int direction);
@@ -310,6 +315,7 @@ private:
     double m_tempRateSaved = 1.0;
     QVariantList m_bookmarks;
     bool m_muted = false;
+    bool m_windowHidden = false;
     void onMediaEnded();
     void reloadBookmarks();
     std::shared_ptr<std::atomic<bool>> m_alive;

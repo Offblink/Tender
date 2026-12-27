@@ -4477,6 +4477,10 @@ void ShellController::ensureFeelWindow()
     connect(win, &QQuickWindow::activeChanged, this, [this]() { updateSnapAvailability(); });
     connect(win, &QQuickWindow::visibleChanged, this, [this, win]() { updateSnapAvailability(); });
     connect(win, &QWindow::windowStateChanged, this, [this](Qt::WindowState) { updateSnapAvailability(); });
+    connect(win, &QWindow::visibilityChanged, this, [this](QWindow::Visibility v) {
+        if (m_feel)
+            m_feel->setWindowVisible(v != QWindow::Hidden && v != QWindow::Minimized);
+    });
     connect(win, &QObject::destroyed, this, [this, win]() {
         if (m_feelWindow == win) {
             m_feelWindow = nullptr;
@@ -4494,6 +4498,8 @@ void ShellController::openFeel(const QString &path)
     if (!m_feelWindow)
         return;
     const QString clean = FeelService::normalizePath(path);
+    if (m_feel)
+        m_feel->setWindowVisible(true);
     if (m_feel && !clean.isEmpty())
         m_feel->openPath(clean);
     if (m_pageWindow && m_pageWindow->isVisible())
@@ -4524,6 +4530,10 @@ void ShellController::closeFeelWindow(QObject *windowObj)
     QQuickWindow *win = windowObj ? qobject_cast<QQuickWindow *>(windowObj) : m_feelWindow;
     if (!win || win != m_feelWindow || !win->isVisible())
         return;
+    // Closing: pause immediately and block playlist auto-advance during the
+    // fade-out so audio never continues after the window goes away.
+    if (m_feel)
+        m_feel->setWindowVisible(false);
     if (reducedMotion() || !win->property("closingRequested").isValid()) {
         finishCloseFeelWindow(win);
         return;

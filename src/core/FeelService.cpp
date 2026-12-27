@@ -1959,6 +1959,24 @@ void FeelService::togglePlayback()
     m_engine->toggle();
 }
 
+void FeelService::pausePlayback()
+{
+    if (!m_engine || !m_engine->isOpen() || !m_engine->playing())
+        return;
+    m_engine->pause();
+    FeelLog::write(QStringLiteral("窗口隐藏，暂停播放"));
+}
+
+void FeelService::setWindowVisible(bool visible)
+{
+    const bool hidden = !visible;
+    if (m_windowHidden == hidden)
+        return;
+    m_windowHidden = hidden;
+    if (m_windowHidden)
+        pausePlayback();
+}
+
 void FeelService::seekTo(qint64 ms)
 {
     if (!m_engine)
@@ -2038,6 +2056,11 @@ void FeelService::reloadBookmarks()
 
 void FeelService::onMediaEnded()
 {
+    if (m_windowHidden) {
+        if (m_engine)
+            m_engine->pause();
+        return;
+    }
     const QString mode = playMode();
     if (mode == QStringLiteral("once")) {
         if (m_engine) {

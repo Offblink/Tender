@@ -361,6 +361,7 @@ private slots:
     void feelThumbProviderLru();
     void feelLegacyFeelConfigMigration();
     void feelRenameReleasesMediaHandle();
+    void feelPauseWhenWindowHidden();
     void feelRotationFollowsContentAcrossMove();
     void mediaAssociationApplyRestore();
     void cursorStateMapping();
@@ -12562,6 +12563,80 @@ void TestCore::feelRenameReleasesMediaHandle()
     }
     // Engine released the handle: renaming back succeeds immediately.
     QVERIFY(QFile::rename(d.filePath(QStringLiteral("renamed.wav")), wavPath));
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::feelPauseWhenWindowHidden()
+{
+    QTemporaryDir cfg;
+    QVERIFY(cfg.isValid());
+    qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
+    QTemporaryDir media;
+    QVERIFY(media.isValid());
+    const QDir d(media.path());
+    const QString wavPath = d.filePath(QStringLiteral("tone.wav"));
+    {
+        // Minimal 16-bit PCM mono WAV (2 s square wave @ 8 kHz) so the Media
+        // Foundation engine really enters the playing state.
+        QByteArray pcm;
+        pcm.reserve(32000);
+        for (int i = 0; i < 16000; ++i) {
+            const qint16 sample = ((i / 20) % 2) ? 8000 : -8000;
+            pcm.append(reinterpret_cast<const char *>(&sample), 2);
+        }
+        QByteArray wav;
+        auto u32 = [](QByteArray &b, quint32 v) {
+            char raw[4];
+            std::memcpy(raw, &v, 4);
+            b.append(raw, 4);
+        };
+        auto u16 = [](QByteArray &b, quint16 v) {
+            char raw[2];
+            std::memcpy(raw, &v, 2);
+            b.append(raw, 2);
+        };
+        wav.append("RIFF");
+        u32(wav, 36 + pcm.size());
+        wav.append("WAVE");
+        wav.append("fmt ");
+        u32(wav, 16);
+        u16(wav, 1);
+        u16(wav, 1);
+        u32(wav, 8000);
+        u32(wav, 8000 * 2);
+        u16(wav, 2);
+        u16(wav, 16);
+        wav.append("data");
+        u32(wav, pcm.size());
+        wav.append(pcm);
+        QFile f(wavPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(wav);
+        f.close();
+    }
+    {
+        Settings s;
+        FeelService feel(&s);
+        feel.setWindowVisible(true);
+        feel.openFile(wavPath);
+        QTRY_VERIFY_WITH_TIMEOUT(feel.playing(), 5000);
+        // Closing/hiding the window pauses playback.
+        feel.setWindowVisible(false);
+        QVERIFY(!feel.playing());
+        QTest::qWait(250);
+        QVERIFY(!feel.playing());
+        // Showing the window again must not auto-resume audio.
+        feel.setWindowVisible(true);
+        QTest::qWait(250);
+        QVERIFY(!feel.playing());
+        // Explicit resume still works; pausePlayback is idempotent.
+        feel.togglePlayback();
+        QVERIFY(feel.playing());
+        feel.pausePlayback();
+        QVERIFY(!feel.playing());
+        feel.pausePlayback();
+        QVERIFY(!feel.playing());
+    }
     qunsetenv("TENDER_CONFIG_DIR");
 }
 
