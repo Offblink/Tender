@@ -153,6 +153,7 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     m_pinBuffer.clear();
     m_overlayError.clear();
     m_overlayQuestion.clear();
+    m_idleLockStandbyCovered = false;
     m_idleLockVisible = true;
 
     // The idle lock screen is a lock, not an app-access prompt: unlike the
@@ -196,6 +197,45 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     return true;
 }
 
+void LockService::setIdleLockStandbyCovered(bool covered)
+{
+    if (!m_idleLockVisible)
+        covered = false;
+    if (m_idleLockStandbyCovered == covered)
+        return;
+    m_idleLockStandbyCovered = covered;
+    if (!covered)
+        return; // Reveal: ShellController re-asserts focus right after.
+    // The black standby curtain now owns the screen. Drop any in-progress
+    // PIN / reset / biometric state so keys typed in the dark are swallowed
+    // and waking lands on the PIN root with recognition off.
+    m_pinBuffer.clear();
+    m_overlayError.clear();
+    m_overlayQuestion.clear();
+    m_stage = Stage::Pin;
+    m_faceSuccessTimer.stop();
+    m_faceSuccessPending = false;
+    m_faceSuccessIdle = false;
+    if (m_faceService)
+        m_faceService->stop();
+    m_faceVerifyActive = false;
+    m_faceIdleMode = false;
+    m_faceOverlayMode = false;
+    m_faceState = QStringLiteral("idle");
+    m_faceStatusText.clear();
+    emit faceChanged();
+    m_fingerprintRetryTimer.stop();
+    m_fingerprintSuccessTimer.stop();
+    if (m_fingerprintService)
+        m_fingerprintService->stop();
+    m_fingerprintVerifyActive = false;
+    m_fingerprintMode = FingerprintMode::None;
+    m_fingerprintState = QStringLiteral("idle");
+    m_fingerprintStatusText.clear();
+    emit fingerprintChanged();
+    emit overlayChanged();
+}
+
 void LockService::hideIdleLock()
 {
     if (!m_idleLockVisible)
@@ -217,6 +257,7 @@ void LockService::hideIdleLock()
     m_fingerprintMode = FingerprintMode::None;
     m_fingerprintState = QStringLiteral("idle");
     m_fingerprintStatusText.clear();
+    m_idleLockStandbyCovered = false;
     m_idleLockVisible = false;
     m_stage = Stage::Pin;
     m_pinBuffer.clear();

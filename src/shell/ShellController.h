@@ -855,6 +855,10 @@ private:
     QTimer m_standbyIdleTimer;
     QTimer m_standbyWakeTimer;
     bool m_standbyVisible = false;
+    // The idle-lock threshold was reached while the standby curtain was up:
+    // keep the screen black and arm the lock so the next input reveals the
+    // lock screen instead of exiting standby by itself.
+    bool m_standbyLockPending = false;
     qint64 m_standbyEnterMs = 0;
     qint64 m_idleLockEnterMs = 0;
     DWORD m_standbyInputTick = 0;

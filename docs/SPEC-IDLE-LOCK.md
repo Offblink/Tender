@@ -182,10 +182,14 @@
                  ┌──────────── 任意输入/唤醒 ────────────┐
                  ▼                                       │
 Active ── idle ≥ standby.timeoutSec ──▶ Standby ── idle ≥ idleLock.timeoutSec ──▶ IdleLock
-  │                                      (仅时钟)                                      │
-  └──────────── idle ≥ idleLock.timeoutSec（standby 关闭或阈值更小）──────────────────┘
-                                                                                     │
-         PIN / 人脸 / 指纹 / 重置(密保/恢复码→新 PIN) 成功 ◀──────────────────────────┘
+  │                                      (仅时钟)           锁屏在黑屏背后待命，待机不退出/不亮屏
+  │                                                         ▲        │
+  │                                                         │        ├─ idle ≥ standby.timeoutSec ─▶ Standby（锁屏上方黑幕）
+  │                                                         │        │                                    │
+  │                                                         │        │◀──── 任意输入/唤醒（仅隐藏黑幕）────┘
+  └──────────── idle ≥ idleLock.timeoutSec（standby 关闭或阈值更小）──┘
+                                                                      │
+         PIN / 人脸 / 指纹 / 重置(密保/恢复码→新 PIN) 成功 ◀──────────┘
                             │
                             ▼
                           Active（恢复任务栏/Tender 外观；重新评估应用锁）
@@ -198,9 +202,10 @@ Active ── idle ≥ standby.timeoutSec ──▶ Standby ── idle ≥ idle
   - `standby.timeoutSec` 默认 180（`config.ini` 现有键，不改）。
   - `idleLock.timeoutSec` 默认 **600 秒**（`lock.json`，可设 60–86400 秒；UI 选项 5/10/15/30 分钟或自定义）。
 - 如果 `idleLock.timeoutSec <= standby.timeoutSec` 或待机关闭：闲置达到阈值直接进入 `IdleLock`，不经过 `Standby`。
-- 待机中：`onStandbyWakeTick` 仍只处理 Standby 的任意输入唤醒；但须把闲置检测接通到锁屏阈值——达到 `idleLock.timeoutSec` 时**不唤醒回 Active**，改为 `exitStandby()`（不重置输入）→ `showIdleLock()`。实现上可以在 `onStandbyWakeTick()` 每 tick 里检查锁屏阈值（或在 `onStandbyIdleTick()` 移除 `m_standbyVisible` 的早退并加状态判断）。
+- 待机中：`onStandbyWakeTick` 仍只处理 Standby 的任意输入唤醒；但须把闲置检测接通到锁屏阈值——达到 `idleLock.timeoutSec` 时**不唤醒回 Active，也不退出待机或亮屏**：只置 `m_standbyLockPending = true`（锁屏在黑屏背后待命），黑屏保持；下一次真实输入/鼠标移动通过 `exitStandby()` 隐藏黑幕并显示锁屏（不回 Active）。实现上 `onStandbyIdleTick()` 把 `EnterIdleLock` 映射为 pending，`onStandbyWakeTick()` 在阈值时也只置 pending 并继续轮询唤醒。
 - 锁屏显示后：鼠标移动/点击/按键**不再**自动退出；只有认证成功或重置流程成功才退出。保留现有待机 400ms 进入宽限逻辑用于避免刚进入就触发输入误判。
-- 进入 `IdleLock` 时保持显示器/系统唤醒（与 Standby 相同 `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)`，退出锁屏恢复 `ES_CONTINUOUS`）；避免显示器睡下后落到 Windows 原生锁屏。若未来允许显示器熄灭，需另接 `WM_POWERBROADCAST` / `WTSRegisterSessionNotification`（不在本轮）。
+- 锁屏 → 待机：锁屏显示（或从待机唤醒显示锁屏）后，若待机开启，在「锁屏展示满 `standby.timeoutSec`」且「系统实际闲置满 `standby.timeoutSec`」后进入待机（黑幕覆盖锁屏，锁保持激活）；锁屏上的交互会重置闲置计时，不会在用户输入 PIN / 等待识别时黑屏。待机中任意输入只隐藏黑幕回到锁屏，不回到 Active，并重新开始待机计时（`m_idleLockEnterMs = now`）。
+- 进入 `IdleLock` 时保持显示器/系统唤醒（与 Standby 相同 `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)`；待机覆盖锁屏时保持唤醒；退出锁屏且不在待机时恢复 `ES_CONTINUOUS`）；避免显示器睡下后落到 Windows 原生锁屏。若未来允许显示器熄灭，需另接 `WM_POWERBROADCAST` / `WTSRegisterSessionNotification`（不在本轮）。
 - 进入锁屏前记录 `m_idleLockEnterMs` 与输入 tick/光标位置；解锁后重置，避免残留导致下一次闲置立刻触发。
 
 ### 7.2 进入锁屏的跳过条件（与现有待机跳过对齐）
@@ -219,8 +224,9 @@ Active ── idle ≥ standby.timeoutSec ──▶ Standby ── idle ≥ idle
 ### 7.3 与待机窗口的关系
 
 - `StandbyWindow.qml` 本轮**保持现状**（纯黑时钟，不属于锁屏视觉范围；后续若统一再另改）。
-- 进入 `IdleLock` 时隐藏 Standby 窗口并停止 `m_standbyWakeTimer`；解锁后不自动回到 Standby（回到 Active，闲置计时重新开始）。
-- 现有 `Win+Shift+L` 仍切换待机；新增托盘「锁定屏幕」与全局热键 `Win+Shift+P` 作为手动锁屏入口（`Win+L` 由 Windows 内核保留，低级钩子无法拦截）。
+- 待机 → 锁屏：待机黑幕不退出、不亮屏，锁屏在黑幕背后待命（`m_standbyLockPending`）；唤醒输入先隐藏黑幕再显示锁屏。手动锁屏（托盘「锁定屏幕」/ `Win+Shift+P` / `lockNow()`）仍先退出待机并立即显示锁屏。
+- 锁屏 → 待机：锁屏展示且闲置达到待机时间后 `StandbyWindow` 覆盖在锁屏上方（锁服务 `setIdleLockStandbyCovered(true)`：丢弃进行中的 PIN/重置/识别、吞掉黑屏期间按键、暂停 `reassertOverlay` 防止锁屏被抬到黑幕上面）；唤醒只隐藏黑幕、恢复锁屏焦点与输入，锁保持激活；解锁后回到 Active（闲置计时重新开始，不自动回到 Standby）。
+- 现有 `Win+Shift+L` 仍切换待机（锁屏激活时被锁定态热键过滤吞掉）；新增托盘「锁定屏幕」与全局热键 `Win+Shift+P` 作为手动锁屏入口（`Win+L` 由 Windows 内核保留，低级钩子无法拦截）。
 
 ---
 
@@ -584,3 +590,5 @@ signals:
 - 2026-12-27 闲置锁屏改为「点击才开始识别」：`showIdleLockInternal()` 不再自动启动人脸/指纹（重置为 idle、不打开摄像头/指纹传感器）；新增 `LockService::beginLockScreenVerify()`（QML `LockScreenWindow.qml` 生物识别图标点击调用）按可用性启动主人脸 + IdleLock 指纹；`setFingerprintEnabled(true)` 的自动启动仅保留给应用锁遮罩；铜雀应用锁遮罩（`showOverlay()`）保持自动识别不变；测试断言 `showIdleLock()` 后 `faceState`/`fingerprintState` 为 idle 且未激活；LockPage/HelpPage/README/SPEC 文案同步（锁屏提示改为「点击上方图标开始人脸 / 指纹识别」）。
 - 2026-12-27 新增全局热键：`Win+Shift+P` 立即进入闲置锁屏（`HotkeyState::KeyP` → action `lockScreen` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`），与托盘「锁定屏幕」同一路径（未设主 PIN / 应用锁遮罩显示中 / 已锁屏时不动作）；锁屏态下该组合仍被吞掉不触发；`Win+L` 由 Windows 保留无法接管；单测 `hotkeyLockScreenShortcut`。
 - 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。同日 `LockPage.qml` 的 `askPin` 弹窗也将人脸预览卡片与指纹行合并为同一套单一图标（状态文本与重试按钮随当前方式切换）。
+- 2026-12-27 修复待机/锁屏互转（用户反馈「待机无缘无故退出、锁屏后不再进入待机」）：待机中达到闲置锁屏阈值不再调用 exitStandby 亮屏进锁屏，改为 `m_standbyLockPending = true` 在黑屏背后待命，下一次真实输入/鼠标移动由 `exitStandby()` 隐藏黑幕并显示锁屏（不回 Active）；锁屏展示且闲置达到 `standby.timeoutSec` 后 `enterStandby()` 允许覆盖锁屏，`LockService::setIdleLockStandbyCovered(true)` 丢弃进行中的 PIN/重置/识别、吞掉黑屏期间按键并暂停 `reassertOverlay` 防止锁屏被抬到黑幕上方，唤醒仅隐藏黑幕并恢复锁屏焦点，锁保持激活；`IdleLockPolicy` 新增 `lockScreenMs`（锁屏展示后须同时满足展示满时与系统实际闲置满时才进入待机）；单测 `idleLockDecisionPolicy` / `lockIdleStandbyCoverSuppressesInput`；scratch e2e（standby 10s / idleLock 60s / 已知 PIN 123456）：10.6s 进待机、66s 仍待机且无锁屏窗、唤醒 0.1s 显示锁屏、10.4s 后待机覆盖锁屏（z 序待机在锁屏上方）、黑屏期间注入 `9` 唤醒未污染 PIN、`123456` 解锁成功、解锁后 10.5s 再次进入待机、普通待机唤醒回 Active。
+

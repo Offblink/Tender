@@ -252,6 +252,11 @@ public:
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
     Q_INVOKABLE bool showIdleLock();
     Q_INVOKABLE void hideIdleLock();
+    /// ShellController only: while the black standby curtain covers the idle
+    /// lock screen, ignore input on the (hidden-behind) lock surface so keys
+    /// typed in the dark never fill the PIN or start recognition.
+    void setIdleLockStandbyCovered(bool covered);
+    bool idleLockStandbyCovered() const { return m_idleLockStandbyCovered; }
     Q_INVOKABLE void previewIdleLock();
     Q_INVOKABLE void beginFaceEnroll(const QString &targetId = QString());
     Q_INVOKABLE void cancelFaceEnroll();
@@ -410,6 +415,7 @@ private:
     QPointer<QQuickWindow> m_lockScreenWindow;
     bool m_overlayVisible = false;
     bool m_idleLockVisible = false;
+    bool m_idleLockStandbyCovered = false;
     bool m_idleLockEnabled = true;
     int m_idleLockTimeoutSec = 600;
     QImage m_lockBackground;

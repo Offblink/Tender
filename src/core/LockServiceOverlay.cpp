@@ -80,6 +80,8 @@ QQuickWindow *LockService::activeSurfaceWindow() const
 
 void LockService::forceOverlayForeground()
 {
+    if (m_idleLockStandbyCovered)
+        return;
     QQuickWindow *surface = activeSurfaceWindow();
     if (!surface)
         return;
@@ -104,6 +106,10 @@ void LockService::forceOverlayForeground()
 
 void LockService::reassertOverlay()
 {
+    // While the standby curtain covers the lock screen, raising / focusing the
+    // lock window would put it above the black curtain and defeat standby.
+    if (m_idleLockStandbyCovered)
+        return;
     QQuickWindow *surface = activeSurfaceWindow();
     if (!surface)
         return;
@@ -411,6 +417,9 @@ bool LockService::eventFilter(QObject *watched, QEvent *event)
 {
     const bool watchedOverlay = watched == m_overlayWindow && m_overlayVisible;
     const bool watchedLockScreen = watched == m_lockScreenWindow && m_idleLockVisible;
+    if (watchedLockScreen && m_idleLockStandbyCovered
+        && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease))
+        return true; // black standby curtain is up: swallow wake keys
     if ((watchedOverlay || watchedLockScreen) && event->type() == QEvent::KeyPress
         && m_stage == Stage::Pin) {
         auto *ke = static_cast<QKeyEvent *>(event);

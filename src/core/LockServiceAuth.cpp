@@ -668,6 +668,8 @@ bool LockService::simulatePinInput(const QString &pin)
 {
     if (!anySurfaceVisible() || m_stage != Stage::Pin)
         return false;
+    if (m_idleLockVisible && m_idleLockStandbyCovered)
+        return false;
     m_pinBuffer = pin;
     submitPinBuffer();
     return !anySurfaceVisible();
@@ -677,6 +679,8 @@ bool LockService::simulateLockScreenKey(int key, const QString &text, bool autoR
 {
     if (!m_idleLockVisible || m_stage != Stage::Pin)
         return false;
+    if (m_idleLockStandbyCovered)
+        return true; // mirrors the eventFilter: covered keys are swallowed
     QKeyEvent ke(QEvent::KeyPress, key, Qt::NoModifier, text, autoRepeat);
     return handlePinKeyPress(&ke, true);
 }

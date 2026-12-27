@@ -226,7 +226,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         const bool idleVisible = m_lock && m_lock->idleLockVisible();
         if (!idleVisible) {
             m_idleLockEnterMs = 0;
-            if (!m_standbyVisible)
+            if (m_standbyVisible)
+                exitStandby();
+            else
                 SetThreadExecutionState(ES_CONTINUOUS);
         }
         updateUsagePause();
@@ -1343,8 +1345,17 @@ void ShellController::updateLockWindowState()
                 emit notificationCenterClosingChanged();
             }
         }
-        if (m_standbyWindow && m_standbyWindow->isVisible())
+        if (m_standbyVisible && m_lock->idleLockVisible()) {
+            // Standby covering the lock screen: keep the black curtain on top;
+            // the lock window must stay armed underneath for the next wake.
+            if (m_standbyWindow && m_standbyWindow->isVisible()) {
+                if (HWND hwnd = reinterpret_cast<HWND>(m_standbyWindow->winId()))
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        } else if (m_standbyWindow && m_standbyWindow->isVisible()) {
             m_standbyWindow->hide();
+        }
         if (m_taskbarWindow && m_taskbarWindow->isVisible())
             m_taskbarWindow->hide();
         return;

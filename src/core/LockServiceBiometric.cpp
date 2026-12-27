@@ -581,7 +581,7 @@ void LockService::retryFingerprintVerify()
 
 void LockService::beginLockScreenVerify()
 {
-    if (!m_idleLockVisible || m_stage != Stage::Pin)
+    if (!m_idleLockVisible || m_stage != Stage::Pin || m_idleLockStandbyCovered)
         return;
     ++m_lockScreenVerifyStarts;
     if (faceMainUsable()) {

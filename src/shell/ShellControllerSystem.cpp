@@ -357,8 +357,14 @@ void ShellController::enterIdleLock()
         return;
     if (!m_lock->configured())
         return;
-    if (m_standbyVisible)
-        exitStandby();
+    if (m_standbyVisible) {
+        // Callers that reach here while the black curtain is up must not
+        // light the screen with the lock window; arm it behind the curtain
+        // and let the next input reveal it via exitStandby().
+        m_standbyLockPending = true;
+        return;
+    }
+    m_standbyLockPending = false;
     m_idleLockEnterMs = static_cast<qint64>(GetTickCount64());
     if (!m_lock->showIdleLock())
         return;
@@ -376,7 +382,7 @@ void ShellController::lockNow()
 
 void ShellController::enterStandby()
 {
-    if (m_shutdown || m_standbyVisible || lockActive())
+    if (m_shutdown || m_standbyVisible || (m_lock && m_lock->overlayVisible()))
         return;
     if (!m_standbyWindow)
         return;
@@ -387,6 +393,10 @@ void ShellController::enterStandby()
     GetCursorPos(&m_standbyCursorPos);
     m_standbyEnterMs = static_cast<qint64>(GetTickCount64());
     m_standbyVisible = true;
+    // A lock screen that idled into standby stays active underneath: the
+    // curtain is only a black cover, so waking reveals the lock again.
+    if (m_lock && m_lock->idleLockVisible())
+        m_lock->setIdleLockStandbyCovered(true);
     if (QScreen *screen = QGuiApplication::primaryScreen())
         m_standbyWindow->setGeometry(screen->geometry());
     // Keep the display and system awake while the black standby curtain is up:
@@ -406,12 +416,28 @@ void ShellController::exitStandby()
 {
     if (!m_standbyVisible)
         return;
+    const bool lockPending = m_standbyLockPending;
+    m_standbyLockPending = false;
+    const bool lockShowing = m_lock && m_lock->idleLockVisible();
     m_standbyVisible = false;
     m_standbyWakeTimer.stop();
     if (m_standbyWindow)
         m_standbyWindow->hide();
+    if (lockShowing) {
+        // Waking from standby-over-lock only reveals the lock screen; the
+        // lock stays active and the next standby countdown restarts now.
+        m_idleLockEnterMs = static_cast<qint64>(GetTickCount64());
+        m_lock->setIdleLockStandbyCovered(false);
+        m_lock->reassertOverlayFocus();
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        updateUsagePause();
+        return;
+    }
     SetThreadExecutionState(ES_CONTINUOUS);
     updateUsagePause();
+    if (lockPending && !m_shutdown && m_lock && m_lock->configured()
+        && m_lock->idleLockEnabled())
+        enterIdleLock();
 }
 
 void ShellController::onStandbyIdleTick()
@@ -422,6 +448,7 @@ void ShellController::onStandbyIdleTick()
     lii.cbSize = sizeof(lii);
     if (!GetLastInputInfo(&lii))
         return;
+    const qint64 nowMs = static_cast<qint64>(GetTickCount64());
     const qint64 idleMs = static_cast<qint64>(static_cast<DWORD>(GetTickCount() - lii.dwTime));
     IdleLockInputs inputs;
     inputs.idleMs = idleMs;
@@ -434,13 +461,18 @@ void ShellController::onStandbyIdleTick()
     inputs.configured = m_lock && m_lock->configured();
     inputs.standbyActive = m_standbyVisible;
     inputs.idleLockActive = m_lock && m_lock->idleLockVisible();
+    inputs.lockScreenMs = (m_idleLockEnterMs > 0 && nowMs >= m_idleLockEnterMs)
+        ? nowMs - m_idleLockEnterMs : 0;
     inputs.skip = idleLockSkip();
     switch (decideIdleAction(inputs)) {
     case IdleLockAction::EnterIdleLock:
-        enterIdleLock();
+        if (m_standbyVisible)
+            m_standbyLockPending = true; // arm behind the curtain, stay black
+        else
+            enterIdleLock();
         break;
     case IdleLockAction::EnterStandby:
-        enterStandby();
+        enterStandby(); // Active -> standby, or lock screen -> standby cover
         break;
     case IdleLockAction::None:
         break;
@@ -454,18 +486,22 @@ void ShellController::onStandbyWakeTick()
     LASTINPUTINFO lii{};
     lii.cbSize = sizeof(lii);
     const bool haveLii = GetLastInputInfo(&lii) != FALSE;
-    if (haveLii && m_lock && m_lock->idleLockEnabled() && m_lock->configured()) {
+    const bool lockShowing = m_lock && m_lock->idleLockVisible();
+    if (!m_standbyLockPending && haveLii && m_lock && m_lock->idleLockEnabled()
+        && m_lock->configured()) {
         // While the black standby curtain is up, reaching the idle-lock
-        // threshold upgrades to the lock screen instead of waking to Active.
+        // threshold arms the lock behind it: the curtain stays black and never
+        // exits (or lights the screen) on its own. The next real input reveals
+        // the lock screen through exitStandby().
         IdleLockInputs inputs;
         inputs.idleMs = static_cast<qint64>(static_cast<DWORD>(GetTickCount() - lii.dwTime));
         inputs.idleLockTimeoutMs = static_cast<qint64>(m_lock->idleLockTimeoutSec()) * 1000;
         inputs.idleLockEnabled = true;
         inputs.configured = true;
         inputs.standbyActive = true;
-        inputs.idleLockActive = m_lock->idleLockVisible();
+        inputs.idleLockActive = lockShowing;
         if (decideIdleAction(inputs) == IdleLockAction::EnterIdleLock) {
-            enterIdleLock();
+            m_standbyLockPending = true;
             return;
         }
     }
@@ -475,17 +511,20 @@ void ShellController::onStandbyWakeTick()
         return;
     lii = LASTINPUTINFO{};
     lii.cbSize = sizeof(lii);
-    if (GetLastInputInfo(&lii) && lii.dwTime != m_standbyInputTick) {
+    bool woke = false;
+    if (GetLastInputInfo(&lii) && lii.dwTime != m_standbyInputTick)
+        woke = true;
+    if (!woke) {
+        POINT pt{};
+        if (GetCursorPos(&pt)) {
+            const int dx = pt.x - m_standbyCursorPos.x;
+            const int dy = pt.y - m_standbyCursorPos.y;
+            if (dx * dx + dy * dy >= 16)
+                woke = true;
+        }
+    }
+    if (woke)
         exitStandby();
-        return;
-    }
-    POINT pt{};
-    if (GetCursorPos(&pt)) {
-        const int dx = pt.x - m_standbyCursorPos.x;
-        const int dy = pt.y - m_standbyCursorPos.y;
-        if (dx * dx + dy * dy >= 16)
-            exitStandby();
-    }
 }
 
 void ShellController::updateClickAwayHook()

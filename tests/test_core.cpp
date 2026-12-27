@@ -297,6 +297,7 @@ private slots:
     void lockFingerprintSettingsAndIdleDefaults();
     void lockIdleGuardAndResetSemantics();
     void idleLockDecisionPolicy();
+    void lockIdleStandbyCoverSuppressesInput();
     void fingerprintAvailabilityStateMapping();
     void hotkeyLockedSwallowsSystemKeysKeepsPin();
     void hotkeyLockScreenShortcut();
@@ -13568,6 +13569,80 @@ void TestCore::idleLockDecisionPolicy()
         in.idleLockActive = true;
         QCOMPARE(decideIdleAction(in), IdleLockAction::None);
     }
+    {
+        // Idle lock screen -> standby cover: needs both the curtain timeout
+        // since the lock was shown/revealed and real user idleness.
+        IdleLockInputs in;
+        in.idleLockActive = true;
+        in.idleMs = 700000;
+        in.lockScreenMs = 0;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.lockScreenMs = 179000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.lockScreenMs = 180000;
+        in.idleMs = 5000; // user just interacted with the lock screen
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.idleMs = 180000;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::EnterStandby);
+        in.standbyActive = true;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.standbyActive = false;
+        in.standbyEnabled = false;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+        in.standbyEnabled = true;
+        in.skip = true;
+        QCOMPARE(decideIdleAction(in), IdleLockAction::None);
+    }
+}
+
+void TestCore::lockIdleStandbyCoverSuppressesInput()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    LockService lock;
+    lock.setFingerprintEnabled(false);
+    QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
+                               LockService::matrixQuestion(), QStringLiteral("9/4")));
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.idleLockStandbyCovered());
+
+    // Standby covering the lock screen: black curtain swallows keys, starts no
+    // recognition, and drops an in-progress reset back to the PIN root.
+    lock.forgotPin();
+    QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
+    lock.setIdleLockStandbyCovered(true);
+    QVERIFY(lock.idleLockStandbyCovered());
+    QCOMPARE(lock.overlayStage(), QStringLiteral("pin"));
+    const int starts = lock.lockScreenVerifyStartCount();
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    lock.beginLockScreenVerify();
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    QVERIFY(!lock.simulatePinInput(QStringLiteral("123456")));
+    QVERIFY(lock.idleLockVisible());
+    QCOMPARE(lock.pinFilled(), 0);
+
+    // Reveal: the lock stays active and accepts PIN / biometric input again.
+    lock.setIdleLockStandbyCovered(false);
+    QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QCOMPARE(lock.pinFilled(), 1);
+    QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));
+    QVERIFY(!lock.idleLockVisible());
+    QVERIFY(!lock.idleLockStandbyCovered());
+
+    // A fresh idle lock always starts uncovered.
+    QVERIFY(lock.showIdleLock());
+    lock.setIdleLockStandbyCovered(true);
+    QVERIFY(lock.idleLockStandbyCovered());
+    lock.hideIdleLock();
+    QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.idleLockStandbyCovered());
+    qunsetenv("TENDER_CONFIG_DIR");
 }
 
 void TestCore::fingerprintAvailabilityStateMapping()
