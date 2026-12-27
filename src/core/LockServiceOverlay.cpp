@@ -420,6 +420,16 @@ bool LockService::eventFilter(QObject *watched, QEvent *event)
     if (watchedLockScreen && m_idleLockStandbyCovered
         && (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease))
         return true; // black standby curtain is up: swallow wake keys
+    if (watchedLockScreen && event->type() == QEvent::KeyPress && m_lockScreenRevealed
+        && m_stage != Stage::Pin) {
+        // Esc backs out of the revealed panel (reset stages included) to the
+        // quiet cover page; the Pin stage is handled in handlePinKeyPress().
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Escape && !ke->isAutoRepeat()) {
+            collapseLockScreen();
+            return true;
+        }
+    }
     if ((watchedOverlay || watchedLockScreen) && event->type() == QEvent::KeyPress
         && m_stage == Stage::Pin) {
         auto *ke = static_cast<QKeyEvent *>(event);
@@ -432,14 +442,32 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
 {
     if (ke->isAutoRepeat())
         return true;
-    // The idle lock opens on a quiet cover page; any key (letters, digits,
-    // Space, Enter, arrows, modifiers, ...) brings up the unlock panel first,
-    // then the key is handled normally (Space starts biometric recognition,
-    // digits fill the PIN, Backspace/Enter/Esc keep their roles).
-    const bool revealedByThisKey = lockScreenSurface && !m_lockScreenRevealed;
-    if (revealedByThisKey)
-        revealLockScreen();
     const int key = ke->key();
+    // Esc on the idle lock panel goes back to the quiet cover page (stops
+    // recognition, clears the PIN / reset state); on the cover it does nothing.
+    if (lockScreenSurface && key == Qt::Key_Escape) {
+        if (m_lockScreenRevealed)
+            collapseLockScreen();
+        return true;
+    }
+    const QString text = ke->text();
+    const bool pinChar = text.size() == 1 && isAsciiAlnum(text.at(0));
+    // The idle lock opens on a quiet cover page; any key (letters, digits,
+    // Space, Enter, arrows, modifiers, ...) brings up the unlock panel first.
+    // Typing a PIN character on the cover only reveals the panel (the PIN
+    // path cancels biometrics anyway); every other key reveals the panel AND
+    // starts every usable biometric factor, like the app-lock overlay.
+    const bool revealedByThisKey = lockScreenSurface && !m_lockScreenRevealed;
+    if (revealedByThisKey) {
+        if (pinChar || key == Qt::Key_Backspace) {
+            m_lockScreenRevealed = true;
+            emit overlayChanged();
+        } else {
+            revealLockScreen(); // reveals + beginLockScreenVerify()
+            if (key == Qt::Key_Space)
+                return true;
+        }
+    }
     if (key == Qt::Key_Space && lockScreenSurface) {
         // Idle lock screen shortcut: Space starts every usable biometric factor,
         // exactly like clicking the indicator (never on the app-lock overlay,
@@ -447,12 +475,18 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
         beginLockScreenVerify();
         return true;
     }
-    if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
-        cancelFaceVerify();
-    if (m_fingerprintVerifyActive
-        && (m_fingerprintMode == FingerprintMode::AppOverlay
-            || m_fingerprintMode == FingerprintMode::IdleLock))
-        cancelFingerprintVerify();
+    // PIN entry cancels biometric recognition; keys that merely revealed the
+    // panel (Enter on the cover, arrows, modifiers, ...) keep it running.
+    const bool keepJustStartedBiometrics = revealedByThisKey && !pinChar
+        && key != Qt::Key_Backspace;
+    if (!keepJustStartedBiometrics) {
+        if (m_faceVerifyActive && (m_faceOverlayMode || m_faceIdleMode))
+            cancelFaceVerify();
+        if (m_fingerprintVerifyActive
+            && (m_fingerprintMode == FingerprintMode::AppOverlay
+                || m_fingerprintMode == FingerprintMode::IdleLock))
+            cancelFingerprintVerify();
+    }
     if (key == Qt::Key_Backspace) {
         if (!m_pinBuffer.isEmpty()) {
             m_pinBuffer.chop(1);
@@ -469,18 +503,14 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
     }
     if (key == Qt::Key_Escape)
         return true;
-    const QString text = ke->text();
-    if (text.size() == 1) {
-        const QChar c = text.at(0);
-        if (isAsciiAlnum(c)) {
-            if (m_pinBuffer.size() < m_pinLength) {
-                m_pinBuffer.append(c);
-                emit overlayChanged();
-                if (m_pinBuffer.size() >= m_pinLength)
-                    submitPinBuffer();
-            }
-            return true;
+    if (pinChar) {
+        if (m_pinBuffer.size() < m_pinLength) {
+            m_pinBuffer.append(text.at(0));
+            emit overlayChanged();
+            if (m_pinBuffer.size() >= m_pinLength)
+                submitPinBuffer();
         }
+        return true;
     }
     return true;
 }

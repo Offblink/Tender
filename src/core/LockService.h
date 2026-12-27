@@ -254,8 +254,12 @@ public:
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
     Q_INVOKABLE bool showIdleLock();
     Q_INVOKABLE void hideIdleLock();
-    /// Idle lock cover page: reveal the unlock panel (click / swipe up / any key).
+    /// Idle lock cover page: reveal the unlock panel (click / swipe up / any key);
+    /// revealing starts every usable biometric factor right away.
     Q_INVOKABLE void revealLockScreen();
+    /// Idle lock: go back from the unlock panel to the quiet cover page (Esc /
+    /// 返回 button); stops recognition and clears PIN / reset state.
+    Q_INVOKABLE void collapseLockScreen();
     /// ShellController only: while the black standby curtain covers the idle
     /// lock screen, ignore input on the (hidden-behind) lock surface so keys
     /// typed in the dark never fill the PIN or start recognition.

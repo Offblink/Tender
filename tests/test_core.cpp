@@ -13504,23 +13504,65 @@ void TestCore::lockIdleGuardAndResetSemantics()
     QVERIFY(!lock.lockScreenRevealed());
     QVERIFY(!lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
 
-    // Any key on the cover reveals the unlock panel (arrow keys, Enter, ...);
-    // Enter on the cover must not report an incomplete PIN error.
+    // Any key on the cover reveals the unlock panel (arrow keys, Enter, ...)
+    // and starts recognition right away, like the app-lock overlay; Enter on
+    // the cover must not report an incomplete PIN error.
     QVERIFY(lock.showIdleLock());
     QVERIFY(!lock.lockScreenRevealed());
+    int starts = lock.lockScreenVerifyStartCount();
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Left));
     QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts + 1);
     QCOMPARE(lock.pinFilled(), 0);
     QVERIFY(lock.overlayError().isEmpty());
+    // Esc on the revealed panel goes back to the quiet cover page.
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Escape));
+    QVERIFY(!lock.lockScreenRevealed());
+    // Esc on the cover itself stays on the cover and does not start anything.
+    starts = lock.lockScreenVerifyStartCount();
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Escape));
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
     lock.hideIdleLock();
     QVERIFY(lock.showIdleLock());
     QVERIFY(!lock.lockScreenRevealed());
+    starts = lock.lockScreenVerifyStartCount();
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Return));
     QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts + 1);
     QCOMPARE(lock.pinFilled(), 0);
     QVERIFY(lock.overlayError().isEmpty());
     lock.hideIdleLock();
     QVERIFY(!lock.lockScreenRevealed());
+
+    // Click / swipe / wheel reveal path (QML calls revealLockScreen()):
+    // revealing starts recognition immediately; collapseLockScreen() (the
+    // 返回 button) stops recognition, clears the PIN buffer and returns to
+    // the quiet cover page.
+    QVERIFY(lock.showIdleLock());
+    starts = lock.lockScreenVerifyStartCount();
+    lock.revealLockScreen();
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts + 1);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QCOMPARE(lock.pinFilled(), 1);
+    lock.collapseLockScreen();
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(lock.overlayError().isEmpty());
+    // Typing a PIN straight on the cover reveals the panel without starting
+    // recognition (the PIN entry path cancels biometrics anyway).
+    lock.hideIdleLock();
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
+    starts = lock.lockScreenVerifyStartCount();
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 1);
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    lock.hideIdleLock();
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 0);
 
     // Reset through the security question on the idle lock resets the main PIN only.
     QVERIFY(lock.showIdleLock());
@@ -13555,6 +13597,17 @@ void TestCore::lockIdleGuardAndResetSemantics()
     QVERIFY(!lock.idleLockVisible());
     QVERIFY(!lock.verifyPin(QStringLiteral("654321")));
     QVERIFY(lock.verifyPin(QStringLiteral("111222")));
+
+    // Back from a reset stage returns to the cover and drops the reset state.
+    QVERIFY(lock.showIdleLock());
+    lock.forgotPin();
+    QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
+    QVERIFY(lock.lockScreenRevealed());
+    lock.collapseLockScreen();
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.overlayStage(), QStringLiteral("pin"));
+    QVERIFY(lock.idleLockVisible());
+    lock.hideIdleLock();
     qunsetenv("TENDER_CONFIG_DIR");
 }
 

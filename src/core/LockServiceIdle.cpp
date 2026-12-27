@@ -142,6 +142,29 @@ void LockService::revealLockScreen()
         return;
     m_lockScreenRevealed = true;
     emit overlayChanged();
+    // Revealing the panel is an explicit user action: start every usable
+    // biometric factor right away, exactly like the app-lock overlay (the
+    // quiet cover page itself never opens the camera or fingerprint sensor).
+    beginLockScreenVerify();
+}
+
+void LockService::collapseLockScreen()
+{
+    if (!m_idleLockVisible || !m_lockScreenRevealed || m_idleLockStandbyCovered)
+        return;
+    m_lockScreenRevealed = false;
+    m_stage = Stage::Pin;
+    m_pinBuffer.clear();
+    m_overlayError.clear();
+    m_overlayQuestion.clear();
+    // Going back to the cover stops any recognition the revealed panel started.
+    if (m_faceVerifyActive || m_faceIdleMode || m_faceOverlayMode)
+        cancelFaceVerify();
+    if (m_fingerprintVerifyActive
+        || m_fingerprintMode == FingerprintMode::IdleLock
+        || m_fingerprintMode == FingerprintMode::AppOverlay)
+        cancelFingerprintVerify();
+    emit overlayChanged();
 }
 
 bool LockService::showIdleLockInternal(bool requireConfigured)

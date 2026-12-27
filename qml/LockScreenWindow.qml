@@ -9,9 +9,10 @@ import Tender
 // (clock + avatar + name, no card / PIN dots / icons) and only reveals the
 // unlock panel (avatar + glass card with PIN / face / fingerprint) after the
 // user clicks, swipes up, scrolls (any wheel direction) or presses any key.
-// PIN input is captured
-// natively by LockService::eventFilter while in the "pin" stage, exactly like
-// the app lock overlay.
+// Revealing starts every usable biometric factor at once (like the app-lock
+// overlay); Esc or swiping down goes back to the cover page. PIN input is
+// captured natively by LockService::eventFilter while in the "pin" stage,
+// exactly like the app lock overlay.
 Window {
     id: win
     objectName: "lockScreenWindow"
@@ -36,8 +37,8 @@ Window {
     property string seenFingerprintState: ""
     // The idle lock opens on a quiet cover page (clock + avatar, no card / PIN
     // dots / icons). Click, swipe up, wheel (any direction) or any key
-    // (Space, Enter, arrows, digits, ...) reveals the unlock panel;
-    // LockService::handlePinKeyPress() reveals on any key too.
+    // (Space, Enter, arrows, digits, ...) reveals the unlock panel and starts
+    // recognition; Esc / swipe down collapses back to the cover.
     readonly property bool revealed: Lock.lockScreenRevealed || Lock.overlayStage !== "pin"
 
     function refreshClock() {
@@ -145,9 +146,13 @@ Window {
                 Lock.reassertOverlayFocus()
         }
         onReleased: function(mouse) {
-            // Swipe up (mouse drag or touch) reveals the unlock panel.
+            // Swipe up on the cover reveals the unlock panel (mouse drag or
+            // touch); swiping down on the revealed panel is the reverse action
+            // and goes back to the quiet cover page.
             if (!win.revealed && (pressY - mouse.y) > 48)
                 Lock.revealLockScreen()
+            else if (win.revealed && (mouse.y - pressY) > 48)
+                Lock.collapseLockScreen()
         }
         onClicked: {
             if (!win.revealed)
@@ -517,8 +522,8 @@ Window {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         text: (Lock.lockScreenFaceUsable || Lock.lockScreenFingerprintUsable)
-                            ? ("输入 " + Lock.pinLength + " 位 PIN 解锁，或按空格键 / 点击上方图标开始人脸 / 指纹识别")
-                            : ("输入 " + Lock.pinLength + " 位 PIN 解锁")
+                            ? ("输入 " + Lock.pinLength + " 位 PIN 解锁，或按空格键 / 点击上方图标开始人脸 / 指纹识别 · Esc 返回封面")
+                            : ("输入 " + Lock.pinLength + " 位 PIN 解锁 · Esc 返回封面")
                         color: win.inkVariant
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
