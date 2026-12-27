@@ -291,18 +291,40 @@ Window {
             win.hide()
             return
         }
-        var bw = Math.ceil(recBar.width)
-        var bh = Math.ceil(recBar.height)
-        if (win.discardConfirmOpen) {
-            bw = Math.max(bw, Math.ceil(discardConfirm.width) + 16)
-            bh = bh + Math.ceil(discardConfirm.height) + 10
-        }
-        if (bw < 80 || bh < 24)
-            return
         var sx = win.physX / win.overlayDpr
         var sy = win.physY / win.overlayDpr
         var sw = win.physW / win.overlayDpr
         var sh = win.physH / win.overlayDpr
+        // Esc-while-recording confirmation: park the window exactly on the
+        // card and center the card in the recorded region (both axes).
+        if (win.discardConfirmOpen) {
+            var cw = Math.ceil(discardConfirm.width)
+            var ch = Math.ceil(discardConfirm.height)
+            if (cw < 80 || ch < 24)
+                return
+            var sel = Capture.selection
+            var selCx = win.toLocalX(sel.x + sel.width / 2)
+            var selCy = win.toLocalY(sel.y + sel.height / 2)
+            var cmaxX = Math.round(sx + Math.max(0, sw - cw))
+            var cmaxY = Math.round(sy + Math.max(0, sh - ch))
+            var cxPos = Math.round(sx + selCx - cw / 2)
+            var cyPos = Math.round(sy + selCy - ch / 2)
+            cxPos = Math.min(Math.max(cxPos, Math.round(sx)), cmaxX)
+            cyPos = Math.min(Math.max(cyPos, Math.round(sy)), cmaxY)
+            win.minimumWidth = cw
+            win.maximumWidth = cw
+            win.minimumHeight = ch
+            win.maximumHeight = ch
+            win.width = cw
+            win.height = ch
+            win.x = cxPos
+            win.y = cyPos
+            return
+        }
+        var bw = Math.ceil(recBar.width)
+        var bh = Math.ceil(recBar.height)
+        if (bw < 80 || bh < 24)
+            return
         var maxX = Math.round(sx + Math.max(0, sw - bw))
         var maxY = Math.round(sy + Math.max(0, sh - bh))
         var x = Math.round(sx + (sw - bw) / 2)
@@ -761,6 +783,7 @@ Window {
             return
         win.discardConfirmOpen = true
         rootItem.forceActiveFocus()
+        win.fitToRecordingBar()
         Qt.callLater(win.fitToRecordingBar)
     }
 
@@ -768,6 +791,7 @@ Window {
         if (!win.discardConfirmOpen)
             return
         win.discardConfirmOpen = false
+        win.fitToRecordingBar()
         Qt.callLater(win.fitToRecordingBar)
         rootItem.forceActiveFocus()
     }
@@ -2358,7 +2382,7 @@ Window {
             objectName: "captureRecBar"
             // R25 (clarified): the recording bar stays at the top center of
             // the screen, like the selecting capsule, not on the window top.
-            visible: win.isRecording && win.isPrimary
+            visible: win.isRecording && win.isPrimary && !win.discardConfirmOpen
             x: win.isRecording ? 0
                                : Math.max(12, Math.min(parent.width - width - 12,
                                                        (parent.width - width) / 2))
@@ -2468,8 +2492,8 @@ Window {
             objectName: "captureDiscardConfirm"
             visible: win.discardConfirmOpen && win.isRecording && win.isPrimary
             z: 20
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: recBar.height + 10
+            x: 0
+            y: 0
             width: discardCol.implicitWidth + 40
             height: discardCol.implicitHeight + 26
             radius: 16
