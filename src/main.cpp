@@ -388,6 +388,9 @@ int main(int argc, char **argv)
                                       QStringLiteral("pid"));
     QCommandLineOption lockScreenPreviewOpt(QStringLiteral("lock-screen-preview"),
                                             QStringLiteral("Show the idle lock screen preview on launch"));
+    QCommandLineOption lockScreenRevealOpt(
+        QStringLiteral("lock-screen-reveal"),
+        QStringLiteral("Reveal the idle lock screen unlock panel (with --lock-screen-preview)"));
     QCommandLineOption fingerprintProbeOpt(
         QStringLiteral("fingerprint-probe"),
         QStringLiteral("Probe Windows Hello fingerprint availability, write JSON and exit"));
@@ -639,7 +642,8 @@ int main(int argc, char **argv)
                        showFlyoutOpt, showMenuOpt, showTrayOverflowOpt, trayProbeOpt,
                        trayActionProbeOpt,
                        lockPreviewOpt, lockPreviewNameOpt, lockTestOpt, lockTestPidOpt,
-                       lockScreenPreviewOpt, fingerprintProbeOpt, fingerprintProbeOutOpt,
+                       lockScreenPreviewOpt, lockScreenRevealOpt,
+                       fingerprintProbeOpt, fingerprintProbeOutOpt,
                        fingerprintVerifyOpt,
                        faceProbeImageOpt, faceProbeImage2Opt, faceProbeOutOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
@@ -2036,6 +2040,8 @@ int main(int argc, char **argv)
             controller.lockService()->previewOverlay(parser.value(lockPreviewNameOpt));
         if (parser.isSet(lockScreenPreviewOpt))
             controller.lockService()->previewIdleLock();
+        if (parser.isSet(lockScreenRevealOpt))
+            controller.lockService()->revealLockScreen();
         if (parser.isSet(magnifierDemoOpt) && controller.magnifierService()) {
             const int ms = parser.value(magnifierDemoOpt).toInt();
             QTimer::singleShot(150, &controller, [&controller, ms]() {

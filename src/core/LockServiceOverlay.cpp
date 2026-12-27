@@ -432,6 +432,13 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
 {
     if (ke->isAutoRepeat())
         return true;
+    // The idle lock opens on a quiet cover page; any key (letters, digits,
+    // Space, Enter, arrows, modifiers, ...) brings up the unlock panel first,
+    // then the key is handled normally (Space starts biometric recognition,
+    // digits fill the PIN, Backspace/Enter/Esc keep their roles).
+    const bool revealedByThisKey = lockScreenSurface && !m_lockScreenRevealed;
+    if (revealedByThisKey)
+        revealLockScreen();
     const int key = ke->key();
     if (key == Qt::Key_Space && lockScreenSurface) {
         // Idle lock screen shortcut: Space starts every usable biometric factor,
@@ -454,7 +461,10 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
         return true;
     }
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
-        submitPinBuffer();
+        // Enter on the cover page only reveals the panel; don't scold an
+        // empty PIN buffer.
+        if (!(revealedByThisKey && m_pinBuffer.isEmpty()))
+            submitPinBuffer();
         return true;
     }
     if (key == Qt::Key_Escape)

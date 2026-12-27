@@ -136,6 +136,14 @@ void LockService::previewIdleLock()
     showIdleLockInternal(false);
 }
 
+void LockService::revealLockScreen()
+{
+    if (!m_idleLockVisible || m_lockScreenRevealed || m_idleLockStandbyCovered)
+        return;
+    m_lockScreenRevealed = true;
+    emit overlayChanged();
+}
+
 bool LockService::showIdleLockInternal(bool requireConfigured)
 {
     if (m_idleLockVisible)
@@ -153,6 +161,7 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     m_pinBuffer.clear();
     m_overlayError.clear();
     m_overlayQuestion.clear();
+    m_lockScreenRevealed = false;
     m_idleLockStandbyCovered = false;
     m_idleLockVisible = true;
 
@@ -212,6 +221,7 @@ void LockService::setIdleLockStandbyCovered(bool covered)
     m_pinBuffer.clear();
     m_overlayError.clear();
     m_overlayQuestion.clear();
+    m_lockScreenRevealed = false;
     m_stage = Stage::Pin;
     m_faceSuccessTimer.stop();
     m_faceSuccessPending = false;
@@ -257,6 +267,7 @@ void LockService::hideIdleLock()
     m_fingerprintMode = FingerprintMode::None;
     m_fingerprintState = QStringLiteral("idle");
     m_fingerprintStatusText.clear();
+    m_lockScreenRevealed = false;
     m_idleLockStandbyCovered = false;
     m_idleLockVisible = false;
     m_stage = Stage::Pin;

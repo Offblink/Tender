@@ -13469,6 +13469,9 @@ void TestCore::lockIdleGuardAndResetSemantics()
     // Idle lock PIN: wrong stays locked, right hides the surface.
     QVERIFY(lock.showIdleLock());
     QVERIFY(lock.idleLockVisible());
+    // The idle lock opens on the quiet cover page; clicking, swiping up or
+    // pressing a key is required before the unlock panel appears.
+    QVERIFY(!lock.lockScreenRevealed());
     // Unlike the app-lock overlay, showing the idle lock must not auto-start
     // biometric recognition (camera/sensor stay off until the icon is clicked).
     QCOMPARE(lock.faceState(), QStringLiteral("idle"));
@@ -13481,6 +13484,8 @@ void TestCore::lockIdleGuardAndResetSemantics()
     const int verifyStarts = lock.lockScreenVerifyStartCount();
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
     QCOMPARE(lock.lockScreenVerifyStartCount(), verifyStarts + 1);
+    // Space reveals the cover and starts recognition in the same key press.
+    QVERIFY(lock.lockScreenRevealed());
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" "), true));
     QCOMPARE(lock.lockScreenVerifyStartCount(), verifyStarts + 1);
     QCOMPARE(lock.pinFilled(), 0);
@@ -13496,11 +13501,32 @@ void TestCore::lockIdleGuardAndResetSemantics()
     QVERIFY(lock.idleLockVisible());
     QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));
     QVERIFY(!lock.idleLockVisible());
+    QVERIFY(!lock.lockScreenRevealed());
     QVERIFY(!lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
+
+    // Any key on the cover reveals the unlock panel (arrow keys, Enter, ...);
+    // Enter on the cover must not report an incomplete PIN error.
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Left));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(lock.overlayError().isEmpty());
+    lock.hideIdleLock();
+    QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Return));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(lock.overlayError().isEmpty());
+    lock.hideIdleLock();
+    QVERIFY(!lock.lockScreenRevealed());
 
     // Reset through the security question on the idle lock resets the main PIN only.
     QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
     lock.forgotPin();
+    QVERIFY(lock.lockScreenRevealed());
     QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
     QVERIFY(!lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
     lock.submitAnswer(QStringLiteral("9/4"));
@@ -13518,7 +13544,9 @@ void TestCore::lockIdleGuardAndResetSemantics()
 
     // Reset through the recovery code.
     QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
     lock.forgotPin();
+    QVERIFY(lock.lockScreenRevealed());
     lock.recoveryRequest();
     QCOMPARE(lock.overlayStage(), QStringLiteral("recovery"));
     lock.submitRecovery(recoveryCode);
@@ -13606,17 +13634,22 @@ void TestCore::lockIdleStandbyCoverSuppressesInput()
                                LockService::matrixQuestion(), QStringLiteral("9/4")));
     QVERIFY(lock.showIdleLock());
     QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(!lock.lockScreenRevealed());
+    lock.revealLockScreen();
+    QVERIFY(lock.lockScreenRevealed());
 
     // Standby covering the lock screen: black curtain swallows keys, starts no
-    // recognition, and drops an in-progress reset back to the PIN root.
+    // recognition, and drops the panel back to the quiet cover + PIN root.
     lock.forgotPin();
     QCOMPARE(lock.overlayStage(), QStringLiteral("question"));
     lock.setIdleLockStandbyCovered(true);
     QVERIFY(lock.idleLockStandbyCovered());
     QCOMPARE(lock.overlayStage(), QStringLiteral("pin"));
+    QVERIFY(!lock.lockScreenRevealed());
     const int starts = lock.lockScreenVerifyStartCount();
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
     QCOMPARE(lock.pinFilled(), 0);
+    QVERIFY(!lock.lockScreenRevealed());
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Space, QStringLiteral(" ")));
     QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
     lock.beginLockScreenVerify();
@@ -13625,23 +13658,38 @@ void TestCore::lockIdleStandbyCoverSuppressesInput()
     QVERIFY(lock.idleLockVisible());
     QCOMPARE(lock.pinFilled(), 0);
 
-    // Reveal: the lock stays active and accepts PIN / biometric input again.
+    // Reveal: the lock stays active and accepts PIN / biometric input again
+    // (still on the cover page until the first key reveals the panel).
     lock.setIdleLockStandbyCovered(false);
     QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(!lock.lockScreenRevealed());
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QVERIFY(lock.lockScreenRevealed());
     QCOMPARE(lock.pinFilled(), 1);
     QVERIFY(lock.simulatePinInput(QStringLiteral("123456")));
     QVERIFY(!lock.idleLockVisible());
     QVERIFY(!lock.idleLockStandbyCovered());
 
-    // A fresh idle lock always starts uncovered.
+    // A fresh idle lock always starts uncovered and on the cover page.
     QVERIFY(lock.showIdleLock());
+    QVERIFY(!lock.lockScreenRevealed());
+    lock.revealLockScreen();
+    QVERIFY(lock.lockScreenRevealed());
     lock.setIdleLockStandbyCovered(true);
     QVERIFY(lock.idleLockStandbyCovered());
+    QVERIFY(!lock.lockScreenRevealed());
     lock.hideIdleLock();
     QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(!lock.lockScreenRevealed());
     QVERIFY(lock.showIdleLock());
     QVERIFY(!lock.idleLockStandbyCovered());
+    QVERIFY(!lock.lockScreenRevealed());
+    // Typing on the cover reveals the unlock panel and fills the PIN buffer.
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_1, QStringLiteral("1")));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.pinFilled(), 1);
+    lock.hideIdleLock();
+    QVERIFY(!lock.lockScreenRevealed());
     qunsetenv("TENDER_CONFIG_DIR");
 }
 

@@ -484,6 +484,8 @@ void LockService::forgotPin()
         return;
     }
     m_stage = Stage::ResetQuestion;
+    if (m_idleLockVisible)
+        m_lockScreenRevealed = true;
     m_overlayQuestion = m_question.question;
     m_overlayError.clear();
     m_pinBuffer.clear();

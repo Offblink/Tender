@@ -5,9 +5,13 @@ import Tender
 // Idle lock screen: a full virtual-desktop topmost window shown after the idle
 // threshold (or tray "锁定屏幕" / --lock-screen-preview). Visuals are distinct
 // from the compact #141218 app-lock card: blurred desktop snapshot + scrim,
-// big clock/date on the primary screen, avatar + glass card with PIN / face /
-// fingerprint unlock. PIN input is captured natively by LockService::eventFilter
-// while in the "pin" stage, exactly like the app lock overlay.
+// big clock/date on the primary screen. It opens on a quiet cover page
+// (clock + avatar + name, no card / PIN dots / icons) and only reveals the
+// unlock panel (avatar + glass card with PIN / face / fingerprint) after the
+// user clicks, swipes up, scrolls (any wheel direction) or presses any key.
+// PIN input is captured
+// natively by LockService::eventFilter while in the "pin" stage, exactly like
+// the app lock overlay.
 Window {
     id: win
     objectName: "lockScreenWindow"
@@ -30,7 +34,11 @@ Window {
     property int seenShake: 0
     property string seenFaceState: ""
     property string seenFingerprintState: ""
-    property bool entered: false
+    // The idle lock opens on a quiet cover page (clock + avatar, no card / PIN
+    // dots / icons). Click, swipe up, wheel (any direction) or any key
+    // (Space, Enter, arrows, digits, ...) reveals the unlock panel;
+    // LockService::handlePinKeyPress() reveals on any key too.
+    readonly property bool revealed: Lock.lockScreenRevealed || Lock.overlayStage !== "pin"
 
     function refreshClock() {
         var now = new Date()
@@ -46,10 +54,7 @@ Window {
             seenShake = Lock.shakeTick
             seenFaceState = Lock.faceState
             seenFingerprintState = Lock.fingerprintState
-            entered = false
-            enterTimer.restart()
         } else {
-            entered = false
             answerField.clear()
             recoveryField.clear()
             newPinField.clear()
@@ -58,13 +63,6 @@ Window {
             bioIndicator.pinnedMode = ""
             bioPinTimer.stop()
         }
-    }
-
-    Timer {
-        id: enterTimer
-        interval: 30
-        repeat: false
-        onTriggered: win.entered = true
     }
 
     Timer {
@@ -135,11 +133,30 @@ Window {
     }
 
     MouseArea {
+        id: coverArea
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: {
+        hoverEnabled: true
+        cursorShape: win.revealed ? Qt.ArrowCursor : Qt.PointingHandCursor
+        property real pressY: 0
+        onPressed: function(mouse) {
+            pressY = mouse.y
             if (Lock.overlayStage === "pin")
                 Lock.reassertOverlayFocus()
+        }
+        onReleased: function(mouse) {
+            // Swipe up (mouse drag or touch) reveals the unlock panel.
+            if (!win.revealed && (pressY - mouse.y) > 48)
+                Lock.revealLockScreen()
+        }
+        onClicked: {
+            if (!win.revealed)
+                Lock.revealLockScreen()
+        }
+        onWheel: function(wheel) {
+            // Any wheel direction on the cover brings up the unlock panel.
+            if (!win.revealed && (wheel.angleDelta.x !== 0 || wheel.angleDelta.y !== 0))
+                Lock.revealLockScreen()
         }
     }
 
@@ -167,14 +184,91 @@ Window {
         }
     }
 
+    // ---------------- Quiet cover ----------------
+    // Shown until the user asks to unlock (click / swipe up / wheel up / any
+    // key): a calm page with clock, avatar and name, no card, PIN or icons.
+    Item {
+        id: coverLayer
+        x: Lock.lockScreenOriginX
+        y: Lock.lockScreenOriginY
+        width: Lock.lockScreenPrimaryWidth
+        height: Lock.lockScreenPrimaryHeight
+        opacity: win.revealed ? 0 : 1
+        visible: opacity > 0
+        enabled: !win.revealed
+
+        Behavior on opacity {
+            enabled: !App.reducedMotion
+            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+        }
+
+        Column {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.round(parent.height * 0.52)
+            width: 360
+            spacing: 0
+
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 104
+                height: 104
+                radius: 52
+                color: "#33D0BCFF"
+                border.width: 1
+                border.color: "#66FFFFFF"
+
+                Text {
+                    anchors.centerIn: parent
+                    text: Lock.lockScreenUserInitial
+                    color: win.ink
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 40
+                    font.weight: 600
+                }
+            }
+            Item { width: 1; height: 22 }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Lock.lockScreenUserName
+                color: win.ink
+                style: Text.Raised
+                styleColor: "#66000000"
+                font.family: Expressive.fontFamily
+                font.pixelSize: 34
+                font.weight: 300
+            }
+            Item { width: 1; height: 8 }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "已锁定"
+                color: win.inkVariant
+                font.family: Expressive.fontFamily
+                font.pixelSize: 15
+            }
+        }
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 96
+            text: "点击、上滑或按任意键解锁"
+            color: win.inkVariant
+            font.family: Expressive.fontFamily
+            font.pixelSize: 16
+            opacity: 0.86
+        }
+    }
+
     // ---------------- Glass card ----------------
     Item {
         id: contentRoot
         anchors.fill: parent
-        opacity: win.entered ? 1 : 0
+        enabled: win.revealed
+        visible: opacity > 0
+        opacity: win.revealed ? 1 : 0
         transform: Translate {
             id: contentShift
-            y: (win.entered || App.reducedMotion) ? 0 : 16
+            y: (win.revealed || App.reducedMotion) ? 0 : 16
             Behavior on y {
                 enabled: !App.reducedMotion
                 NumberAnimation { duration: 220; easing.type: Easing.OutCubic }

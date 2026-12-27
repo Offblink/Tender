@@ -161,8 +161,8 @@
 | FR-03 | 铜雀模块指纹设置 | `LockPage` 新增「指纹解锁」区：状态徽标、说明、全局开关、打开 Windows 登录选项按钮；不提供 Tender 自建指纹录入；不存任何指纹数据 |
 | FR-04 | 敏感操作弹窗支持指纹 | `askPin()` 的 PIN 弹窗显示人脸 + 指纹；指纹匹配后走一次性 grant → 执行 pendingAction 一次；关闭取消释放；不能跨 grant 复用 |
 | FR-05 | 闲置锁屏触发 | 已设主 PIN 且 `idleLock.enabled` 时，无输入达到 `idleLock.timeoutSec` 进入锁屏；待机中到达阈值则 Standby → IdleLock；跳过全屏应用、录屏/截屏遮罩、Away、应用锁遮罩、Windows 安全桌面/已锁；不误锁未配置 PIN 的配置 |
-| FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；非纯黑壁纸/模糊背景 + 时钟日期 + 头像 + 半透明玻璃卡片；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
-| FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏**不自动启动**生物识别（不碰摄像头/指纹传感器），点击生物识别图标或按空格键才启动可用因子（`beginLockScreenVerify()`）；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
+| FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；非纯黑壁纸/模糊背景 + 时钟日期；**初始为安静封面页**（头像 + 名字 + 「已锁定」 + 底部「点击、上滑或按任意键解锁」提示，无玻璃卡片 / PIN 圆点 / 生物识别图标），点击、上滑、滚轮（任意方向）或任意键（空格 / 回车 / 方向键 / 数字字母 / 修饰键等，`LockService::revealLockScreen()` / `lockScreenRevealed`）才淡入解锁面板（头像 + 半透明玻璃卡片）；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
+| FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏**不自动启动**生物识别（不碰摄像头/指纹传感器），点击生物识别图标或按空格键才启动可用因子（`beginLockScreenVerify()`）（封面页上任意键只揭示解锁面板，空格键揭示并启动识别）；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
 | FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
 | FR-10 | 立即锁定入口 | 托盘菜单「锁定屏幕」与全局热键 `Win+Shift+P`（`HotkeyState` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`）立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；`Win+L` 为 Windows 保留无法接管；便于用户与验收 |
@@ -171,7 +171,7 @@
 | FR-13 | 配置持久化 | `lock.json` 新增 `fingerprint{version,enabled}`、`idleLock{enabled,timeoutSec}`；旧配置缺字段走默认值；保存不丢规则/人脸/PIN/密保/恢复码；`autostart/logLevel` 现状保持 |
 | FR-14 | 指纹/人脸不可用降级 | 无设备、无服务、未录入、模型未下载、无摄像头、禁用等任一情况：对应 UI 隐藏或显示不可用，PIN 始终可用；错误/忙碌有重试但不刷屏、不阻塞 UI |
 | FR-15 | 安全边界文案 | 设置页/帮助页明确：自绘锁屏不是 Windows 安全锁屏；`Ctrl+Alt+Del` 可绕过；人脸无活体；指纹依赖 Windows Hello 录入；不收集 Windows 密码 |
-| FR-16 | CLI / 探针 | 新增 `--lock-screen-preview`、`--fingerprint-probe [--fingerprint-probe-out <json>]`（可选 `--fingerprint-verify <sec>` 真人触摸）、`--grab-window lockScreenWindow` 截图；既有 `--lock-preview` 能显示指纹图标 |
+| FR-16 | CLI / 探针 | 新增 `--lock-screen-preview`、`--lock-screen-reveal`（配合预览直接展开解锁面板）、`--fingerprint-probe [--fingerprint-probe-out <json>]`（可选 `--fingerprint-verify <sec>` 真人触摸）、`--grab-window lockScreenWindow` 截图；既有 `--lock-preview` 能显示指纹图标 |
 | FR-17 | 构建与测试 | CMake 添加 `FingerprintService` 与 `winbio.lib`；新增单测覆盖配置/状态机/guard；既有测试基线不回归；构建 + ctest 通过 |
 
 ---
@@ -419,6 +419,7 @@ signals:
 
 - 背景：`Image`（image provider）+ scrim（`Rectangle` 渐变 `#000000` 0% → 55%/65% 或深色 `#141218` 半透明），不得整屏纯黑；时钟/日期用 `Expressive.fontFamily`、浅色 ink（白/近白），阴影或暗角保证可读。
 - 顶部：日期（如「2026年12月26日 星期六」）+ 大号时间 `HH:mm`（每秒更新）；位置左上留白 64/72px（参考 Win11 锁屏但用 Expressive）。
+- 封面页与解锁面板两态：初始（`lockScreenRevealed == false`）只显示背景 + 左上时钟日期 + 主屏居中大头像（首字母）+ 显示名 + 「已锁定」+ 底部提示「点击、上滑或按任意键解锁」，不渲染（且禁用）玻璃卡片、PIN 圆点、生物识别图标、忘记 PIN；整屏点击、上滑（位移 > 48px）、滚轮（任意方向）或任意键（`LockService::handlePinKeyPress` 先调 `revealLockScreen()` 再按原语义处理该键；空格揭示并启动识别；封面态单独按回车仅揭示、不报「未输完 PIN」错误；方向键 / 修饰键等仅揭示）→ `lockScreenRevealed=true`，封面淡出（200ms）同时现有解锁面板淡入上浮（220ms）；待机黑幕覆盖、隐藏锁屏、重新显示锁屏均复位回封面页。
 - 用户区：圆形头像占位（首字母或 Tender 头像，不新增图片资源依赖）+ 当前 Windows 显示名（`GetUserNameW`/`GetUserNameExW(NameDisplay)`，回退 `USERNAME`）。
 - 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#331F1D26` + 细边框 `#33FFFFFF`；内含：
   - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；进入锁屏时不自动开始识别（图标静止），点击图标或按空格键后才启动所有可用因子并并行识别，选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；再次点击图标重试。
@@ -471,7 +472,8 @@ signals:
 | 选项 | 行为 |
 |---|---|
 | `--lock-preview [--lock-preview-name <name>]`（现有） | 预览应用锁遮罩；scratch 配置有主 PIN + 指纹已录入/可用时显示人脸+指纹图标；配合 `--grab-window lockOverlayWindow --grab-file <png>` |
-| `--lock-screen-preview`（新增） | 显示闲置锁屏 `lockScreenWindow`（不等待 idle；要求 `TENDER_CONFIG_DIR` 下已配置主 PIN；或测试模式允许强制预览）；配合 `--grab-window lockScreenWindow --grab-file <png> --grab-delay 1500` |
+| `--lock-screen-preview`（新增） | 显示闲置锁屏 `lockScreenWindow`（不等待 idle；要求 `TENDER_CONFIG_DIR` 下已配置主 PIN；或测试模式允许强制预览）；默认停在安静封面页；配合 `--grab-window lockScreenWindow --grab-file <png> --grab-delay 1500` |
+| `--lock-screen-reveal`（新增） | 配合 `--lock-screen-preview` 直接展开解锁面板（跳过封面页），用于截图/验证面板 UI；单独使用无效果 |
 | `--fingerprint-probe [--fingerprint-probe-out <json>]`（新增） | 非阻塞探针：输出 `{serviceRunning, devicePresent, enrolled, factorMask, unitCount, deviceName, openSessionHr, verifyProbeHr}`；verifyProbe 可用短线程发起后立即 `WinBioCancel` 判定“调用被接受”（不要求手指）；含 `--allow-multiple --no-hook` 时也可跑 |
 | `--fingerprint-verify <sec>`（新增，手动） | 真实等待手指 ≤ `<sec>` 秒，输出 `{match, rejectDetail, hr}` 后退出；用于真人验收 |
 | `--show-page lock`（现有） | 打开铜雀页查看指纹/闲置锁屏设置区 |
@@ -591,4 +593,5 @@ signals:
 - 2026-12-27 新增全局热键：`Win+Shift+P` 立即进入闲置锁屏（`HotkeyState::KeyP` → action `lockScreen` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`），与托盘「锁定屏幕」同一路径（未设主 PIN / 应用锁遮罩显示中 / 已锁屏时不动作）；锁屏态下该组合仍被吞掉不触发；`Win+L` 由 Windows 保留无法接管；单测 `hotkeyLockScreenShortcut`。
 - 2026-12-26 生物识别加载图标统一：`LockOverlay.qml` 与 `LockScreenWindow.qml` 各将原并排的人脸/指纹两个加载图标合并为一个 `bioIndicator`（单 `TenderGlyph`），内部图标按 `resolveMode()` 在 `face` / `fingerprint` 间切换，点击重试当前方式并固定显示 3s；匹配/失败/扫描状态与抖动统一到该图标。同日 `LockPage.qml` 的 `askPin` 弹窗也将人脸预览卡片与指纹行合并为同一套单一图标（状态文本与重试按钮随当前方式切换）。
 - 2026-12-27 修复待机/锁屏互转（用户反馈「待机无缘无故退出、锁屏后不再进入待机」）：待机中达到闲置锁屏阈值不再调用 exitStandby 亮屏进锁屏，改为 `m_standbyLockPending = true` 在黑屏背后待命，下一次真实输入/鼠标移动由 `exitStandby()` 隐藏黑幕并显示锁屏（不回 Active）；锁屏展示且闲置达到 `standby.timeoutSec` 后 `enterStandby()` 允许覆盖锁屏，`LockService::setIdleLockStandbyCovered(true)` 丢弃进行中的 PIN/重置/识别、吞掉黑屏期间按键并暂停 `reassertOverlay` 防止锁屏被抬到黑幕上方，唤醒仅隐藏黑幕并恢复锁屏焦点，锁保持激活；`IdleLockPolicy` 新增 `lockScreenMs`（锁屏展示后须同时满足展示满时与系统实际闲置满时才进入待机）；单测 `idleLockDecisionPolicy` / `lockIdleStandbyCoverSuppressesInput`；scratch e2e（standby 10s / idleLock 60s / 已知 PIN 123456）：10.6s 进待机、66s 仍待机且无锁屏窗、唤醒 0.1s 显示锁屏、10.4s 后待机覆盖锁屏（z 序待机在锁屏上方）、黑屏期间注入 `9` 唤醒未污染 PIN、`123456` 解锁成功、解锁后 10.5s 再次进入待机、普通待机唤醒回 Active。
+- 2026-12-27 闲置锁屏新增封面页（用户需求「点击、上滑等操作才进入现在的页面」）：`LockService` 新增 `lockScreenRevealed` 属性与 `revealLockScreen()`（`handlePinKeyPress` 收到任意键先揭示面板再按原语义处理；`forgotPin()` 进入重置阶段时置位；`showIdleLockInternal` / `hideIdleLock` / `setIdleLockStandbyCovered(true)` 复位为封面）；`LockScreenWindow.qml` 增加封面层（主屏居中大头像 + Blinvo + 已锁定 + 底部「点击、上滑或按任意键解锁」），整屏 MouseArea 响应点击 / 上滑（>48px）/ 滚轮任意方向，键盘侧任意键（空格 / 回车 / 方向键 / 数字字母等）均先揭示面板（封面态回车不触发 PIN 错误），`contentRoot` 仅 `revealed` 时淡入并启用（封面态不可点生物图标 / 忘记 PIN）；新增 CLI `--lock-screen-reveal` 供截图验证；单测 `lockIdleGuardAndResetSemantics` / `lockIdleStandbyCoverSuppressesInput` 覆盖封面初始态、任意键揭示、待机覆盖复位、隐藏 / 重新显示复位；README / HelpPage / LockPage / SPEC 文案同步。
 

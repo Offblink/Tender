@@ -82,6 +82,7 @@ class LockService : public QObject
 
     Q_PROPERTY(bool overlayVisible READ overlayVisible NOTIFY overlayVisibleChanged)
     Q_PROPERTY(bool idleLockVisible READ idleLockVisible NOTIFY idleLockVisibleChanged)
+    Q_PROPERTY(bool lockScreenRevealed READ lockScreenRevealed NOTIFY overlayChanged)
     Q_PROPERTY(bool idleLockEnabled READ idleLockEnabled NOTIFY changed)
     Q_PROPERTY(int idleLockTimeoutSec READ idleLockTimeoutSec NOTIFY changed)
     Q_PROPERTY(bool lockScreenFaceUsable READ lockScreenFaceUsable NOTIFY faceChanged)
@@ -161,6 +162,7 @@ public:
 
     bool overlayVisible() const { return m_overlayVisible; }
     bool idleLockVisible() const { return m_idleLockVisible; }
+    bool lockScreenRevealed() const { return m_lockScreenRevealed; }
     bool idleLockEnabled() const { return m_idleLockEnabled; }
     int idleLockTimeoutSec() const { return m_idleLockTimeoutSec; }
     bool lockScreenFaceUsable() const;
@@ -252,6 +254,8 @@ public:
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
     Q_INVOKABLE bool showIdleLock();
     Q_INVOKABLE void hideIdleLock();
+    /// Idle lock cover page: reveal the unlock panel (click / swipe up / any key).
+    Q_INVOKABLE void revealLockScreen();
     /// ShellController only: while the black standby curtain covers the idle
     /// lock screen, ignore input on the (hidden-behind) lock surface so keys
     /// typed in the dark never fill the PIN or start recognition.
@@ -415,6 +419,7 @@ private:
     QPointer<QQuickWindow> m_lockScreenWindow;
     bool m_overlayVisible = false;
     bool m_idleLockVisible = false;
+    bool m_lockScreenRevealed = false;
     bool m_idleLockStandbyCovered = false;
     bool m_idleLockEnabled = true;
     int m_idleLockTimeoutSec = 600;
