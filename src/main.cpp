@@ -2092,6 +2092,18 @@ int main(int argc, char **argv)
                     root.insert(QStringLiteral("recording"), ov->property("isRecording").toBool());
                     root.insert(QStringLiteral("windowDropdownOpen"),
                                 ov->property("windowDropdownOpen").toBool());
+                    root.insert(QStringLiteral("discardConfirmOpen"),
+                                ov->property("discardConfirmOpen").toBool());
+                    if (QObject *dc = ov->findChild<QObject *>(
+                            QStringLiteral("captureDiscardConfirm"))) {
+                        QJsonObject dcObj;
+                        dcObj.insert(QStringLiteral("x"), dc->property("x").toDouble());
+                        dcObj.insert(QStringLiteral("y"), dc->property("y").toDouble());
+                        dcObj.insert(QStringLiteral("w"), dc->property("width").toDouble());
+                        dcObj.insert(QStringLiteral("h"), dc->property("height").toDouble());
+                        dcObj.insert(QStringLiteral("visible"), dc->property("visible").toBool());
+                        root.insert(QStringLiteral("discardConfirm"), dcObj);
+                    }
                     QObject *focusObj = QGuiApplication::focusObject();
                     root.insert(QStringLiteral("focusObject"),
                                 focusObj ? focusObj->objectName() : QString());
@@ -2227,7 +2239,8 @@ int main(int argc, char **argv)
                         sw = parts.at(2).toDouble();
                         sh = parts.at(3).toDouble();
                     }
-                } else if (previewState == QStringLiteral("editing")) {
+                } else if (previewState == QStringLiteral("editing")
+                           || previewState == QStringLiteral("recording")) {
                     sx = 320;
                     sy = 160;
                     sw = 640;
@@ -2246,20 +2259,27 @@ int main(int argc, char **argv)
                                        [cap, popover]() { cap->setPreviewPopover(popover); });
                 }
                 if (parser.isSet(capturePreviewKeyOpt)) {
-                    const QString keyName = parser.value(capturePreviewKeyOpt);
-                    Qt::Key key = Qt::Key_unknown;
-                    if (keyName.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0)
-                        key = Qt::Key_Escape;
-                    else if (keyName.compare(QStringLiteral("Return"), Qt::CaseInsensitive) == 0
-                             || keyName.compare(QStringLiteral("Enter"), Qt::CaseInsensitive) == 0)
-                        key = Qt::Key_Return;
-                    else if (keyName.compare(QStringLiteral("Tab"), Qt::CaseInsensitive) == 0)
-                        key = Qt::Key_Tab;
-                    else if (keyName.size() == 1 && keyName.at(0).isLetter())
-                        key = static_cast<Qt::Key>(keyName.at(0).toUpper().unicode());
-                    if (key != Qt::Key_unknown) {
-                        const int keyDelay = parser.isSet(capturePreviewKeyDelayOpt)
-                            ? qMax(0, parser.value(capturePreviewKeyDelayOpt).toInt()) : 350;
+                    const QStringList keyNames = parser.values(capturePreviewKeyOpt);
+                    const QStringList delayStrs = parser.values(capturePreviewKeyDelayOpt);
+                    int prevDelay = 0;
+                    for (int ki = 0; ki < keyNames.size(); ++ki) {
+                        const QString keyName = keyNames.at(ki);
+                        Qt::Key key = Qt::Key_unknown;
+                        if (keyName.compare(QStringLiteral("Escape"), Qt::CaseInsensitive) == 0)
+                            key = Qt::Key_Escape;
+                        else if (keyName.compare(QStringLiteral("Return"), Qt::CaseInsensitive) == 0
+                                 || keyName.compare(QStringLiteral("Enter"), Qt::CaseInsensitive) == 0)
+                            key = Qt::Key_Return;
+                        else if (keyName.compare(QStringLiteral("Tab"), Qt::CaseInsensitive) == 0)
+                            key = Qt::Key_Tab;
+                        else if (keyName.size() == 1 && keyName.at(0).isLetter())
+                            key = static_cast<Qt::Key>(keyName.at(0).toUpper().unicode());
+                        if (key == Qt::Key_unknown)
+                            continue;
+                        const int keyDelay = ki < delayStrs.size()
+                            ? qMax(0, delayStrs.at(ki).toInt())
+                            : (ki == 0 ? 350 : prevDelay + 500);
+                        prevDelay = keyDelay;
                         QTimer::singleShot(keyDelay, &controller, [&controller, key]() {
                             QQuickWindow *ov = controller.findQmlWindow(
                                 QStringLiteral("captureOverlayWindow"));

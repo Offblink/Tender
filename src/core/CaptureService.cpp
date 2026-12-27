@@ -192,6 +192,10 @@ void CaptureService::debugPreviewSetup(const QString &state, double x, double y,
         setSelectionRect(x, y, w, h);
     if (state == QStringLiteral("editing"))
         confirmSelection();
+    if (state == QStringLiteral("recording")) {
+        setMode(QStringLiteral("record"));
+        confirmSelection();
+    }
     if (!tool.isEmpty())
         setTool(tool);
     if (!popover.isEmpty())

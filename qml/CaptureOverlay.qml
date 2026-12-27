@@ -206,7 +206,10 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "transparent"
     visibility: Window.Hidden
-    onVisibleChanged: if (!win.visible) win.scrollShrunk = false
+    onVisibleChanged: if (!win.visible) {
+        win.scrollShrunk = false
+        win.discardConfirmOpen = false
+    }
     x: 0
     y: 0
     width: 800
@@ -274,6 +277,9 @@ Window {
     property bool windowDropdownOpen: false
     property string windowFilter: ""
     property string popover: ""
+    // Esc while recording no longer discards silently: it opens a confirm
+    // card under the rec bar (Enter discards, Esc resumes).
+    property bool discardConfirmOpen: false
 
     // During recording the desktop must stay interactive: shrink this
     // topmost window to just the floating control bar so the rest of the
@@ -287,6 +293,10 @@ Window {
         }
         var bw = Math.ceil(recBar.width)
         var bh = Math.ceil(recBar.height)
+        if (win.discardConfirmOpen) {
+            bw = Math.max(bw, Math.ceil(discardConfirm.width) + 16)
+            bh = bh + Math.ceil(discardConfirm.height) + 10
+        }
         if (bw < 80 || bh < 24)
             return
         var sx = win.physX / win.overlayDpr
@@ -746,7 +756,45 @@ Window {
             rootItem.forceActiveFocus()
     }
 
+    function askDiscardRecording() {
+        if (!win.isRecording)
+            return
+        win.discardConfirmOpen = true
+        rootItem.forceActiveFocus()
+        Qt.callLater(win.fitToRecordingBar)
+    }
+
+    function cancelDiscardRecording() {
+        if (!win.discardConfirmOpen)
+            return
+        win.discardConfirmOpen = false
+        Qt.callLater(win.fitToRecordingBar)
+        rootItem.forceActiveFocus()
+    }
+
+    function confirmDiscardRecording() {
+        if (!win.discardConfirmOpen)
+            return
+        win.discardConfirmOpen = false
+        Capture.discardRecording()
+        rootItem.forceActiveFocus()
+    }
+
     function handleKey(event) {
+        if (win.discardConfirmOpen) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                win.confirmDiscardRecording()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Escape) {
+                win.cancelDiscardRecording()
+                event.accepted = true
+                return
+            }
+            event.accepted = true
+            return
+        }
         if (event.key === Qt.Key_Escape && textEditing) {
             cancelText()
             event.accepted = true
@@ -782,6 +830,11 @@ Window {
             if (popover !== "") { popover = ""; event.accepted = true; return }
             if (windowDropdownOpen) { windowDropdownOpen = false; event.accepted = true; return }
             // 4..10: service resolves clear selection / cancel / discard / close
+            if (win.isRecording) {
+                win.askDiscardRecording()
+                event.accepted = true
+                return
+            }
             Capture.escape()
             event.accepted = true
             return
@@ -1417,6 +1470,8 @@ Window {
                     Qt.callLater(function() { rootItem.forceActiveFocus() })
                 }
             }
+            if (win.captureState !== "recording" && win.discardConfirmOpen)
+                win.discardConfirmOpen = false
             if (win.captureState === "recording")
                 Qt.callLater(win.fitToRecordingBar)
             if (win.captureState === "scrolling")
@@ -2402,6 +2457,57 @@ Window {
                 OverlayButton {
                     label: "放弃"
                     onClicked: Capture.discardRecording()
+                }
+            }
+        }
+
+        // Confirmation card shown under the rec bar when Esc is pressed while
+        // recording. Enter confirms discarding; Esc closes it and keeps going.
+        Rectangle {
+            id: discardConfirm
+            objectName: "captureDiscardConfirm"
+            visible: win.discardConfirmOpen && win.isRecording && win.isPrimary
+            z: 20
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: recBar.height + 10
+            width: discardCol.implicitWidth + 40
+            height: discardCol.implicitHeight + 26
+            radius: 16
+            color: Expressive.withAlpha(Expressive.surfaceContainerHigh, 0.98)
+            border.width: 1
+            border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
+
+            Column {
+                id: discardCol
+                anchors.centerIn: parent
+                spacing: 10
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "放弃本次录屏？"
+                    color: Expressive.content
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "录制内容将被丢弃且不会保存 · Enter 确认放弃，Esc 继续录制"
+                    color: Expressive.contentVariant
+                    font.family: Expressive.fontFamily
+                    font.pixelSize: 12
+                }
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+                    OverlayButton {
+                        label: "继续录制"
+                        onClicked: win.cancelDiscardRecording()
+                    }
+                    OverlayButton {
+                        label: "放弃录屏"
+                        active: true
+                        onClicked: win.confirmDiscardRecording()
+                    }
                 }
             }
         }
