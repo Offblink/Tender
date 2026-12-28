@@ -146,67 +146,27 @@ Item {
                     width: column.width
                     height: item && item.separator ? 9 : 34
 
-                    Rectangle {
-                        visible: !!(row.item && row.item.separator)
-                        anchors.verticalCenter: parent.verticalCenter
+                    MenuItem {
                         width: parent.width
-                        height: 1
-                        color: Expressive.outlineVariant
-                    }
-
-                    Rectangle {
-                        visible: row.item && !row.item.separator
-                        anchors.fill: parent
-                        radius: Expressive.shapeSm
-                        color: row.isActive && row.item.enabled !== false
-                            ? Expressive.withAlpha(TenderTheme.accentColor, 0.18)
-                            : "transparent"
-                        opacity: row.item && row.item.enabled === false ? 0.4 : 1.0
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
-                            }
+                        item: row.item
+                        active: row.isActive
+                        showCheck: false
+                        showArrow: false
+                        boldWhenActive: true
+                        labelMargin: 12
+                        tintColor: TenderTheme.accentColor
+                        hoverOpacity: 0.18
+                        pressOpacity: 0.18
+                        onHoveredChanged: {
+                            if (hovered)
+                                root.hoverIndex = index
+                            else if (root.hoverIndex === index)
+                                root.hoverIndex = -1
                         }
-
-                        TenderText {
-                            role: "bodyMedium"
-                            anchors.left: parent.left
-                            anchors.leftMargin: 12
-                            anchors.right: shortcutText.left
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: row.item && row.item.label !== undefined ? row.item.label : ""
-                            elide: Text.ElideRight
-                            color: Expressive.content
-                            font.weight: row.isActive ? 600 : 400
-                        }
-
-                        TenderText {
-                            role: "caption"
-                            id: shortcutText
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: row.item && row.item.shortcut !== undefined ? row.item.shortcut : ""
-                            color: Expressive.contentVariant
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            enabled: row.item && !row.item.separator && row.item.enabled !== false
-                            cursorShape: Qt.PointingHandCursor
-                            onEntered: root.hoverIndex = index
-                            onExited: {
-                                if (root.hoverIndex === index)
-                                    root.hoverIndex = -1
-                            }
-                            onClicked: {
-                                var id = row.item && row.item.id !== undefined ? row.item.id : ""
-                                root.close()
-                                root.triggered(id)
-                            }
+                        onActivated: {
+                            var id = row.item && row.item.id !== undefined ? row.item.id : ""
+                            root.close()
+                            root.triggered(id)
                         }
                     }
                 }

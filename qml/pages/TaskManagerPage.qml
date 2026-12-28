@@ -581,7 +581,7 @@ Rectangle {
         }
     }
 
-    Dialog {
+    ConfirmDialog {
         id: confirmDialog
         anchors.fill: parent
         onAccepted: {

@@ -35,12 +35,9 @@ Window {
             }
         }
 
-        Rectangle {
+        PopupSurface {
             anchors.fill: parent
-            radius: Expressive.shapeXl
-            color: Expressive.glassRegularBg
-            border.width: 1
-            border.color: Expressive.glassBorder
+            hairline: false
         }
 
         TenderText {

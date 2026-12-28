@@ -43,24 +43,9 @@ Window {
         id: root
         anchors.fill: parent
 
-        Rectangle {
+        PopupSurface {
             anchors.fill: parent
             radius: Expressive.shapeLgInc
-            color: Expressive.glassRegularBg
-            border.width: 1
-            border.color: Expressive.glassBorder
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                anchors.topMargin: 1
-                height: 1
-                color: Expressive.glassHairline
-                opacity: 0.5
-            }
         }
 
         Rectangle {

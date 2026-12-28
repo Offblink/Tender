@@ -245,11 +245,10 @@ Window {
             }
         }
 
-        Rectangle {
+        PopupSurface {
             anchors.fill: parent
-            radius: Expressive.shapeXl
+            hairline: false
             color: Expressive.surface
-            border.width: 1
             border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.6)
         }
 

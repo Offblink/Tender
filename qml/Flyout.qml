@@ -31,141 +31,38 @@ Window {
     }
 
     function playOpen(reset) {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            pageRevealAnim.stop()
-            reveal = 1
-            contentOpacity = 1
-            contentLift = 0
-            return
-        }
-        if (reset) {
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 14
-        }
-        closeGroup.stop()
-        pageRevealAnim.stop()
-        openReveal.to = 1
-        openContentOpacity.to = 1
-        openContentLift.to = 0
-        openGroup.restart()
+        motion.playOpen(reset)
     }
 
     function playClose() {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            pageRevealAnim.stop()
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 14
-            App.finishFlyoutClose()
-            return
-        }
-        openGroup.stop()
-        pageRevealAnim.stop()
-        closeReveal.to = 0
-        closeContentOpacity.to = 0
-        closeGroup.restart()
+        motion.playClose()
     }
 
     function playPageReveal() {
-        if (App.reducedMotion) {
-            contentOpacity = 1
-            contentLift = 0
-            return
-        }
-        pageRevealAnim.stop()
-        contentOpacity = 0
-        contentLift = 14
-        pageOpacity.to = 1
-        pageLift.to = 0
-        pageRevealAnim.restart()
+        motion.playContentReveal()
     }
 
-    ParallelAnimation {
-        id: openGroup
-        NumberAnimation {
-            id: openReveal
-            target: win
-            property: "reveal"
-            to: 1
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: openContentOpacity
-            target: win
-            property: "contentOpacity"
-            to: 1
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: openContentLift
-            target: win
-            property: "contentLift"
-            to: 0
-            duration: 170
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-    }
-
-    ParallelAnimation {
-        id: closeGroup
-        NumberAnimation {
-            id: closeReveal
-            target: win
-            property: "reveal"
-            to: 0
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: closeContentOpacity
-            target: win
-            property: "contentOpacity"
-            to: 0
-            duration: 110
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (App.flyoutClosing)
-            App.finishFlyoutClose()
-    }
-
-    ParallelAnimation {
-        id: pageRevealAnim
-        NumberAnimation {
-            id: pageOpacity
-            target: win
-            property: "contentOpacity"
-            to: 1
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: pageLift
-            target: win
-            property: "contentLift"
-            to: 0
-            duration: 160
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
+    RevealMotion {
+        id: motion
+        host: win
+        animateContent: true
+        lift: 14
+        openRevealDuration: 170
+        closeRevealDuration: 140
+        openContentDuration: 140
+        closeContentDuration: 110
+        openLiftDuration: 170
+        contentRevealDuration: 140
+        liftDuration: 160
+        openCurve: win.bellEase
+        closeCurve: win.bellEase
+        onCloseFinished: if (App.flyoutClosing) App.finishFlyoutClose()
     }
 
     Connections {
         target: App
         function onFlyoutChanged() {
-            if (win.visible && !App.flyoutClosing && win.reveal >= 1 && !openGroup.running)
+            if (win.visible && !App.flyoutClosing && win.reveal >= 1 && !motion.openRunning)
                 win.playPageReveal()
         }
         function onFlyoutClosingChanged() {
@@ -197,12 +94,7 @@ Window {
             root.forceActiveFocus()
             playOpen(true)
         } else {
-            openGroup.stop()
-            closeGroup.stop()
-            pageRevealAnim.stop()
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 14
+            motion.reset()
         }
     }
 
@@ -276,27 +168,11 @@ Window {
                 y: win.contentLift
                 opacity: win.contentOpacity
 
-                Rectangle {
+                PopupSurface {
                     anchors.fill: parent
-                    radius: Expressive.shapeXl
-                    color: Expressive.glassRegularBg
-                    border.width: 1
-                    border.color: Expressive.glassBorder
+                }
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                anchors.topMargin: 1
-                height: 1
-                color: Expressive.glassHairline
-                opacity: 0.6
-            }
-        }
-
-        // ================= Wi-Fi =================
+        // ================= Wi-Fi ================="
         Item {
             visible: win.page === "wifi"
             anchors.fill: parent
@@ -1155,40 +1031,7 @@ Window {
             }
 
             function syncDay() {
-                var target = selectedEntries || []
-                var keys = {}
-                for (var i = 0; i < target.length; ++i)
-                    keys[entryRow(target[i]).entryId] = true
-                // Drop removed rows first so the remaining cards slide up.
-                for (var j = dayModel.count - 1; j >= 0; --j) {
-                    if (!keys[dayModel.get(j).entryId])
-                        dayModel.remove(j)
-                }
-                // Keep target order: insert new rows, move reordered rows, and
-                // update changed fields in place without rebuilding delegates.
-                for (var t = 0; t < target.length; ++t) {
-                    var row = entryRow(target[t])
-                    var found = -1
-                    for (var m = t; m < dayModel.count; ++m) {
-                        if (dayModel.get(m).entryId === row.entryId) {
-                            found = m
-                            break
-                        }
-                    }
-                    if (found < 0) {
-                        dayModel.insert(t, row)
-                        continue
-                    }
-                    if (found !== t)
-                        dayModel.move(found, t, 1)
-                    var current = dayModel.get(t)
-                    for (var prop in row) {
-                        if (current[prop] !== row[prop])
-                            dayModel.setProperty(t, prop, row[prop])
-                    }
-                }
-                while (dayModel.count > target.length)
-                    dayModel.remove(dayModel.count - 1)
+                KeyedListSync.sync(dayModel, selectedEntries, "entryId", entryRow)
             }
             readonly property string selectedDateLabel: {
                 var base = selectedDate.getFullYear() + "年"
@@ -1646,8 +1489,11 @@ Window {
                     width: dayList.width
                     height: 48
                     radius: Expressive.shapeMd
-                    readonly property bool hovered: eventMouse.containsMouse
-                        || pinButton.hovered || upButton.hovered || downButton.hovered
+                    readonly property bool hovered: rowHover.hovered
+                    HoverReveal {
+                        id: rowHover
+                        targets: [eventMouse, pinButton, upButton, downButton]
+                    }
                     color: eventRow.hovered
                         ? Expressive.surfaceContainerHighLight
                         : Expressive.surfaceContainerLowLight

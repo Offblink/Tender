@@ -14,7 +14,6 @@ Window {
     minimumHeight: 480
     title: Picker.title
 
-    property int openDuration: 220
     property bool closingOut: false
     property bool maximized: false
     property bool maxAnimating: false
@@ -36,23 +35,15 @@ Window {
     readonly property bool previewPanel: Picker.mode === "pickImage" || Picker.mode === "pickIcon"
 
     function playOpen() {
-        openAnim.stop()
-        closeAnim.stop()
+        motion.stop()
         win.closingOut = false
-        if (App.reducedMotion) {
-            surface.opacity = 1
-            surface.scale = 1
-            return
-        }
-        surface.opacity = 0
-        surface.scale = 0.97
-        openAnim.start()
+        motion.playOpen(false)
     }
 
     // Called by ShellController after a picker result (accept/cancel) so the
     // window fades out before hiding instead of vanishing instantly.
     function fadeOutToHide() {
-        openAnim.stop()
+        motion.stop()
         if (App.reducedMotion) {
             surface.opacity = 1
             surface.scale = 1
@@ -62,7 +53,20 @@ Window {
         if (win.closingOut)
             return
         win.closingOut = true
-        closeAnim.start()
+        motion.playClose()
+    }
+
+    WindowMotion {
+        id: motion
+        target: surface
+        openDuration: 220
+        closeDuration: 150
+        onCloseFinished: {
+            if (win.closingOut) {
+                win.closingOut = false
+                App.finishHidePicker()
+            }
+        }
     }
 
     function selectSaveStem() {
@@ -297,149 +301,6 @@ Window {
         }
     }
 
-    ParallelAnimation {
-        id: openAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 1
-            duration: win.openDuration
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 1
-            duration: win.openDuration
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-    }
-
-    ParallelAnimation {
-        id: closeAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 0
-            duration: 150
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 0.97
-            duration: 150
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        onStopped: {
-            if (win.closingOut && surface.opacity < 0.05) {
-                win.closingOut = false
-                App.finishHidePicker()
-            }
-        }
-    }
-
-    // Frameless window resize handles (8 edges/corners).
-    component ResizeHandle: MouseArea {
-        id: rh
-        property var edges: Qt.LeftEdge
-        property int resizeCursor: Qt.SizeHorCursor
-        acceptedButtons: Qt.LeftButton
-        hoverEnabled: true
-        enabled: !win.maximized && !win.maxAnimating
-        cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
-        onPressed: (mouse) => {
-            if (mouse.button === Qt.LeftButton)
-                win.startSystemResize(rh.edges)
-        }
-    }
-
-    component NavButton: Rectangle {
-        id: nb
-        property string glyph: ""
-        signal clicked()
-        width: 36
-        height: 36
-        radius: Expressive.shapeFull
-        color: nbMouse.containsMouse && nb.enabled
-            ? Expressive.withAlpha(Expressive.content, 0.08)
-            : "transparent"
-        opacity: nb.enabled ? 1.0 : 0.35
-        Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-        }
-        Text {
-            anchors.centerIn: parent
-            text: nb.glyph
-            color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: 18
-        }
-        MouseArea {
-            id: nbMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: nb.enabled
-            cursorShape: Qt.PointingHandCursor
-            onClicked: nb.clicked()
-        }
-    }
-
-    component SideRow: Item {
-        id: sr
-        property var rowData: ({})
-        property bool current: false
-        signal activated()
-        height: 38
-
-        Rectangle {
-            x: 4
-            y: 2
-            width: parent.width - 8
-            height: parent.height - 4
-            radius: Expressive.shapeFull
-            color: sr.current
-                ? Expressive.withAlpha(App.accentColor, 0.22)
-                : (srMouse.containsMouse
-                    ? Expressive.withAlpha(Expressive.content, 0.06)
-                    : "transparent")
-            Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-            }
-        }
-        FileGlyph {
-            x: 14
-            anchors.verticalCenter: parent.verticalCenter
-            width: 18
-            height: 18
-            kind: sr.rowData && sr.rowData.iconKind ? sr.rowData.iconKind : "folder"
-        }
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 42
-            anchors.right: parent.right
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            text: sr.rowData && sr.rowData.name ? sr.rowData.name : ""
-            elide: Text.ElideRight
-            color: sr.current ? Expressive.content : Expressive.contentVariant
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-            font.weight: sr.current ? 600 : 400
-        }
-        MouseArea {
-            id: srMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: sr.activated()
-        }
-    }
-
     Rectangle {
         id: surface
         anchors.fill: parent
@@ -667,7 +528,9 @@ Window {
 
                         Repeater {
                             model: Picker.quickAccess
-                            delegate: SideRow {
+                            delegate: FileSideRow {
+                                host: null
+                                dropEnabled: false
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -697,7 +560,9 @@ Window {
 
                         Repeater {
                             model: Picker.frequent
-                            delegate: SideRow {
+                            delegate: FileSideRow {
+                                host: null
+                                dropEnabled: false
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -727,7 +592,9 @@ Window {
 
                         Repeater {
                             model: Picker.locations
-                            delegate: SideRow {
+                            delegate: FileSideRow {
+                                host: null
+                                dropEnabled: false
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -1334,85 +1201,10 @@ Window {
         }
 
         // ---------------- resize handles ----------------
-        ResizeHandle {
+        WindowResizeFrame {
             z: 850
-            x: 0
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            width: 6
-            edges: Qt.LeftEdge
-            resizeCursor: Qt.SizeHorCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            width: 6
-            edges: Qt.RightEdge
-            resizeCursor: Qt.SizeHorCursor
-        }
-        ResizeHandle {
-            z: 850
-            y: 0
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            height: 5
-            edges: Qt.TopEdge
-            resizeCursor: Qt.SizeVerCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            height: 6
-            edges: Qt.BottomEdge
-            resizeCursor: Qt.SizeVerCursor
-        }
-        ResizeHandle {
-            z: 850
-            x: 0
-            y: 0
-            width: 8
-            height: 8
-            edges: Qt.LeftEdge | Qt.TopEdge
-            resizeCursor: Qt.SizeFDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            y: 0
-            width: 8
-            height: 8
-            edges: Qt.RightEdge | Qt.TopEdge
-            resizeCursor: Qt.SizeBDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            x: 0
-            anchors.bottom: parent.bottom
-            width: 8
-            height: 8
-            edges: Qt.LeftEdge | Qt.BottomEdge
-            resizeCursor: Qt.SizeBDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            width: 8
-            height: 8
-            edges: Qt.RightEdge | Qt.BottomEdge
-            resizeCursor: Qt.SizeFDiagCursor
+            anchors.fill: parent
+            blocked: win.maximized || win.maxAnimating
         }
     }
 

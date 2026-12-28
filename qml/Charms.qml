@@ -14,58 +14,21 @@ Window {
     property real reveal: 0
 
     function playOpen(reset) {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 1
-            return
-        }
-        if (reset)
-            reveal = 0
-        closeGroup.stop()
-        openReveal.to = 1
-        openGroup.restart()
+        motion.playOpen(reset)
     }
 
     function playClose() {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 0
-            App.finishHideCharms()
-            return
-        }
-        openGroup.stop()
-        closeReveal.to = 0
-        closeGroup.restart()
+        motion.playClose()
     }
 
-    ParallelAnimation {
-        id: openGroup
-        NumberAnimation {
-            id: openReveal
-            target: win
-            property: "reveal"
-            to: 1
-            duration: 180
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-    }
-
-    ParallelAnimation {
-        id: closeGroup
-        NumberAnimation {
-            id: closeReveal
-            target: win
-            property: "reveal"
-            to: 0
-            duration: 150
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (App.charmsClosing)
-            App.finishHideCharms()
+    RevealMotion {
+        id: motion
+        host: win
+        openRevealDuration: 180
+        closeRevealDuration: 150
+        openCurve: win.bellEase
+        closeCurve: win.bellEase
+        onCloseFinished: if (App.charmsClosing) App.finishHideCharms()
     }
 
     Connections {
@@ -88,9 +51,7 @@ Window {
             focusScope.forceActiveFocus()
             playOpen(true)
         } else {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 0
+            motion.reset()
         }
     }
 
@@ -109,12 +70,9 @@ Window {
             height: win.height
             x: (1 - win.reveal) * win.width
 
-            Rectangle {
+            PopupSurface {
                 anchors.fill: parent
-                radius: Expressive.shapeXl
-                color: Expressive.glassRegularBg
-                border.width: 1
-                border.color: Expressive.glassBorder
+                hairline: false
 
                 Column {
                     anchors.right: parent.right

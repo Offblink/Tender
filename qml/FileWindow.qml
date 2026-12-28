@@ -24,7 +24,6 @@ Window {
     property bool geometrySyncSuppressed: false
     property Item draggingCard: null
     property string dragTargetLabel: ""
-    property int openDuration: 280
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
     property var pendingDropPaths: []
@@ -591,63 +590,43 @@ Window {
         }
     }
 
-    // Frameless window resize handles (8 edges/corners). Thin strips so they
-    // never cover title-bar buttons, the sort trigger or card clicks.
-    component ResizeHandle: MouseArea {
-        id: rh
-        property var edges: Qt.LeftEdge
-        property int resizeCursor: Qt.SizeHorCursor
-        acceptedButtons: Qt.LeftButton
-        hoverEnabled: true
-        enabled: !win.maximized && !win.maxAnimating
-        cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
-        onPressed: (mouse) => {
-            if (mouse.button === Qt.LeftButton)
-                win.startSystemResize(rh.edges)
-        }
-    }
-
     // ---------------- window open/close/minimize fade (Tender style) ----------------
     function playOpen(resume) {
-        openAnim.stop()
-        closeAnim.stop()
-        minimizeAnim.stop()
-        if (App.reducedMotion) {
-            surface.opacity = 1
-            surface.scale = 1
-            return
-        }
-        if (!resume) {
-            surface.opacity = 0
-            surface.scale = 0.97
-        }
-        win.openDuration = resume ? 200 : 280
-        openAnim.start()
+        motion.playOpen(resume)
     }
 
     function playClose() {
         win.cancelMaxAnimation()
-        openAnim.stop()
-        minimizeAnim.stop()
-        if (App.reducedMotion) {
-            App.finishCloseFileWindow(win)
-            return
-        }
-        closeAnim.start()
+        motion.playClose()
     }
 
     function playMinimize() {
         if (win.visibility === Window.Minimized || win.minimizeRequested)
             return
         win.cancelMaxAnimation()
-        openAnim.stop()
-        closeAnim.stop()
         if (App.reducedMotion) {
             win.showMinimized()
             return
         }
         win.minimizeRequested = true
-        minimizeAnim.start()
+        motion.playMinimize()
+    }
+
+    WindowMotion {
+        id: motion
+        target: surface
+        openDuration: 280
+        closeDuration: 180
+        onCloseFinished: {
+            if (win.closingRequested)
+                App.finishCloseFileWindow(win)
+        }
+        onMinimizeFinished: {
+            if (win.minimizeRequested) {
+                win.minimizeRequested = false
+                win.showMinimized()
+            }
+        }
     }
 
     onVisibleChanged: {
@@ -665,13 +644,8 @@ Window {
         if (visibility === Window.Minimized) {
             win.wasMinimized = true
             win.minimizeRequested = false
-            if (surface.opacity > 0) {
-                openAnim.stop()
-                closeAnim.stop()
-                minimizeAnim.stop()
-                surface.opacity = 0
-                surface.scale = 0.97
-            }
+            if (surface.opacity > 0)
+                motion.snapHidden()
         } else if (visibility === Window.Windowed || visibility === Window.Maximized) {
             if (win.wasMinimized) {
                 win.wasMinimized = false
@@ -684,76 +658,6 @@ Window {
             win.playClose()
         } else if (visible) {
             win.playOpen(true)
-        }
-    }
-
-    ParallelAnimation {
-        id: minimizeAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 0
-            duration: 160
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 0.97
-            duration: 160
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        onFinished: {
-            if (win.minimizeRequested) {
-                win.minimizeRequested = false
-                win.showMinimized()
-            }
-        }
-    }
-
-    ParallelAnimation {
-        id: openAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 1
-            duration: win.openDuration
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 1
-            duration: win.openDuration
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-    }
-
-    ParallelAnimation {
-        id: closeAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 0
-            duration: 180
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 0.97
-            duration: 180
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        onStopped: {
-            if (win.closingRequested && surface.opacity < 0.05)
-                App.finishCloseFileWindow(win)
         }
     }
 
@@ -1249,39 +1153,6 @@ Window {
         marqueeScrollTimer.stop()
         File.setSelectedPaths(win.marqueeBase)
     }
-
-    // ---------------- shared small components ----------------
-    component NavButton: Rectangle {
-        id: nb
-        property string glyph: ""
-        signal clicked()
-        width: 36
-        height: 36
-        radius: Expressive.shapeFull
-        color: nbMouse.containsMouse && nb.enabled
-            ? Expressive.withAlpha(Expressive.content, 0.08)
-            : "transparent"
-        opacity: nb.enabled ? 1.0 : 0.35
-        Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-        }
-        Text {
-            anchors.centerIn: parent
-            text: nb.glyph
-            color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: 18
-        }
-        MouseArea {
-            id: nbMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: nb.enabled
-            cursorShape: Qt.PointingHandCursor
-            onClicked: nb.clicked()
-        }
-    }
-
 
     // ---------------- surface ----------------
     Rectangle {
@@ -2008,7 +1879,7 @@ Window {
             }
         }
 
-        Dialog {
+        ConfirmDialog {
             id: confirmDialog
             anchors.fill: parent
             z: 1000
@@ -2017,85 +1888,10 @@ Window {
         }
 
         // ---------------- frameless resize hot zones ----------------
-        ResizeHandle {
+        WindowResizeFrame {
             z: 850
-            x: 0
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            width: 6
-            edges: Qt.LeftEdge
-            resizeCursor: Qt.SizeHorCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            width: 6
-            edges: Qt.RightEdge
-            resizeCursor: Qt.SizeHorCursor
-        }
-        ResizeHandle {
-            z: 850
-            y: 0
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            height: 5
-            edges: Qt.TopEdge
-            resizeCursor: Qt.SizeVerCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.leftMargin: 8
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            height: 6
-            edges: Qt.BottomEdge
-            resizeCursor: Qt.SizeVerCursor
-        }
-        ResizeHandle {
-            z: 850
-            x: 0
-            y: 0
-            width: 8
-            height: 8
-            edges: Qt.LeftEdge | Qt.TopEdge
-            resizeCursor: Qt.SizeFDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            y: 0
-            width: 8
-            height: 8
-            edges: Qt.RightEdge | Qt.TopEdge
-            resizeCursor: Qt.SizeBDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            x: 0
-            anchors.bottom: parent.bottom
-            width: 8
-            height: 8
-            edges: Qt.LeftEdge | Qt.BottomEdge
-            resizeCursor: Qt.SizeBDiagCursor
-        }
-        ResizeHandle {
-            z: 850
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            width: 8
-            height: 8
-            edges: Qt.RightEdge | Qt.BottomEdge
-            resizeCursor: Qt.SizeFDiagCursor
+            anchors.fill: parent
+            blocked: win.maximized || win.maxAnimating
         }
 
         // Visible window edge: one plain 1px boundary line so overlapping

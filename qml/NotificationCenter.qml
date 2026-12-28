@@ -42,71 +42,27 @@ Window {
     }
 
     function syncHistory() {
-        var target = App.notificationHistory || []
-        var targetKeys = {}
-        for (var i = 0; i < target.length; ++i)
-            targetKeys[keyOf(target[i])] = true
-
-        // Drop stale rows first so the remaining cards slide up smoothly.
-        for (var j = historyModel.count - 1; j >= 0; --j) {
-            if (!targetKeys[historyModel.get(j).key])
-                historyModel.remove(j)
-        }
-
-        // Keep the target order: insert new rows, move reordered rows, and
-        // update changed fields in place without rebuilding delegates.
-        for (var t = 0; t < target.length; ++t) {
-            var row = rowOf(target[t])
-            var found = -1
-            for (var m = t; m < historyModel.count; ++m) {
-                if (historyModel.get(m).key === row.key) {
-                    found = m
-                    break
-                }
-            }
-            if (found < 0) {
-                historyModel.insert(t, row)
-                continue
-            }
-            if (found !== t)
-                historyModel.move(found, t, 1)
-            var current = historyModel.get(t)
-            for (var prop in row) {
-                if (current[prop] !== row[prop])
-                    historyModel.setProperty(t, prop, row[prop])
-            }
-        }
-        while (historyModel.count > target.length)
-            historyModel.remove(historyModel.count - 1)
+        KeyedListSync.sync(historyModel, App.notificationHistory, "key", rowOf)
     }
 
     Component.onCompleted: win.syncHistory()
 
     function playOpen(reset) {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 1
-            return
-        }
-        if (reset)
-            reveal = 0
-        closeGroup.stop()
-        openReveal.to = 1
-        openGroup.restart()
+        motion.playOpen(reset)
     }
 
     function playClose() {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 0
-            App.finishNotificationCenterClose()
-            return
-        }
-        openGroup.stop()
-        closeReveal.to = 0
-        closeGroup.restart()
+        motion.playClose()
+    }
+
+    RevealMotion {
+        id: motion
+        host: win
+        openRevealDuration: 200
+        closeRevealDuration: 160
+        openCurve: win.bellEase
+        closeCurve: win.bellEase
+        onCloseFinished: if (App.notificationCenterClosing) App.finishNotificationCenterClose()
     }
 
     function timeLabel(itemKind, itemTimeText, itemTimestamp) {
@@ -122,34 +78,6 @@ Window {
         if (d.toDateString() === now.toDateString())
             return hh + ":" + mm
         return (d.getMonth() + 1) + "/" + d.getDate() + " " + hh + ":" + mm
-    }
-
-    ParallelAnimation {
-        id: openGroup
-        NumberAnimation {
-            id: openReveal
-            target: win
-            property: "reveal"
-            to: 1
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-    }
-
-    ParallelAnimation {
-        id: closeGroup
-        NumberAnimation {
-            id: closeReveal
-            target: win
-            property: "reveal"
-            to: 0
-            duration: 160
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (App.notificationCenterClosing)
-            App.finishNotificationCenterClose()
     }
 
     Connections {
@@ -177,9 +105,7 @@ Window {
             focusScope.forceActiveFocus()
             playOpen(true)
         } else {
-            openGroup.stop()
-            closeGroup.stop()
-            reveal = 0
+            motion.reset()
         }
     }
 
@@ -198,12 +124,9 @@ Window {
             height: win.height
             x: (1 - win.reveal) * win.width
 
-            Rectangle {
+            PopupSurface {
                 anchors.fill: parent
-                radius: Expressive.shapeXl
-                color: Expressive.glassRegularBg
-                border.width: 1
-                border.color: Expressive.glassBorder
+                hairline: false
 
                 Item {
                     id: header

@@ -22,141 +22,38 @@ Window {
     property real contentLift: 10
 
     function playOpen(reset) {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            menuRevealAnim.stop()
-            reveal = 1
-            contentOpacity = 1
-            contentLift = 0
-            return
-        }
-        if (reset) {
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 10
-        }
-        closeGroup.stop()
-        menuRevealAnim.stop()
-        openReveal.to = 1
-        openContentOpacity.to = 1
-        openContentLift.to = 0
-        openGroup.restart()
+        motion.playOpen(reset)
     }
 
     function playClose() {
-        if (App.reducedMotion) {
-            openGroup.stop()
-            closeGroup.stop()
-            menuRevealAnim.stop()
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 10
-            App.finishHideContextMenu()
-            return
-        }
-        openGroup.stop()
-        menuRevealAnim.stop()
-        closeReveal.to = 0
-        closeContentOpacity.to = 0
-        closeGroup.restart()
+        motion.playClose()
     }
 
     function playContentReveal() {
-        if (App.reducedMotion) {
-            contentOpacity = 1
-            contentLift = 0
-            return
-        }
-        menuRevealAnim.stop()
-        contentOpacity = 0
-        contentLift = 10
-        menuOpacity.to = 1
-        menuLift.to = 0
-        menuRevealAnim.restart()
+        motion.playContentReveal()
     }
 
-    ParallelAnimation {
-        id: openGroup
-        NumberAnimation {
-            id: openReveal
-            target: win
-            property: "reveal"
-            to: 1
-            duration: 150
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: openContentOpacity
-            target: win
-            property: "contentOpacity"
-            to: 1
-            duration: 120
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: openContentLift
-            target: win
-            property: "contentLift"
-            to: 0
-            duration: 150
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-    }
-
-    ParallelAnimation {
-        id: closeGroup
-        NumberAnimation {
-            id: closeReveal
-            target: win
-            property: "reveal"
-            to: 0
-            duration: 120
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: closeContentOpacity
-            target: win
-            property: "contentOpacity"
-            to: 0
-            duration: 90
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        onFinished: if (App.trayMenuClosing)
-            App.finishHideContextMenu()
-    }
-
-    ParallelAnimation {
-        id: menuRevealAnim
-        NumberAnimation {
-            id: menuOpacity
-            target: win
-            property: "contentOpacity"
-            to: 1
-            duration: 120
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
-        NumberAnimation {
-            id: menuLift
-            target: win
-            property: "contentLift"
-            to: 0
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: win.bellEase
-        }
+    RevealMotion {
+        id: motion
+        host: win
+        animateContent: true
+        lift: 10
+        openRevealDuration: 150
+        closeRevealDuration: 120
+        openContentDuration: 120
+        closeContentDuration: 90
+        openLiftDuration: 150
+        contentRevealDuration: 120
+        liftDuration: 140
+        openCurve: win.bellEase
+        closeCurve: win.bellEase
+        onCloseFinished: if (App.trayMenuClosing) App.finishHideContextMenu()
     }
 
     Connections {
         target: App
         function onTrayMenuChanged() {
-            if (win.visible && !App.trayMenuClosing && win.reveal >= 1 && !openGroup.running)
+            if (win.visible && !App.trayMenuClosing && win.reveal >= 1 && !motion.openRunning)
                 win.playContentReveal()
         }
         function onTrayMenuClosingChanged() {
@@ -198,12 +95,7 @@ Window {
             if (kind === "connectivity")
                 statusRefreshTimer.restart()
         } else {
-            openGroup.stop()
-            closeGroup.stop()
-            menuRevealAnim.stop()
-            reveal = 0
-            contentOpacity = 0
-            contentLift = 10
+            motion.reset()
         }
     }
 
@@ -381,24 +273,10 @@ Window {
                 y: win.contentLift
                 opacity: win.contentOpacity
 
-                Rectangle {
+                PopupSurface {
                     anchors.fill: parent
                     radius: Expressive.shapeLgInc
-                    color: Expressive.glassRegularBg
-                    border.width: 1
-                    border.color: Expressive.glassBorder
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        anchors.topMargin: 1
-                        height: 1
-                        color: Expressive.glassHairline
-                        opacity: 0.6
-                    }
+                    hairlineInset: 12
                 }
 
                 Column {
@@ -409,66 +287,23 @@ Window {
 
                     Repeater {
                         model: win.items
-                        delegate: Rectangle {
+                        delegate: MenuItem {
                             width: menuColumn.width
-                            height: 40
-                            radius: Expressive.shapeFull
-                            opacity: modelData.disabled ? 0.45 : 1
-                            color: rowMouse.containsMouse && !modelData.disabled
-                                ? Expressive.withAlpha(Expressive.content, rowMouse.pressed ? 0.18 : 0.12)
-                                : "transparent"
-                            transform: Translate {
-                                x: rowMouse.containsMouse && !modelData.disabled ? 2 : 0
-                                Behavior on x {
-                                    enabled: !App.reducedMotion
-                                    NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
-                                }
-                            }
-
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
-                                }
-                            }
-
-                            TenderText {
-                                role: "labelLarge"
-                                id: rowLabel
-                                anchors.left: parent.left
-                                anchors.leftMargin: 16
-                                anchors.right: rowRight.left
-                                anchors.rightMargin: 8
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.label
-                                elide: Text.ElideRight
-                                color: Expressive.content
-                            }
-
-                            Row {
-                                id: rowRight
-                                anchors.right: parent.right
-                                anchors.rightMargin: 14
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
-
-                                TenderText {
-                                    role: "labelMedium"
-                                    visible: modelData.value !== undefined && String(modelData.value).length > 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.value !== undefined ? modelData.value : ""
-                                    elide: Text.ElideRight
-                                    color: Expressive.contentVariant
-                                }
-
-                            }
-
-                            MouseArea {
-                                id: rowMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: !modelData.disabled
-                                onClicked: win.run(modelData.action, modelData.arg)
-                            }
+                            item: modelData
+                            rowHeight: 40
+                            menuRowRadius: Expressive.shapeFull
+                            textRole: "labelLarge"
+                            labelMargin: 16
+                            rightMargin: 14
+                            showCheck: false
+                            showShortcut: false
+                            showValue: true
+                            valueText: modelData.value !== undefined ? String(modelData.value) : ""
+                            tintColor: Expressive.content
+                            hoverOpacity: 0.12
+                            pressOpacity: 0.18
+                            translateOnHover: true
+                            onActivated: win.run(modelData.action, modelData.arg)
                         }
                     }
                 }

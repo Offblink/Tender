@@ -2413,7 +2413,7 @@ Window {
         }
     }
 
-    Dialog {
+    ConfirmDialog {
         id: confirmDialog
         anchors.fill: parent
         z: 1000

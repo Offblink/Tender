@@ -398,87 +398,21 @@ Item {
                         }
                     }
 
-                    Rectangle {
-                        visible: !!(row.item && row.item.separator)
-                        anchors.verticalCenter: parent.verticalCenter
+                    MenuItem {
                         width: parent.width
-                        height: 1
-                        color: Expressive.outlineVariant
-                    }
-
-                    Rectangle {
-                        visible: row.item && !row.item.separator
-                        anchors.fill: parent
-                        radius: Expressive.shapeSm
-                        color: row.isActive && row.item.enabled !== false
-                            ? Expressive.withAlpha(TenderTheme.accentColor, 0.18)
-                            : "transparent"
-                        opacity: row.item && row.item.enabled === false ? 0.4 : 1.0
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
-                            }
-                        }
-
-                        TenderText {
-                            role: "bodyMedium"
-                            id: checkMark
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 18
-                            text: row.item && row.item.checked ? "\u2713" : ""
-                            color: TenderTheme.accentColor
-                        }
-
-                        TenderText {
-                            role: "bodyMedium"
-                            id: labelText
-                            anchors.left: checkMark.right
-                            anchors.right: arrowText.left
-                            anchors.rightMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: row.item && row.item.label !== undefined ? row.item.label : ""
-                            elide: Text.ElideRight
-                            color: row.item && row.item.checked ? TenderTheme.accentColor : Expressive.content
-                            font.weight: row.item && row.item.checked ? 600 : 400
-                        }
-
-                        Text {
-                            id: arrowText
-                            anchors.right: shortcutText.left
-                            anchors.rightMargin: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: row.hasSubmenu
-                            text: "›"
-                            color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: 14
-                        }
-
-                        TenderText {
-                            role: "caption"
-                            id: shortcutText
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: row.item && row.item.shortcut !== undefined ? row.item.shortcut : ""
-                            color: Expressive.contentVariant
-                        }
-
-                        MouseArea {
-                            id: rowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            enabled: row.item && !row.item.separator && row.item.enabled !== false
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (row.hasSubmenu)
-                                    root.openSubmenu(row.rowIndex)
-                                else
-                                    root.activateIndex(row.rowIndex)
-                            }
+                        item: row.item
+                        active: row.isActive
+                        showCheck: true
+                        showArrow: row.hasSubmenu
+                        boldWhenChecked: true
+                        tintColor: TenderTheme.accentColor
+                        hoverOpacity: 0.18
+                        pressOpacity: 0.18
+                        onActivated: {
+                            if (row.hasSubmenu)
+                                root.openSubmenu(row.rowIndex)
+                            else
+                                root.activateIndex(row.rowIndex)
                         }
                     }
                 }

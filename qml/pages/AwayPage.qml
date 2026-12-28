@@ -936,14 +936,14 @@ Rectangle {
         anchors.rightMargin: 24
     }
 
-    Dialog {
+    ConfirmDialog {
         id: enableDialog
         anchors.fill: parent
         hasCancel: true
         onAccepted: Away.enabled = true
     }
 
-    Dialog {
+    ConfirmDialog {
         id: awayClearDialog
         anchors.fill: parent
         hasCancel: true

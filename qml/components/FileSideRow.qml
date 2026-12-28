@@ -7,6 +7,7 @@ Item {
     property var rowData: ({})
     property bool current: false
     property bool highlighted: false
+    property bool dropEnabled: true
     readonly property bool recycleRow: !!(rowData && rowData.path
         && String(rowData.path).toLowerCase() === "shell:recyclebinfolder")
     signal activated()
@@ -74,29 +75,35 @@ Item {
     DropArea {
         id: srDrop
         anchors.fill: parent
-        enabled: !!(sr.rowData && sr.rowData.path) && (!sr.current || sr.recycleRow)
+        enabled: sr.dropEnabled && !!(sr.rowData && sr.rowData.path) && (!sr.current || sr.recycleRow)
         onEntered: (drag) => {
+            if (!sr.host)
+                return
             if (sr.rowData)
-                host.dragTargetLabel = sr.rowData.name
+                sr.host.dragTargetLabel = sr.rowData.name
             if (sr.recycleRow)
-                host.dragHintRecycle()
+                sr.host.dragHintRecycle()
             else
-                host.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
+                sr.host.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
         }
         onPositionChanged: (drag) => {
+            if (!sr.host)
+                return
             if (sr.recycleRow)
-                host.dragHintRecycle()
+                sr.host.dragHintRecycle()
             else
-                host.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
+                sr.host.dragHintTarget(sr.rowData ? sr.rowData.name : "", drag.proposedAction)
         }
         onExited: {
-            if (sr.rowData && host.dragTargetLabel === sr.rowData.name)
-                host.dragTargetLabel = ""
-            host.dragHintExited()
+            if (!sr.host)
+                return
+            if (sr.rowData && sr.host.dragTargetLabel === sr.rowData.name)
+                sr.host.dragTargetLabel = ""
+            sr.host.dragHintExited()
         }
         onDropped: (drop) => {
-            if (sr.rowData && sr.rowData.path)
-                host.acceptDrop(drop, sr.rowData.path, sr.recycleRow)
+            if (sr.host && sr.rowData && sr.rowData.path)
+                sr.host.acceptDrop(drop, sr.rowData.path, sr.recycleRow)
         }
     }
 }

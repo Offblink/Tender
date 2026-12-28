@@ -1570,19 +1570,19 @@ Rectangle {
         anchors.rightMargin: 24
     }
 
-    Dialog {
+    ConfirmDialog {
         id: confirmDialog
         anchors.fill: parent
         onAccepted: App.setTaskbarMode("metro")
     }
 
-    Dialog {
+    ConfirmDialog {
         id: desktopConfirmDialog
         anchors.fill: parent
         onAccepted: App.restoreNativeDesktop()
     }
 
-    Dialog {
+    ConfirmDialog {
         id: awayClearDialog
         anchors.fill: parent
         hasCancel: true

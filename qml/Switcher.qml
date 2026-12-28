@@ -66,25 +66,10 @@ Window {
             visible: win.altMode
             anchors.fill: parent
 
-            Rectangle {
+            PopupSurface {
                 id: altPanel
                 anchors.fill: parent
-                radius: Expressive.shapeXl
-                color: Expressive.glassRegularBg
-                border.width: 1
-                border.color: Expressive.glassBorder
-
-                // Top hairline (glass highlight).
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 1
-                    height: 1
-                    radius: 1
-                    color: Expressive.glassHairline
-                    opacity: 0.6
-                }
+                hairlineInset: 1
             }
 
             Item {

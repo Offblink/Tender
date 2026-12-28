@@ -284,8 +284,7 @@ Window {
 
     function syncWindows() {
         var desired = App.windows || []
-        var wanted = {}
-        var i, j
+        var i
         // Window added/removed/reordered: a delegate may be destroyed or
         // recreated; drop any visible/pending tip so it cannot flash using a
         // stale mapToGlobal().
@@ -300,48 +299,16 @@ Window {
         }
         if (structural)
             win.hideTip()
-        for (i = 0; i < desired.length; ++i)
-            wanted[desired[i].hwnd] = true
-        for (i = windowModel.count - 1; i >= 0; --i) {
-            if (!wanted[windowModel.get(i).hwnd])
-                windowModel.remove(i)
-        }
-        for (i = 0; i < desired.length; ++i) {
-            var d = desired[i]
-            var found = -1
-            for (j = i; j < windowModel.count; ++j) {
-                if (windowModel.get(j).hwnd === d.hwnd) {
-                    found = j
-                    break
-                }
+        KeyedListSync.sync(windowModel, desired, "hwnd", function(d) {
+            return {
+                hwnd: d.hwnd,
+                title: d.title || "",
+                iconKey: d.iconKey || "",
+                active: !!d.active,
+                minimized: !!d.minimized,
+                attention: d.attention || ""
             }
-            if (found < 0) {
-                windowModel.insert(i, {
-                    hwnd: d.hwnd,
-                    title: d.title || "",
-                    iconKey: d.iconKey || "",
-                    active: !!d.active,
-                    minimized: !!d.minimized,
-                    attention: d.attention || ""
-                })
-            } else {
-                if (found !== i)
-                    windowModel.move(found, i, 1)
-                var cur = windowModel.get(i)
-                if (cur.title !== (d.title || ""))
-                    windowModel.setProperty(i, "title", d.title || "")
-                if (cur.iconKey !== (d.iconKey || ""))
-                    windowModel.setProperty(i, "iconKey", d.iconKey || "")
-                if (cur.active !== !!d.active)
-                    windowModel.setProperty(i, "active", !!d.active)
-                if (cur.minimized !== !!d.minimized)
-                    windowModel.setProperty(i, "minimized", !!d.minimized)
-                if ((cur.attention || "") !== (d.attention || ""))
-                    windowModel.setProperty(i, "attention", d.attention || "")
-            }
-        }
-        while (windowModel.count > desired.length)
-            windowModel.remove(windowModel.count - 1)
+        })
         if (win.tipVisible || tipTimer.running || statusTipTimer.running)
             Qt.callLater(win.refreshTip)
     }

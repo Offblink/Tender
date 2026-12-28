@@ -30,19 +30,8 @@ Window {
     // reordering uses ListModel.move so the ListView animates rows smoothly
     // instead of rebuilding delegates on every C++ tasksChanged emission.
     function syncTasks() {
-        var target = Transfer.tasks || []
-        var targetIds = {}
-        for (var i = 0; i < target.length; ++i)
-            targetIds[target[i].id] = true
-
-        for (var j = taskModel.count - 1; j >= 0; --j) {
-            if (!targetIds[taskModel.get(j).taskId])
-                taskModel.remove(j)
-        }
-
-        for (var t = 0; t < target.length; ++t) {
-            var src = target[t]
-            var row = {
+        KeyedListSync.sync(taskModel, Transfer.tasks, "taskId", function(src) {
+            return {
                 taskId: src.id,
                 state: src.state || "",
                 kindLabel: src.kindLabel || "",
@@ -60,27 +49,7 @@ Window {
                 canMoveUp: !!src.canMoveUp,
                 canMoveDown: !!src.canMoveDown
             }
-            var found = -1
-            for (var m = t; m < taskModel.count; ++m) {
-                if (taskModel.get(m).taskId === row.taskId) {
-                    found = m
-                    break
-                }
-            }
-            if (found < 0) {
-                taskModel.insert(t, row)
-                continue
-            }
-            if (found !== t)
-                taskModel.move(found, t, 1)
-            var current = taskModel.get(t)
-            for (var prop in row) {
-                if (current[prop] !== row[prop])
-                    taskModel.setProperty(t, prop, row[prop])
-            }
-        }
-        while (taskModel.count > target.length)
-            taskModel.remove(taskModel.count - 1)
+        })
     }
 
     Component.onCompleted: win.syncTasks()
@@ -115,21 +84,12 @@ Window {
     }
 
     function playOpen() {
-        openAnim.stop()
-        closeAnim.stop()
         win.closingOut = false
-        if (App.reducedMotion) {
-            surface.opacity = 1
-            surface.scale = 1
-            return
-        }
-        surface.opacity = 0
-        surface.scale = 0.97
-        openAnim.start()
+        motion.playOpen(false)
     }
 
     function fadeOutToHide() {
-        openAnim.stop()
+        motion.stop()
         if (App.reducedMotion) {
             surface.opacity = 1
             surface.scale = 1
@@ -139,16 +99,29 @@ Window {
         if (win.closingOut)
             return
         win.closingOut = true
-        closeAnim.start()
+        motion.playClose()
     }
 
     function cancelFadeOut() {
         if (!win.closingOut)
             return
-        closeAnim.stop()
+        motion.stop()
         win.closingOut = false
         surface.opacity = 1
         surface.scale = 1
+    }
+
+    WindowMotion {
+        id: motion
+        target: surface
+        openDuration: 200
+        closeDuration: 140
+        onCloseFinished: {
+            if (win.closingOut) {
+                win.closingOut = false
+                App.finishHideTransferWindow()
+            }
+        }
     }
 
     onVisibleChanged: {
@@ -159,52 +132,6 @@ Window {
     onClosing: function(close) {
         close.accepted = false
         App.closeTransferWindow()
-    }
-
-    ParallelAnimation {
-        id: openAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 1
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 1
-            duration: 200
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-    }
-
-    ParallelAnimation {
-        id: closeAnim
-        NumberAnimation {
-            target: surface
-            property: "opacity"
-            to: 0
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        NumberAnimation {
-            target: surface
-            property: "scale"
-            to: 0.97
-            duration: 140
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Expressive.curveMain
-        }
-        onStopped: {
-            if (win.closingOut) {
-                win.closingOut = false
-                App.finishHideTransferWindow()
-            }
-        }
     }
 
     Rectangle {

@@ -337,11 +337,24 @@ set(QML_FILES
     qml/components/GlassPanel.qml
     qml/components/KeyValueRow.qml
     qml/components/ToastCard.qml
+    qml/components/WindowResizeFrame.qml
+    qml/components/WindowMotion.qml
+    qml/components/RevealMotion.qml
+    qml/components/PopupSurface.qml
+    qml/components/NavButton.qml
+    qml/components/MenuItem.qml
+    qml/components/Select.qml
+    qml/components/Tooltip.qml
+    qml/components/ConfirmDialog.qml
+    qml/components/Icon.qml
+    qml/components/KeyedListSync.qml
+    qml/components/HoverReveal.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/TenderTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/components/KeyedListSync.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc)
 set_source_files_properties(assets/tender.rc PROPERTIES

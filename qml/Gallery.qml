@@ -310,10 +310,82 @@ Window {
                         onClicked: sampleDialog.open = true
                     }
                 }
+
+                // ---------------- Icon facade / Select / Tooltip / Menu ----------------
+                SectionLabel { text: "图标门面 Icon（tender / file / feel / font 自动分派）" }
+                Row {
+                    spacing: 16
+                    Icon { name: "wifi"; size: 24 }
+                    Icon { name: "folder"; size: 24; tone: "accent" }
+                    Icon { name: "play"; size: 24 }
+                    Icon { name: "\uE718"; size: 18; tone: "muted" }
+                    Icon { name: "volume"; size: 24; tone: "error" }
+                }
+
+                SectionLabel { text: "下拉选择 Select / 提示 Tooltip / 菜单行 MenuItem" }
+                Row {
+                    spacing: 24
+                    Select {
+                        width: 220
+                        model: ["甲：第一项", "乙：第二项", "丙：第三项"]
+                        currentIndex: 0
+                    }
+                    Tooltip {
+                        width: 220
+                        height: 52
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "提示标题"
+                        detail: "次要说明文字"
+                    }
+                    Rectangle {
+                        width: 240
+                        height: 108
+                        radius: Expressive.shapeMd
+                        color: Expressive.surfaceContainerHigh
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            spacing: 2
+                            MenuItem {
+                                width: parent.width
+                                item: ({ label: "打开", checked: true, shortcut: "Enter" })
+                                showCheck: true
+                                boldWhenChecked: true
+                            }
+                            MenuItem {
+                                width: parent.width
+                                item: ({ label: "重命名", shortcut: "F2" })
+                                showCheck: true
+                            }
+                            MenuItem {
+                                width: parent.width
+                                item: ({ separator: true })
+                            }
+                            MenuItem {
+                                width: parent.width
+                                item: ({ label: "删除", enabled: false })
+                                showCheck: true
+                            }
+                        }
+                    }
+                }
+
+                SectionLabel { text: "弹层卡片 PopupSurface" }
+                PopupSurface {
+                    width: 320
+                    height: 64
+                    hairline: true
+                    TenderText {
+                        anchors.centerIn: parent
+                        role: "bodyMedium"
+                        text: "PopupSurface · glassRegularBg + hairline"
+                        color: Expressive.content
+                    }
+                }
             }
         }
 
-        Dialog {
+        ConfirmDialog {
             id: sampleDialog
             anchors.fill: parent
             title: "示例对话框"

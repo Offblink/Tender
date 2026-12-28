@@ -16,48 +16,21 @@ Window {
     readonly property int itemCount: Clipboard.count
 
     function playOpen(reset) {
-        if (App.reducedMotion) {
-            openAnim.stop()
-            closeAnim.stop()
-            reveal = 1
-            return
-        }
-        if (reset)
-            reveal = 0
-        closeAnim.stop()
-        openAnim.restart()
+        motion.playOpen(reset)
     }
 
     function fadeOut() {
-        if (App.reducedMotion) {
-            openAnim.stop()
-            closeAnim.stop()
-            App.finishHideClipboardPanel()
-            return
-        }
-        openAnim.stop()
-        closeAnim.restart()
+        motion.playClose()
     }
 
-    NumberAnimation {
-        id: openAnim
-        target: win
-        property: "reveal"
-        to: 1
-        duration: 200
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: [0.1, 0.9, 0.2, 1.0]
-    }
-
-    NumberAnimation {
-        id: closeAnim
-        target: win
-        property: "reveal"
-        to: 0
-        duration: 150
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: [0.4, 0.0, 1.0, 1.0]
-        onFinished: App.finishHideClipboardPanel()
+    RevealMotion {
+        id: motion
+        host: win
+        openRevealDuration: 200
+        closeRevealDuration: 150
+        openCurve: [0.1, 0.9, 0.2, 1.0]
+        closeCurve: [0.4, 0.0, 1.0, 1.0]
+        onCloseFinished: App.finishHideClipboardPanel()
     }
 
     onVisibleChanged: {
@@ -66,9 +39,7 @@ Window {
             focusScope.forceActiveFocus()
             playOpen(true)
         } else {
-            openAnim.stop()
-            closeAnim.stop()
-            reveal = 0
+            motion.reset()
         }
     }
 
@@ -112,12 +83,9 @@ Window {
             }
         }
 
-        Rectangle {
+        PopupSurface {
             anchors.fill: parent
-            radius: Expressive.shapeXl
-            color: Expressive.glassRegularBg
-            border.width: 1
-            border.color: Expressive.glassBorder
+            hairline: false
             clip: true
 
             Item {

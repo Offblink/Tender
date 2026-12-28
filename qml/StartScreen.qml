@@ -2774,14 +2774,14 @@ Window {
             }
         }
 
-        Dialog {
+        ConfirmDialog {
             id: powerDialog
             anchors.fill: parent
             hasCancel: true
             onAccepted: App.powerAction(win.powerActionName)
         }
 
-        Dialog {
+        ConfirmDialog {
             id: awayEnableDialog
             anchors.fill: parent
             hasCancel: true

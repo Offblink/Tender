@@ -28,12 +28,11 @@ Item {
         }
     }
 
-    Text {
+    Icon {
         anchors.centerIn: parent
-        text: root.glyph
+        name: root.glyph
+        size: root.glyphSize
         color: root.glyphColor
-        font.family: root.glyphFamily
-        font.pixelSize: root.glyphSize
     }
 
     StateLayer {
