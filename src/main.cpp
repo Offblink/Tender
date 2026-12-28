@@ -236,6 +236,10 @@ int main(int argc, char **argv)
     QCommandLineOption pageOpt(QStringLiteral("show-page"),
                                QStringLiteral("Show page on launch (settings|taskmgr|states|lock|dyn|usage|help|nearby|away|feel)"),
                                QStringLiteral("page"));
+    QCommandLineOption settingsSectionOpt(
+        QStringLiteral("settings-section"),
+        QStringLiteral("Initial settings section (appearance|notify|hotkeys|capture|desktop|files|extensions|away|about)"),
+        QStringLiteral("section"));
     QCommandLineOption openFolderOpt(QStringLiteral("open-folder"),
                                      QStringLiteral("Open a folder in the Tender file window"),
                                      QStringLiteral("path"));
@@ -632,7 +636,7 @@ int main(int argc, char **argv)
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        showClipboardOpt, clipboardProbeOpt, clipboardCaptureOpt,
-                       pageOpt, probeOpt, noHookOpt, quitAfterOpt, quitOpt, allowMultiOpt,
+                       pageOpt, settingsSectionOpt, probeOpt, noHookOpt, quitAfterOpt, quitOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
                        fileContextProbeOpt, folderAssocProbeOpt, applyFolderAssocOpt,
                        restoreFolderAssocOpt, redirectProbeOpt, noFolderRedirectOpt,
@@ -1989,6 +1993,8 @@ int main(int argc, char **argv)
             controller.showCharms();
         if (parser.isSet(switcherOpt))
             controller.showSwitcher(parser.value(switcherOpt), false);
+        if (parser.isSet(settingsSectionOpt) && !parser.value(settingsSectionOpt).isEmpty())
+            controller.setSettingsSection(parser.value(settingsSectionOpt));
         if (parser.isSet(pageOpt))
             controller.openPage(parser.value(pageOpt));
         if (parser.isSet(feelSectionOpt) && controller.feelService())

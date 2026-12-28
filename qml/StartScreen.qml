@@ -57,6 +57,7 @@ Window {
             return
         }
         if (!Away.apiConfigured) {
+            App.settingsSection = "away"
             App.openPage("settings")
             return
         }

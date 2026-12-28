@@ -304,6 +304,15 @@ set(QML_FILES
     qml/LockOverlay.qml
     qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml
+    qml/pages/SettingsAppearancePage.qml
+    qml/pages/SettingsNotifyPage.qml
+    qml/pages/SettingsHotkeyPage.qml
+    qml/pages/SettingsCapturePage.qml
+    qml/pages/SettingsDesktopPage.qml
+    qml/pages/SettingsFilesPage.qml
+    qml/pages/SettingsExtensionsPage.qml
+    qml/pages/SettingsAwayPage.qml
+    qml/pages/SettingsAboutPage.qml
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
     qml/pages/UsagePage.qml
@@ -317,6 +326,7 @@ set(QML_FILES
     qml/components/StateLayer.qml
     qml/components/SettingRow.qml
     qml/components/SettingSection.qml
+    qml/components/SettingsLinkRow.qml
     qml/components/PathRow.qml
     qml/components/Slider.qml
     qml/components/ScrubSlider.qml

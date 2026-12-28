@@ -153,6 +153,7 @@ class ShellController : public QObject
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(int doubleClickInterval READ doubleClickInterval CONSTANT)
     Q_PROPERTY(qreal settingsScrollY READ settingsScrollY WRITE setSettingsScrollY NOTIFY settingsScrollYChanged)
+    Q_PROPERTY(QString settingsSection READ settingsSection WRITE setSettingsSection NOTIFY settingsSectionChanged)
     Q_PROPERTY(QString lockTrayAction READ lockTrayAction NOTIFY lockTrayActionChanged)
     Q_PROPERTY(QString fileWindowTitle READ fileWindowTitle NOTIFY fileWindowTitleChanged)
     Q_PROPERTY(bool hotkeyExplorerEnabled READ hotkeyExplorerEnabled NOTIFY settingsChanged)
@@ -581,6 +582,8 @@ public:
     void handleSecondInstance(const QString &command);
     qreal settingsScrollY() const { return m_settingsScrollY; }
     void setSettingsScrollY(qreal value);
+    QString settingsSection() const { return m_settingsSection; }
+    void setSettingsSection(const QString &value);
     QString lockTrayAction() const { return m_lockTrayAction; }
     bool startVisible() const;
     int webSearchTick() const { return m_webSearchTick; }
@@ -623,6 +626,7 @@ signals:
     void focusSearchRequested();
     void quitRequested();
     void settingsScrollYChanged();
+    void settingsSectionChanged();
     void lockTrayActionChanged();
     void fileWindowTitleChanged();
     void assocChanged();
@@ -951,5 +955,6 @@ private:
     bool m_folderAssocApplied = false;
     bool m_mediaAssocApplied = false;
     qreal m_settingsScrollY = 0;
+    QString m_settingsSection = QStringLiteral("appearance");
     QString m_lockTrayAction;
 };

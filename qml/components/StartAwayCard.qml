@@ -153,7 +153,10 @@ Rectangle {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             preventStealing: true
-            onClicked: App.openPage("settings")
+            onClicked: {
+                App.settingsSection = "away"
+                App.openPage("settings")
+            }
         }
 
         TenderText {

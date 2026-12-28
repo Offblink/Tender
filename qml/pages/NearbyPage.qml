@@ -131,7 +131,10 @@ Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "打开设置"
                                 buttonRole: 2
-                                onClicked: App.openPage("settings")
+                                onClicked: {
+                                    App.settingsSection = "extensions"
+                                    App.openPage("settings")
+                                }
                             }
                         }
                     }

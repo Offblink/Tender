@@ -5,1573 +5,600 @@ Rectangle {
     id: page
     color: Expressive.paper
 
+    readonly property int sidebarWidth: 236
+    property string currentSection: App.settingsSection.length > 0 ? App.settingsSection : "appearance"
     property real savedScrollY: App.settingsScrollY
     property bool scrollRestored: false
     property bool leavingSettings: false
+    property string searchQuery: ""
+    property bool searchActive: searchQuery.trim().length > 0
+    property bool searchWasActive: false
+    property real searchSavedY: 0
+    property real restoreSearchTarget: -1
+    property string pendingLocateKey: ""
+
+    readonly property var sections: [
+        { id: "appearance", title: "外观", subtitle: "主题、强调色与启动行为", group: "设置", icon: "\uE790" },
+        { id: "notify", title: "通知与提醒", subtitle: "系统通知接管、铃声与低电量提醒", group: "设置", icon: "\uE7ED" },
+        { id: "hotkeys", title: "热键与切换器", subtitle: "Win 键热键、媒体键与 Alt+Tab / Win+Tab", group: "设置", icon: "\uE765" },
+        { id: "capture", title: "输入与截屏", subtitle: "截屏录屏、OCR 与 Win+H 语音输入", group: "设置", icon: "\uE722" },
+        { id: "desktop", title: "桌面与鼠标", subtitle: "任务栏、桌面图标与 Tender 光标", group: "设置", icon: "\uE7F4" },
+        { id: "files", title: "文件与媒体", subtitle: "文件管理器接管与 Feel 媒体关联", group: "设置", icon: "folder" },
+        { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子、铜雀与附近传输", group: "扩展", icon: "\uE71B" },
+        { id: "away", title: "离开一下", subtitle: "Away 模型 API、接收目录与安全选项", group: "扩展", icon: "\uE724" },
+        { id: "about", title: "关于", subtitle: "版本与许可信息", group: "其他", icon: "\uE946" }
+    ]
+
+    readonly property var searchEntries: [
+        { section: "appearance", key: "theme", title: "主题模式", detail: "跟随系统 / 浅色 / 深色", keywords: "主题 深色 浅色 跟随系统 theme mode dark light appearance" },
+        { section: "appearance", key: "accent", title: "强调色", detail: "选择 Tender 的强调色与配色", keywords: "强调色 主题色 配色 accent color palette" },
+        { section: "appearance", key: "reducedMotion", title: "减少动效", detail: "缩短或关闭界面动画", keywords: "减少动效 动画 过渡 reduced motion animation" },
+        { section: "appearance", key: "closeOnLaunch", title: "启动应用后收起开始屏幕", detail: "打开应用后自动关闭开始屏幕", keywords: "开始屏幕 收起 启动 应用 close launch" },
+        { section: "appearance", key: "autostart", title: "开机自启", detail: "登录 Windows 后自动运行 Tender", keywords: "开机 自启 启动 autostart startup login" },
+
+        { section: "notify", key: "notifyTakeover", title: "接管系统通知", detail: "由 Tender 显示通知卡片", keywords: "通知 系统通知 接管 toast notification" },
+        { section: "notify", key: "notifyTest", title: "测试通知", detail: "发送一条测试通知卡片", keywords: "测试通知 test notification" },
+        { section: "notify", key: "soundEnabled", title: "通知铃声", detail: "提醒 / 传输 / 截屏 / 低电量专属铃声", keywords: "铃声 声音 通知 sound ringtone" },
+        { section: "notify", key: "soundPreview", title: "试听铃声", detail: "试听提醒、传输、截屏、低电量提示音", keywords: "试听 铃声 preview sound" },
+        { section: "notify", key: "batteryTakeover", title: "接管低电量提示", detail: "电量低时由 Tender 弹出提醒卡片", keywords: "电池 电量 低电量 提醒 battery low" },
+        { section: "notify", key: "batteryThreshold", title: "低电量提示下限", detail: "调整触发低电量提醒的百分比", keywords: "电池 电量 阈值 百分比 battery threshold" },
+        { section: "notify", key: "batteryTest", title: "测试低电量提醒", detail: "立即触发一条低电量提醒", keywords: "测试 低电量 battery test" },
+
+        { section: "hotkeys", key: "hotkeyStart", title: "Win 键打开开始屏幕", detail: "接管 Win 键显示 Tender 开始屏幕", keywords: "Win 热键 开始屏幕 hotkey start" },
+        { section: "hotkeys", key: "hotkeyCharms", title: "Win+C 打开 charms", detail: "接管 Win+C 右侧 charms 栏", keywords: "Win+C charms 热键 hotkey" },
+        { section: "hotkeys", key: "hotkeyNotifications", title: "Win+N 打开通知历史", detail: "接管 Win+N 通知中心", keywords: "Win+N 通知 历史 通知中心 hotkey notification" },
+        { section: "hotkeys", key: "hotkeySettings", title: "Win+S 打开设置", detail: "接管 Win+S 打开 Tender 设置", keywords: "Win+S 设置 热键 hotkey settings" },
+        { section: "hotkeys", key: "hotkeyRun", title: "Win+R 打开 Tender 运行框", detail: "接管 Win+R 运行对话框", keywords: "Win+R 运行 热键 hotkey run" },
+        { section: "hotkeys", key: "hotkeyTaskMgr", title: "Win+T 打开 Tender 任务管理器", detail: "接管 Win+T 任务管理器", keywords: "Win+T 任务管理器 热键 hotkey task manager" },
+        { section: "hotkeys", key: "hotkeyExplorer", title: "Win+E 打开 Tender 文件窗口", detail: "接管 Win+E 文件管理器", keywords: "Win+E 文件管理器 资源管理器 热键 hotkey explorer" },
+        { section: "hotkeys", key: "hotkeyClipboard", title: "Win+V 打开 Tender 剪贴板历史", detail: "接管 Win+V 剪贴板", keywords: "Win+V 剪贴板 热键 hotkey clipboard" },
+        { section: "hotkeys", key: "mediaKeys", title: "接管音量 / 静音键", detail: "接管键盘音量与静音键", keywords: "音量 静音 媒体键 热键 volume mute media" },
+        { section: "hotkeys", key: "switcherAltTab", title: "接管 Alt+Tab 切换器", detail: "用 Tender 切换器替代系统 Alt+Tab", keywords: "Alt+Tab 切换器 switcher" },
+        { section: "hotkeys", key: "switcherWinTab", title: "接管 Win+Tab 切换器", detail: "用 Tender 全屏切换器替代系统 Win+Tab", keywords: "Win+Tab 切换器 switcher" },
+        { section: "hotkeys", key: "switcherThumbnails", title: "切换器显示实时缩略图", detail: "切换器卡片中使用实时窗口缩略图", keywords: "切换器 缩略图 thumbnail switcher" },
+
+        { section: "capture", key: "capturePrtsc", title: "接管 PrtSc 截屏", detail: "PrtSc 打开截屏/录屏/OCR 遮罩，Alt+PrtSc 截取窗口", keywords: "截屏 截图 PrtSc 录屏 capture screenshot print screen" },
+        { section: "capture", key: "captureDirScreenshot", title: "默认截图目录", detail: "更换截图保存位置", keywords: "截图 目录 保存 路径 screenshot folder" },
+        { section: "capture", key: "captureDirRecord", title: "默认录屏目录", detail: "更换录屏保存位置", keywords: "录屏 目录 保存 路径 record folder" },
+        { section: "capture", key: "captureFps", title: "录制帧率", detail: "30 fps / 60 fps", keywords: "录屏 帧率 fps 30 60 record" },
+        { section: "capture", key: "captureOcrLanguage", title: "OCR 语言", detail: "自动 / 中文 / EN-US / EN-GB", keywords: "OCR 文字识别 语言 中文 英文 language" },
+        { section: "capture", key: "voiceWinHijack", title: "接管 Win+H 语音输入", detail: "本地离线识别，首次使用下载模型", keywords: "语音 输入 听写 Win+H voice typing dictation" },
+        { section: "capture", key: "voicePunctuation", title: "自动添加逗号和句号", detail: "语音输入自动标点", keywords: "语音 标点 punctuation" },
+        { section: "capture", key: "voiceModel", title: "语音模型状态", detail: "查看本地语音识别模型是否就绪", keywords: "语音 模型 状态 下载 voice model" },
+        { section: "capture", key: "voiceModelDownload", title: "下载语音模型", detail: "下载约 300 MB 的离线语音模型", keywords: "语音 模型 下载 300MB voice model download" },
+
+        { section: "desktop", key: "taskbarMode", title: "使用替代任务栏", detail: "用 Tender 任务栏隐藏并接管 Windows 任务栏", keywords: "任务栏 替代 接管 taskbar metro" },
+        { section: "desktop", key: "desktopIcons", title: "接管桌面图标", detail: "启用 Tender 桌面图标层", keywords: "桌面 图标 接管 desktop icons" },
+        { section: "desktop", key: "desktopAutoArrange", title: "自动排列图标", detail: "自动整理桌面图标位置", keywords: "桌面 图标 自动排列 arrange" },
+        { section: "desktop", key: "desktopPaging", title: "桌面翻页", detail: "桌面图标分页显示", keywords: "桌面 翻页 paging" },
+        { section: "desktop", key: "desktopRestore", title: "恢复为 Windows 桌面", detail: "停止 Tender 桌面图标层", keywords: "恢复 桌面 图标 Windows restore desktop" },
+        { section: "desktop", key: "cursorCustom", title: "使用 Tender 鼠标图标", detail: "替换当前会话系统光标", keywords: "鼠标 光标 图标 自定义 cursor mouse" },
+        { section: "desktop", key: "cursorMagnifier", title: "按住 Ctrl 显示放大镜", detail: "按住 Ctrl 在光标旁显示放大镜", keywords: "鼠标 放大镜 Ctrl magnifier zoom" },
+        { section: "desktop", key: "cursorZoom", title: "放大镜倍率", detail: "2× / 2.5× / 3× / 4×", keywords: "放大镜 倍率 zoom" },
+        { section: "desktop", key: "cursorRestore", title: "恢复 Windows 光标", detail: "恢复系统原光标图标", keywords: "鼠标 光标 恢复 Windows cursor restore" },
+
+        { section: "files", key: "fileManagerShowHidden", title: "显示隐藏文件", detail: "文件窗口列出隐藏文件", keywords: "文件管理器 隐藏文件 hidden files" },
+        { section: "files", key: "folderHandler", title: "接管文件夹打开", detail: "由 Tender 打开文件夹", keywords: "文件夹 接管 关联 folder handler" },
+        { section: "files", key: "redirectWindows", title: "重定向资源管理器窗口到 Tender", detail: "拦截新开的资源管理器窗口", keywords: "资源管理器 重定向 explorer redirect" },
+        { section: "files", key: "takeoverFileDialogs", title: "接管其他应用的文件选择器", detail: "用 Tender 选择器覆盖系统文件对话框", keywords: "文件选择器 对话框 接管 file dialog picker" },
+        { section: "files", key: "selfHeal", title: "自动修复入口关联", detail: "自动修复文件夹入口关联", keywords: "入口 关联 自动修复 self heal" },
+        { section: "files", key: "folderAssocStatus", title: "入口关联状态", detail: "重新应用或恢复原生文件夹关联", keywords: "关联 状态 重新应用 恢复 原生 association" },
+        { section: "files", key: "feelEntry", title: "媒体查看器 · Feel", detail: "内置图片 / 视频 / 音频查看与播放", keywords: "媒体 查看器 图片 视频 音频 播放器 Feel" },
+        { section: "files", key: "feelTakeover", title: "接管媒体文件打开", detail: "用 Feel 打开图片 / 视频 / 音频", keywords: "媒体 接管 关联 图片 视频 音频 Feel" },
+        { section: "files", key: "feelRestore", title: "恢复原媒体关联", detail: "恢复系统原来的媒体文件打开方式", keywords: "媒体 恢复 原关联 Feel" },
+
+        { section: "extensions", key: "wallpaper", title: "壁纸", detail: "动态壁纸（GIF 动图）与静态图片", keywords: "壁纸 动态壁纸 GIF Dyn wallpaper" },
+        { section: "extensions", key: "fenglazi", title: "凤辣子 · 使用时长统计", detail: "应用使用时长与今日统计", keywords: "凤辣子 使用时长 统计 时间 usage" },
+        { section: "extensions", key: "lock", title: "铜雀 · 应用锁", detail: "为程序设置 PIN，切到该程序自动遮挡", keywords: "铜雀 应用锁 PIN 遮挡 解锁 lock" },
+        { section: "extensions", key: "awayConfig", title: "离开一下（Away）", detail: "模型 API、接收目录与写前备份", keywords: "离开一下 Away API 配置" },
+        { section: "extensions", key: "nearbyEnabled", title: "启用附近传输", detail: "局域网 / 热点附近文件传输", keywords: "附近传输 启用 nearby transfer" },
+        { section: "extensions", key: "nearbyBle", title: "蓝牙辅助发现", detail: "不可用时自动降级为 Wi-Fi 扫描", keywords: "附近传输 蓝牙 BLE 发现 nearby bluetooth" },
+        { section: "extensions", key: "nearbyAutoAccept", title: "已信任设备自动接受", detail: "自动接受已信任设备的传输", keywords: "附近传输 已信任 设备 自动接受 auto accept" },
+        { section: "extensions", key: "nearbyTrusted", title: "已信任设备管理", detail: "配对或忘记附近传输设备", keywords: "附近传输 已信任设备 配对 忘记 nearby peers trusted" },
+
+        { section: "away", key: "awayApiUrl", title: "Away API 地址", detail: "OpenAI 兼容完整端点", keywords: "离开一下 Away API 地址 端点 url endpoint" },
+        { section: "away", key: "awayModel", title: "Away 模型", detail: "例如 deepseek-chat / local-model", keywords: "离开一下 Away 模型 model" },
+        { section: "away", key: "awayApiKey", title: "Away API Key", detail: "使用 Windows DPAPI 加密保存", keywords: "离开一下 Away API Key 密钥 口令" },
+        { section: "away", key: "awayTest", title: "Away 测试连接", detail: "发送一次最小请求验证 API 配置", keywords: "离开一下 Away 测试 连接 test connection" },
+        { section: "away", key: "awayBackup", title: "写前备份", detail: "覆盖、追加、永久删除前先备份", keywords: "离开一下 Away 写前备份 备份 backup" },
+        { section: "away", key: "awayHotspot", title: "移动热点兜底", detail: "双方不在同一局域网时由本机提供热点", keywords: "离开一下 Away 热点 hotspot" },
+        { section: "away", key: "awayReceiveDir", title: "Away 接收目录", detail: "已信任设备发来的文件保存到此", keywords: "离开一下 Away 接收 目录 receive folder" },
+        { section: "away", key: "awayPeers", title: "Away 已信任设备管理", detail: "配对或忘记已信任设备", keywords: "离开一下 Away 已信任 设备 配对 peers" },
+        { section: "away", key: "awayClear", title: "清空 Away 对话记录", detail: "清空所有离开一下对话记录", keywords: "离开一下 Away 清空 对话 记录 clear history" },
+
+        { section: "about", key: "about", title: "关于 Tender", detail: "版本与许可信息", keywords: "关于 版本 许可 license version about" }
+    ]
+
+    readonly property var activeSection: sectionFor(currentSection)
+
+    readonly property var searchResults: {
+        var q = searchQuery.trim().toLowerCase()
+        var out = []
+        if (q.length === 0)
+            return out
+        for (var i = 0; i < searchEntries.length; ++i) {
+            var e = searchEntries[i]
+            if ((e.title + " " + e.detail + " " + e.keywords).toLowerCase().indexOf(q) >= 0)
+                out.push(e)
+        }
+        return out
+    }
+
+    function sectionFor(id) {
+        for (var i = 0; i < sections.length; ++i) {
+            if (sections[i].id === id)
+                return sections[i]
+        }
+        return sections[0]
+    }
+
+    function sectionTitle(id) {
+        var s = sectionFor(id)
+        return s ? s.title : ""
+    }
+
+    function sectionIcon(id) {
+        var s = sectionFor(id)
+        return s ? s.icon : ""
+    }
+
+    function sourceFor(id) {
+        if (id === "appearance")
+            return "SettingsAppearancePage.qml"
+        if (id === "notify")
+            return "SettingsNotifyPage.qml"
+        if (id === "hotkeys")
+            return "SettingsHotkeyPage.qml"
+        if (id === "capture")
+            return "SettingsCapturePage.qml"
+        if (id === "desktop")
+            return "SettingsDesktopPage.qml"
+        if (id === "files")
+            return "SettingsFilesPage.qml"
+        if (id === "extensions")
+            return "SettingsExtensionsPage.qml"
+        if (id === "away")
+            return "SettingsAwayPage.qml"
+        if (id === "about")
+            return "SettingsAboutPage.qml"
+        return "SettingsAppearancePage.qml"
+    }
 
     function applyRestore() {
-        if (scrollRestored)
+        if (scrollRestored || searchActive || pendingLocateKey.length > 0)
             return
-        var maxY = Math.max(0, flick.contentHeight - flick.height)
+        var maxY = Math.max(0, contentFlick.contentHeight - contentFlick.height)
         if (savedScrollY > 0 && maxY < savedScrollY)
             return
-        flick.contentY = Math.min(savedScrollY, maxY)
+        contentFlick.contentY = Math.min(savedScrollY, maxY)
         scrollRestored = true
     }
 
-    function saveAwayApiKey() {
-        var key = awayApiKeyField.text.trim()
-        if (key.length === 0)
+    function restoreAfterSearch() {
+        restoreSearchTarget = searchSavedY
+        applySearchRestore()
+    }
+
+    function applySearchRestore() {
+        if (restoreSearchTarget < 0 || searchActive)
             return
-        if (Away.saveApiKey(key))
-            awayApiKeyField.clear()
+        var maxY = Math.max(0, contentFlick.contentHeight - contentFlick.height)
+        if (restoreSearchTarget > 0 && maxY < restoreSearchTarget)
+            return
+        contentFlick.contentY = Math.min(restoreSearchTarget, maxY)
+        scrollRestored = true
+        App.settingsScrollY = contentFlick.contentY
+        restoreSearchTarget = -1
+    }
+
+    function findItem(item, key) {
+        if (!item)
+            return null
+        if (item.objectName === key)
+            return item
+        var kids = item.children || []
+        for (var i = 0; i < kids.length; ++i) {
+            var found = findItem(kids[i], key)
+            if (found)
+                return found
+        }
+        return null
+    }
+
+    function applyPendingLocate() {
+        if (pendingLocateKey.length === 0 || searchActive)
+            return
+        if (!moduleLoader.item)
+            return
+        var target = findItem(moduleLoader.item, pendingLocateKey)
+        if (!target)
+            return
+        var maxY = Math.max(0, contentFlick.contentHeight - contentFlick.height)
+        var y = target.mapToItem(contentCol, 0, 0).y
+        contentFlick.contentY = Math.max(0, Math.min(maxY, y - 24))
+        scrollRestored = true
+        App.settingsScrollY = contentFlick.contentY
+        pendingLocateKey = ""
+    }
+
+    function selectSection(id) {
+        if (currentSection === id && !searchActive)
+            return
+        pendingLocateKey = ""
+        restoreSearchTarget = -1
+        searchWasActive = false
+        if (searchField.text.length > 0) {
+            searchField.clear()
+            searchQuery = ""
+        }
+        currentSection = id
+        App.settingsSection = id
+        scrollRestored = true
+        App.settingsScrollY = 0
+        contentFlick.contentY = 0
+    }
+
+    function openSearchResult(entry) {
+        pendingLocateKey = entry.key
+        searchWasActive = false
+        restoreSearchTarget = -1
+        if (searchField.text.length > 0) {
+            searchField.clear()
+            searchQuery = ""
+        }
+        if (currentSection !== entry.section) {
+            currentSection = entry.section
+            App.settingsSection = entry.section
+        }
+        scrollRestored = true
+        App.settingsScrollY = 0
+        contentFlick.contentY = 0
+        if (moduleLoader.item)
+            Qt.callLater(page.applyPendingLocate)
+    }
+
+    function openSubpage(name) {
+        leavingSettings = true
+        App.settingsScrollY = contentFlick.contentY
+        App.openPage(name)
+    }
+
+    onSearchQueryChanged: {
+        var active = searchQuery.trim().length > 0
+        if (active) {
+            if (!searchWasActive) {
+                searchSavedY = contentFlick.contentY
+                scrollRestored = true
+            }
+            searchWasActive = true
+        } else if (searchWasActive) {
+            searchWasActive = false
+            if (pendingLocateKey.length === 0)
+                Qt.callLater(page.restoreAfterSearch)
+        }
+    }
+
+    Component.onCompleted: {
+        Away.refresh()
+        Qt.callLater(applyRestore)
     }
 
     Timer {
         interval: 250
         running: true
         onTriggered: {
-            if (page.scrollRestored)
-                return
-            page.flick.contentY = Math.min(page.savedScrollY,
-                Math.max(0, page.flick.contentHeight - page.flick.height))
-            page.scrollRestored = true
+            if (page.pendingLocateKey.length > 0)
+                page.applyPendingLocate()
+            else if (page.restoreSearchTarget >= 0)
+                page.applySearchRestore()
+            else
+                page.applyRestore()
         }
     }
 
-    Component.onCompleted: {
-        Qt.callLater(applyRestore)
-        Away.refresh()
+    // ---------- Sidebar ----------
+    Rectangle {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: page.sidebarWidth
+        color: Expressive.surfaceContainerLow
+
+        Rectangle {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
+            color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+        }
+
+        PageHeader {
+            id: sideHeader
+            x: 16
+            y: 16
+            width: parent.width - 32
+            title: "设置"
+            showBack: true
+            onBackClicked: App.pageBack()
+        }
+
+        Item {
+            id: searchWrap
+            x: 16
+            y: sideHeader.height + 26
+            width: parent.width - 32
+            height: 44
+
+            InputField {
+                id: searchField
+                anchors.left: parent.left
+                anchors.right: clearButton.visible ? clearButton.left : parent.right
+                anchors.rightMargin: clearButton.visible ? 4 : 0
+                anchors.verticalCenter: parent.verticalCenter
+                height: 44
+                maxLength: 64
+                placeholderText: "搜索设置"
+                onEdited: (value) => page.searchQuery = value
+            }
+
+            Item {
+                id: clearButton
+                visible: searchField.text.length > 0
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34
+                height: 34
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Expressive.shapeFull
+                    color: clearMouse.containsMouse
+                        ? Expressive.withAlpha(Expressive.content, 0.08) : "transparent"
+                    TenderText {
+                        anchors.centerIn: parent
+                        text: "×"
+                        role: "body"
+                        color: Expressive.contentVariantLight
+                    }
+                }
+                MouseArea {
+                    id: clearMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        searchField.clear()
+                        page.searchQuery = ""
+                    }
+                }
+            }
+        }
+
+        Flickable {
+            id: navFlick
+            anchors.top: searchWrap.bottom
+            anchors.topMargin: 12
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 12
+            contentHeight: navCol.height + 8
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+                id: navCol
+                x: 12
+                width: navFlick.width - 24
+                spacing: 2
+
+                Repeater {
+                    model: page.sections
+                    delegate: Column {
+                        width: parent.width
+                        spacing: 2
+
+                        Item {
+                            visible: index === 0 || page.sections[index - 1].group !== modelData.group
+                            width: parent.width
+                            height: visible ? 30 : 0
+
+                            TenderText {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 12
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 4
+                                role: "caption"
+                                text: modelData.group
+                                color: Expressive.contentVariantLight
+                            }
+                        }
+
+                        Item {
+                            id: navItem
+                            readonly property bool selected: page.currentSection === modelData.id
+                            width: parent.width
+                            height: 42
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Expressive.shapeFull
+                                color: navItem.selected
+                                    ? Expressive.withAlpha(TenderTheme.accentColor, 0.22)
+                                    : (navMouse.containsMouse
+                                        ? Expressive.withAlpha(Expressive.content, 0.06)
+                                        : "transparent")
+                                Behavior on color {
+                                    ColorAnimation { duration: TenderTheme.ms(Expressive.motionExpressiveFastEffects) }
+                                }
+                            }
+
+                            Icon {
+                                x: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: modelData.icon
+                                size: 16
+                                color: navItem.selected ? TenderTheme.accentColor : Expressive.contentVariant
+                            }
+
+                            TenderText {
+                                role: "bodyMedium"
+                                anchors.left: parent.left
+                                anchors.leftMargin: 40
+                                anchors.right: parent.right
+                                anchors.rightMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.title
+                                elide: Text.ElideRight
+                                color: navItem.selected ? Expressive.contentLight : Expressive.contentVariantLight
+                                font.weight: navItem.selected ? 600 : 400
+                            }
+
+                            MouseArea {
+                                id: navMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: page.selectSection(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
+    // ---------- Content ----------
     Flickable {
-        id: flick
-        anchors.fill: parent
-        contentHeight: col.height + 120
+        id: contentFlick
+        anchors.left: sidebar.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         clip: true
-        onContentHeightChanged: page.applyRestore()
+        contentHeight: contentCol.height + 96
+        boundsBehavior: Flickable.StopAtBounds
+
+        onContentHeightChanged: {
+            if (page.pendingLocateKey.length > 0)
+                Qt.callLater(page.applyPendingLocate)
+            else if (page.restoreSearchTarget >= 0)
+                page.applySearchRestore()
+            else
+                page.applyRestore()
+        }
         onContentYChanged: {
-            if (page.scrollRestored && !page.leavingSettings)
+            if (page.scrollRestored && !page.leavingSettings && !page.searchActive
+                && page.pendingLocateKey.length === 0)
                 App.settingsScrollY = contentY
         }
 
         Column {
-            id: col
-            x: 48
+            id: contentCol
+            readonly property int maxContentWidth: 1180
+            width: Math.max(320, Math.min(maxContentWidth, contentFlick.width - 96))
+            x: Math.max(48, Math.round((contentFlick.width - width) / 2))
             y: 32
-            width: flick.width - 96
-            spacing: 16
-
-            PageHeader {
-                width: parent.width
-                title: "设置"
-                showBack: true
-                onBackClicked: App.pageBack()
-            }
-
-            Item { width: 1; height: 8 }
+            spacing: 18
 
             TenderText {
-                role: "titleMedium"
-                text: "主题"
+                role: "headline"
+                text: page.searchActive ? "搜索" : (page.activeSection ? page.activeSection.title : "设置")
                 color: Expressive.contentLight
             }
 
-            Row {
+            TenderText {
+                role: "bodyMedium"
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: page.searchActive
+                    ? "搜索全部设置项，点击结果跳转到对应位置"
+                    : (page.activeSection ? page.activeSection.subtitle : "")
+                color: Expressive.contentVariantLight
+            }
+
+            Item { width: 1; height: 4 }
+
+            Column {
+                visible: page.searchActive
+                width: parent.width
                 spacing: 8
 
-                Repeater {
-                    model: [
-                        { label: "跟随系统", mode: "system" },
-                        { label: "浅色", mode: "light" },
-                        { label: "深色", mode: "dark" }
-                    ]
-                    delegate: Button {
-                        text: modelData.label
-                        buttonRole: App.themeMode === modelData.mode ? 1 : 2
-                        onClicked: App.setThemeMode(modelData.mode)
-                    }
+                TenderText {
+                    role: "caption"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: page.searchResults.length > 0
+                        ? "找到 " + page.searchResults.length + " 项设置"
+                        : "没有找到匹配的设置，试试「主题」「通知」「鼠标」「API」"
+                    color: Expressive.contentVariantLight
                 }
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                text: "当前：" + (App.darkTheme ? "深色" : "浅色")
-                wrapMode: Text.Wrap
-                color: Expressive.contentVariantLight
-            }
-
-            Item { width: 1; height: 8 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "强调色"
-                color: Expressive.contentLight
-            }
-
-            Flow {
-                width: parent.width
-                spacing: 12
 
                 Repeater {
-                    model: App.accentList
-                    delegate: Item {
-                        id: swatch
-                        readonly property bool hovered: swatchMouse.containsMouse
-                        width: 72
-                        height: 78
-
-                        Rectangle {
-                            x: 12
-                            y: 0
-                            width: 48
-                            height: 48
-                            radius: Expressive.shapeFull
-                            color: "transparent"
-                            border.width: 2
-                            border.color: modelData.color
-                            scale: swatch.hovered ? 1.22 : 1.0
-                            opacity: swatch.hovered ? 0.45 : 0
-
-                            Behavior on opacity {
-                                NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                            }
-                            Behavior on scale {
-                                enabled: !App.reducedMotion
-                                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-                            }
-                        }
-
-                        Rectangle {
-                            x: 12
-                            y: 0
-                            width: 48
-                            height: 48
-                            radius: Expressive.shapeFull
-                            color: modelData.color
-                            border.width: modelData.name === App.accentName ? 3 : 0
-                            border.color: Expressive.contentLight
-                            scale: swatch.hovered
-                                ? (swatchMouse.pressed ? 1.04 : 1.10)
-                                : (modelData.name === App.accentName ? 1.03 : 1.0)
-
-                            Behavior on scale {
-                                enabled: !App.reducedMotion
-                                NumberAnimation {
-                                    duration: swatchMouse.pressed ? 90 : 180
-                                    easing.type: Easing.OutBack
-                                    easing.overshoot: 1.08
-                                }
-                            }
-                        }
-
-                        TenderText {
-                            role: "caption"
-                            x: 0
-                            y: 54
-                            width: 72
-                            horizontalAlignment: Text.AlignHCenter
-                            text: modelData.name
-                            color: swatch.hovered ? Expressive.contentLight : Expressive.contentVariantLight
-                            font.weight: swatch.hovered ? 600 : 400
-
-                            Behavior on color {
-                                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                            }
-                        }
-
-                        MouseArea {
-                            id: swatchMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: App.setAccent(modelData.name)
-                        }
+                    model: page.searchResults
+                    delegate: SettingsLinkRow {
+                        title: modelData.title
+                        subtitle: modelData.detail
+                        metaText: page.sectionTitle(modelData.section)
+                        iconName: page.sectionIcon(modelData.section)
+                        onClicked: page.openSearchResult(modelData)
                     }
                 }
             }
 
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "外观与行为"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "减少动效"
-                checked: App.reducedMotion
-                onToggled: (c) => App.setReducedMotion(c)
-            }
-            SettingRow {
-                label: "启动应用后收起开始屏幕"
-                checked: App.closeOnLaunch
-                onToggled: (c) => App.setCloseOnLaunch(c)
-            }
-            SettingRow {
-                label: "开机自启"
-                checked: App.autostart
-                onToggled: (c) => App.setAutostart(c)
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "通知"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "接管系统通知"
-                checked: App.notifyTakeover
-                onToggled: (c) => App.setNotifyTakeover(c)
-            }
-
-            TenderText {
-                role: "caption"
+            Loader {
+                id: moduleLoader
+                visible: !page.searchActive
                 width: parent.width
-                visible: App.notifyBusy || App.notifyError.length > 0
-                wrapMode: Text.Wrap
-                text: App.notifyBusy ? "正在请求通知访问权限…" : App.notifyError
-                color: App.notifyError.length > 0 ? Expressive.error : Expressive.contentVariantLight
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "由 Tender 显示通知卡片，Win+N 可打开通知历史。"
-                color: Expressive.contentVariantLight
-            }
-
-            Button {
-                text: "测试通知"
-                onClicked: App.showTestNotification()
-            }
-
-            SettingRow {
-                label: "通知铃声"
-                checked: App.soundEnabled
-                onToggled: (c) => App.setSoundEnabled(c)
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "提醒、文件传输完成与截屏/录屏保存使用各自专属铃声（截屏失败为低沉提示音）。"
-                color: Expressive.contentVariantLight
-            }
-
-            Row {
-                spacing: 8
-                Button {
-                    text: "试听提醒"
-                    onClicked: App.previewSound("reminder")
+                height: visible && item ? item.implicitHeight : 0
+                source: page.sourceFor(page.currentSection)
+                onLoaded: {
+                    if (item && page.pendingLocateKey.length > 0)
+                        Qt.callLater(page.applyPendingLocate)
+                    else if (!page.scrollRestored)
+                        Qt.callLater(page.applyRestore)
                 }
-                Button {
-                    text: "试听传输"
-                    onClicked: App.previewSound("transfer")
-                }
-                Button {
-                    text: "试听截屏"
-                    onClicked: App.previewSound("capture")
-                }
-                Button {
-                    text: "试听低电量"
-                    onClicked: App.previewSound("battery-low")
-                }
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "电池"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "接管低电量提示"
-                checked: App.batteryTakeover
-                onToggled: (c) => App.setBatteryTakeover(c)
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 60
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "bodyMedium"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "低电量提示下限"
-                    color: Expressive.contentLight
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-
-                    Button {
-                        text: "−"
-                        enabled: App.batteryLowThreshold > App.batteryLowThresholdMin
-                        onClicked: App.setBatteryLowThreshold(App.batteryLowThreshold - 1)
-                    }
-                    TenderText {
-                        role: "bodyMedium"
-                        width: 56
-                        height: 40
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: Text.AlignHCenter
-                        text: App.batteryLowThreshold + "%"
-                        color: Expressive.contentLight
-                        font.weight: 600
-                    }
-                    Button {
-                        text: "+"
-                        enabled: App.batteryLowThreshold < 50
-                        onClicked: App.setBatteryLowThreshold(App.batteryLowThreshold + 1)
-                    }
-                }
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "当前状态：" + (Status.batteryPresent ? Status.batteryStatus
-                                                            : "未检测到电池（接入电池后生效）")
-                color: Expressive.contentVariantLight
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                visible: App.batteryAlertError.length > 0
-                wrapMode: Text.Wrap
-                text: App.batteryAlertError
-                color: Expressive.error
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "电量降到下限时由 Tender 弹出提醒卡片并播放提示音。接管期间会关闭 Windows 的低电量通知（关键电量提醒与自动休眠保持不变），退出 Tender 或关闭此开关后恢复。"
-                color: Expressive.contentVariantLight
-            }
-
-            Button {
-                text: "测试低电量提醒"
-                onClicked: App.testBatteryNotification()
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "热键与切换器"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "Win 键打开开始屏幕"
-                checked: App.hotkeyStartEnabled
-                onToggled: (c) => App.setHotkeyStartEnabled(c)
-            }
-            SettingRow {
-                label: "Win+C 打开 charms"
-                checked: App.hotkeyCharmsEnabled
-                onToggled: (c) => App.setHotkeyCharmsEnabled(c)
-            }
-            SettingRow {
-                label: "Win+N 打开通知历史"
-                checked: App.hotkeyNotificationsEnabled
-                onToggled: (c) => App.setHotkeyNotificationsEnabled(c)
-            }
-            SettingRow {
-                label: "Win+S 打开设置"
-                checked: App.hotkeySettingsEnabled
-                onToggled: (c) => App.setHotkeySettingsEnabled(c)
-            }
-            SettingRow {
-                label: "Win+R 打开 Tender 运行框"
-                checked: App.hotkeyRunEnabled
-                onToggled: (c) => App.setHotkeyRunEnabled(c)
-            }
-            SettingRow {
-                label: "Win+T 打开 Tender 任务管理器"
-                checked: App.hotkeyTaskMgrEnabled
-                onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
-            }
-            SettingRow {
-                label: "Win+E 打开 Tender 文件窗口"
-                checked: App.hotkeyExplorerEnabled
-                onToggled: (c) => App.setHotkeyExplorerEnabled(c)
-            }
-            SettingRow {
-                label: "Win+V 打开 Tender 剪贴板历史"
-                checked: App.hotkeyClipboardEnabled
-                onToggled: (c) => App.setHotkeyClipboardEnabled(c)
-            }
-            SettingRow {
-                label: "接管音量 / 静音键"
-                checked: App.mediaKeysEnabled
-                onToggled: (c) => App.setMediaKeysEnabled(c)
-            }
-            SettingRow {
-                label: "接管 Alt+Tab 切换器"
-                checked: App.switcherAltTabEnabled
-                onToggled: (c) => App.setSwitcherAltTab(c)
-            }
-            SettingRow {
-                label: "接管 Win+Tab 切换器"
-                checked: App.switcherWinTabEnabled
-                onToggled: (c) => App.setSwitcherWinTab(c)
-            }
-            SettingRow {
-                label: "切换器显示实时缩略图"
-                checked: App.switcherThumbnailsEnabled
-                onToggled: (c) => App.setSwitcherThumbnails(c)
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "语音输入"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "接管 Win+H 语音输入（本地离线识别，首次使用下载约 300 MB 模型）"
-                checked: Voice.winHijackEnabled
-                onToggled: (c) => Voice.setWinHijackEnabled(c)
-            }
-
-            SettingRow {
-                label: "自动添加逗号和句号"
-                checked: Voice.autoPunctuationEnabled
-                onToggled: (c) => Voice.setAutoPunctuationEnabled(c)
-            }
-
-            Rectangle {
-                width: parent ? parent.width : 0
-                height: 56
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                Text {
-                    anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    text: Voice.modelStatusText
-                    color: Voice.modelReady
-                        ? Expressive.contentVariantLight
-                        : Expressive.error
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 12
-                    wrapMode: Text.Wrap
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
-
-            Button {
-                visible: !Voice.modelReady
-                enabled: !Voice.modelDownloading
-                text: Voice.modelDownloading
-                    ? ("正在下载语音模型 " + Voice.modelProgress + "%")
-                    : "下载语音模型（约 300 MB）"
-                onClicked: Voice.downloadModels()
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "截屏与录屏"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "接管 PrtSc 截屏（Alt+PrtSc 截取窗口）"
-                checked: App.capturePrtscEnabled
-                onToggled: (c) => App.setCapturePrtscEnabled(c)
-            }
-
-            PathRow {
-                label: "默认截图目录"
-                value: App.captureScreenshotDir
-                placeholder: "图片\\Screenshots"
-                onBrowse: App.pickCaptureDir("screenshot")
-            }
-
-            PathRow {
-                label: "默认录屏目录"
-                value: App.captureRecordDir
-                placeholder: "视频\\Captures"
-                onBrowse: App.pickCaptureDir("record")
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "bodyMedium"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "录制帧率"
-                    color: Expressive.contentLight
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-                    Button {
-                        text: "30 fps"
-                        buttonRole: App.captureRecordFps === 30 ? 1 : 2
-                        onClicked: App.setCaptureRecordFps(30)
-                    }
-                    Button {
-                        text: "60 fps"
-                        buttonRole: App.captureRecordFps === 60 ? 1 : 2
-                        onClicked: App.setCaptureRecordFps(60)
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "bodyMedium"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "OCR 语言"
-                    color: Expressive.contentLight
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-                    Repeater {
-                        model: [
-                            { label: "自动", value: "auto" },
-                            { label: "中文", value: "zh-Hans-CN" },
-                            { label: "EN-US", value: "en-US" },
-                            { label: "EN-GB", value: "en-GB" }
-                        ]
-                        Button {
-                            text: modelData.label
-                            buttonRole: App.captureOcrLanguage === modelData.value ? 1 : 2
-                            onClicked: App.setCaptureOcrLanguage(modelData.value)
-                        }
-                    }
-                }
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "PrtSc 打开截屏/录屏/OCR/滚动截屏遮罩（Alt+PrtSc 截取窗口）；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频；录屏中仍可截屏或 OCR。滚动截屏自动滚动窗口并拼接长图（仅向下，最多 25 屏 / 16000 px，可随时停止）。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。"
-                color: Expressive.contentVariantLight
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "任务栏"
-                color: Expressive.contentLight
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                text: "提示：在开始屏幕或搜索结果中右键应用可固定/取消固定到任务栏。"
-                wrapMode: Text.Wrap
-                color: Expressive.contentVariantLight
-            }
-
-            SettingRow {
-                label: "使用替代任务栏"
-                checked: App.taskbarMode === "metro"
-                onToggled: (c) => {
-                    if (c)
-                        confirmDialog.show("切换任务栏",
-                            "将隐藏 Windows 原生任务栏并由 Tender 接管。退出 Tender 或用 --restore-taskbar 会恢复原生任务栏。",
-                            "切换", "取消")
-                    else
-                        App.setTaskbarMode("native")
-                }
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "文件管理器"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "显示隐藏文件"
-                checked: App.fileManagerShowHidden
-                onToggled: (c) => App.setFileManagerShowHidden(c)
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "文件窗口会列出隐藏文件。"
-                color: Expressive.contentVariantLight
-            }
-
-            SettingRow {
-                label: "接管文件夹打开"
-                checked: App.folderHandlerEnabled
-                onToggled: (c) => App.setFolderHandlerEnabled(c)
-            }
-
-            SettingRow {
-                label: "重定向资源管理器窗口到 Tender"
-                checked: App.redirectWindowsEnabled
-                onToggled: (c) => App.setRedirectWindowsEnabled(c)
-            }
-
-            SettingRow {
-                label: "接管其他应用的文件选择器"
-                checked: App.takeoverFileDialogsEnabled
-                onToggled: (c) => App.setTakeoverFileDialogsEnabled(c)
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "默认关闭。开启后，其他应用打开文件或选择文件夹时用 Tender 选择器覆盖原对话框；关闭后立即恢复系统原生选择器。"
-                color: Expressive.contentVariantLight
-            }
-
-            SettingRow {
-                label: "自动修复入口关联"
-                checked: App.selfHealEnabled
-                onToggled: (c) => App.setSelfHealEnabled(c)
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 80
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.right: parent.right
-                    anchors.rightMargin: 228
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-                    TenderText {
-                        role: "bodyMedium"
-                        text: "入口关联状态：" + (App.assocStatus === "ok" ? "已生效"
-                            : App.assocStatus === "repaired" ? "已自动修复"
-                            : App.assocStatus === "failed" ? "未生效 / 应用失败"
-                            : App.assocStatus === "fallback" ? "已回落（仅窗口重定向）"
-                            : "未启用")
-                        color: App.assocStatus === "failed" ? Expressive.error : Expressive.contentLight
-                    }
-                    TenderText {
-                        role: "caption"
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        text: "仅影响当前用户；关闭开关或「恢复原生」即还原。"
-                        color: Expressive.contentVariantLight
-                    }
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-                    Button {
-                        text: "重新应用"
-                        buttonRole: 2
-                        onClicked: App.reapplyFolderAssociation()
-                    }
-                    Button {
-                        text: "恢复原生"
-                        buttonRole: 2
-                        onClicked: App.restoreFolderAssociation()
-                    }
-                }
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "由 Tender 接管文件夹打开；窗口重定向会拦截新开的资源管理器窗口。「用资源管理器打开」不会被拦截。"
-                color: Expressive.contentVariantLight
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "桌面图标"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "接管桌面图标（Tender 桌面图标层）"
-                checked: App.desktopIconsEnabled
-                onToggled: (c) => App.setDesktopIconsEnabled(c)
-            }
-
-            SettingRow {
-                label: "自动排列图标"
-                checked: App.desktopIconsAutoArrange
-                onToggled: (c) => App.setDesktopIconsAutoArrange(c)
-            }
-
-            SettingRow {
-                label: "桌面翻页"
-                checked: App.desktopIconsPagingEnabled
-                onToggled: (c) => App.setDesktopIconsPagingEnabled(c)
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 60
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "bodyMedium"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.right: parent.right
-                    anchors.rightMargin: 176
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "桌面图标状态：" + (App.desktopIconsStatus === "ok" ? "正在接管"
-                        : App.desktopIconsStatus === "unsupported" ? "当前系统不支持（已保留原生桌面）"
-                        : App.desktopIconsStatus === "fallback" ? "已回落"
-                        : "未启用")
-                    elide: Text.ElideRight
-                    color: App.desktopIconsStatus === "unsupported" ? Expressive.error : Expressive.contentLight
-                }
-
-                Button {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: App.desktopIconsEnabled
-                    text: "恢复为 Windows 桌面"
-                    buttonRole: 2
-                    onClicked: desktopConfirmDialog.show("恢复 Windows 桌面",
-                        "将停止 Tender 桌面图标层并恢复 Windows 原生桌面图标。", "恢复", "取消")
-                }
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "扩展工具"
-                color: Expressive.contentLight
-            }
-
-            // Sub-options: dynamic wallpaper (Dyn).
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: dynRowMouse.containsMouse
-                    ? Expressive.surfaceContainerHighLight
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: dynRowMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.5)
-                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-                scale: dynRowMouse.pressed ? 0.997 : (dynRowMouse.containsMouse ? 1.004 : 1.0)
-
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on scale {
-                    enabled: !App.reducedMotion
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 72
-                    spacing: 2
-                    TenderText {
-                        role: "body"
-                        text: "壁纸"
-                        color: Expressive.contentLight
-                        font.weight: 500
-                    }
-                    TenderText {
-                        role: "caption"
-                        text: Wallpaper.active ? "正在桌面显示 · " + Wallpaper.statusText : "允许动态壁纸（GIF 动图）与静态图片，图标照常显示"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariantLight
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: dynRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                    transform: Translate {
-                        x: dynRowMouse.containsMouse ? 4 : 0
-                        Behavior on x {
-                            enabled: !App.reducedMotion
-                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                        }
-                    }
-                    Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                    }
-                }
-                MouseArea {
-                    id: dynRowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        page.leavingSettings = true
-                        App.settingsScrollY = flick.contentY
-                        App.openPage("dyn")
-                    }
-                }
-            }
-
-            // Sub-options: usage statistics (FengLazi).
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: usageRowMouse.containsMouse
-                    ? Expressive.surfaceContainerHighLight
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: usageRowMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.5)
-                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-                scale: usageRowMouse.pressed ? 0.997 : (usageRowMouse.containsMouse ? 1.004 : 1.0)
-
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on scale {
-                    enabled: !App.reducedMotion
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 72
-                    spacing: 2
-                    TenderText {
-                        role: "body"
-                        text: "凤辣子 · 使用时长统计"
-                        color: Expressive.contentLight
-                        font.weight: 500
-                    }
-                    TenderText {
-                        role: "caption"
-                        text: Usage.enabled
-                            ? "今日 " + Usage.todayText + " · " + Usage.statusText
-                            : "已关闭 · 点击开启"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariantLight
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: usageRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                    transform: Translate {
-                        x: usageRowMouse.containsMouse ? 4 : 0
-                        Behavior on x {
-                            enabled: !App.reducedMotion
-                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                        }
-                    }
-                    Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                    }
-                }
-                MouseArea {
-                    id: usageRowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        page.leavingSettings = true
-                        App.settingsScrollY = flick.contentY
-                        App.openPage("usage")
-                    }
-                }
-            }
-
-            // Media viewer (Feel) entry.
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: feelRowMouse.containsMouse
-                    ? Expressive.surfaceContainerHighLight
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: feelRowMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.5)
-                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-                scale: feelRowMouse.pressed ? 0.997 : (feelRowMouse.containsMouse ? 1.004 : 1.0)
-
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on scale {
-                    enabled: !App.reducedMotion
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 72
-                    spacing: 2
-                    TenderText {
-                        role: "body"
-                        text: "媒体查看器 · Feel"
-                        color: Expressive.contentLight
-                        font.weight: 500
-                    }
-                    TenderText {
-                        role: "caption"
-                        text: "内置图片 / 视频 / 音频查看与播放"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariantLight
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: feelRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                    transform: Translate {
-                        x: feelRowMouse.containsMouse ? 4 : 0
-                        Behavior on x {
-                            enabled: !App.reducedMotion
-                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                        }
-                    }
-                    Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                    }
-                }
-                MouseArea {
-                    id: feelRowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        page.leavingSettings = true
-                        App.settingsScrollY = flick.contentY
-                        App.openPage("feel")
-                    }
-                }
-            }
-
-            SettingRow {
-                label: "接管媒体文件打开（用 Feel 打开图片 / 视频 / 音频）"
-                checked: App.feelTakeoverEnabled
-                onToggled: (c) => App.setFeelTakeoverEnabled(c)
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "默认关闭。开启后双击常见图片 / 视频 / 音频文件由 Feel 打开：写入当前用户 ProgID 与扩展名关联并备份原默认，关闭开关或退出 Tender 时恢复。"
-                color: Expressive.contentVariantLight
-            }
-
-            Row {
-                spacing: 10
-                Button {
-                    text: "恢复原关联"
-                    buttonRole: 2
-                    enabled: App.feelTakeoverEnabled
-                    onClicked: App.restoreFeelTakeover()
-                }
-                TenderText {
-                    role: "caption"
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "状态：" + (App.feelTakeoverStatus === "ok" ? "已接管"
-                           : (App.feelTakeoverStatus === "repaired" ? "已接管（已修复）"
-                           : (App.feelTakeoverStatus === "failed" ? "未生效" : "未启用")))
-                    color: Expressive.contentVariantLight
-                }
-            }
-
-            // Mouse layer (custom cursor icons).
-            TenderText {
-                role: "titleMedium"
-                text: "鼠标"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "使用 Tender 鼠标图标（替换当前会话系统光标）"
-                checked: App.cursorCustomEnabled
-                onToggled: (c) => App.setCursorCustomEnabled(c)
-            }
-
-            SettingRow {
-                label: "按住 Ctrl 显示放大镜（松开收回）"
-                checked: App.cursorMagnifierEnabled
-                onToggled: (c) => App.setCursorMagnifierEnabled(c)
-            }
-
-            Rectangle {
-                visible: App.cursorMagnifierEnabled
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "bodyMedium"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "放大镜倍率"
-                    color: Expressive.contentLight
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-
-                    Repeater {
-                        model: [2, 2.5, 3, 4]
-                        Button {
-                            readonly property bool selected:
-                                Math.abs(App.cursorMagnifierZoom - modelData) < 0.01
-                            text: modelData + "×"
-                            buttonRole: selected ? 1 : 0
-                            implicitHeight: 34
-                            implicitWidth: 56
-                            onClicked: App.setCursorMagnifierZoom(modelData)
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                TenderText {
-                    role: "caption"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.right: restoreCursorButton.left
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    elide: Text.ElideRight
-                    text: "关闭图标替换时恢复 Windows 原光标；退出 Tender 自动恢复"
-                    color: Expressive.contentVariantLight
-                }
-
-                Button {
-                    id: restoreCursorButton
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "恢复 Windows 光标"
-                    buttonRole: 2
-                    onClicked: App.restoreSystemCursors()
-                }
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。图标随系统光标大小缩放，不修改 Windows 光标方案。按住 Ctrl 约 0.2 秒后在光标旁弹出圆形放大镜并跟随光标（按其它键即取消），松开 Ctrl 收回；不接管鼠标按键。"
-                color: Expressive.contentVariantLight
-            }
-
-            Item { width: 1; height: 12 }
-
-            // Nearby transfer switches (communication UI lives on the start-screen card / nearby page).
-            TenderText {
-                role: "titleMedium"
-                text: "附近传输"
-                color: Expressive.contentLight
-            }
-
-            SettingRow {
-                label: "启用附近传输"
-                checked: Nearby.enabled
-                onToggled: (c) => Nearby.enabled = c
-            }
-
-            SettingRow {
-                label: "蓝牙辅助发现（不可用时自动降级为 Wi-Fi 扫描）"
-                checked: Nearby.bleRendezvous
-                onToggled: (c) => Nearby.bleRendezvous = c
-            }
-
-            SettingRow {
-                label: "已信任设备自动接受"
-                checked: Nearby.autoAcceptTrusted
-                onToggled: (c) => Nearby.autoAcceptTrusted = c
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "设置页只放开关；接收 / 发送 / 进度与信任设备管理在开始页顶部的「附近传输」卡片里。接收端会临时开启 Tender-XXXXXX 移动热点，结束后自动恢复原热点与 Wi-Fi。"
-                color: Expressive.contentVariantLight
-            }
-
-            Item { width: 1; height: 12 }
-
-            // Away file agent config (enable switch and full transcript live on the away card / page).
-            TenderText {
-                role: "titleMedium"
-                text: "离开一下（Away）"
-                color: Expressive.contentLight
-            }
-
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "设备链路只走局域网 / 热点直连，不跨互联网；模型请求会发往下面填写的 API 端点（可填本地端点完全离线）。开启后已信任设备可读写、删除本机文件；默认写前备份、删除进回收站并记录审计。开关、请求与完整对话在开始页「离开一下」卡片和「离开一下」页面中。"
-                color: Expressive.contentVariantLight
-            }
-
-            Column {
-                width: parent.width
-                spacing: 6
-
-                TenderText {
-                    role: "caption"
-                    text: "API 地址（OpenAI 兼容完整端点，直接 POST 到此地址）"
-                    color: Expressive.contentVariantLight
-                }
-                InputField {
-                    id: awayApiUrlField
-                    width: parent.width
-                    maxLength: 512
-                    text: Away.apiUrl
-                    placeholderText: "https://api.example.com/v1/chat/completions"
-                    onAccepted: Away.apiUrl = text
-                    onEdited: (value) => Away.apiUrl = value
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 6
-
-                TenderText {
-                    role: "caption"
-                    text: "模型"
-                    color: Expressive.contentVariantLight
-                }
-                InputField {
-                    id: awayModelField
-                    width: parent.width
-                    maxLength: 128
-                    text: Away.model
-                    placeholderText: "例如 deepseek-chat / local-model"
-                    onAccepted: Away.model = text
-                    onEdited: (value) => Away.model = value
-                }
-            }
-
-            Column {
-                width: parent.width
-                spacing: 6
-
-                TenderText {
-                    role: "caption"
-                    text: "API Key（使用 Windows DPAPI 加密保存，界面与日志不回显）"
-                    color: Expressive.contentVariantLight
-                }
-                Row {
-                    width: parent.width
-                    spacing: 8
-
-                    InputField {
-                        id: awayApiKeyField
-                        width: parent.width - awayKeySaveBtn.width - awayKeyClearBtn.width - 16
-                        maxLength: 512
-                        echoMode: TextInput.Password
-                        placeholderText: Away.apiKeySaved ? "已保存（输入新 Key 覆盖）" : "输入 API Key"
-                        onAccepted: page.saveAwayApiKey()
-                    }
-                    Button {
-                        id: awayKeySaveBtn
-                        text: "保存"
-                        buttonRole: 1
-                        enabled: awayApiKeyField.text.trim().length > 0
-                        onClicked: page.saveAwayApiKey()
-                    }
-                    Button {
-                        id: awayKeyClearBtn
-                        text: "清除"
-                        buttonRole: 2
-                        enabled: Away.apiKeySaved
-                        onClicked: {
-                            Away.clearApiKey()
-                            awayApiKeyField.clear()
-                        }
-                    }
-                }
-                TenderText {
-                    role: "caption"
-                    text: Away.apiKeySaved ? "API Key 已保存" : "未保存 API Key"
-                    color: Away.apiKeySaved ? Expressive.primaryLight : Expressive.contentVariantLight
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 10
-
-                Button {
-                    id: awayTestBtn
-                    text: Away.testing ? "测试中…" : "测试连接"
-                    buttonRole: 2
-                    enabled: !Away.testing
-                    onClicked: Away.testConnection()
-                }
-                TenderText {
-                    role: "caption"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - awayTestBtn.width - 10
-                    wrapMode: Text.Wrap
-                    text: Away.testStatus.length > 0
-                          ? Away.testStatus
-                          : "用当前配置发送一次最小请求（无工具、10 秒超时），不会输出 API Key。"
-                    color: Away.testStatus.indexOf("连接成功") === 0
-                           ? Expressive.primaryLight : Expressive.contentVariantLight
-                }
-            }
-
-            TenderText {
-                role: "caption"
-                visible: Away.error.length > 0
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: Away.error
-                color: Expressive.error
-            }
-
-            SettingRow {
-                label: "写前备份（覆盖、追加、永久删除前先备份；备份失败则中止操作）"
-                checked: Away.backupBeforeWrite
-                onToggled: (c) => Away.backupBeforeWrite = c
-            }
-
-            SettingRow {
-                label: "移动热点兜底（双方不在同一局域网时由本机提供 Tender-XXXXXX 热点；开启 Away 期间保持，关闭后恢复原热点）"
-                checked: Away.hotspotFallback
-                onToggled: (c) => Away.hotspotFallback = c
-            }
-
-            PathRow {
-                label: "接收目录（已信任设备发来的文件保存到此）"
-                value: Away.receiveDir
-                placeholder: "Downloads\\TenderAway"
-                onBrowse: App.openPicker("pickFolder", "", Away.receiveDir, "away.dir")
-            }
-
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: awayPeersMouse.containsMouse
-                    ? Expressive.surfaceContainerHighLight
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: awayPeersMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.5)
-                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.right: parent.right
-                    anchors.rightMargin: 44
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
-
-                    TenderText {
-                        role: "body"
-                        text: "已信任设备管理"
-                        color: Expressive.contentLight
-                        font.weight: 500
-                    }
-                    TenderText {
-                        role: "caption"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        text: "已信任 " + (Away.trustedPeers || []).length
-                              + " 台 · 去「附近传输」页配对 / 忘记设备"
-                        color: Expressive.contentVariantLight
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: awayPeersMouse.containsMouse ? Expressive.primaryLight
-                                                        : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                }
-                MouseArea {
-                    id: awayPeersMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        page.leavingSettings = true
-                        App.settingsScrollY = flick.contentY
-                        App.openPage("nearby")
-                    }
-                }
-            }
-
-            Row {
-                width: parent.width
-                spacing: 12
-
-                Button {
-                    text: "清空对话记录"
-                    buttonRole: 2
-                    enabled: Away.exchanges.length > 0
-                    onClicked: awayClearDialog.show("清空对话记录",
-                        "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
-                        "清空", "取消")
-                }
-                TenderText {
-                    role: "caption"
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "共 " + Away.exchanges.length + " 条 · 不影响审计与备份"
-                    color: Expressive.contentVariantLight
-                }
-            }
-
-            Item { width: 1; height: 12 }
-
-            // Sub-options: TongQue app lock.
-            Rectangle {
-                width: parent.width
-                height: 64
-                radius: Expressive.shapeLg
-                color: lockRowMouse.containsMouse
-                    ? Expressive.surfaceContainerHighLight
-                    : Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: lockRowMouse.containsMouse
-                    ? Expressive.withAlpha(App.accentColor, 0.5)
-                    : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-                scale: lockRowMouse.pressed ? 0.997 : (lockRowMouse.containsMouse ? 1.004 : 1.0)
-
-                Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on border.color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                }
-                Behavior on scale {
-                    enabled: !App.reducedMotion
-                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 72
-                    spacing: 2
-                    TenderText {
-                        role: "body"
-                        text: "铜雀 · 应用锁"
-                        color: Expressive.contentLight
-                        font.weight: 500
-                    }
-                    TenderText {
-                        role: "caption"
-                        text: Lock.configured
-                            ? Lock.statusText + (Lock.ruleCount > 0 ? " · " + Lock.ruleCount + " 条规则" : "")
-                            : "为程序设置 PIN，切到该程序时自动遮挡"
-                        width: parent.width
-                        elide: Text.ElideRight
-                        color: Expressive.contentVariantLight
-                    }
-                }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "\u203A"
-                    color: lockRowMouse.containsMouse ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: 20
-                    transform: Translate {
-                        x: lockRowMouse.containsMouse ? 4 : 0
-                        Behavior on x {
-                            enabled: !App.reducedMotion
-                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                        }
-                    }
-                    Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                    }
-                }
-                MouseArea {
-                    id: lockRowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        page.leavingSettings = true
-                        App.settingsScrollY = flick.contentY
-                        App.openPage("lock")
-                    }
-                }
-            }
-
-            Item { width: 1; height: 12 }
-
-            TenderText {
-                role: "titleMedium"
-                text: "关于"
-                color: Expressive.contentLight
-            }
-
-            TenderText {
-                role: "body"
-                width: parent.width
-                text: "Tender " + App.version
-                color: Expressive.contentLight
-            }
-            TenderText {
-                role: "caption"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: "设计规格：Expressive.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）"
-                color: Expressive.muted
             }
         }
     }
 
     ScrollBar {
-        target: flick
-        anchors.top: flick.top
-        anchors.bottom: flick.bottom
-        anchors.topMargin: 32
-        anchors.bottomMargin: 32
+        target: contentFlick
+        anchors.top: contentFlick.top
+        anchors.bottom: contentFlick.bottom
+        anchors.topMargin: 28
+        anchors.bottomMargin: 28
         anchors.right: parent.right
         anchors.rightMargin: 24
     }
 
+    Connections {
+        target: moduleLoader.item
+        function onSubpageRequested(target) {
+            page.openSubpage(target)
+        }
+        function onSectionRequested(sectionId) {
+            page.selectSection(sectionId)
+        }
+        function onTaskbarConfirmRequested() {
+            taskbarConfirmDialog.show("切换任务栏",
+                "将隐藏 Windows 原生任务栏并由 Tender 接管。退出 Tender 或用 --restore-taskbar 会恢复原生任务栏。",
+                "切换", "取消")
+        }
+        function onDesktopRestoreRequested() {
+            desktopConfirmDialog.show("恢复 Windows 桌面",
+                "将停止 Tender 桌面图标层并恢复 Windows 原生桌面图标。", "恢复", "取消")
+        }
+        function onAwayClearRequested() {
+            awayClearDialog.show("清空对话记录",
+                "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
+                "清空", "取消")
+        }
+    }
+
     ConfirmDialog {
-        id: confirmDialog
+        id: taskbarConfirmDialog
         anchors.fill: parent
         onAccepted: App.setTaskbarMode("metro")
     }

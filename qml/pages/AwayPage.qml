@@ -126,6 +126,7 @@ Rectangle {
             return
         }
         if (!Away.apiConfigured) {
+            App.settingsSection = "away"
             App.openPage("settings")
             return
         }
@@ -308,7 +309,10 @@ Rectangle {
                             text: "配置 API…"
                             buttonRole: 1
                             visible: !Away.apiConfigured
-                            onClicked: App.openPage("settings")
+                            onClicked: {
+                                App.settingsSection = "away"
+                                App.openPage("settings")
+                            }
                         }
                         Button {
                             text: "前往附近传输配对…"

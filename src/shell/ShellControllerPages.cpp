@@ -907,6 +907,15 @@ void ShellController::setSettingsScrollY(qreal value)
     emit settingsScrollYChanged();
 }
 
+void ShellController::setSettingsSection(const QString &value)
+{
+    const QString next = value.isEmpty() ? QStringLiteral("appearance") : value;
+    if (m_settingsSection == next)
+        return;
+    m_settingsSection = next;
+    emit settingsSectionChanged();
+}
+
 void ShellController::presentPage()
 {
     if (!m_pageWindow)
