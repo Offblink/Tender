@@ -294,7 +294,7 @@ Rectangle {
                             Text {
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计；不自动提权。请只信任你自己的设备。"
+                                text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计。"
                                 color: Expressive.contentVariantLight
                                 font.family: Expressive.fontFamily
                                 font.pixelSize: Expressive.type.caption.size

@@ -738,7 +738,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "PrtSc 打开截屏/录屏/OCR/滚动截屏遮罩（Alt+PrtSc 截取窗口）；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频；录屏中仍可截屏或 OCR。滚动截屏自动滚动窗口并拼接长图（仅向下，最多 25 屏 / 16000 px，可随时停止）。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。部分 OEM 键盘将 PrtSc 映射到厂商程序时无法拦截。"
+                text: "PrtSc 打开截屏/录屏/OCR/滚动截屏遮罩（Alt+PrtSc 截取窗口）；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频；录屏中仍可截屏或 OCR。滚动截屏自动滚动窗口并拼接长图（仅向下，最多 25 屏 / 16000 px，可随时停止）。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。"
                 color: Expressive.contentVariantLight
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size
@@ -1739,7 +1739,7 @@ Rectangle {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "设计规格：Expressive.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）\n本程序仅使用用户态覆盖层，不注入任何进程。"
+                text: "设计规格：Expressive.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）"
                 color: Expressive.muted
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

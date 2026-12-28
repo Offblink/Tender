@@ -169,7 +169,7 @@ Rectangle {
                         Text {
                             width: parent.width
                             wrapMode: Text.Wrap
-                            text: "Tender 是 Windows 11 上的子操作系统：把开始屏幕、任务栏、窗口切换、运行框、文件管理器、截屏录屏、本地语音输入、媒体查看器、附近传输与提醒工具收在一个原生应用里。不需要管理员权限、不注入其他程序、不改系统文件——每个功能都可以在设置里关掉，退回系统原生界面。"
+                            text: "Tender 是 Windows 11 上的子操作系统：把开始屏幕、任务栏、窗口切换、运行框、文件管理器、截屏录屏、本地语音输入、媒体查看器、附近传输与提醒工具收在一个原生应用里。每个功能都可以在设置里关掉，退回系统原生界面。"
                             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.88)
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
@@ -193,7 +193,7 @@ Rectangle {
                 KeyRow { keys: ["Alt", "Tab"]; desc: "竖排卡片切换窗口" }
                 KeyRow { keys: ["Win", "Tab"]; desc: "粘性卡片网格切换窗口" }
                 KeyRow { keys: ["Win", "PgUp / PgDn"]; desc: "桌面翻页（需在设置 → 桌面里开启「桌面翻页」）" }
-                KeyRow { keys: ["Win", "Shift", "P"]; desc: "立即进入 Tender 锁屏（需先设置主 PIN；Win+L 由 Windows 保留，无法接管）" }
+                KeyRow { keys: ["Win", "Shift", "P"]; desc: "立即进入 Tender 锁屏（需先设置主 PIN）" }
                 KeyRow { keys: ["Win", "Shift", "L"]; desc: "进入 / 退出 Tender 待机" }
                 Text {
                     width: parent.width
@@ -236,15 +236,13 @@ Rectangle {
                 Bullet { bodyText: "人脸模型在首次使用时下载（约 39 MB），人脸模板使用当前 Windows 账户加密保存在本机，不保存照片或视频。" }
                 Bullet { bodyText: "指纹解锁复用 Windows Hello 已录入的指纹（在 Windows 设置 → 账户 → 登录选项 中录入），Tender 不采集、不保存任何指纹数据；没有指纹设备或未录入时自动只用 PIN 与人脸。" }
                 Bullet { bodyText: "忘记 PIN 可用密保问题或恢复码重置；「暂停」可在一段时间内临时关掉锁定。" }
-                Bullet { bodyText: "应用锁只遮挡屏幕，不会让程序停止运行；紧急情况可以用任务管理器结束 Tender。" }
             }
 
             InfoCard {
                 title: "闲置锁屏"
                 Bullet { bodyText: "设置主 PIN 后，无操作达到设定时间（默认 10 分钟，可在铜雀页面调整或关闭）自动进入 Tender 锁屏：先以安静的封面页显示（清晰固定插画背景、大时钟日期、头像与名字；上滑时背景随进度渐进变模糊），点击、上滑、滚轮上滚、方向上键或按其他任意键才展开解锁面板（头像与玻璃卡片），展开后自动开始可用的人脸 / 指纹识别；按 Esc、下滑、滚轮下滚或方向下键可回到封面页并停止识别；按 Win+Shift+P 或点托盘菜单「锁定屏幕」可随时立即锁定。" }
                 Bullet { bodyText: "锁屏支持主 PIN、主人脸与 Windows Hello 指纹三种解锁方式；封面页不会自动开启摄像头或指纹识别，展开解锁面板后才自动开始（直接键入 PIN 不启动），也可点击卡片上的识别图标或按空格键重新开始，输入 PIN 时自动取消识别。待机（默认 3 分钟纯黑画面）中继续无操作会在黑屏背后进入锁屏待命，待机不会自行退出或亮屏，唤醒后直接显示锁屏；锁屏界面无操作达到待机时间后也会进入待机，唤醒回到锁屏。" }
-                Bullet { bodyText: "全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活期间不会自动锁屏；锁屏期间会隐藏 Tender 自己的窗口并拦截 Win 组合键、Alt+Tab、Alt+F4 等系统组合键。" }
-                Bullet { bodyText: "自绘锁屏只遮挡屏幕，不是 Windows 安全锁屏：按 Ctrl+Alt+Del 可以打开 Windows 安全界面，也不会读取或替代 Windows 账户密码。" }
+                Bullet { bodyText: "全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活期间不会自动锁屏。" }
             }
 
             InfoCard {

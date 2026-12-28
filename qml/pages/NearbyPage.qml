@@ -724,7 +724,7 @@ Rectangle {
             Text {
                 width: col.width
                 wrapMode: Text.Wrap
-                text: "提示：首次接收时 Windows 防火墙可能弹出提示，请允许 Tender 访问「专用网络」。传输使用热点直连，不经过互联网；BLE 仅用于发现与控制，不承载文件数据。热点密码由 SSID 派生并配合 6 位配对码与端到端加密校验。"
+                text: "提示：首次接收时 Windows 防火墙可能弹出提示，请允许 Tender 访问「专用网络」。传输使用热点直连，不经过互联网，并通过 6 位配对码与端到端加密校验。"
                 color: Expressive.muted
                 font.family: Expressive.fontFamily
                 font.pixelSize: Expressive.type.caption.size

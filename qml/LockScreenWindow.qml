@@ -771,16 +771,6 @@ Window {
         }
     }
 
-    Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 36
-        text: "Tender 锁屏只遮挡屏幕，不是 Windows 安全锁屏 · 按 Ctrl+Alt+Del 可打开系统安全界面"
-        color: "#991B1A22"
-        font.family: Expressive.fontFamily
-        font.pixelSize: 13
-    }
-
     Connections {
         target: Lock
         function onOverlayChanged() {

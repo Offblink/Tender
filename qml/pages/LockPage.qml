@@ -219,7 +219,7 @@ Rectangle {
             PageHeader {
                 width: parent.width
                 title: "铜雀 · 应用锁"
-                subtitle: "只遮挡屏幕的应用锁，可单独为某些程序设置 PIN"
+                subtitle: "可单独为某些程序设置 PIN"
                 showBack: true
                 onBackClicked: App.pageBack()
             }
@@ -305,7 +305,7 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "只遮挡屏幕，不会让程序停止运行；任务管理器可以结束 Tender。忘记 PIN 可用密保问题或恢复码重置。"
+                        text: "忘记 PIN 可用密保问题或恢复码重置。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
@@ -910,16 +910,7 @@ Rectangle {
                     Text {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "全局快捷键：Win+Shift+P 可随时立即锁屏（Win+L 由 Windows 保留，无法被接管）。"
-                        color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
-                    }
-
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        text: "自绘锁屏只遮挡屏幕，按 Ctrl+Alt+Del 可打开 Windows 安全界面；它不会替代 Windows 登录锁屏，也不读取 Windows 账户密码。"
+                        text: "全局快捷键：Win+Shift+P 可随时立即锁屏。"
                         color: Expressive.contentVariantLight
                         font.family: Expressive.fontFamily
                         font.pixelSize: Expressive.type.caption.size
