@@ -31,10 +31,10 @@ Item {
     property int queryTick: 0
 
     property color color: Expressive.content
-    property color accentColor: App.accentColor
+    property color accentColor: TenderTheme.accentColor
     property color errorColor: Expressive.error
 
-    readonly property bool reduced: App.reducedMotion
+    readonly property bool reduced: TenderTheme.reducedMotion
     readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
 
     property real hoverAmt: hovered ? 1 : 0

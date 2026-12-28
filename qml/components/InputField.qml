@@ -26,14 +26,14 @@ Rectangle {
         : Expressive.surfaceContainerHighLight
     border.width: input.activeFocus ? 1.5 : (fieldHover.hovered ? 1 : 0)
     border.color: input.activeFocus
-        ? App.accentColor
-        : Expressive.withAlpha(App.accentColor, 0.55)
+        ? TenderTheme.accentColor
+        : Expressive.withAlpha(TenderTheme.accentColor, 0.55)
 
     Behavior on color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
     }
     Behavior on border.color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
     }
 
     HoverHandler {
@@ -55,8 +55,8 @@ Rectangle {
         anchors.rightMargin: 16
         verticalAlignment: TextInput.AlignVCenter
         color: Expressive.contentLight
-        selectionColor: App.accentColor
-        selectedTextColor: App.onAccentColor
+        selectionColor: TenderTheme.accentColor
+        selectedTextColor: TenderTheme.accentInk
         font.family: Expressive.fontFamily
         font.pixelSize: Expressive.type.body.size
         echoMode: root.echoMode
@@ -71,14 +71,13 @@ Rectangle {
         }
     }
 
-    Text {
+    TenderText {
+        role: "body"
         visible: input.text.length === 0
         anchors.left: parent.left
         anchors.leftMargin: 16
         anchors.verticalCenter: parent.verticalCenter
         text: root.placeholderText
         color: Expressive.contentVariantLight
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.body.size
     }
 }

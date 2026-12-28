@@ -119,13 +119,12 @@ Rectangle {
                             y: 10
                             width: parent.width - 28
                             spacing: 10
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 width: parent.width - openSettingsButton.width - 10
                                 wrapMode: Text.Wrap
                                 text: "附近传输未启用。请到「设置 → 附近传输」打开开关（启用、蓝牙辅助发现、已信任设备自动接受都在设置页）。"
                                 color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
                             Button {
                                 id: openSettingsButton
@@ -144,11 +143,10 @@ Rectangle {
                         Column {
                             width: parent.width - 160
                             spacing: 4
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 text: "本机设备名（显示给对端）"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                             InputField {
                                 id: deviceNameField
@@ -163,11 +161,10 @@ Rectangle {
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 2
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 text: "设备 ID"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                             Text {
                                 text: Nearby.deviceId.length > 0 ? Nearby.deviceId : "—"
@@ -197,13 +194,12 @@ Rectangle {
                     y: 12
                     width: parent.width - 210
                     spacing: 2
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: Nearby.error
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
                 Row {
@@ -248,14 +244,12 @@ Rectangle {
                     Item {
                         width: parent.width
                         height: 40
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             text: "接收文件"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
                         Button {
                             anchors.right: parent.right
@@ -267,7 +261,8 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: {
@@ -285,28 +280,24 @@ Rectangle {
                             return "点击后 Tender 会临时开启移动热点并监听，等待附近设备发送文件。"
                         }
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
                     Row {
                         width: parent.width
                         spacing: 12
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             anchors.verticalCenter: parent.verticalCenter
                             text: "接收目录"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - pickDirButton.width - 100
                             elide: Text.ElideMiddle
                             text: Nearby.receiveDir
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                         Button {
                             id: pickDirButton
@@ -326,12 +317,11 @@ Rectangle {
                             font.family: "Cascadia Mono"
                             font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             visible: Nearby.bleActive
                             text: "· BLE 广播中"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
                 }
@@ -356,14 +346,12 @@ Rectangle {
                     Item {
                         width: parent.width
                         height: 40
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             text: "发送文件"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
                         Row {
                             anchors.right: parent.right
@@ -390,12 +378,11 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         text: Nearby.sendSummary
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
                     Repeater {
@@ -411,22 +398,20 @@ Rectangle {
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 8
                                 spacing: 8
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: parent.width - removeBtn.width - sizeText.width - 24
                                     elide: Text.ElideMiddle
                                     text: modelData.name
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     id: sizeText
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: page.formatBytes(modelData.size)
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                                 Button {
                                     id: removeBtn
@@ -440,7 +425,8 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         visible: sending && Nearby.devices.length > 0
                         width: parent.width
                         wrapMode: Text.Wrap
@@ -457,11 +443,10 @@ Rectangle {
                             return "发现接收端：" + parts.join("、")
                         }
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: {
@@ -479,18 +464,15 @@ Rectangle {
                             return "选择文件后点击发送。发送端会自动扫描并加入接收端热点，完成后自动恢复原 Wi-Fi。"
                         }
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         visible: Nearby.state === "done" && Nearby.summaryText.length > 0
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: Nearby.summaryText + (Nearby.role === "send" && !Nearby.wifiRestored ? " · 原 Wi-Fi 未恢复，请手动连接" : "")
                         color: Nearby.wifiRestored ? Expressive.primaryLight : Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
             }
@@ -515,14 +497,12 @@ Rectangle {
                     Item {
                         width: parent.width
                         height: 40
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             text: Nearby.role === "send" ? "发送进度" : "接收进度"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
                         Button {
                             anchors.right: parent.right
@@ -552,21 +532,19 @@ Rectangle {
                                 Row {
                                     width: parent.width
                                     spacing: 8
-                                    Text {
+                                    TenderText {
+                                        role: "bodyMedium"
                                         width: parent.width - stateText.width - 12
                                         elide: Text.ElideMiddle
                                         text: modelData.name
                                         color: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
                                         font.weight: 500
                                     }
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         id: stateText
                                         text: page.statusLabel(modelData.status)
                                         color: page.statusColor(modelData.status)
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
                                 }
 
@@ -578,36 +556,32 @@ Rectangle {
                                 Row {
                                     width: parent.width
                                     spacing: 10
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         text: page.formatBytes(modelData.done || 0) + " / " + page.formatBytes(modelData.size || 0)
                                         color: Expressive.contentVariantLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         visible: modelData.status === "transferring" && Number(modelData.speed || 0) > 0
                                         text: page.formatSpeed(modelData.speed)
                                         color: Expressive.contentVariantLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         visible: modelData.status === "transferring" && Number(modelData.eta || -1) > 0
                                         text: "剩余 " + page.formatEta(modelData.eta)
                                         color: Expressive.contentVariantLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     visible: modelData.status === "done" && modelData.path && modelData.path.length > 0
                                     width: parent.width
                                     elide: Text.ElideMiddle
                                     text: modelData.path
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
 
                                 Text {
@@ -620,27 +594,25 @@ Rectangle {
                                     font.pixelSize: Expressive.type.caption.size
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     visible: modelData.status === "error" && modelData.error && modelData.error.length > 0
                                     width: parent.width
                                     wrapMode: Text.Wrap
                                     text: modelData.error
                                     color: Expressive.error
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                             }
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         visible: Nearby.summaryText.length > 0
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: Nearby.summaryText
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
             }
@@ -661,21 +633,18 @@ Rectangle {
                     width: parent.width - 40
                     spacing: 10
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "已信任设备"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         visible: Nearby.trustedPeers.length === 0
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "还没有信任设备。首次与陌生设备传输时会显示 6 位配对码，双方确认一致后自动记住。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                     Repeater {
                         model: Nearby.trustedPeers
@@ -693,11 +662,10 @@ Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: parent.width - forgetBtn.width - 24
                                     spacing: 2
-                                    Text {
+                                    TenderText {
+                                        role: "bodyMedium"
                                         text: modelData.name && modelData.name.length > 0 ? modelData.name : modelData.deviceId
                                         color: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
                                     }
                                     Text {
                                         width: parent.width
@@ -721,13 +689,12 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: col.width
                 wrapMode: Text.Wrap
                 text: "提示：首次接收时 Windows 防火墙可能弹出提示，请允许 Tender 访问「专用网络」。传输使用热点直连，不经过互联网，并通过 6 位配对码与端到端加密校验。"
                 color: Expressive.muted
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
     }
@@ -767,21 +734,18 @@ Rectangle {
                 width: parent.width - 48
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "subtitle"
                     width: parent.width
                     text: "核对配对码"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.subtitle.size
-                    font.weight: Expressive.type.subtitle.weight
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "请确认对端设备「" + (Nearby.peerName.length > 0 ? Nearby.peerName : "未知设备") + "」屏幕上显示同样的 6 位数字。不一致说明可能有人在中间冒充，请拒绝。"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
                 Text {
                     width: parent.width
@@ -838,21 +802,18 @@ Rectangle {
                 width: parent.width - 48
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "subtitle"
                     width: parent.width
                     text: "接收文件请求"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.subtitle.size
-                    font.weight: Expressive.type.subtitle.weight
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: (Nearby.peerName.length > 0 ? "来自 " + Nearby.peerName + "：" : "来自附近设备：") + Nearby.offerSummary
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
                 Rectangle {
                     width: parent.width
@@ -871,20 +832,18 @@ Rectangle {
                             delegate: Row {
                                 width: offerFilesCol.width
                                 spacing: 8
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     width: parent.width - offerSizeText.width - 8
                                     elide: Text.ElideMiddle
                                     text: modelData.name
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     id: offerSizeText
                                     text: page.formatBytes(modelData.size)
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                             }
                         }

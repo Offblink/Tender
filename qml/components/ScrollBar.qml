@@ -31,7 +31,7 @@ Item {
         width: 4
         radius: Expressive.shapeFull
         color: input.pressed || input.containsMouse
-            ? App.accentColor
+            ? TenderTheme.accentColor
             : Expressive.withAlpha(Expressive.contentVariantLight, 0.45)
 
         height: {
@@ -52,7 +52,7 @@ Item {
         }
 
         Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
     }
 

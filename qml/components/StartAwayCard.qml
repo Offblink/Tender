@@ -36,7 +36,7 @@ Rectangle {
     scale: hovered ? 1.014 : 1.0
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 
@@ -44,7 +44,7 @@ Rectangle {
         y: awayCard.hovered ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -53,7 +53,7 @@ Rectangle {
     Behavior on x {
         enabled: dragRoot.dragId !== "away" && (dragRoot.shiftAnim || dragRoot.settleId === "away")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -62,7 +62,7 @@ Rectangle {
     Behavior on y {
         enabled: dragRoot.dragId !== "away" && (dragRoot.shiftAnim || dragRoot.settleId === "away")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -113,15 +113,13 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 20
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             id: awayTitle
             width: parent.width - 60
             elide: Text.ElideRight
             text: "离开一下"
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
         Toggle {
@@ -133,7 +131,8 @@ Rectangle {
             onToggled: (c) => host.requestAwayToggle(c)
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: awaySubtitle
             anchors.top: awayTitle.bottom
             anchors.topMargin: 2
@@ -145,8 +144,6 @@ Rectangle {
                    : (Away.busy || Away.activePeer.length > 0
                       ? Expressive.primaryLight
                       : Expressive.withAlpha(Expressive.content, 0.78))
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
         // Clicking "去设置" when unconfigured jumps to settings.
@@ -159,15 +156,14 @@ Rectangle {
             onClicked: App.openPage("settings")
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: awayRecentLabel
             anchors.top: awaySubtitle.bottom
             anchors.topMargin: 10
             visible: awayCard.recent.length > 0
             text: "最近对话"
             color: Expressive.withAlpha(Expressive.content, 0.6)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
 
         Rectangle {
@@ -199,7 +195,8 @@ Rectangle {
                         color: Expressive.withAlpha(Expressive.content, 0.06)
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         id: awayRoleIcon
                         anchors.left: parent.left
                         anchors.leftMargin: 8
@@ -209,8 +206,6 @@ Rectangle {
                         color: modelData.status === "closed"
                                ? Expressive.primaryLight
                                : Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Rectangle {
@@ -225,7 +220,8 @@ Rectangle {
                         color: Expressive.primaryLight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.left: awayRoleIcon.right
                         anchors.leftMargin: (index === 0 && Away.unread > 0) ? 14 : 6
                         anchors.right: awayTimeText.left
@@ -237,11 +233,10 @@ Rectangle {
                                ? modelData.peerName : modelData.peerDeviceId)
                               + (modelData.role === "requester" ? " · 我请求" : " · 请求我")
                         color: Expressive.withAlpha(Expressive.content, 0.75)
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         id: awayTimeText
                         anchors.right: parent.right
                         anchors.rightMargin: 8
@@ -249,11 +244,10 @@ Rectangle {
                         anchors.topMargin: 3
                         text: host.formatAwayTime(modelData.closedAt)
                         color: Expressive.withAlpha(Expressive.content, 0.55)
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.left: awayRoleIcon.right
                         anchors.leftMargin: 6
                         anchors.right: parent.right
@@ -263,14 +257,13 @@ Rectangle {
                         elide: Text.ElideRight
                         text: modelData.summary
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
             }
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: awayEmptyText
             visible: awayCard.recent.length === 0
             anchors.top: awaySubtitle.bottom
@@ -289,8 +282,6 @@ Rectangle {
             color: (Away.error.length > 0 && !Away.busy)
                    ? Expressive.error
                    : Expressive.withAlpha(Expressive.content, 0.72)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

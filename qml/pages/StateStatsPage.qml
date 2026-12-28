@@ -125,13 +125,11 @@ Rectangle {
                     onClicked: page.shiftMonth(-1)
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     anchors.verticalCenter: parent.verticalCenter
                     text: page.viewYear + "年" + (page.viewMonth + 1) + "月"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
 
                 Button {
@@ -164,11 +162,10 @@ Rectangle {
                         width: parent.width - 40
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "状态记录"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                         Text {
                             text: page.summary.totalCount + " 条"
@@ -177,11 +174,10 @@ Rectangle {
                             font.pixelSize: 28
                             font.weight: 500
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: page.summary.activeDays + " 天有记录"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
                 }
@@ -200,11 +196,10 @@ Rectangle {
                         width: parent.width - 40
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "记录天数"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                         Text {
                             text: page.summary.activeDays + " 天"
@@ -213,14 +208,13 @@ Rectangle {
                             font.pixelSize: 28
                             font.weight: 500
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: page.summary.activeDays > 0
                                 ? "日均 " + (Math.round(page.summary.totalCount
                                                         / page.summary.activeDays * 10) / 10) + " 条"
                                 : "按有记录的天数"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
                 }
@@ -239,11 +233,10 @@ Rectangle {
                         width: parent.width - 40
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "使用状态"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                         Text {
                             text: page.summary.active.length + " 种"
@@ -252,11 +245,10 @@ Rectangle {
                             font.pixelSize: 28
                             font.weight: 500
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "按状态统计"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
                 }
@@ -277,20 +269,17 @@ Rectangle {
                     width: parent.width - 40
                     spacing: 12
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "状态分布（按记录次数）"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         visible: page.summary.totalCount === 0
                         text: "这个月还没有状态"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
                     Rectangle {
@@ -335,12 +324,11 @@ Rectangle {
                                     color: modelData.color
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     text: modelData.label + " "
                                         + Math.round(modelData.percent * 100) + "%"
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
                             }
                         }
@@ -348,13 +336,11 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 visible: page.summary.active.length > 0
                 text: "按状态明细"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
             Column {
@@ -380,25 +366,23 @@ Rectangle {
                             color: modelData.color
                         }
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             x: 40
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: 500
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             anchors.right: parent.right
                             anchors.rightMargin: 16
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.count + " 条 · " + modelData.days + " 天 · "
                                 + Math.round(modelData.percent * 100) + "%"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Rectangle {

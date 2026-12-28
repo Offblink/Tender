@@ -41,14 +41,14 @@ Item {
     opacity: cut ? 0.55 : (hidden ? 0.72 : 1.0)
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation {
             duration: mouse.pressed ? 90 : 180
             easing.type: Easing.OutCubic
         }
     }
     Behavior on opacity {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: Expressive.motionExpressiveFastEffects }
     }
 
@@ -60,23 +60,23 @@ Item {
         anchors.fill: parent
         radius: Expressive.shapeLgInc
         color: root.selected
-            ? Expressive.withAlpha(App.accentColor, 0.22)
+            ? Expressive.withAlpha(TenderTheme.accentColor, 0.22)
             : (root.hovered
-               ? Expressive.withAlpha(App.accentColor, 0.12)
+               ? Expressive.withAlpha(TenderTheme.accentColor, 0.12)
                : Expressive.surfaceContainerLow)
         border.width: root.selected ? 2 : (root.hovered ? 1 : 0)
         border.color: root.selected
-            ? App.accentColor
-            : Expressive.withAlpha(App.accentColor, 0.50)
+            ? TenderTheme.accentColor
+            : Expressive.withAlpha(TenderTheme.accentColor, 0.50)
 
         Behavior on color {
             ColorAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }
         }
         Behavior on border.color {
             ColorAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }
         }
 
@@ -148,7 +148,8 @@ Item {
             }
         }
 
-        Text {
+        TenderText {
+            role: "bodyMedium"
             id: nameText
             visible: !root.renaming
             anchors.left: parent.left
@@ -163,12 +164,11 @@ Item {
             maximumLineCount: 2
             elide: Text.ElideRight
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
             lineHeight: 1.15
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: deletedLabel
             visible: root.showDeleted && root.deletedText.length > 0
             anchors.horizontalCenter: parent.horizontalCenter
@@ -176,8 +176,6 @@ Item {
             anchors.bottomMargin: 8
             text: root.deletedText
             color: Expressive.contentVariant
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
 
         // Brief accent ring when "up"/breadcrumb/back reveals this item.
@@ -186,11 +184,11 @@ Item {
             radius: Expressive.shapeLgInc
             color: "transparent"
             border.width: 2.5
-            border.color: App.accentColor
+            border.color: TenderTheme.accentColor
             opacity: root.revealPulse ? 1 : 0
             visible: opacity > 0
             Behavior on opacity {
-                enabled: !App.reducedMotion
+                enabled: !TenderTheme.reducedMotion
                 NumberAnimation { duration: 480; easing.type: Easing.OutCubic }
             }
         }

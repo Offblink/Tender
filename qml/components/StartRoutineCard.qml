@@ -22,7 +22,7 @@ import Tender
                        scale: hovered ? 1.014 : 1.0
 
                        Behavior on scale {
-                           enabled: !App.reducedMotion
+                           enabled: !TenderTheme.reducedMotion
                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                        }
 
@@ -30,7 +30,7 @@ import Tender
                            y: routineCard.hovered ? -2 : 0
                            Behavior on y {
                                NumberAnimation {
-                                   duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                   duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                                    easing.type: Easing.OutCubic
                                }
                            }
@@ -39,7 +39,7 @@ import Tender
                        Behavior on x {
                            enabled: dragRoot.dragId !== "reminder" && (dragRoot.shiftAnim || dragRoot.settleId === "reminder")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -48,7 +48,7 @@ import Tender
                        Behavior on y {
                            enabled: dragRoot.dragId !== "reminder" && (dragRoot.shiftAnim || dragRoot.settleId === "reminder")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -84,14 +84,12 @@ MouseArea {
                                width: parent.width
                                height: 28
 
-                               Text {
+                               TenderText {
+                                   role: "titleMedium"
                                    anchors.left: parent.left
                                    anchors.verticalCenter: parent.verticalCenter
                                    text: "提醒"
                                    color: Expressive.contentSecondaryContainer
-                                   font.family: Expressive.fontFamily
-                                   font.pixelSize: Expressive.type.titleMedium.size
-                                   font.weight: Expressive.type.titleMedium.weight
                                }
 
                                Item {
@@ -108,7 +106,7 @@ MouseArea {
                                            ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.18)
                                            : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.08)
                                        Behavior on color {
-                                           ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                           ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                        }
                                    }
 
@@ -121,11 +119,11 @@ MouseArea {
                                        rotation: routineAddMouse.containsMouse ? 180 : 0
                                        scale: routineAddMouse.containsMouse ? 1.18 : 1.0
                                        Behavior on rotation {
-                                           enabled: !App.reducedMotion
+                                           enabled: !TenderTheme.reducedMotion
                                            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
                                        }
                                        Behavior on scale {
-                                           enabled: !App.reducedMotion
+                                           enabled: !TenderTheme.reducedMotion
                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.15 }
                                        }
                                    }
@@ -140,7 +138,8 @@ MouseArea {
                                }
                            }
 
-                           Text {
+                           TenderText {
+                               role: "caption"
                                id: routineSub
                                anchors.top: routineHeader.bottom
                                anchors.topMargin: 2
@@ -152,8 +151,6 @@ MouseArea {
                                    : "定时提醒或随手备忘"
                                elide: Text.ElideRight
                                color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.72)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.caption.size
                            }
 
                            ListView {
@@ -182,7 +179,7 @@ MouseArea {
                                        : "transparent"
 
                                    Behavior on color {
-                                       ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                       ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                    }
 
 MouseArea {
@@ -226,18 +223,18 @@ MouseArea {
                                        width: 20
                                        height: 20
                                        radius: Expressive.shapeFull
-                                       color: routineRow.done ? App.accentColor : "transparent"
+                                       color: routineRow.done ? TenderTheme.accentColor : "transparent"
                                        border.width: 1.5
                                        border.color: routineRow.done
-                                           ? App.accentColor
+                                           ? TenderTheme.accentColor
                                            : (doneCircleMouse.containsMouse
-                                              ? App.accentColor
+                                              ? TenderTheme.accentColor
                                               : Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.5))
                                        scale: doneCircleMouse.containsMouse
                                            ? (doneCircleMouse.pressed ? 0.92 : 1.14) : 1.0
 
                                        Behavior on scale {
-                                           enabled: !App.reducedMotion
+                                           enabled: !TenderTheme.reducedMotion
                                            NumberAnimation {
                                                duration: doneCircleMouse.pressed ? 90 : 180
                                                easing.type: Easing.OutBack
@@ -249,7 +246,7 @@ MouseArea {
                                            anchors.centerIn: parent
                                            visible: routineRow.done
                                            text: "\uE73E"
-                                           color: App.onAccentColor
+                                           color: TenderTheme.accentInk
                                            font.family: "Segoe MDL2 Assets"
                                            font.pixelSize: 10
                                        }
@@ -273,19 +270,19 @@ MouseArea {
                                            width: parent.width
                                            spacing: 6
 
-                                           Text {
+                                           TenderText {
+                                               role: "bodyMedium"
                                                anchors.verticalCenter: parent.verticalCenter
                                                visible: modelData.repeat !== "memo"
                                                text: modelData.time
                                                color: routineRow.done
                                                    ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
                                                    : Expressive.contentSecondaryContainer
-                                               font.family: Expressive.fontFamily
-                                               font.pixelSize: Expressive.type.bodyMedium.size
                                                font.weight: 600
                                            }
 
-                                           Text {
+                                           TenderText {
+                                               role: "bodyMedium"
                                                anchors.verticalCenter: parent.verticalCenter
                                                width: parent.width
                                                    - (modelData.repeat === "memo" ? 0 : 46)
@@ -294,25 +291,23 @@ MouseArea {
                                                color: routineRow.done
                                                    ? Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.55)
                                                    : Expressive.contentSecondaryContainer
-                                               font.family: Expressive.fontFamily
-                                               font.pixelSize: Expressive.type.bodyMedium.size
                                                font.strikeout: routineRow.done
                                            }
                                        }
 
-                                       Text {
+                                       TenderText {
+                                           role: "caption"
                                            width: parent.width
                                            text: host.routineBadge(modelData)
                                            elide: Text.ElideRight
                                            color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.7)
-                                           font.family: Expressive.fontFamily
-                                           font.pixelSize: Expressive.type.caption.size
                                        }
                                    }
                                }
                            }
 
-                           Text {
+                           TenderText {
+                               role: "bodyMedium"
                                visible: App.routines.length === 0
                                anchors.top: routineSub.bottom
                                anchors.topMargin: 26
@@ -320,8 +315,6 @@ MouseArea {
                                horizontalAlignment: Text.AlignHCenter
                                text: "还没有提醒\n点右上角 + 添加"
                                color: Expressive.withAlpha(Expressive.contentSecondaryContainer, 0.72)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.bodyMedium.size
                                lineHeight: 1.2
                            }
 

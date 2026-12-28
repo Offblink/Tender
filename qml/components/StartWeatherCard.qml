@@ -24,7 +24,7 @@ import Tender
                        scale: hovered ? 1.014 : 1.0
 
                        Behavior on scale {
-                           enabled: !App.reducedMotion
+                           enabled: !TenderTheme.reducedMotion
                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                        }
 
@@ -32,7 +32,7 @@ import Tender
                            y: weatherCard.hovered ? -2 : 0
                            Behavior on y {
                                NumberAnimation {
-                                   duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                   duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                                    easing.type: Easing.OutCubic
                                }
                            }
@@ -41,7 +41,7 @@ import Tender
                        Behavior on x {
                            enabled: dragRoot.dragId !== "weather" && (dragRoot.shiftAnim || dragRoot.settleId === "weather")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -50,7 +50,7 @@ import Tender
                        Behavior on y {
                            enabled: dragRoot.dragId !== "weather" && (dragRoot.shiftAnim || dragRoot.settleId === "weather")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -125,17 +125,16 @@ MouseArea {
                                    width: parent.width - 30 - 12 - 34 - 12
                                    spacing: 2
 
-                                   Text {
+                                   TenderText {
+                                       role: "titleMedium"
                                        width: parent.width
                                        text: Weather.city.length > 0 ? Weather.city : "天气"
                                        elide: Text.ElideRight
                                        color: Expressive.contentTertiaryContainer
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.titleMedium.size
-                                       font.weight: Expressive.type.titleMedium.weight
                                    }
 
-                                   Text {
+                                   TenderText {
+                                       role: "labelMedium"
                                        width: parent.width
                                        text: Weather.hasData
                                            ? Weather.type + " · 更新于 " + Weather.updated
@@ -143,8 +142,6 @@ MouseArea {
                                               : (Weather.message.length > 0 ? Weather.message : "暂无数据"))
                                        elide: Text.ElideRight
                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.labelMedium.size
                                    }
                                }
 
@@ -160,7 +157,7 @@ MouseArea {
                                            ? Expressive.withAlpha(Expressive.content, 0.14)
                                            : "transparent"
                                        Behavior on color {
-                                           ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                           ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                        }
                                    }
 
@@ -174,11 +171,11 @@ MouseArea {
                                        rotation: weatherRefreshMouse.containsMouse ? 360 : 0
                                        scale: weatherRefreshMouse.containsMouse ? 1.14 : 1.0
                                        Behavior on rotation {
-                                           enabled: !App.reducedMotion
+                                           enabled: !TenderTheme.reducedMotion
                                            NumberAnimation { duration: 420; easing.type: Easing.OutCubic }
                                        }
                                        Behavior on scale {
-                                           enabled: !App.reducedMotion
+                                           enabled: !TenderTheme.reducedMotion
                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
                                        }
                                    }
@@ -211,21 +208,19 @@ MouseArea {
                                    anchors.verticalCenter: parent.verticalCenter
                                    spacing: 4
 
-                                   Text {
+                                   TenderText {
+                                       role: "labelLarge"
                                        visible: Weather.hasData
                                        text: "最高 " + Weather.high + "°  ·  最低 " + Weather.low + "°"
                                        color: Expressive.contentTertiaryContainer
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.labelLarge.size
                                    }
 
-                                   Text {
+                                   TenderText {
+                                       role: "labelMedium"
                                        visible: Weather.hasData && Weather.quality.length > 0
                                        text: "空气 " + Weather.quality
                                            + (Weather.pm25.length > 0 ? " · PM2.5 " + Weather.pm25 : "")
                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.labelMedium.size
                                    }
                                }
                            }
@@ -239,59 +234,54 @@ MouseArea {
                                Column {
                                    spacing: 2
 
-                                   Text {
+                                   TenderText {
+                                       role: "caption"
                                        text: "湿度"
                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.caption.size
                                    }
 
-                                   Text {
+                                   TenderText {
+                                       role: "bodyMedium"
                                        text: Weather.humidity.length > 0 ? Weather.humidity : "—"
                                        color: Expressive.contentTertiaryContainer
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.bodyMedium.size
                                    }
                                }
 
                                Column {
                                    spacing: 2
 
-                                   Text {
+                                   TenderText {
+                                       role: "caption"
                                        text: "风力风向"
                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.caption.size
                                    }
 
-                                   Text {
+                                   TenderText {
+                                       role: "bodyMedium"
                                        text: Weather.wind.length > 0 ? Weather.wind : "—"
                                        color: Expressive.contentTertiaryContainer
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.bodyMedium.size
                                    }
                                }
 
                                Column {
                                    spacing: 2
 
-                                   Text {
+                                   TenderText {
+                                       role: "caption"
                                        text: "定位来源"
                                        color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.caption.size
                                    }
 
-                                   Text {
+                                   TenderText {
+                                       role: "bodyMedium"
                                        text: Weather.source.length > 0 ? Weather.source : "—"
                                        color: Expressive.contentTertiaryContainer
-                                       font.family: Expressive.fontFamily
-                                       font.pixelSize: Expressive.type.bodyMedium.size
                                    }
                                }
                            }
 
-                           Text {
+                           TenderText {
+                               role: "labelMedium"
                                visible: Weather.notice.length > 0 && Weather.hasData
                                y: 184
                                width: parent.width
@@ -300,8 +290,6 @@ MouseArea {
                                elide: Text.ElideRight
                                maximumLineCount: 2
                                color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.labelMedium.size
                            }
                        }
 

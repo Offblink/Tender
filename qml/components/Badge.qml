@@ -8,15 +8,13 @@ Rectangle {
     width: Math.max(20, badgeText.implicitWidth + 12)
     height: 20
     radius: Expressive.shapeFull
-    color: App.accentColor
+    color: TenderTheme.accentColor
 
-    Text {
+    TenderText {
+        role: "labelMedium"
         id: badgeText
         anchors.centerIn: parent
         text: root.text
-        color: App.onAccentColor
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.labelMedium.size
-        font.weight: Expressive.type.labelMedium.weight
+        color: TenderTheme.accentInk
     }
 }

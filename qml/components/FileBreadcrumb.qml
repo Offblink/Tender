@@ -48,7 +48,7 @@ Item {
             ? Expressive.surfaceContainerHighest
             : Expressive.surfaceContainerLow
         border.width: root.editing ? 1.5 : 0
-        border.color: App.accentColor
+        border.color: TenderTheme.accentColor
     }
 
     HoverHandler {
@@ -95,35 +95,33 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         radius: Expressive.shapeFull
                         color: crumbDrop.containsDrag
-                            ? Expressive.withAlpha(App.accentColor, 0.28)
+                            ? Expressive.withAlpha(TenderTheme.accentColor, 0.28)
                             : (crumbMouse.containsMouse
-                                ? Expressive.withAlpha(App.accentColor, 0.18)
+                                ? Expressive.withAlpha(TenderTheme.accentColor, 0.18)
                                 : "transparent")
                         border.width: crumbDrop.containsDrag ? 2 : 0
-                        border.color: App.accentColor
+                        border.color: TenderTheme.accentColor
                         Behavior on color {
-                            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                         }
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         id: crumbLabel
                         anchors.verticalCenter: parent.verticalCenter
                         x: 10
                         text: crumb.seg ? crumb.seg.name : ""
                         color: crumb.isLast ? Expressive.content : Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                         font.weight: crumb.isLast ? 600 : 400
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         visible: !crumb.isLast
                         anchors.right: parent.right
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
                         text: ">"
                         color: Expressive.outline
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     MouseArea {
                         id: crumbMouse
@@ -185,15 +183,14 @@ Item {
     }
 
     // Left overflow indicator: click to reveal the root segments.
-    Text {
+    TenderText {
+        role: "bodyMedium"
         visible: !root.editing && root.overflowLeft
         anchors.left: parent.left
         anchors.leftMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         text: "…"
         color: Expressive.contentVariant
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.bodyMedium.size
         MouseArea {
             anchors.fill: parent
             anchors.margins: -4
@@ -210,8 +207,8 @@ Item {
         anchors.rightMargin: 14
         verticalAlignment: TextInput.AlignVCenter
         color: Expressive.content
-        selectionColor: App.accentColor
-        selectedTextColor: App.onAccentColor
+        selectionColor: TenderTheme.accentColor
+        selectedTextColor: TenderTheme.accentInk
         font.family: Expressive.fontFamily
         font.pixelSize: Expressive.type.bodyMedium.size
         clip: true
@@ -243,7 +240,7 @@ Item {
         Text {
             anchors.centerIn: parent
             text: "✎"
-            color: editMouse.containsMouse ? App.accentColor : Expressive.contentVariant
+            color: editMouse.containsMouse ? TenderTheme.accentColor : Expressive.contentVariant
             font.family: Expressive.fontFamily
             font.pixelSize: 14
         }

@@ -28,14 +28,13 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             kind: "tender"
         }
-        Text {
+        TenderText {
+            role: "bodyMedium"
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 30
             text: host.title
             elide: Text.ElideRight
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
             font.weight: 500
         }
     }
@@ -66,7 +65,7 @@ Rectangle {
                         : Expressive.withAlpha(Expressive.content, 0.10))
                     : "transparent"
                 Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                 }
                 Text {
                     anchors.centerIn: parent

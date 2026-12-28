@@ -43,23 +43,20 @@ Window {
             border.color: Expressive.glassBorder
         }
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             x: 16
             y: 10
             text: "贴靠到另一侧"
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             x: 16
             y: 33
             text: "↑↓ 选择 · Enter 确认 · Esc 取消"
             color: Expressive.contentVariant
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
 
         Item {
@@ -70,13 +67,12 @@ Window {
             height: parent.height - 52
             clip: true
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: win.items.length === 0
                 anchors.centerIn: parent
                 text: "没有其他可贴靠的窗口"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             Repeater {
@@ -184,7 +180,8 @@ Window {
                         source: visible ? "image://icon/" + modelData.iconKey : ""
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelLarge"
                         x: 196
                         y: 42
                         width: parent.width - 208
@@ -194,9 +191,6 @@ Window {
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
                     }
 
                     MouseArea {

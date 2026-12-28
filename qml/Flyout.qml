@@ -260,117 +260,6 @@ Window {
             }
         }
 
-        component PillButton: Rectangle {
-            id: btn
-            property string label: ""
-            property bool primary: false
-            signal clicked()
-
-            width: btnLabel.implicitWidth + 32
-            height: 36
-            radius: Expressive.shapeFull
-            color: primary
-                ? (btnMouse.pressed ? Qt.darker(App.accentColor, 1.15)
-                   : (btnMouse.containsMouse ? Qt.lighter(App.accentColor, 1.08) : App.accentColor))
-                : (btnMouse.containsMouse
-                   ? Expressive.withAlpha(Expressive.content, btnMouse.pressed ? 0.2 : 0.14)
-                   : Expressive.withAlpha(Expressive.content, 0.08))
-            scale: btnMouse.pressed ? 0.95 : (btnMouse.containsMouse ? 1.04 : 1.0)
-
-            Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-            }
-            Behavior on scale {
-                enabled: !App.reducedMotion
-                NumberAnimation { duration: btnMouse.pressed ? 90 : 170; easing.type: Easing.OutCubic }
-            }
-
-            Text {
-                id: btnLabel
-                anchors.centerIn: parent
-                text: btn.label
-                color: btn.primary ? App.onAccentColor : Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelLarge.size
-                font.weight: Expressive.type.labelLarge.weight
-            }
-
-            MouseArea {
-                id: btnMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: btn.clicked()
-            }
-        }
-
-        component LevelSlider: Item {
-            id: levelSlider
-            property real value: 0
-            property bool available: true
-            signal valueRequested(real ratio)
-            signal stepRequested(int direction)
-            height: 28
-
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width
-                height: 8
-                radius: Expressive.shapeFull
-                color: Expressive.withAlpha(Expressive.content, 0.16)
-
-                Rectangle {
-                    width: parent.width * Math.max(0, Math.min(1, levelSlider.value))
-                    height: parent.height
-                    radius: parent.radius
-                    color: levelSlider.available
-                        ? App.accentColor
-                        : Expressive.withAlpha(Expressive.content, 0.3)
-                }
-            }
-
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 20
-                height: 20
-                radius: Expressive.shapeFull
-                x: Math.max(0, Math.min(levelSlider.width - width,
-                    levelSlider.value * levelSlider.width - width / 2))
-                color: levelSlider.available
-                    ? App.accentColor
-                    : Expressive.withAlpha(Expressive.content, 0.35)
-                border.width: 2
-                border.color: Expressive.surface
-                scale: levelSliderMouse.pressed ? 1.1
-                    : (levelSliderMouse.containsMouse ? 1.28 : 1.0)
-
-                Behavior on scale {
-                    enabled: !App.reducedMotion
-                    NumberAnimation {
-                        duration: levelSliderMouse.pressed ? 90 : 170
-                        easing.type: Easing.OutBack
-                        easing.overshoot: 1.12
-                    }
-                }
-            }
-
-            MouseArea {
-                id: levelSliderMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                enabled: levelSlider.available
-                preventStealing: true
-                onPressed: (ev) => levelSlider.valueRequested(Math.max(0, Math.min(1, ev.x / levelSlider.width)))
-                onPositionChanged: (ev) => {
-                    if (pressed)
-                        levelSlider.valueRequested(Math.max(0, Math.min(1, ev.x / levelSlider.width)))
-                }
-                onWheel: (wheel) => {
-                    levelSlider.stepRequested(wheel.angleDelta.y > 0 ? 1 : -1)
-                    wheel.accepted = true
-                }
-            }
-        }
-
         Rectangle {
             id: panel
             anchors.left: parent.left
@@ -435,21 +324,18 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "Wi-Fi"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: Status.wifiEnabled
                             ? (Status.wifiSsid.length > 0 ? "已连接 " + Status.wifiSsid : "已开启")
                             : "已关闭"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
                 }
 
@@ -522,7 +408,8 @@ Window {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.left: bars.right
                         anchors.leftMargin: 12
                         anchors.right: wifiRight.left
@@ -531,9 +418,6 @@ Window {
                         text: wifiRow.net.ssid
                         elide: Text.ElideRight
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                        font.weight: Expressive.type.bodyMedium.weight
                     }
 
                     Row {
@@ -543,13 +427,12 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             visible: wifiRow.net.connected
                             anchors.verticalCenter: parent.verticalCenter
                             text: "已连接"
                             color: App.accentColor
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Text {
@@ -571,18 +454,18 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: Status.wifiEnabled && Status.wifiNetworks.length === 0
                 anchors.centerIn: wifiList
                 width: wifiList.width - 24
                 horizontalAlignment: Text.AlignHCenter
                 text: Status.wifiBusy ? "正在扫描…" : "未找到可用网络"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 id: wifiStatusText
                 visible: text.length > 0
                 anchors.left: parent.left
@@ -598,8 +481,6 @@ Window {
                 elide: Text.ElideRight
                 maximumLineCount: 2
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Row {
@@ -649,19 +530,16 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "蓝牙"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: Status.bluetoothEnabled ? "已开启" : "已关闭"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
                 }
 
@@ -724,23 +602,20 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             width: parent.width
                             text: btRow.dev.name
                             elide: Text.ElideRight
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            font.weight: Expressive.type.bodyMedium.weight
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             width: parent.width
                             text: (btRow.dev.connected ? "已连接 · " : "已配对 · ") + btRow.dev.address
                             elide: Text.ElideRight
                             color: btRow.dev.connected ? App.accentColor : Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -752,16 +627,16 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: Status.bluetoothEnabled && Status.bluetoothDevices.length === 0
                 anchors.centerIn: btList
                 text: "没有已配对设备"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 visible: Status.bluetoothMessage.length > 0
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -774,8 +649,6 @@ Window {
                 elide: Text.ElideRight
                 maximumLineCount: 2
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Row {
@@ -809,15 +682,13 @@ Window {
                 width: parent.width - 40
                 height: 48
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     id: batTitle
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: "电池"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
             }
 
@@ -884,11 +755,10 @@ Window {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     text: Status.batteryStatus
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
             }
 
@@ -933,30 +803,26 @@ Window {
                     font.pixelSize: 18
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     anchors.left: volGlyph.right
                     anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     text: "音量"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: !Status.volumeAvailable ? "不可用"
                         : (Status.volumeMuted ? "已静音" : Status.volume + "%")
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
             }
 
-            LevelSlider {
+            Slider {
                 x: 20
                 y: 64
                 width: parent.width - 40
@@ -1005,29 +871,25 @@ Window {
                     font.pixelSize: 18
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     anchors.left: brightGlyph.right
                     anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     text: "亮度"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: Status.brightnessSupported ? Status.brightness + "%" : "不可用"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
             }
 
-            LevelSlider {
+            Slider {
                 x: 20
                 y: 64
                 width: parent.width - 40
@@ -1078,25 +940,22 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         width: parent.width
                         text: Weather.city.length > 0 ? Weather.city : "天气"
                         elide: Text.ElideRight
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         width: parent.width
                         text: Weather.hasData
                             ? Weather.type + " · 更新于 " + Weather.updated
                             : (Weather.loading ? "正在定位并获取天气…" : (Weather.message.length > 0 ? Weather.message : "暂无数据"))
                         elide: Text.ElideRight
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
                 }
             }
@@ -1136,22 +995,20 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             visible: Weather.hasData
                             text: "最高 " + Weather.high + "°  ·  最低 " + Weather.low + "°"
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             visible: Weather.hasData
                             text: Weather.quality.length > 0
                                 ? "空气质量 " + Weather.quality + (Weather.pm25.length > 0 ? " · PM2.5 " + Weather.pm25 : "")
                                 : ""
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
                     }
                 }
@@ -1162,54 +1019,49 @@ Window {
 
                     Column {
                         spacing: 4
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "湿度"
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             text: Weather.humidity.length > 0 ? Weather.humidity : "—"
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
                     }
 
                     Column {
                         spacing: 4
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "风力风向"
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             text: Weather.wind.length > 0 ? Weather.wind : "—"
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
                     }
 
                     Column {
                         spacing: 4
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "定位来源"
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             text: Weather.source.length > 0 ? Weather.source : "—"
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "labelMedium"
                     visible: Weather.notice.length > 0
                     width: parent.width
                     text: Weather.notice
@@ -1217,8 +1069,6 @@ Window {
                     elide: Text.ElideRight
                     maximumLineCount: 2
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelMedium.size
                 }
             }
 
@@ -1613,71 +1463,6 @@ Window {
                 closeEditor()
             }
 
-            component EntryActionButton: Item {
-                id: actionBtn
-                property string glyph: ""
-                readonly property bool hovered: actionMouse.containsMouse
-                signal clicked()
-
-                width: 26
-                height: 28
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: Expressive.shapeFull
-                    color: actionMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.contentLight, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: actionBtn.glyph
-                    color: Expressive.contentLight
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 11
-                }
-
-                MouseArea {
-                    id: actionMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: actionBtn.clicked()
-                }
-            }
-
-            component CalNavButton: Item {
-                id: nav
-                property string glyph: ""
-                signal clicked()
-
-                width: 32
-                height: 32
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: Expressive.shapeFull
-                    color: navMouse.containsMouse
-                        ? Expressive.withAlpha(Expressive.content, 0.12)
-                        : "transparent"
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: nav.glyph
-                    color: Expressive.content
-                    font.family: "Segoe MDL2 Assets"
-                    font.pixelSize: 12
-                }
-
-                MouseArea {
-                    id: navMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: nav.clicked()
-                }
-            }
-
             Item {
                 id: calendarHeader
                 x: 20
@@ -1690,19 +1475,16 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: calendarPage.viewYear + "年" + (calendarPage.viewMonth + 1) + "月"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: calendarPage.selectedDateLabel
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
                 }
 
@@ -1716,12 +1498,18 @@ Window {
                         onClicked: calendarPage.resetToToday()
                     }
 
-                    CalNavButton {
+                    IconButton {
+                        width: 32
+                        height: 32
+                        glyphSize: 12
                         glyph: "\uE76B"
                         onClicked: calendarPage.shiftMonth(-1)
                     }
 
-                    CalNavButton {
+                    IconButton {
+                        width: 32
+                        height: 32
+                        glyphSize: 12
                         glyph: "\uE76C"
                         onClicked: calendarPage.shiftMonth(1)
                     }
@@ -1784,16 +1572,14 @@ Window {
                 width: parent.width - 40
                 height: 36
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 104
                     text: calendarPage.selectedDateLabel
                     elide: Text.ElideRight
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
 
                 PillButton {
@@ -1885,23 +1671,21 @@ Window {
                         width: parent.width - 24 - 92
                         spacing: 1
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             width: parent.width
                             text: title.length > 0 ? title : "未命名状态"
                             elide: Text.ElideRight
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: 500
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             width: parent.width
                             text: stateLabel || ""
                             elide: Text.ElideRight
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -1924,17 +1708,23 @@ Window {
                         spacing: 2
                         visible: eventRow.hovered
 
-                        EntryActionButton {
+                        IconButton {
+                            width: 26
+                            height: 28
                             id: pinButton
                             glyph: "\uE718"
                             onClicked: calendarPage.pinEntry(entryId)
                         }
-                        EntryActionButton {
+                        IconButton {
+                            width: 26
+                            height: 28
                             id: upButton
                             glyph: "\uE70E"
                             onClicked: calendarPage.moveEntry(entryId, -1)
                         }
-                        EntryActionButton {
+                        IconButton {
+                            width: 26
+                            height: 28
                             id: downButton
                             glyph: "\uE70D"
                             onClicked: calendarPage.moveEntry(entryId, 1)
@@ -1943,7 +1733,8 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: calendarPage.selectedEntries.length === 0
                 x: 20
                 anchors.top: agendaHeader.bottom
@@ -1955,8 +1746,6 @@ Window {
                 verticalAlignment: Text.AlignVCenter
                 text: "这一天还没有状态"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             ScrollBar {
@@ -2004,26 +1793,22 @@ Window {
                         width: parent.width - 40
                         spacing: 10
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: calendarPage.editId.length > 0 ? "编辑状态" : "添加状态"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             text: calendarPage.selectedDateLabel
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             text: "标题（可选）"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Rectangle {
@@ -2078,21 +1863,19 @@ Window {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             visible: calendarPage.formError.length > 0
                             width: parent.width
                             text: calendarPage.formError
                             wrapMode: Text.Wrap
                             color: Expressive.error
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             text: "状态类型"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Flow {
@@ -2127,11 +1910,10 @@ Window {
                                             color: modelData.color
                                         }
 
-                                        Text {
+                                        TenderText {
+                                            role: "labelMedium"
                                             text: modelData.label
                                             color: Expressive.contentLight
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.labelMedium.size
                                             font.weight: stateChip.selected ? 600 : 400
                                         }
                                     }
@@ -2160,13 +1942,11 @@ Window {
                                        ? Expressive.withAlpha(Expressive.error, 0.12)
                                        : "transparent")
 
-                                Text {
+                                TenderText {
+                                    role: "labelLarge"
                                     anchors.centerIn: parent
                                     text: calendarPage.confirmDelete ? "确认删除" : "删除"
                                     color: calendarPage.confirmDelete ? Expressive.contentError : Expressive.error
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelLarge.size
-                                    font.weight: Expressive.type.labelLarge.weight
                                 }
 
                                 MouseArea {
@@ -2194,13 +1974,11 @@ Window {
                                         ? Expressive.withAlpha(Expressive.contentLight, 0.08)
                                         : "transparent"
 
-                                    Text {
+                                    TenderText {
+                                        role: "labelLarge"
                                         anchors.centerIn: parent
                                         text: "取消"
                                         color: Expressive.primaryLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.labelLarge.size
-                                        font.weight: Expressive.type.labelLarge.weight
                                     }
 
                                     MouseArea {
@@ -2218,13 +1996,11 @@ Window {
                                     color: saveMouse.pressed
                                         ? Qt.darker(App.accentColor, 1.12) : App.accentColor
 
-                                    Text {
+                                    TenderText {
+                                        role: "labelLarge"
                                         anchors.centerIn: parent
                                         text: "保存"
                                         color: App.onAccentColor
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.labelLarge.size
-                                        font.weight: Expressive.type.labelLarge.weight
                                     }
 
                                     MouseArea {
@@ -2270,20 +2046,17 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "移动热点"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: !Status.hotspotAvailable ? (Status.hotspotMessage.length > 0 ? Status.hotspotMessage : "不可用")
                             : (Status.hotspotEnabled ? "已开启" : "已关闭")
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
                 }
 
@@ -2320,63 +2093,56 @@ Window {
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         width: 84
                         text: "网络名称"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         text: Status.hotspotSsid.length > 0 ? Status.hotspotSsid : "—"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         width: 84
                         text: "密码"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         text: Status.hotspotPassphrase.length > 0 ? Status.hotspotPassphrase : "—"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         width: 84
                         text: "已连接"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         text: Status.hotspotEnabled ? Status.hotspotClients + " 台设备" : "—"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     visible: Status.hotspotMessage.length > 0 && Status.hotspotEnabled
                     width: parent.width
                     text: Status.hotspotMessage
                     wrapMode: Text.Wrap
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 

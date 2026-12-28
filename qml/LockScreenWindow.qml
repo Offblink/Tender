@@ -545,18 +545,18 @@ Window {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         visible: text.length > 0
                         text: Lock.overlayError
                         color: win.danger
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
@@ -564,8 +564,6 @@ Window {
                             ? ("输入 " + Lock.pinLength + " 位 PIN 解锁，或按空格键 / 点击上方图标开始人脸 / 指纹识别 · Esc 返回封面")
                             : ("输入 " + Lock.pinLength + " 位 PIN 解锁 · Esc 返回封面")
                         color: win.inkVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Rectangle {
@@ -577,13 +575,12 @@ Window {
                         border.width: 1
                         border.color: "#4DFFFFFF"
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             id: forgotText
                             anchors.centerIn: parent
                             text: "忘记 PIN"
                             color: win.ink
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                         }
 
                         MouseArea {
@@ -601,20 +598,18 @@ Window {
                     width: parent.width
                     spacing: 12
 
-                    Text {
+                    TenderText {
+                        role: "subtitle"
                         text: "重置 PIN"
                         color: win.ink
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.subtitle.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "body"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: Lock.overlayQuestion
                         color: win.inkVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                     }
                     InputField {
                         id: answerField
@@ -625,14 +620,13 @@ Window {
                         onAccepted: Lock.submitAnswer(text)
                         Component.onCompleted: Qt.callLater(forceFocus)
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: text.length > 0
                         text: Lock.overlayError
                         color: win.danger
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Row {
                         spacing: 10
@@ -666,11 +660,10 @@ Window {
                     width: parent.width
                     spacing: 12
 
-                    Text {
+                    TenderText {
+                        role: "subtitle"
                         text: "使用恢复码"
                         color: win.ink
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.subtitle.size
                         font.weight: 500
                     }
                     InputField {
@@ -682,14 +675,13 @@ Window {
                         onAccepted: Lock.submitRecovery(text)
                         Component.onCompleted: Qt.callLater(forceFocus)
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: text.length > 0
                         text: Lock.overlayError
                         color: win.danger
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Row {
                         spacing: 10
@@ -715,11 +707,10 @@ Window {
                     width: parent.width
                     spacing: 12
 
-                    Text {
+                    TenderText {
+                        role: "subtitle"
                         text: "设置新 PIN"
                         color: win.ink
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.subtitle.size
                         font.weight: 500
                     }
                     InputField {
@@ -741,14 +732,13 @@ Window {
                         maxLength: 6
                         onAccepted: Lock.submitNewPin(newPinField.text, text)
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: text.length > 0
                         text: Lock.overlayError
                         color: win.danger
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Row {
                         spacing: 10

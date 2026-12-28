@@ -26,7 +26,7 @@ Rectangle {
     scale: hovered ? 1.014 : 1.0
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 
@@ -34,7 +34,7 @@ Rectangle {
         y: nearbyCard.hovered ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -43,7 +43,7 @@ Rectangle {
     Behavior on x {
         enabled: dragRoot.dragId !== "nearby" && (dragRoot.shiftAnim || dragRoot.settleId === "nearby")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -52,7 +52,7 @@ Rectangle {
     Behavior on y {
         enabled: dragRoot.dragId !== "nearby" && (dragRoot.shiftAnim || dragRoot.settleId === "nearby")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -103,13 +103,11 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 20
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             id: nearbyTitle
             text: "附近传输"
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
         Text {
@@ -121,11 +119,12 @@ Rectangle {
             font.family: "Segoe MDL2 Assets"
             font.pixelSize: 14
             Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: nearbySubtitle
             anchors.top: nearbyTitle.bottom
             anchors.topMargin: 2
@@ -136,8 +135,6 @@ Rectangle {
                   : (Nearby.busy ? (Nearby.role === "send" ? "发送中 · " : "接收中 · ") + Nearby.statusText
                                  : "无需同一网络 · 已启用")
             color: Expressive.withAlpha(Expressive.content, 0.78)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
         Text {
@@ -157,15 +154,14 @@ Rectangle {
             font.weight: 500
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: nearbyFooter
             anchors.bottom: parent.bottom
             text: !Nearby.enabled
                   ? "启用附近传输"
                   : (Nearby.busy ? "查看进度" : "接收 / 发送")
             color: Expressive.withAlpha(Expressive.content, 0.72)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

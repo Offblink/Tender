@@ -437,20 +437,6 @@ Window {
         }
     }
 
-    component ResizeHandle: MouseArea {
-        id: rh
-        property var edges: Qt.LeftEdge
-        property int resizeCursor: Qt.SizeHorCursor
-        acceptedButtons: Qt.LeftButton
-        hoverEnabled: true
-        enabled: !win.maximized && !win.fullscreen && !win.maxAnimating
-        cursorShape: enabled ? resizeCursor : Qt.ArrowCursor
-        onPressed: (mouse) => {
-            if (mouse.button === Qt.LeftButton)
-                win.startSystemResize(rh.edges)
-        }
-    }
-
     ParallelAnimation {
         id: minimizeAnim
         NumberAnimation {
@@ -563,14 +549,13 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     kind: "feel"
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 30
                     text: win.title
                     elide: Text.ElideRight
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: 500
                 }
             }
@@ -657,6 +642,7 @@ Window {
             width: 6
             edges: Qt.LeftEdge
             resizeCursor: Qt.SizeHorCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -668,6 +654,7 @@ Window {
             width: 6
             edges: Qt.RightEdge
             resizeCursor: Qt.SizeHorCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -679,6 +666,7 @@ Window {
             height: 5
             edges: Qt.TopEdge
             resizeCursor: Qt.SizeVerCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -690,6 +678,7 @@ Window {
             height: 6
             edges: Qt.BottomEdge
             resizeCursor: Qt.SizeVerCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -699,6 +688,7 @@ Window {
             height: 8
             edges: Qt.LeftEdge | Qt.TopEdge
             resizeCursor: Qt.SizeFDiagCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -708,6 +698,7 @@ Window {
             height: 8
             edges: Qt.RightEdge | Qt.TopEdge
             resizeCursor: Qt.SizeBDiagCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -717,6 +708,7 @@ Window {
             height: 8
             edges: Qt.LeftEdge | Qt.BottomEdge
             resizeCursor: Qt.SizeBDiagCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
         ResizeHandle {
             z: 850
@@ -726,6 +718,7 @@ Window {
             height: 8
             edges: Qt.RightEdge | Qt.BottomEdge
             resizeCursor: Qt.SizeFDiagCursor
+            blocked: win.maximized || win.fullscreen || win.maxAnimating
         }
 
         Rectangle {

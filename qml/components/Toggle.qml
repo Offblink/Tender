@@ -15,20 +15,20 @@ Item {
         anchors.fill: parent
         radius: Expressive.shapeFull
         color: root.checked
-            ? (toggleMouse.containsMouse ? Qt.lighter(App.accentColor, 1.08) : App.accentColor)
+            ? (toggleMouse.containsMouse ? Qt.lighter(TenderTheme.accentColor, 1.08) : TenderTheme.accentColor)
             : (root.dark
                ? (toggleMouse.containsMouse ? Expressive.surfaceContainerHigh : Expressive.surfaceContainerHighest)
                : (toggleMouse.containsMouse ? Expressive.surfaceContainerHighest : Expressive.surfaceContainerHighLight))
         border.width: root.checked ? 0 : 2
         border.color: toggleMouse.containsMouse
-            ? App.accentColor
+            ? TenderTheme.accentColor
             : (root.dark ? Expressive.outline : Expressive.outlineLight)
 
         Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects }
         }
         Behavior on border.color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
     }
 
@@ -39,11 +39,11 @@ Item {
         y: (root.height - height) / 2
         x: root.checked ? root.width - width - 4 : 8
         radius: Expressive.shapeFull
-        color: root.checked ? App.onAccentColor : (root.dark ? Expressive.contentVariant : Expressive.outlineLight)
+        color: root.checked ? TenderTheme.accentInk : (root.dark ? Expressive.contentVariant : Expressive.outlineLight)
         scale: toggleMouse.containsMouse ? (toggleMouse.pressed ? 1.06 : 1.18) : 1.0
 
         Behavior on scale {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: toggleMouse.pressed ? 90 : 180
                 easing.type: Easing.OutBack
@@ -52,14 +52,14 @@ Item {
         }
         Behavior on x {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Expressive.curveMain
             }
         }
         Behavior on width {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Expressive.curveMain
             }

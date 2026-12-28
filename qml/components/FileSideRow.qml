@@ -20,12 +20,12 @@ Item {
         height: parent.height - 4
         radius: Expressive.shapeFull
         color: sr.current
-            ? Expressive.withAlpha(App.accentColor, 0.22)
+            ? Expressive.withAlpha(TenderTheme.accentColor, 0.22)
             : (srMouse.containsMouse
                 ? Expressive.withAlpha(Expressive.content, 0.06)
                 : "transparent")
         Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
     }
     FileGlyph {
@@ -35,7 +35,8 @@ Item {
         height: 18
         kind: sr.rowData && sr.rowData.iconKind ? sr.rowData.iconKind : "folder"
     }
-    Text {
+    TenderText {
+        role: "bodyMedium"
         anchors.left: parent.left
         anchors.leftMargin: 42
         anchors.right: parent.right
@@ -44,8 +45,6 @@ Item {
         text: sr.rowData && sr.rowData.name ? sr.rowData.name : ""
         elide: Text.ElideRight
         color: sr.current ? Expressive.content : Expressive.contentVariant
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.bodyMedium.size
         font.weight: sr.current ? 600 : 400
     }
     MouseArea {
@@ -69,7 +68,7 @@ Item {
         radius: Expressive.shapeFull
         color: "transparent"
         border.width: 2
-        border.color: App.accentColor
+        border.color: TenderTheme.accentColor
         visible: srDrop.containsDrag
     }
     DropArea {

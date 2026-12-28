@@ -26,42 +26,6 @@ Window {
 
     ListModel { id: taskModel }
 
-    component OrderButton: Item {
-        id: orderBtn
-        property string glyph: ""
-        readonly property bool hovered: orderMouse.containsMouse
-        signal clicked()
-
-        width: 26
-        height: 28
-        opacity: orderBtn.enabled ? 1 : 0.32
-
-        Rectangle {
-            anchors.fill: parent
-            radius: Expressive.shapeFull
-            color: orderBtn.enabled && orderMouse.containsMouse
-                ? Expressive.withAlpha(Expressive.content, 0.12)
-                : "transparent"
-        }
-
-        Text {
-            anchors.centerIn: parent
-            text: orderBtn.glyph
-            color: Expressive.contentVariant
-            font.family: "Segoe MDL2 Assets"
-            font.pixelSize: 11
-        }
-
-        MouseArea {
-            id: orderMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: orderBtn.enabled
-            cursorShape: orderBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: orderBtn.clicked()
-        }
-    }
-
     // Keyed incremental sync: progress updates set properties in place and
     // reordering uses ListModel.move so the ListView animates rows smoothly
     // instead of rebuilding delegates on every C++ tasksChanged emission.
@@ -281,12 +245,11 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     kind: "tender"
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.verticalCenter: parent.verticalCenter
                     text: "传输"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: 500
                 }
             }
@@ -358,7 +321,8 @@ Window {
             anchors.right: parent.right
             height: 40
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 anchors.left: parent.left
                 anchors.leftMargin: 18
                 anchors.right: cancelAllButton.left
@@ -367,8 +331,6 @@ Window {
                 text: Transfer.summaryText
                 elide: Text.ElideRight
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
                 font.weight: 500
             }
 
@@ -387,13 +349,12 @@ Window {
                 Behavior on opacity {
                     NumberAnimation { duration: App.reducedMotion ? 1 : 120 }
                 }
-                Text {
+                TenderText {
+                    role: "labelMedium"
                     id: cancelAllText
                     anchors.centerIn: parent
                     text: win.anyCancelPending ? "正在取消…" : "全部取消"
                     color: Expressive.error
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelMedium.size
                     font.weight: 600
                 }
                 MouseArea {
@@ -488,18 +449,18 @@ Window {
                         acceptedButtons: Qt.NoButton
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         id: kindText
                         x: 12
                         y: 10
                         text: model.kindLabel
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                         font.weight: 600
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.left: kindText.right
                         anchors.leftMargin: 8
                         anchors.right: stateText.left
@@ -508,12 +469,11 @@ Window {
                         text: model.nameText
                         elide: Text.ElideMiddle
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                         font.weight: 500
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         id: stateText
                         anchors.right: parent.right
                         anchors.rightMargin: 12
@@ -527,12 +487,11 @@ Window {
                             : (model.state === "done"
                                 ? Expressive.contentVariant
                                 : Expressive.content)
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                         font.weight: 600
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.leftMargin: 12
@@ -542,8 +501,6 @@ Window {
                         text: model.destText
                         elide: Text.ElideMiddle
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     ProgressBar {
@@ -559,7 +516,8 @@ Window {
                         color: model.state === "failed" ? Expressive.error : App.accentColor
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.left: parent.left
                         anchors.leftMargin: 12
                         anchors.right: actionArea.left
@@ -583,8 +541,6 @@ Window {
                             return bits.join(" · ")
                         }
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Item {
@@ -606,19 +562,28 @@ Window {
                             spacing: 2
                             visible: taskCard.reorderEligible && taskCard.hovered
 
-                            OrderButton {
+                            IconButton {
+                                width: 26
+                                height: 28
+                                glyphColor: Expressive.contentVariant
                                 id: pinButton
                                 glyph: "\uE718"
                                 enabled: model.canPin
                                 onClicked: Transfer.pinTransferTask(model.taskId)
                             }
-                            OrderButton {
+                            IconButton {
+                                width: 26
+                                height: 28
+                                glyphColor: Expressive.contentVariant
                                 id: upButton
                                 glyph: "\uE70E"
                                 enabled: model.canMoveUp
                                 onClicked: Transfer.moveTransferTask(model.taskId, -1)
                             }
-                            OrderButton {
+                            IconButton {
+                                width: 26
+                                height: 28
+                                glyphColor: Expressive.contentVariant
                                 id: downButton
                                 glyph: "\uE70D"
                                 enabled: model.canMoveDown
@@ -661,13 +626,12 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 anchors.centerIn: parent
                 visible: Transfer.tasks.length === 0
                 text: "暂无传输任务"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
         }
 
@@ -692,7 +656,8 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 anchors.left: parent.left
                 anchors.leftMargin: 18
                 anchors.right: parent.right
@@ -701,8 +666,6 @@ Window {
                 text: "完成后自动关闭 · 最小化到任务栏 · 关闭后任务继续在后台执行"
                 elide: Text.ElideRight
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
     }

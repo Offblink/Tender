@@ -27,7 +27,7 @@ Rectangle {
     scale: hovered ? 1.014 : 1.0
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 
@@ -35,7 +35,7 @@ Rectangle {
         y: helpCard.hovered ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -44,7 +44,7 @@ Rectangle {
     Behavior on x {
         enabled: dragRoot.dragId !== "help" && (dragRoot.shiftAnim || dragRoot.settleId === "help")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -53,7 +53,7 @@ Rectangle {
     Behavior on y {
         enabled: dragRoot.dragId !== "help" && (dragRoot.shiftAnim || dragRoot.settleId === "help")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -104,13 +104,11 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 20
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             id: helpTitle
             text: "帮助"
             color: Expressive.contentPrimaryContainer
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
         TenderGlyph {
@@ -126,22 +124,21 @@ Rectangle {
             opacity: helpCard.hovered ? 1.0 : 0.72
             scale: helpCard.hovered ? 1.12 : 1.0
             Behavior on opacity {
-                NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                NumberAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
             Behavior on scale {
-                enabled: !App.reducedMotion
+                enabled: !TenderTheme.reducedMotion
                 NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
             }
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: helpSubtitle
             anchors.top: helpTitle.bottom
             anchors.topMargin: 2
             text: "上手指南 · 常用快捷键"
             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.80)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
         Flow {
@@ -186,13 +183,12 @@ Rectangle {
             }
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: helpFooter
             anchors.bottom: parent.bottom
             text: "打开上手指南"
             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.75)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

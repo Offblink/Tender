@@ -31,7 +31,7 @@ import Tender
                        scale: hovered ? 1.014 : 1.0
 
                        Behavior on scale {
-                           enabled: !App.reducedMotion
+                           enabled: !TenderTheme.reducedMotion
                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                        }
 
@@ -39,7 +39,7 @@ import Tender
                            y: stateStatsCard.hovered ? -2 : 0
                            Behavior on y {
                                NumberAnimation {
-                                   duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                   duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                                    easing.type: Easing.OutCubic
                                }
                            }
@@ -48,7 +48,7 @@ import Tender
                        Behavior on x {
                            enabled: dragRoot.dragId !== "state" && (dragRoot.shiftAnim || dragRoot.settleId === "state")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -57,7 +57,7 @@ import Tender
                        Behavior on y {
                            enabled: dragRoot.dragId !== "state" && (dragRoot.shiftAnim || dragRoot.settleId === "state")
                            NumberAnimation {
-                               duration: App.reducedMotion ? 1 : 180
+                               duration: TenderTheme.reducedMotion ? 1 : 180
                                easing.type: Easing.OutBack
                                easing.overshoot: 1.04
                            }
@@ -108,13 +108,11 @@ MouseArea {
                            anchors.fill: parent
                            anchors.margins: 20
 
-                           Text {
+                           TenderText {
+                               role: "titleMedium"
                                id: stateCardTitle
                                text: "状态"
                                color: Expressive.contentPrimaryContainer
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.titleMedium.size
-                               font.weight: Expressive.type.titleMedium.weight
                            }
 
                            Text {
@@ -127,7 +125,7 @@ MouseArea {
                                font.family: "Segoe MDL2 Assets"
                                font.pixelSize: 13
                                Behavior on opacity {
-                                   NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                   NumberAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                }
                            }
 
@@ -147,13 +145,14 @@ MouseArea {
                            Connections {
                                target: stateCardMouse
                                function onContainsMouseChanged() {
-                                   if (stateCardMouse.containsMouse && !App.reducedMotion
+                                   if (stateCardMouse.containsMouse && !TenderTheme.reducedMotion
                                            && dragRoot.dragId === "")
                                        stateIconBounce.restart()
                                }
                            }
 
-                           Text {
+                           TenderText {
+                               role: "labelMedium"
                                id: stateCardSubtitle
                                anchors.top: stateCardTitle.bottom
                                anchors.topMargin: 2
@@ -162,8 +161,6 @@ MouseArea {
                                    + stateStatsCard.stats.count + " 条状态 · "
                                    + stateStatsCard.stats.activeDays + " 天"
                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.labelMedium.size
                            }
 
                            Text {
@@ -177,7 +174,8 @@ MouseArea {
                                font.weight: 500
                            }
 
-                           Text {
+                           TenderText {
+                               role: "labelMedium"
                                id: stateCardActive
                                visible: stateStatsCard.stats.count > 0
                                anchors.right: parent.right
@@ -185,8 +183,6 @@ MouseArea {
                                anchors.topMargin: 42
                                text: stateStatsCard.stats.activeStates + " 种状态"
                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.78)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.labelMedium.size
                            }
 
                            Rectangle {
@@ -233,34 +229,31 @@ MouseArea {
                                            color: modelData.color
                                        }
 
-                                       Text {
+                                       TenderText {
+                                           role: "caption"
                                            text: modelData.label + " "
                                                + Math.round(modelData.percent * 100) + "%"
                                            color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.85)
-                                           font.family: Expressive.fontFamily
-                                           font.pixelSize: Expressive.type.caption.size
                                        }
                                    }
                                }
                            }
 
-                           Text {
+                           TenderText {
+                               role: "bodyMedium"
                                visible: stateStatsCard.stats.count === 0
                                y: 122
                                width: parent.width
                                text: "还没有状态\n点击查看统计"
                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.75)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.bodyMedium.size
                            }
 
-                           Text {
+                           TenderText {
+                               role: "caption"
                                id: stateCardFooter
                                anchors.bottom: parent.bottom
                                text: "查看统计"
                                color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.72)
-                               font.family: Expressive.fontFamily
-                               font.pixelSize: Expressive.type.caption.size
                            }
                        }
 

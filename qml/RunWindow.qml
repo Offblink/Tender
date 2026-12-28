@@ -97,18 +97,18 @@ Window {
                 ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
 
-            Text {
+            TenderText {
+                role: "body"
                 anchors.left: parent.left
                 anchors.leftMargin: 20
                 anchors.verticalCenter: parent.verticalCenter
                 visible: input.text.length === 0
                 text: "输入命令、路径或 URL"
                 color: Expressive.withAlpha(Expressive.contentVariant, 0.75)
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.body.size
             }
 
-            Text {
+            TenderText {
+                role: "body"
                 id: ghost
                 x: input.x + input.contentWidth + 2
                 anchors.verticalCenter: parent.verticalCenter
@@ -120,8 +120,6 @@ Window {
                 elide: Text.ElideRight
                 clip: true
                 color: Expressive.withAlpha(Expressive.contentVariant, 0.78)
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.body.size
             }
 
             TextInput {
@@ -165,7 +163,8 @@ Window {
             }
         }
 
-        Text {
+        TenderText {
+            role: "bodyMedium"
             x: 20
             y: 68
             width: parent.width - 40
@@ -174,8 +173,6 @@ Window {
             text: App.runError
             elide: Text.ElideRight
             color: Expressive.error
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
         }
     }
 }

@@ -28,7 +28,7 @@ Rectangle {
     scale: hovered ? 1.014 : 1.0
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 
@@ -36,7 +36,7 @@ Rectangle {
         y: usageCard.hovered ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -45,7 +45,7 @@ Rectangle {
     Behavior on x {
         enabled: dragRoot.dragId !== "usage" && (dragRoot.shiftAnim || dragRoot.settleId === "usage")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -54,7 +54,7 @@ Rectangle {
     Behavior on y {
         enabled: dragRoot.dragId !== "usage" && (dragRoot.shiftAnim || dragRoot.settleId === "usage")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -105,13 +105,11 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 20
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             id: usageTitle
             text: "凤辣子"
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
         Text {
@@ -123,7 +121,7 @@ Rectangle {
             font.family: "Segoe MDL2 Assets"
             font.pixelSize: 13
             Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
         }
 
@@ -143,20 +141,19 @@ Rectangle {
         Connections {
             target: usageCardMouse
             function onContainsMouseChanged() {
-                if (usageCardMouse.containsMouse && !App.reducedMotion
+                if (usageCardMouse.containsMouse && !TenderTheme.reducedMotion
                         && dragRoot.dragId === "")
                     usageIconPulse.restart()
             }
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: usageSubtitle
             anchors.top: usageTitle.bottom
             anchors.topMargin: 2
             text: Usage.enabled ? "使用时长 · 今日" : "使用时长 · 已关闭"
             color: Expressive.withAlpha(Expressive.content, 0.78)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
         Text {
@@ -172,18 +169,18 @@ Rectangle {
             font.weight: 500
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: usageBadge
             anchors.right: parent.right
             anchors.top: usageTitle.bottom
             anchors.topMargin: 42
             text: Usage.statusText
             color: Expressive.withAlpha(Expressive.content, 0.78)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: usageCurrent
             anchors.top: usageTotal.bottom
             anchors.topMargin: 2
@@ -197,17 +194,14 @@ Rectangle {
                 return "当前：无前台应用"
             }
             color: Expressive.withAlpha(Expressive.content, 0.72)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: usageFooter
             anchors.bottom: parent.bottom
             text: "查看统计"
             color: Expressive.withAlpha(Expressive.content, 0.72)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

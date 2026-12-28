@@ -228,6 +228,8 @@ set(APP_SOURCES
 set(QML_FILES
     qml/Metro.qml
     qml/Expressive.qml
+    qml/TenderTheme.qml
+    qml/ThemeBridge.qml
     qml/StartScreen.qml
     qml/Charms.qml
     qml/Switcher.qml
@@ -309,10 +311,37 @@ set(QML_FILES
     qml/pages/NearbyPage.qml
     qml/pages/AwayPage.qml
     qml/pages/FeelPage.qml
+    qml/components/TenderText.qml
+    qml/components/StateLayer.qml
+    qml/components/SettingRow.qml
+    qml/components/SettingSection.qml
+    qml/components/PathRow.qml
+    qml/components/Slider.qml
+    qml/components/ScrubSlider.qml
+    qml/components/Chip.qml
+    qml/components/SegmentedControl.qml
+    qml/components/Checkbox.qml
+    qml/components/RadioButton.qml
+    qml/components/Divider.qml
+    qml/components/Skeleton.qml
+    qml/components/KeyCap.qml
+    qml/components/KeyRow.qml
+    qml/components/Bullet.qml
+    qml/components/InfoCard.qml
+    qml/components/EmptyState.qml
+    qml/components/Breadcrumb.qml
+    qml/components/PillButton.qml
+    qml/components/IconButton.qml
+    qml/components/TimeWheel.qml
+    qml/components/ResizeHandle.qml
+    qml/components/GlassPanel.qml
+    qml/components/KeyValueRow.qml
+    qml/components/ToastCard.qml
 )
 
 set_source_files_properties(qml/Metro.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/TenderTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc)
 set_source_files_properties(assets/tender.rc PROPERTIES

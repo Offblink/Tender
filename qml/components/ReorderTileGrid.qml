@@ -255,7 +255,7 @@ Item {
                 enabled: root.dragAppId !== appId
                     && (root.dragAppId.length > 0 || root.settleAppId === appId)
                 NumberAnimation {
-                    duration: App.reducedMotion ? 1 : 180
+                    duration: TenderTheme.reducedMotion ? 1 : 180
                     easing.type: Easing.OutBack
                     easing.overshoot: 1.04
                 }
@@ -265,7 +265,7 @@ Item {
                 enabled: root.dragAppId !== appId
                     && (root.dragAppId.length > 0 || root.settleAppId === appId)
                 NumberAnimation {
-                    duration: App.reducedMotion ? 1 : 180
+                    duration: TenderTheme.reducedMotion ? 1 : 180
                     easing.type: Easing.OutBack
                     easing.overshoot: 1.04
                 }

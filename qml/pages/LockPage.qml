@@ -248,16 +248,15 @@ Rectangle {
                             font.family: "Segoe MDL2 Assets"
                             font.pixelSize: 22
                         }
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: Lock.statusText
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: !Lock.configured
@@ -268,8 +267,6 @@ Rectangle {
                                     ? "正在待命：" + Lock.enabledRuleCount + " 个程序已启用锁定。"
                                     : "还没有启用任何锁定规则。"))
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
                     Row {
@@ -302,23 +299,21 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "忘记 PIN 可用密保问题或恢复码重置。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         visible: Lock.migratedFromTongQue
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "已从铜雀导入现有 PIN、密保问题与规则。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
             }
@@ -340,20 +335,17 @@ Rectangle {
                     width: parent.width - 40
                     spacing: 12
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: "设置 PIN 与密保问题"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "PIN 为 6 位数字或英文字母。密保问题用于锁定时忘记 PIN 的重置。完成设置后会同时启用闲置锁屏（默认 10 分钟无操作进入），可在下方调整。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                     Row {
                         width: parent.width
@@ -376,11 +368,10 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelLarge"
                         text: "密保问题"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
                     }
                     Flow {
                         width: parent.width
@@ -393,7 +384,8 @@ Rectangle {
                                 radius: Expressive.shapeFull
                                 color: page.setupQuestionIndex === index
                                     ? App.accentColor : Expressive.surfaceContainerHighLight
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     id: qLabel
                                     anchors.centerIn: parent
                                     width: Math.min(page.width - 200, implicitWidth)
@@ -401,8 +393,6 @@ Rectangle {
                                     text: modelData
                                     color: page.setupQuestionIndex === index
                                         ? App.onAccentColor : Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -415,13 +405,12 @@ Rectangle {
                             height: 36
                             radius: Expressive.shapeFull
                             color: page.setupCustom ? App.accentColor : Expressive.surfaceContainerHighLight
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 id: customLabel
                                 anchors.centerIn: parent
                                 text: "自定义"
                                 color: page.setupCustom ? App.onAccentColor : Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                             MouseArea { anchors.fill: parent; onClicked: page.setupCustom = true }
                         }
@@ -441,14 +430,13 @@ Rectangle {
                         maxLength: 64
                         onEdited: Lock.clearActionError()
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: Lock.actionError.length > 0
                         text: Lock.actionError
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                     Button {
                         text: "完成设置"
@@ -469,12 +457,10 @@ Rectangle {
                 width: parent.width
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "安全"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
 
                 Rectangle {
@@ -524,21 +510,19 @@ Rectangle {
                                 })
                             }
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             width: parent.width
                             wrapMode: Text.Wrap
                             text: "当前密保问题：" + (Lock.securityQuestion.length > 0 ? Lock.securityQuestion : "未设置")
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             width: parent.width
                             wrapMode: Text.Wrap
                             text: Lock.hasRecovery ? "已设置 8 位备用恢复码（旧码在重新生成后失效）。" : "尚未生成备用恢复码。"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
 
                         Rectangle {
@@ -554,11 +538,10 @@ Rectangle {
 
                             Row {
                                 spacing: 8
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     text: "人脸识别"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                     font.weight: 600
                                 }
                                 Rectangle {
@@ -586,7 +569,8 @@ Rectangle {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: !Lock.faceCameraAvailable
@@ -597,8 +581,6 @@ Rectangle {
                                             ? "录入人脸后，被锁程序出现时会自动识别并解锁；PIN、密保与恢复码始终可用。"
                                             : "应用锁遮罩出现时正对摄像头即可自动解锁；Tender 闲置锁屏不会自动开启摄像头，需点击识别图标或按空格键才开始人脸识别。模板以当前 Windows 用户加密保存，不保存照片。"))
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
 
                             Row {
@@ -633,14 +615,13 @@ Rectangle {
                                     checked: Lock.faceEnabled
                                     onToggled: (c) => Lock.setFaceEnabled(c)
                                 }
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.left: faceEnabledToggle.right
                                     anchors.leftMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "启用人脸解锁（应用锁自动识别，锁屏点击开始）"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
                             }
 
@@ -654,7 +635,8 @@ Rectangle {
                                     checked: Lock.faceInheritMain
                                     onToggled: (c) => Lock.setFaceInheritMain(c)
                                 }
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.left: faceInheritToggle.right
                                     anchors.leftMargin: 8
                                     anchors.right: parent.right
@@ -662,8 +644,6 @@ Rectangle {
                                     wrapMode: Text.Wrap
                                     text: "未单独录入人脸的应用使用主人脸"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
                             }
                         }
@@ -681,11 +661,10 @@ Rectangle {
 
                             Row {
                                 spacing: 8
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     text: "指纹解锁"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                     font.weight: 600
                                 }
                                 Rectangle {
@@ -706,22 +685,20 @@ Rectangle {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: "使用 Windows Hello 已录入的指纹，Tender 不采集也不保存任何指纹数据。请在 Windows 设置 → 账户 → 登录选项 中录入指纹。"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: "指纹按当前 Windows 账户识别，对所有应用锁规则与闲置锁屏生效；应用锁遮罩会自动开始识别，闲置锁屏需点击识别图标或按空格键才开始。没有指纹设备或未录入时，锁界面自动只使用 PIN 与人脸。"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
 
                             Item {
@@ -734,14 +711,13 @@ Rectangle {
                                     checked: Lock.fingerprintEnabled
                                     onToggled: (c) => Lock.setFingerprintEnabled(c)
                                 }
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.left: fingerprintEnabledToggle.right
                                     anchors.leftMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "启用指纹解锁（应用锁自动识别，锁屏点击开始）"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
                             }
 
@@ -760,12 +736,10 @@ Rectangle {
             }
 
             // Idle lock section
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "闲置锁屏"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
             Rectangle {
@@ -785,11 +759,10 @@ Rectangle {
 
                     Row {
                         spacing: 8
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             text: "闲置后自动锁屏"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: 600
                         }
                         Rectangle {
@@ -810,13 +783,12 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "无操作达到设定时间后进入 Tender 锁屏：先是安静的封面页（清晰固定插画背景、大时钟、头像与名字；上滑时背景渐进变模糊），点击、上滑、滚轮上滚、方向上键或按其他任意键才展开解锁面板（头像与玻璃卡片），展开后自动开始可用的人脸 / 指纹识别，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。封面页不会自动开启摄像头或指纹识别，直接输入 PIN 不启动识别；点击卡片上的识别图标或按空格键可重新开始；按 Esc、下滑、滚轮下滚或方向下键回到封面页并停止识别。直接输入 PIN 即可解锁。待机（默认 3 分钟）中继续无操作时锁屏会在黑屏背后待命，待机不会自行退出或亮屏，移动鼠标或按键唤醒后直接显示锁屏；锁屏界面无操作达到待机时间后同样进入待机，唤醒回到锁屏。全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活时自动跳过。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Item {
@@ -829,14 +801,13 @@ Rectangle {
                             checked: Lock.idleLockEnabled
                             onToggled: (c) => Lock.setIdleLockEnabled(c)
                         }
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             anchors.left: idleLockEnabledToggle.right
                             anchors.leftMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
                             text: "闲置后自动进入锁屏（需先设置 PIN）"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
                     }
 
@@ -850,13 +821,12 @@ Rectangle {
                                 radius: Expressive.shapeFull
                                 readonly property bool selected: Lock.idleLockTimeoutSec === modelData * 60
                                 color: selected ? App.accentColor : Expressive.surfaceContainerHighLight
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     id: idleChipLabel
                                     anchors.centerIn: parent
                                     text: modelData + " 分钟"
                                     color: parent.selected ? App.onAccentColor : Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -868,12 +838,11 @@ Rectangle {
 
                     Row {
                         spacing: 8
-                        Text {
+                        TenderText {
+                            role: "caption"
                             anchors.verticalCenter: parent.verticalCenter
                             text: "自定义（分钟）"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                         InputField {
                             id: idleCustomField
@@ -891,14 +860,13 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: page.idleCustomError.length > 0
                         text: page.idleCustomError
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Button {
@@ -907,13 +875,12 @@ Rectangle {
                         onClicked: App.lockNow()
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "全局快捷键：Win+Shift+P 可随时立即锁屏。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Connections {
@@ -934,13 +901,11 @@ Rectangle {
                 Row {
                     width: parent.width
                     height: 40
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         text: "要锁的程序"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
                     Item { width: parent.width - 220; height: 1 }
                     Button {
@@ -950,33 +915,30 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "在开始屏幕右键应用 →「设置应用锁」，即可跳转到此页为该应用设置锁定。"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: Lock.actionError.length > 0 && page.modalMode.length === 0
                     text: Lock.actionError
                     color: Expressive.error
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     visible: Lock.rules.length === 0
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "还没有要锁的程序。可以添加 exe，或从正在运行的程序里选择。"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
 
                 Repeater {
@@ -1005,11 +967,10 @@ Rectangle {
                                     spacing: 2
                                     Row {
                                         spacing: 8
-                                        Text {
+                                        TenderText {
+                                            role: "bodyMedium"
                                             text: modelData.name
                                             color: Expressive.contentLight
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.bodyMedium.size
                                             font.weight: 600
                                         }
                                         Rectangle {
@@ -1028,14 +989,13 @@ Rectangle {
                                             }
                                         }
                                     }
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         width: parent.width
                                         elide: Text.ElideMiddle
                                         text: modelData.kind === "package" ? "商店应用 · " + modelData.match
                                                                            : modelData.match
                                         color: Expressive.contentVariantLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
                                 }
 
@@ -1095,7 +1055,8 @@ Rectangle {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: modelData.hasFace
@@ -1104,8 +1065,6 @@ Rectangle {
                                         ? "人脸：使用主人脸自动解锁"
                                         : "人脸：未录入（仅 PIN 解锁）")
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                         }
                     }
@@ -1156,24 +1115,21 @@ Rectangle {
                 width: parent.width - 48
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "subtitle"
                     width: parent.width
                     text: page.modalTitle
                     wrapMode: Text.Wrap
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.subtitle.size
-                    font.weight: Expressive.type.subtitle.weight
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     visible: page.modalContext.length > 0 && page.modalMode === "pin"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: page.modalContext
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
 
                 // PIN prompt
@@ -1312,13 +1268,12 @@ Rectangle {
                             width: parent.width - 48 - 12
                             spacing: 6
 
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: pinBioIndicator.statusLine
                                 color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
 
                             Rectangle {
@@ -1332,13 +1287,12 @@ Rectangle {
                                 border.width: 1
                                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     id: pinBioRetryText
                                     anchors.centerIn: parent
                                     text: pinBioIndicator.mode === "fingerprint" ? "重试指纹" : "重试人脸"
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
 
                                 MouseArea {
@@ -1436,14 +1390,13 @@ Rectangle {
                                 radius: Expressive.shapeFull
                                 color: page.selectedQuestion === modelData
                                     ? App.accentColor : Expressive.surfaceContainerLowLight
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     id: ql
                                     anchors.centerIn: parent
                                     text: modelData
                                     color: page.selectedQuestion === modelData
                                         ? App.onAccentColor : Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -1477,13 +1430,12 @@ Rectangle {
                     visible: page.modalMode === "recoveryCode"
                     width: parent.width
                     spacing: 10
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "请立即保存这串恢复码。它只显示这一次，重新生成后旧码失效。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Rectangle {
                         width: parent.width
@@ -1507,13 +1459,12 @@ Rectangle {
                     visible: page.modalMode === "rulePin"
                     width: parent.width
                     spacing: 10
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "为「" + page.rulePinName + "」设置独立 PIN。设置后主 PIN 不能解锁它；留空并保存可清除独立 PIN。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                     InputField {
                         id: rulePinField
@@ -1558,20 +1509,20 @@ Rectangle {
                                                        : Expressive.surfaceContainerLowLight
                                 border.width: done || current ? 0 : 1
                                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     id: stageText
                                     anchors.centerIn: parent
                                     text: (parent.done ? "✓ " : "") + modelData
                                     color: parent.done || parent.current
                                         ? App.onAccentColor : Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
                             }
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
@@ -1584,19 +1535,16 @@ Rectangle {
                                 : "按提示分别保持正面、稍向左转、稍向右转")
                         color: Lock.faceState === "error" || Lock.faceState === "unavailable"
                             ? Expressive.error : Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                         visible: Lock.faceState === "done"
                         text: "人脸模板已加密保存在本机，不会保存照片。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Button {
@@ -1658,22 +1606,20 @@ Rectangle {
                                         y: 8
                                         width: parent.width - 24
                                         spacing: 1
-                                        Text {
+                                        TenderText {
+                                            role: "bodyMedium"
                                             width: parent.width
                                             elide: Text.ElideRight
                                             text: modelData.name
                                             color: Expressive.contentLight
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.bodyMedium.size
                                             font.weight: 500
                                         }
-                                        Text {
+                                        TenderText {
+                                            role: "caption"
                                             width: parent.width
                                             elide: Text.ElideMiddle
                                             text: modelData.path.length > 0 ? modelData.path : modelData.aumid
                                             color: Expressive.contentVariantLight
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.caption.size
                                         }
                                     }
                                     MouseArea {
@@ -1690,25 +1636,23 @@ Rectangle {
                                     }
                                 }
                             }
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 visible: page.filteredRunning().length === 0
                                 text: "没有匹配的运行中程序"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
                         }
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     wrapMode: Text.Wrap
                     visible: activeError().length > 0
                     text: activeError()
                     color: Expressive.error
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
                 Row {

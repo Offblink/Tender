@@ -95,15 +95,14 @@ Item {
 
         Repeater {
             model: root.weekNames
-            delegate: Text {
+            delegate: TenderText {
+                role: "labelMedium"
                 width: root.cellW
                 height: 22
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 text: modelData
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelMedium.size
             }
         }
     }
@@ -131,31 +130,30 @@ Item {
                     height: root.dayCircleSize
                     radius: Expressive.shapeFull
                     color: dayCell.cellData.today
-                        ? App.accentColor
+                        ? TenderTheme.accentColor
                         : (dayCell.cellData.selected
-                           ? Expressive.withAlpha(App.accentColor, 0.18)
+                           ? Expressive.withAlpha(TenderTheme.accentColor, 0.18)
                            : (cellMouse.containsMouse && !dayCell.cellData.disabled
                               ? Expressive.withAlpha(Expressive.content, 0.08)
                               : "transparent"))
                     border.width: dayCell.cellData.selected && !dayCell.cellData.today ? 1 : 0
-                    border.color: App.accentColor
+                    border.color: TenderTheme.accentColor
                     opacity: dayCell.cellData.disabled ? 0.35 : 1
 
                     Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                        ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.centerIn: dayCircle
                     text: dayCell.cellData.day
                     color: dayCell.cellData.today
-                        ? App.onAccentColor
-                        : (dayCell.cellData.selected ? App.accentColor : Expressive.content)
+                        ? TenderTheme.accentInk
+                        : (dayCell.cellData.selected ? TenderTheme.accentColor : Expressive.content)
                     opacity: dayCell.cellData.disabled
                         ? 0.3 : (dayCell.cellData.current ? 1.0 : 0.35)
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: (dayCell.cellData.today || dayCell.cellData.selected) ? 600 : 400
                 }
 

@@ -169,13 +169,11 @@ Window {
                                     font.family: "Segoe MDL2 Assets"
                                     font.pixelSize: 20
                                 }
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     text: modelData.label
                                     color: Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
-                                    font.weight: Expressive.type.labelMedium.weight
                                 }
                             }
 

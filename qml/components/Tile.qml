@@ -41,7 +41,7 @@ Item {
             if (!root.flipOnHover)
                 return
             if (hovered) {
-                if (App.reducedMotion)
+                if (TenderTheme.reducedMotion)
                     return
                 root.hoverFlipActive = true
                 hoverFlipHold.restart()
@@ -60,7 +60,7 @@ Item {
 
     Behavior on flipAngle {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Expressive.motion.flip
+            duration: TenderTheme.reducedMotion ? 1 : Expressive.motion.flip
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Expressive.curveMain
         }
@@ -71,11 +71,11 @@ Item {
         radius: root.tileSize === "small" ? Expressive.shapeLgInc : Expressive.shapeXl
         color: root.tileColor
         border.width: root.selected ? 2 : 0
-        border.color: App.accentColor
+        border.color: TenderTheme.accentColor
 
         Behavior on color {
             ColorAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveDefaultEffects
             }
         }
     }
@@ -89,7 +89,7 @@ Item {
         opacity: root.hovered && !mouse.pressed ? 1 : 0
         Behavior on opacity {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -141,16 +141,14 @@ Item {
             font.weight: root.tileSize === "large" ? Expressive.type.display.weight : Expressive.type.subtitle.weight
         }
 
-        Text {
+        TenderText {
+            role: "body"
             x: 12
             y: root.height - height - 12
             width: root.width - 24
             text: root.title
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.body.size
-            font.weight: Expressive.type.body.weight
         }
 
         Badge {
@@ -173,18 +171,17 @@ Item {
             angle: root.flipAngle - 180
         }
 
-        Text {
+        TenderText {
+            role: "subtitle"
             x: 12
             y: 12
             width: root.width - 24
             text: root.backTitle
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.subtitle.size
-            font.weight: Expressive.type.subtitle.weight
         }
-        Text {
+        TenderText {
+            role: "body"
             x: 12
             y: 16 + Expressive.type.subtitle.lineHeight
             width: root.width - 24
@@ -193,9 +190,6 @@ Item {
             wrapMode: Text.Wrap
             elide: Text.ElideRight
             color: root.foreground
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.body.size
-            font.weight: Expressive.type.body.weight
         }
     }
 
@@ -218,12 +212,12 @@ Item {
 
         Behavior on opacity {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
         Behavior on scale {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 180
                 easing.type: Easing.OutBack
@@ -302,7 +296,7 @@ Item {
     scale: mouse.dragActive ? 1.0 : (mouse.pressed ? 0.96 : (hovered ? 1.025 : 1.0))
     Behavior on scale {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
+            duration: TenderTheme.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
             easing.type: Easing.OutBack
             easing.overshoot: mouse.pressed ? 1.04 : 1.08
         }
@@ -312,7 +306,7 @@ Item {
         y: hovered && !mouse.pressed ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }

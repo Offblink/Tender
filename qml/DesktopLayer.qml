@@ -2367,24 +2367,22 @@ Window {
                 width: hoverTip.width - 24
                 spacing: 4
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     width: parent.width
                     text: win.hoverTitle
                     wrapMode: Text.Wrap
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: 500
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     text: win.hoverSizeLabel
                     wrapMode: Text.NoWrap
                     elide: Text.ElideRight
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
         }

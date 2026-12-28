@@ -102,13 +102,13 @@ Rectangle {
                             Behavior on y {
                                 enabled: !quickSlot.isDragging && quickArea.shiftAnim
                                 NumberAnimation {
-                                    duration: App.reducedMotion ? 1 : 200
+                                    duration: TenderTheme.reducedMotion ? 1 : 200
                                     easing.type: Easing.OutBack
                                     easing.overshoot: 1.04
                                 }
                             }
                             Behavior on scale {
-                                enabled: !App.reducedMotion
+                                enabled: !TenderTheme.reducedMotion
                                 NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                             }
 
@@ -116,14 +116,14 @@ Rectangle {
                                 anchors.fill: parent
                                 radius: Expressive.shapeFull
                                 color: quickSlot.current
-                                    ? Expressive.withAlpha(App.accentColor, 0.22)
+                                    ? Expressive.withAlpha(TenderTheme.accentColor, 0.22)
                                     : (qMouse.containsMouse
                                         ? Expressive.withAlpha(Expressive.content, 0.06)
                                         : "transparent")
                                 border.width: quickDrop.containsDrag ? 2 : 0
-                                border.color: App.accentColor
+                                border.color: TenderTheme.accentColor
                                 Behavior on color {
-                                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                 }
                             }
                             FileGlyph {
@@ -134,7 +134,8 @@ Rectangle {
                                 kind: quickSlot.item && quickSlot.item.iconKind
                                     ? quickSlot.item.iconKind : "folder"
                             }
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 anchors.left: parent.left
                                 anchors.leftMargin: 38
                                 anchors.right: parent.right
@@ -143,8 +144,6 @@ Rectangle {
                                 text: quickSlot.item && quickSlot.item.name ? quickSlot.item.name : ""
                                 elide: Text.ElideRight
                                 color: quickSlot.current ? Expressive.content : Expressive.contentVariant
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                                 font.weight: quickSlot.current ? 600 : 400
                             }
 

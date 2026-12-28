@@ -3,7 +3,7 @@ import Tender
 
 Item {
     id: root
-    property color color: App.accentColor
+    property color color: TenderTheme.accentColor
     property bool paused: false
 
     implicitWidth: 64

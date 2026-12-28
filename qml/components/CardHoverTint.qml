@@ -13,7 +13,7 @@ opacity: hovered ? 1 : 0
 
 Behavior on opacity {
     NumberAnimation {
-        duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+        duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
         easing.type: Easing.OutCubic
     }
 }

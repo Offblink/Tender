@@ -283,38 +283,30 @@ Rectangle {
 
             Column {
                 spacing: 2
-                Text {
+                TenderText {
+                    role: "caption"
                     text: "系统 CPU"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
-                    font.weight: Expressive.type.caption.weight
                 }
-                Text {
+                TenderText {
+                    role: "headline"
                     text: App.taskManagerCpu + "%"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.headline.size
-                    font.weight: Expressive.type.headline.weight
                 }
             }
 
             Column {
                 spacing: 4
-                Text {
+                TenderText {
+                    role: "caption"
                     text: "内存"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
-                    font.weight: Expressive.type.caption.weight
                 }
-                Text {
+                TenderText {
+                    role: "subtitle"
                     text: page.fmtMemory(App.taskManagerMemoryUsedMb) + " / "
                           + page.fmtMemory(App.taskManagerMemoryTotalMb)
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.subtitle.size
-                    font.weight: Expressive.type.subtitle.weight
                 }
                 ProgressBar {
                     width: 220
@@ -350,7 +342,8 @@ Rectangle {
                 onClicked: page.requestEnd()
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 width: Math.max(0, controls.width - searchBox.width - endButton.width - 24)
                 height: 48
                 verticalAlignment: Text.AlignVCenter
@@ -358,8 +351,6 @@ Rectangle {
                 text: App.taskManagerError
                 elide: Text.ElideRight
                 color: Expressive.error
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
         }
 
@@ -376,15 +367,13 @@ Rectangle {
                 width: parent.width - parent.cpuWidth - parent.memoryWidth
                 height: parent.height
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "名称"
                     color: page.sortKey === "name" ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
-                    font.weight: Expressive.type.caption.weight
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -399,14 +388,12 @@ Rectangle {
                 width: parent.cpuWidth
                 height: parent.height
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: "CPU"
                     color: page.sortKey === "cpu" ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
-                    font.weight: Expressive.type.caption.weight
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -421,15 +408,13 @@ Rectangle {
                 width: parent.memoryWidth
                 height: parent.height
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.right: parent.right
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "内存"
                     color: page.sortKey === "memory" ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
-                    font.weight: Expressive.type.caption.weight
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -540,24 +525,22 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         text: modelData.name
                         elide: Text.ElideRight
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                        font.weight: Expressive.type.bodyMedium.weight
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         text: "PID " + modelData.pid
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     id: cpuCell
                     width: tableHeader.cpuWidth
                     anchors.right: memCell.left
@@ -565,11 +548,10 @@ Rectangle {
                     horizontalAlignment: Text.AlignRight
                     text: Number(modelData.cpu).toFixed(1) + "%"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     id: memCell
                     width: tableHeader.memoryWidth - 16
                     anchors.right: parent.right
@@ -578,18 +560,15 @@ Rectangle {
                     horizontalAlignment: Text.AlignRight
                     text: page.fmtMemory(modelData.memoryMb)
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 anchors.centerIn: parent
                 visible: list.count === 0
                 text: page.query.length > 0 ? "没有匹配的进程" : "没有可显示的进程"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
         }
 

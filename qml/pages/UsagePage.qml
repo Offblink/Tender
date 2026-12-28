@@ -129,13 +129,12 @@ Rectangle {
                     anchors.fill: parent
                     anchors.margins: 20
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         x: 0
                         y: 0
                         text: "今日总时长"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Text {
@@ -148,7 +147,8 @@ Rectangle {
                         font.weight: 500
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         x: 0
                         anchors.bottom: parent.bottom
                         width: parent.width - 340
@@ -159,8 +159,6 @@ Rectangle {
                                  ? "当前：" + Usage.currentApp
                                  : "当前：无前台应用")
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Row {
@@ -179,12 +177,11 @@ Rectangle {
                             spacing: 8
                             anchors.verticalCenter: parent.verticalCenter
 
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "启用统计"
                                 color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
 
                             Toggle {
@@ -197,14 +194,13 @@ Rectangle {
             }
 
             // ----- 使用时段 -----
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: page.tab === "gantt" && Usage.todayApps.length === 0
                 width: col.width
                 horizontalAlignment: Text.AlignHCenter
                 text: "今日还没有使用记录"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             Rectangle {
@@ -226,22 +222,19 @@ Rectangle {
                     Row {
                         width: parent.width
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: "使用时段"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
 
                         Item { width: 12; height: 1 }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             anchors.verticalCenter: parent.verticalCenter
                             text: "横轴为 24 小时"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -255,11 +248,10 @@ Rectangle {
 
                         Repeater {
                             model: [0, 6, 12, 18, 24]
-                            delegate: Text {
+                            delegate: TenderText {
+                                role: "caption"
                                 text: String(modelData)
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                                 x: {
                                     if (modelData === 0)
                                         return axisItem.plotX
@@ -317,15 +309,14 @@ Rectangle {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 x: 26
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: ganttRow.nameW - 32
                                 text: ganttRow.displayName
                                 elide: Text.ElideRight
                                 color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
 
                             Item {
@@ -381,14 +372,13 @@ Rectangle {
             }
 
             // ----- 各应用 -----
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 visible: page.tab === "apps" && Usage.todayBreakdown.length === 0
                 width: col.width
                 horizontalAlignment: Text.AlignHCenter
                 text: "今日还没有使用记录"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             Rectangle {
@@ -456,25 +446,23 @@ Rectangle {
                                     }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     x: 26
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: parent.width - 26 - 140
                                     text: appRow.displayName
                                     elide: Text.ElideRight
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                     font.weight: 500
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: page.formatDuration(appRow.entry.seconds)
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
                             }
 
@@ -526,32 +514,29 @@ Rectangle {
                                 width: parent.width
                                 height: 24
 
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: page.weekLabel(dayCard.dayData.date)
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                     font.weight: 500
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: page.formatDuration(dayCard.dayData.seconds)
                                     color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 visible: !dayCard.dayData.top || dayCard.dayData.top.length === 0
                                 text: "无使用记录"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
 
                             Repeater {
@@ -599,24 +584,22 @@ Rectangle {
                                         }
                                     }
 
-                                    Text {
+                                    TenderText {
+                                        role: "bodyMedium"
                                         x: 26
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: parent.width - 26 - 100
                                         text: topRow.displayName
                                         elide: Text.ElideRight
                                         color: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
                                     }
 
-                                    Text {
+                                    TenderText {
+                                        role: "labelMedium"
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: page.formatDuration(topRow.topEntry.seconds)
                                         color: Expressive.contentVariantLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.labelMedium.size
                                     }
                                 }
                             }
@@ -639,13 +622,12 @@ Rectangle {
         border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.6)
         z: 200
 
-        Text {
+        TenderText {
+            role: "caption"
             id: tipLabel
             anchors.centerIn: parent
             text: page.tipText
             color: Expressive.contentLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

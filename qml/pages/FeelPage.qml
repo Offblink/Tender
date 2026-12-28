@@ -453,36 +453,6 @@ Rectangle {
         Feel[prop] = v
     }
 
-    component ChipButton: Rectangle {
-        id: chip
-        property string label: ""
-        property bool selected: false
-        signal clicked()
-        implicitWidth: chipLabel.implicitWidth + 24
-        implicitHeight: 30
-        radius: Expressive.shapeFull
-        color: chip.selected ? Expressive.secondaryContainer
-                             : (chipMouse.containsMouse ? Expressive.hover : Expressive.surfaceContainerHigh)
-        border.width: 1
-        border.color: chip.selected ? Expressive.primary : Expressive.withAlpha(Expressive.outlineVariant, 0.5)
-        Text {
-            id: chipLabel
-            anchors.centerIn: parent
-            text: chip.label
-            color: chip.selected ? Expressive.contentSecondaryContainer : Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
-            font.weight: chip.selected ? 600 : 400
-        }
-        MouseArea {
-            id: chipMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: chip.clicked()
-        }
-    }
-
     component FeelToolButton: Rectangle {
         id: tb
         property string icon: ""
@@ -598,12 +568,11 @@ Rectangle {
                 kind: sa.icon
                 color: sa.role === 1 ? App.onAccentColor : Expressive.content
             }
-            Text {
+            TenderText {
+                role: "labelLarge"
                 anchors.verticalCenter: parent.verticalCenter
                 text: sa.text
                 color: sa.role === 1 ? App.onAccentColor : Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelLarge.size
                 font.weight: 600
             }
         }
@@ -613,306 +582,6 @@ Rectangle {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: sa.clicked()
-        }
-    }
-
-    component FeelSlider: Item {
-        id: sl
-        property real value: 0
-        property bool dragging: false
-        property real dragValue: 0
-        property var marks: []
-        signal scrubStarted(real frac)
-        signal scrubMoved(real frac)
-        signal scrubFinished(real frac)
-        signal hovered(real frac)
-        signal hoverExited()
-
-        function fracAt(px) {
-            return Math.max(0, Math.min(1, px / Math.max(1, width)))
-        }
-
-        readonly property real shown: sl.dragging ? sl.dragValue : Math.max(0, Math.min(1, sl.value))
-
-        Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width
-            height: 4
-            radius: 2
-            color: Expressive.surfaceContainerHighest
-            Rectangle {
-                width: parent.width * sl.shown
-                height: parent.height
-                radius: 2
-                color: App.accentColor
-            }
-        }
-        Repeater {
-            model: sl.marks
-            delegate: Rectangle {
-                width: 2
-                height: 9
-                radius: 1
-                color: App.accentColor
-                opacity: 0.9
-                anchors.verticalCenter: parent.verticalCenter
-                x: Math.max(0, Math.min(1, Number(modelData))) * (sl.width - width)
-            }
-        }
-        Rectangle {
-            width: 12
-            height: 12
-            radius: 6
-            color: App.accentColor
-            anchors.verticalCenter: parent.verticalCenter
-            x: sl.shown * (sl.width - width)
-        }
-        MouseArea {
-            anchors.fill: parent
-            anchors.topMargin: -8
-            anchors.bottomMargin: -8
-            acceptedButtons: Qt.LeftButton
-            hoverEnabled: true
-            onPressed: (mouse) => {
-                sl.dragging = true
-                sl.dragValue = sl.fracAt(mouse.x)
-                sl.scrubStarted(sl.dragValue)
-            }
-            onPositionChanged: (mouse) => {
-                if (sl.dragging) {
-                    sl.dragValue = sl.fracAt(mouse.x)
-                    sl.scrubMoved(sl.dragValue)
-                    return
-                }
-                sl.hovered(sl.fracAt(mouse.x))
-            }
-            onReleased: (mouse) => {
-                if (!sl.dragging)
-                    return
-                var f = sl.fracAt(mouse.x)
-                sl.dragValue = f
-                sl.dragging = false
-                sl.scrubFinished(f)
-            }
-            onExited: sl.hoverExited()
-            onCanceled: {
-                sl.dragging = false
-            }
-        }
-    }
-
-    component KeyCap: Rectangle {
-        id: keycap
-        property string label: ""
-        property bool clickable: false
-        signal clicked()
-        implicitWidth: keyLabel.implicitWidth + 18
-        implicitHeight: 26
-        radius: 8
-        color: keyMouse.containsMouse && clickable ? Expressive.secondaryContainer : Expressive.surfaceContainerHigh
-        border.width: 1
-        border.color: clickable && keyMouse.containsMouse ? Expressive.primary
-                                                          : Expressive.withAlpha(Expressive.outlineVariant, 0.55)
-        Text {
-            id: keyLabel
-            anchors.centerIn: parent
-            text: parent.label
-            color: Expressive.content
-            font.family: "Consolas"
-            font.pixelSize: 12
-            font.weight: 600
-        }
-        MouseArea {
-            id: keyMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: clickable
-            cursorShape: clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: keycap.clicked()
-        }
-    }
-
-    component Breadcrumb: Item {
-        id: bc
-        property string path: ""
-        property var segments: []
-        property var shown: []
-        property bool truncated: false
-
-        function buildSegments(p) {
-            var out = []
-            if (!p)
-                return out
-            var s = p.replace(/\//g, "\\")
-            var start = 0
-            var acc = ""
-            if (/^[A-Za-z]:/.test(s)) {
-                acc = s.substring(0, 2) + "\\"
-                out.push({ label: s.substring(0, 2), path: acc })
-                start = 3
-            }
-            var parts = s.substring(start).split("\\")
-            for (var i = 0; i < parts.length; ++i) {
-                if (!parts[i])
-                    continue
-                if (acc.length > 0 && acc.charAt(acc.length - 1) !== "\\")
-                    acc += "\\"
-                acc += parts[i]
-                out.push({ label: parts[i], path: acc })
-            }
-            return out
-        }
-
-        function textWidth(t) {
-            measure.text = t
-            return measure.advanceWidth
-        }
-
-        function recompute() {
-            var segs = buildSegments(path)
-            segments = segs
-            if (segs.length === 0) {
-                shown = []
-                truncated = false
-                return
-            }
-            var avail = Math.max(0, width - 6)
-            var total = 0
-            for (var i = 0; i < segs.length; ++i)
-                total += textWidth(segs[i].label) + 26
-            if (total <= avail) {
-                shown = segs
-                truncated = false
-                return
-            }
-            var out = []
-            var used = textWidth("…") + 30
-            for (var j = segs.length - 1; j >= 0; --j) {
-                var w = textWidth(segs[j].label) + 26
-                if (used + w > avail && out.length > 0)
-                    break
-                out.unshift(segs[j])
-                used += w
-            }
-            shown = out
-            truncated = out.length < segs.length
-        }
-
-        onPathChanged: recompute()
-        onWidthChanged: recompute()
-
-        TextMetrics {
-            id: measure
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-        }
-
-        Row {
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
-            spacing: 2
-
-            Rectangle {
-                visible: bc.truncated
-                width: 26
-                height: 28
-                radius: Expressive.shapeMd
-                color: "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: "…"
-                    color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                }
-            }
-
-            Repeater {
-                model: bc.shown
-                delegate: Row {
-                    spacing: 2
-
-                    Rectangle {
-                        height: 28
-                        width: segLabel.implicitWidth + 16
-                        radius: Expressive.shapeMd
-                        color: segMouse.containsMouse ? Expressive.hover : "transparent"
-
-                        Text {
-                            id: segLabel
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            color: index === bc.shown.length - 1 ? Expressive.content : Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            font.weight: index === bc.shown.length - 1 ? 600 : 400
-                        }
-                        MouseArea {
-                            id: segMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Feel.navigateLibrary(modelData.path)
-                        }
-                    }
-                    Text {
-                        visible: index < bc.shown.length - 1
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "›"
-                        color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
-                    }
-                }
-            }
-        }
-    }
-
-    component StageEmptyState: Column {
-        id: emptyRoot
-        property string title: ""
-        property string subtitle: ""
-        property string primaryText: "打开文件"
-        property string secondaryText: "打开文件夹"
-        property string primaryIcon: "openFile"
-        property string secondaryIcon: "openFolder"
-        signal primaryClicked()
-        signal secondaryClicked()
-        spacing: 14
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: emptyRoot.title
-            color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.subtitle.size
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: emptyRoot.subtitle.length > 0
-            width: Math.min(implicitWidth, emptyRoot.parent ? emptyRoot.parent.width - 48 : implicitWidth)
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: emptyRoot.subtitle
-            color: Expressive.contentVariant
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-        }
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 10
-            StageAction {
-                text: emptyRoot.primaryText
-                icon: emptyRoot.primaryIcon
-                role: 1
-                onClicked: emptyRoot.primaryClicked()
-            }
-            StageAction {
-                text: emptyRoot.secondaryText
-                icon: emptyRoot.secondaryIcon
-                role: 0
-                onClicked: emptyRoot.secondaryClicked()
-            }
         }
     }
 
@@ -1118,7 +787,8 @@ Rectangle {
             width: 220
             height: 34
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 id: titleText
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter
@@ -1127,8 +797,6 @@ Rectangle {
                 elide: Text.ElideRight
                 text: Feel.fileName.length > 0 ? Feel.fileName : "未打开文件"
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
                 font.weight: 500
 
                 MouseArea {
@@ -1221,13 +889,12 @@ Rectangle {
                         Behavior on color {
                             ColorAnimation { duration: App.reducedMotion ? 1 : 160 }
                         }
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             id: tabLabel
                             anchors.centerIn: parent
                             text: modelData.label
                             color: parent.selected ? Expressive.contentSecondaryContainer : Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                             font.weight: parent.selected ? 600 : 400
                         }
                         MouseArea {
@@ -1437,12 +1104,11 @@ Rectangle {
                     height: 30
                     radius: Expressive.shapeFull
                     color: Expressive.surfaceContainerHigh
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         anchors.centerIn: parent
                         text: Math.round(Feel.zoom * 100) + "%"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                         font.weight: 600
                     }
                 }
@@ -1468,8 +1134,8 @@ Rectangle {
                                              : (imageBar.visible ? imageBar.top : parent.bottom)
             clip: true
 
-            // Empty state (shared StageEmptyState component)
-            StageEmptyState {
+            // Empty state (shared EmptyState component)
+            EmptyState {
                 visible: Feel.filePath.length === 0 && !Feel.loading
                 anchors.centerIn: parent
                 title: Feel.folderPath.length > 0 ? "此文件夹没有可播放的项目" : "未打开文件"
@@ -1598,21 +1264,19 @@ Rectangle {
                         color: Expressive.primary
                         font.pixelSize: 72
                     }
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: Feel.fileName
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: (Feel.playing ? "播放中" : "已暂停") + " · "
                               + (Feel.mediaMuted ? "静音" : ("音量 " + Feel.mediaVolume + "%"))
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
             }
@@ -1742,13 +1406,12 @@ Rectangle {
                 color: Expressive.surfaceContainerHighest
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.error, 0.5)
-                Text {
+                TenderText {
+                    role: "labelMedium"
                     id: errorText
                     anchors.centerIn: parent
                     text: Feel.error
                     color: Expressive.error
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelMedium.size
                 }
             }
         }
@@ -1782,12 +1445,11 @@ Rectangle {
                     enabled: Feel.playlist.length > 1
                     onClicked: Feel.previous()
                 }
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     anchors.verticalCenter: parent.verticalCenter
                     text: Feel.currentLabel.length > 0 ? Feel.currentLabel : "0 / 0"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
                     font.weight: 600
                 }
                 FeelToolButton {
@@ -1843,7 +1505,7 @@ Rectangle {
                         font.family: "Consolas"
                         font.pixelSize: 12
                     }
-                    FeelSlider {
+                    ScrubSlider {
                         id: progressSlider
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.max(80, parent.width - 58 - 58 - 20)
@@ -2107,7 +1769,7 @@ Rectangle {
                     Item {
                         width: 100
                         height: 32
-                        FeelSlider {
+                        ScrubSlider {
                             anchors.verticalCenter: parent.verticalCenter
                             x: 8
                             width: parent.width - 16
@@ -2194,14 +1856,13 @@ Rectangle {
                             color: page.drawerTab === modelData.id
                                    ? Expressive.secondaryContainer
                                    : (drawerTabMouse.containsMouse ? Expressive.hover : "transparent")
-                            Text {
+                            TenderText {
+                                role: "labelMedium"
                                 id: tabText
                                 anchors.centerIn: parent
                                 text: modelData.label
                                 color: page.drawerTab === modelData.id
                                        ? Expressive.contentSecondaryContainer : Expressive.contentVariant
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
                                 font.weight: page.drawerTab === modelData.id ? 600 : 400
                             }
                             MouseArea {
@@ -2226,14 +1887,13 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     visible: page.drawerTab === "playlist"
                     width: parent.width
                     elide: Text.ElideMiddle
                     text: Feel.folderPath.length > 0 ? Feel.folderPath : "未打开文件夹"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
                 ListView {
@@ -2273,15 +1933,14 @@ Rectangle {
                                 color: Expressive.contentSecondaryContainer
                                 font.pixelSize: 12
                             }
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 34
                                 elide: Text.ElideRight
                                 text: modelData.name
                                 color: index === Feel.currentIndex
                                        ? Expressive.contentSecondaryContainer : Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                                 font.weight: index === Feel.currentIndex ? 700 : 400
                             }
                         }
@@ -2327,14 +1986,13 @@ Rectangle {
                                 font.family: "Consolas"
                                 font.pixelSize: 12
                             }
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 54 - 34
                                 elide: Text.ElideRight
                                 text: modelData.label.length > 0 ? modelData.label : "书签"
                                 color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
                         }
                         MouseArea {
@@ -2368,15 +2026,14 @@ Rectangle {
                         }
                     }
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     visible: page.drawerTab === "bookmarks" && Feel.bookmarks.length === 0
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     topPadding: 14
                     text: "暂无书签（按 B 添加）"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
 
                 Column {
@@ -2520,14 +2177,14 @@ Rectangle {
                     width: Math.max(0, parent.width - 88)
                     height: 32
                     path: Feel.libraryPath
+                    onNavigate: (p) => Feel.navigateLibrary(p)
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     visible: Feel.libraryPath.length === 0
                     anchors.verticalCenter: parent.verticalCenter
                     text: "未打开文件夹"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
             }
 
@@ -2543,12 +2200,11 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 10
 
-                    Text {
+                    TenderText {
+                        role: "labelLarge"
                         anchors.verticalCenter: parent.verticalCenter
                         text: "已选 " + Feel.selectedCount + " 项"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
                         font.weight: 600
                     }
                     Rectangle {
@@ -2607,7 +2263,7 @@ Rectangle {
                             { id: "audio", label: "音频" },
                             { id: "favorite", label: "收藏" }
                         ]
-                        delegate: ChipButton {
+                        delegate: Chip {
                             label: modelData.label
                             selected: Feel.filterKind === modelData.id
                             onClicked: Feel.filterKind = modelData.id
@@ -2730,15 +2386,14 @@ Rectangle {
                                         color: modelData.id === Feel.sortMode
                                                ? Expressive.secondaryContainer
                                                : (sortOptMouse.containsMouse ? Expressive.hover : "transparent")
-                                        Text {
+                                        TenderText {
+                                            role: "bodyMedium"
                                             anchors.left: parent.left
                                             anchors.leftMargin: 12
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: modelData.label
                                             color: modelData.id === Feel.sortMode
                                                    ? Expressive.contentSecondaryContainer : Expressive.content
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.bodyMedium.size
                                             font.weight: modelData.id === Feel.sortMode ? 600 : 400
                                         }
                                         MouseArea {
@@ -2780,15 +2435,14 @@ Rectangle {
                                         color: modelData === Feel.filterExtension
                                                ? Expressive.secondaryContainer
                                                : (extOptMouse.containsMouse ? Expressive.hover : "transparent")
-                                        Text {
+                                        TenderText {
+                                            role: "bodyMedium"
                                             anchors.left: parent.left
                                             anchors.leftMargin: 12
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: modelData === "" ? "全部扩展名" : modelData.toUpperCase()
                                             color: modelData === Feel.filterExtension
                                                    ? Expressive.contentSecondaryContainer : Expressive.content
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.bodyMedium.size
                                             font.weight: modelData === Feel.filterExtension ? 600 : 400
                                         }
                                         MouseArea {
@@ -2820,7 +2474,8 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 visible: Feel.libraryPath.length > 0
                 text: {
                     var parts = []
@@ -2834,8 +2489,6 @@ Rectangle {
                     return parts.join(" · ")
                 }
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
 
@@ -2986,12 +2639,11 @@ Rectangle {
                                 color: Expressive.primary
                                 font.pixelSize: 30
                             }
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: modelData.kind === "video" ? "视频" : "音频"
                                 color: Expressive.contentVariant
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                         }
                     }
@@ -3006,7 +2658,8 @@ Rectangle {
                         anchors.topMargin: 8
                         anchors.bottomMargin: 8
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             visible: page.renamingPath !== modelData.path
                             anchors.fill: parent
                             text: modelData.name
@@ -3017,8 +2670,6 @@ Rectangle {
                             verticalAlignment: Text.AlignTop
                             color: cardCell.isCurrent
                                    ? Expressive.contentSecondaryContainer : Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: cardCell.isCurrent ? 600 : 400
                         }
 
@@ -3251,8 +2902,8 @@ Rectangle {
             }
         }
 
-        // Empty state: same StageEmptyState design as the play section.
-        StageEmptyState {
+        // Empty state: same EmptyState design as the play section.
+        EmptyState {
             visible: Feel.libraryItems.length === 0
             anchors.horizontalCenter: libraryGrid.horizontalCenter
             anchors.verticalCenter: libraryGrid.verticalCenter
@@ -3372,41 +3023,37 @@ Rectangle {
                 width: parent.width - 96
                 spacing: 20
 
-                Text {
+                TenderText {
+                    role: "title"
                     text: "设置"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.title.size
                     font.weight: 500
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "播放"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 200
                         text: "跳转步长（秒）"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Button { text: "−"; buttonRole: 0; implicitWidth: 36; onClicked: page.cycleInt("seekStepSec", 1, 30, -1) }
-                    Text {
+                    TenderText {
+                        role: "body"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 36
                         horizontalAlignment: Text.AlignHCenter
                         text: "" + Feel.seekStepSec
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 600
                     }
                     Button { text: "+"; buttonRole: 0; implicitWidth: 36; onClicked: page.cycleInt("seekStepSec", 1, 30, 1) }
@@ -3414,23 +3061,21 @@ Rectangle {
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 200
                         text: "音量步长（%）"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Button { text: "−"; buttonRole: 0; implicitWidth: 36; onClicked: page.cycleInt("volumeStepPct", 1, 25, -1) }
-                    Text {
+                    TenderText {
+                        role: "body"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 36
                         horizontalAlignment: Text.AlignHCenter
                         text: "" + Feel.volumeStepPct
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 600
                     }
                     Button { text: "+"; buttonRole: 0; implicitWidth: 36; onClicked: page.cycleInt("volumeStepPct", 1, 25, 1) }
@@ -3438,11 +3083,10 @@ Rectangle {
 
                 Column {
                     spacing: 8
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         text: "默认播放模式"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Row {
                         spacing: 8
@@ -3453,7 +3097,7 @@ Rectangle {
                                 { id: "one", label: "单曲循环" },
                                 { id: "shuffle", label: "随机播放" }
                             ]
-                            delegate: ChipButton {
+                            delegate: Chip {
                                 label: modelData.label
                                 selected: Feel.playMode === modelData.id
                                 onClicked: Feel.playMode = modelData.id
@@ -3462,23 +3106,21 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "资料库"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 240
                         text: "图片搜索（OCR）"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Toggle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -3487,23 +3129,21 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "文件"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 240
                         text: "直接删除（跳过确认）"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Toggle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -3512,23 +3152,21 @@ Rectangle {
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "媒体文件接管"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
 
                 Row {
                     spacing: 12
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.verticalCenter: parent.verticalCenter
                         width: 240
                         text: "接管媒体文件打开（双击用 Feel 打开）"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                     Toggle {
                         anchors.verticalCenter: parent.verticalCenter
@@ -3545,22 +3183,20 @@ Rectangle {
                         enabled: App.feelTakeoverEnabled
                         onClicked: App.restoreFeelTakeover()
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.verticalCenter: parent.verticalCenter
                         text: "状态：" + (App.feelTakeoverStatus === "ok" ? "已接管"
                                : (App.feelTakeoverStatus === "repaired" ? "已接管（已修复）"
                                : (App.feelTakeoverStatus === "failed" ? "未生效" : "未启用")))
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "日志"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
 
@@ -3576,12 +3212,11 @@ Rectangle {
                         buttonRole: 0
                         onClicked: Feel.openLogDir()
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.verticalCenter: parent.verticalCenter
                         text: Feel.logFilePath()
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                         elide: Text.ElideMiddle
                         width: Math.min(360, settingsCol.width - 260)
                     }
@@ -3629,11 +3264,10 @@ Rectangle {
                 width: parent.width - 96
                 spacing: 14
 
-                Text {
+                TenderText {
+                    role: "title"
                     text: "帮助与快捷键"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.title.size
                     font.weight: 500
                 }
 
@@ -3646,11 +3280,10 @@ Rectangle {
                         spacing: 8
                         topPadding: 6
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: groupCol.groupName
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
                             font.weight: 500
                         }
 
@@ -3674,32 +3307,29 @@ Rectangle {
                                         page.captureActionLabel = modelData.label
                                     }
                                 }
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label + (modelData.implemented ? "" : "（即将接入）")
                                     color: modelData.implemented ? Expressive.content : Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
                             }
                         }
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "鼠标与触摸板"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 500
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "滚轮缩放 · 按住拖拽平移 · 音量图标滚轮调音量 · 进度条悬停预览 · 长按 ←/→ 临时变速 · 资料库卡片右键菜单"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     lineHeight: 1.25
                 }
             }
@@ -3831,13 +3461,12 @@ Rectangle {
         border.width: 1
         border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.55)
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: toastTextItem
             anchors.centerIn: parent
             text: page.toastText
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
     }
 
@@ -3865,12 +3494,11 @@ Rectangle {
                 kind: (Feel.mediaMuted || Feel.mediaVolume === 0) ? "muted" : "volume"
                 color: Expressive.content
             }
-            Text {
+            TenderText {
+                role: "titleMedium"
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.osdText
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
                 font.weight: 500
             }
         }
@@ -3905,11 +3533,10 @@ Rectangle {
                 anchors.margins: 24
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: "添加书签"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 600
                 }
                 Text {
@@ -3951,15 +3578,14 @@ Rectangle {
                             }
                         }
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         anchors.left: parent.left
                         anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
                         visible: bmInput.text.length === 0
                         text: "内容（可选）"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
                 Row {
@@ -4027,20 +3653,18 @@ Rectangle {
             Column {
                 anchors.centerIn: parent
                 spacing: 8
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "为「" + page.captureActionLabel + "」设置快捷键"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 600
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "按下新的按键组合（Esc 取消）"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
             }
         }
@@ -4075,30 +3699,27 @@ Rectangle {
                 anchors.margins: 24
                 spacing: 12
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     text: page.pendingDeletePaths.length > 1
                           ? ("删除 " + page.pendingDeletePaths.length + " 个项目？")
                           : "删除文件？"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
                     font.weight: 600
                 }
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     width: parent.width
                     elide: Text.ElideMiddle
                     text: page.pendingDeleteName
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "文件将移动到回收站。"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
                 Item { width: 1; height: 6 }
                 Row {

@@ -5,111 +5,6 @@ Rectangle {
     id: page
     color: Expressive.paper
 
-    component ToggleRow: Item {
-        id: row
-        property string label
-        property bool checked
-        readonly property bool hovered: rowHover.hovered
-        signal toggled(bool checked)
-
-        width: parent ? parent.width : 0
-        height: 60
-
-        HoverHandler {
-            id: rowHover
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            radius: Expressive.shapeLg
-            color: row.hovered
-                ? Expressive.surfaceContainerHighLight
-                : Expressive.surfaceContainerLowLight
-            border.width: 1
-            border.color: row.hovered
-                ? Expressive.withAlpha(App.accentColor, 0.5)
-                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-            Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-            }
-            Behavior on border.color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-            }
-        }
-
-        Text {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 96
-            text: row.label
-            wrapMode: Text.Wrap
-            color: Expressive.contentLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-            font.weight: Expressive.type.bodyMedium.weight
-        }
-
-        Toggle {
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: parent.verticalCenter
-            checked: row.checked
-            onToggled: (c) => row.toggled(c)
-        }
-    }
-
-    component DirRow: Rectangle {
-        id: dirRow
-        property string label: ""
-        property string value: ""
-        property string placeholder: ""
-        signal browse()
-
-        width: parent ? parent.width : 0
-        height: 64
-        radius: Expressive.shapeLg
-        color: Expressive.surfaceContainerLowLight
-        border.width: 1
-        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-        Column {
-            anchors.left: parent.left
-            anchors.leftMargin: 16
-            anchors.right: browseButton.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
-            Text {
-                text: dirRow.label
-                color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
-                font.weight: Expressive.type.bodyMedium.weight
-            }
-            Text {
-                width: parent.width
-                text: dirRow.value.length > 0 ? dirRow.value : dirRow.placeholder
-                color: dirRow.value.length > 0 ? Expressive.contentVariantLight
-                                                : Expressive.withAlpha(Expressive.contentVariantLight, 0.7)
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
-                elide: Text.ElideMiddle
-            }
-        }
-
-        Button {
-            id: browseButton
-            anchors.right: parent.right
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            text: "选择…"
-            buttonRole: 2
-            onClicked: dirRow.browse()
-        }
-    }
-
     property real savedScrollY: App.settingsScrollY
     property bool scrollRestored: false
     property bool leavingSettings: false
@@ -176,12 +71,10 @@ Rectangle {
 
             Item { width: 1; height: 8 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "主题"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
             Row {
@@ -201,23 +94,20 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 text: "当前：" + (App.darkTheme ? "深色" : "浅色")
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 8 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "强调色"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
             Flow {
@@ -276,15 +166,14 @@ Rectangle {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             x: 0
                             y: 54
                             width: 72
                             horizontalAlignment: Text.AlignHCenter
                             text: modelData.name
                             color: swatch.hovered ? Expressive.contentLight : Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                             font.weight: swatch.hovered ? 600 : 400
 
                             Behavior on color {
@@ -305,25 +194,23 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "外观与行为"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "减少动效"
                 checked: App.reducedMotion
                 onToggled: (c) => App.setReducedMotion(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "启动应用后收起开始屏幕"
                 checked: App.closeOnLaunch
                 onToggled: (c) => App.setCloseOnLaunch(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "开机自启"
                 checked: App.autostart
                 onToggled: (c) => App.setAutostart(c)
@@ -331,37 +218,33 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "通知"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管系统通知"
                 checked: App.notifyTakeover
                 onToggled: (c) => App.setNotifyTakeover(c)
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 visible: App.notifyBusy || App.notifyError.length > 0
                 wrapMode: Text.Wrap
                 text: App.notifyBusy ? "正在请求通知访问权限…" : App.notifyError
                 color: App.notifyError.length > 0 ? Expressive.error : Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "由 Tender 显示通知卡片，Win+N 可打开通知历史。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Button {
@@ -369,19 +252,18 @@ Rectangle {
                 onClicked: App.showTestNotification()
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "通知铃声"
                 checked: App.soundEnabled
                 onToggled: (c) => App.setSoundEnabled(c)
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "提醒、文件传输完成与截屏/录屏保存使用各自专属铃声（截屏失败为低沉提示音）。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Row {
@@ -406,15 +288,13 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "电池"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管低电量提示"
                 checked: App.batteryTakeover
                 onToggled: (c) => App.setBatteryTakeover(c)
@@ -428,15 +308,13 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "低电量提示下限"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                    font.weight: Expressive.type.bodyMedium.weight
                 }
 
                 Row {
@@ -450,15 +328,14 @@ Rectangle {
                         enabled: App.batteryLowThreshold > App.batteryLowThresholdMin
                         onClicked: App.setBatteryLowThreshold(App.batteryLowThreshold - 1)
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: 56
                         height: 40
                         verticalAlignment: Text.AlignVCenter
                         horizontalAlignment: Text.AlignHCenter
                         text: App.batteryLowThreshold + "%"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                         font.weight: 600
                     }
                     Button {
@@ -469,33 +346,30 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "当前状态：" + (Status.batteryPresent ? Status.batteryStatus
                                                             : "未检测到电池（接入电池后生效）")
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 visible: App.batteryAlertError.length > 0
                 wrapMode: Text.Wrap
                 text: App.batteryAlertError
                 color: Expressive.error
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "电量降到下限时由 Tender 弹出提醒卡片并播放提示音。接管期间会关闭 Windows 的低电量通知（关键电量提醒与自动休眠保持不变），退出 Tender 或关闭此开关后恢复。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Button {
@@ -505,70 +379,68 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "热键与切换器"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "Win 键打开开始屏幕"
                 checked: App.hotkeyStartEnabled
                 onToggled: (c) => App.setHotkeyStartEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+C 打开 charms"
                 checked: App.hotkeyCharmsEnabled
                 onToggled: (c) => App.setHotkeyCharmsEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+N 打开通知历史"
                 checked: App.hotkeyNotificationsEnabled
                 onToggled: (c) => App.setHotkeyNotificationsEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+S 打开设置"
                 checked: App.hotkeySettingsEnabled
                 onToggled: (c) => App.setHotkeySettingsEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+R 打开 Tender 运行框"
                 checked: App.hotkeyRunEnabled
                 onToggled: (c) => App.setHotkeyRunEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+T 打开 Tender 任务管理器"
                 checked: App.hotkeyTaskMgrEnabled
                 onToggled: (c) => App.setHotkeyTaskMgrEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+E 打开 Tender 文件窗口"
                 checked: App.hotkeyExplorerEnabled
                 onToggled: (c) => App.setHotkeyExplorerEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "Win+V 打开 Tender 剪贴板历史"
                 checked: App.hotkeyClipboardEnabled
                 onToggled: (c) => App.setHotkeyClipboardEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "接管音量 / 静音键"
                 checked: App.mediaKeysEnabled
                 onToggled: (c) => App.setMediaKeysEnabled(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "接管 Alt+Tab 切换器"
                 checked: App.switcherAltTabEnabled
                 onToggled: (c) => App.setSwitcherAltTab(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "接管 Win+Tab 切换器"
                 checked: App.switcherWinTabEnabled
                 onToggled: (c) => App.setSwitcherWinTab(c)
             }
-            ToggleRow {
+            SettingRow {
                 label: "切换器显示实时缩略图"
                 checked: App.switcherThumbnailsEnabled
                 onToggled: (c) => App.setSwitcherThumbnails(c)
@@ -576,21 +448,19 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "语音输入"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管 Win+H 语音输入（本地离线识别，首次使用下载约 300 MB 模型）"
                 checked: Voice.winHijackEnabled
                 onToggled: (c) => Voice.setWinHijackEnabled(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "自动添加逗号和句号"
                 checked: Voice.autoPunctuationEnabled
                 onToggled: (c) => Voice.setAutoPunctuationEnabled(c)
@@ -630,28 +500,26 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "截屏与录屏"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管 PrtSc 截屏（Alt+PrtSc 截取窗口）"
                 checked: App.capturePrtscEnabled
                 onToggled: (c) => App.setCapturePrtscEnabled(c)
             }
 
-            DirRow {
+            PathRow {
                 label: "默认截图目录"
                 value: App.captureScreenshotDir
                 placeholder: "图片\\Screenshots"
                 onBrowse: App.pickCaptureDir("screenshot")
             }
 
-            DirRow {
+            PathRow {
                 label: "默认录屏目录"
                 value: App.captureRecordDir
                 placeholder: "视频\\Captures"
@@ -666,15 +534,13 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "录制帧率"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                    font.weight: Expressive.type.bodyMedium.weight
                 }
 
                 Row {
@@ -703,15 +569,13 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "OCR 语言"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                    font.weight: Expressive.type.bodyMedium.weight
                 }
 
                 Row {
@@ -735,35 +599,31 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "PrtSc 打开截屏/录屏/OCR/滚动截屏遮罩（Alt+PrtSc 截取窗口）；Win+PrtSc、Win+Shift+S 保持系统原生。录屏选区确认后先 3 秒倒计时再开始，倒计时不计入视频；录屏中仍可截屏或 OCR。滚动截屏自动滚动窗口并拼接长图（仅向下，最多 25 屏 / 16000 px，可随时停止）。OCR 仅本机处理，只支持印刷体，不保留表格结构；系统缺少语言包时无法识别对应语言。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "任务栏"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 text: "提示：在开始屏幕或搜索结果中右键应用可固定/取消固定到任务栏。"
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "使用替代任务栏"
                 checked: App.taskbarMode === "metro"
                 onToggled: (c) => {
@@ -778,57 +638,53 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "文件管理器"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "显示隐藏文件"
                 checked: App.fileManagerShowHidden
                 onToggled: (c) => App.setFileManagerShowHidden(c)
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "文件窗口会列出隐藏文件。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管文件夹打开"
                 checked: App.folderHandlerEnabled
                 onToggled: (c) => App.setFolderHandlerEnabled(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "重定向资源管理器窗口到 Tender"
                 checked: App.redirectWindowsEnabled
                 onToggled: (c) => App.setRedirectWindowsEnabled(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管其他应用的文件选择器"
                 checked: App.takeoverFileDialogsEnabled
                 onToggled: (c) => App.setTakeoverFileDialogsEnabled(c)
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "默认关闭。开启后，其他应用打开文件或选择文件夹时用 Tender 选择器覆盖原对话框；关闭后立即恢复系统原生选择器。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "自动修复入口关联"
                 checked: App.selfHealEnabled
                 onToggled: (c) => App.setSelfHealEnabled(c)
@@ -849,23 +705,21 @@ Rectangle {
                     anchors.rightMargin: 228
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         text: "入口关联状态：" + (App.assocStatus === "ok" ? "已生效"
                             : App.assocStatus === "repaired" ? "已自动修复"
                             : App.assocStatus === "failed" ? "未生效 / 应用失败"
                             : App.assocStatus === "fallback" ? "已回落（仅窗口重定向）"
                             : "未启用")
                         color: App.assocStatus === "failed" ? Expressive.error : Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "仅影响当前用户；关闭开关或「恢复原生」即还原。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
 
@@ -887,38 +741,35 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "由 Tender 接管文件夹打开；窗口重定向会拦截新开的资源管理器窗口。「用资源管理器打开」不会被拦截。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "桌面图标"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管桌面图标（Tender 桌面图标层）"
                 checked: App.desktopIconsEnabled
                 onToggled: (c) => App.setDesktopIconsEnabled(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "自动排列图标"
                 checked: App.desktopIconsAutoArrange
                 onToggled: (c) => App.setDesktopIconsAutoArrange(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "桌面翻页"
                 checked: App.desktopIconsPagingEnabled
                 onToggled: (c) => App.setDesktopIconsPagingEnabled(c)
@@ -932,7 +783,8 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.right: parent.right
@@ -944,8 +796,6 @@ Rectangle {
                         : "未启用")
                     elide: Text.ElideRight
                     color: App.desktopIconsStatus === "unsupported" ? Expressive.error : Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                 }
 
                 Button {
@@ -962,12 +812,10 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "扩展工具"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
             // Sub-options: dynamic wallpaper (Dyn).
@@ -1001,20 +849,18 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 72
                     spacing: 2
-                    Text {
+                    TenderText {
+                        role: "body"
                         text: "壁纸"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         text: Wallpaper.active ? "正在桌面显示 · " + Wallpaper.statusText : "允许动态壁纸（GIF 动图）与静态图片，图标照常显示"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
                 Text {
@@ -1080,22 +926,20 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 72
                     spacing: 2
-                    Text {
+                    TenderText {
+                        role: "body"
                         text: "凤辣子 · 使用时长统计"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         text: Usage.enabled
                             ? "今日 " + Usage.todayText + " · " + Usage.statusText
                             : "已关闭 · 点击开启"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
                 Text {
@@ -1161,20 +1005,18 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 72
                     spacing: 2
-                    Text {
+                    TenderText {
+                        role: "body"
                         text: "媒体查看器 · Feel"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         text: "内置图片 / 视频 / 音频查看与播放"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
                 Text {
@@ -1209,19 +1051,18 @@ Rectangle {
                 }
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "接管媒体文件打开（用 Feel 打开图片 / 视频 / 音频）"
                 checked: App.feelTakeoverEnabled
                 onToggled: (c) => App.setFeelTakeoverEnabled(c)
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "默认关闭。开启后双击常见图片 / 视频 / 音频文件由 Feel 打开：写入当前用户 ProgID 与扩展名关联并备份原默认，关闭开关或退出 Tender 时恢复。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Row {
@@ -1232,33 +1073,30 @@ Rectangle {
                     enabled: App.feelTakeoverEnabled
                     onClicked: App.restoreFeelTakeover()
                 }
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.verticalCenter: parent.verticalCenter
                     text: "状态：" + (App.feelTakeoverStatus === "ok" ? "已接管"
                            : (App.feelTakeoverStatus === "repaired" ? "已接管（已修复）"
                            : (App.feelTakeoverStatus === "failed" ? "未生效" : "未启用")))
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 
             // Mouse layer (custom cursor icons).
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "鼠标"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "使用 Tender 鼠标图标（替换当前会话系统光标）"
                 checked: App.cursorCustomEnabled
                 onToggled: (c) => App.setCursorCustomEnabled(c)
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "按住 Ctrl 显示放大镜（松开收回）"
                 checked: App.cursorMagnifierEnabled
                 onToggled: (c) => App.setCursorMagnifierEnabled(c)
@@ -1273,15 +1111,13 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "放大镜倍率"
                     color: Expressive.contentLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
-                    font.weight: Expressive.type.bodyMedium.weight
                 }
 
                 Row {
@@ -1313,7 +1149,8 @@ Rectangle {
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
                     anchors.right: restoreCursorButton.left
@@ -1322,8 +1159,6 @@ Rectangle {
                     elide: Text.ElideRight
                     text: "关闭图标替换时恢复 Windows 原光标；退出 Tender 自动恢复"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
                 Button {
@@ -1337,82 +1172,74 @@ Rectangle {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "自定义光标为 Tender 自绘图标，覆盖箭头 / 文本 / 手型 / 十字 / 缩放 / 移动 / 忙碌等系统状态；应用自带的自定义光标保持不变。图标随系统光标大小缩放，不修改 Windows 光标方案。按住 Ctrl 约 0.2 秒后在光标旁弹出圆形放大镜并跟随光标（按其它键即取消），松开 Ctrl 收回；不接管鼠标按键。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
 
             // Nearby transfer switches (communication UI lives on the start-screen card / nearby page).
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "附近传输"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "启用附近传输"
                 checked: Nearby.enabled
                 onToggled: (c) => Nearby.enabled = c
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "蓝牙辅助发现（不可用时自动降级为 Wi-Fi 扫描）"
                 checked: Nearby.bleRendezvous
                 onToggled: (c) => Nearby.bleRendezvous = c
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "已信任设备自动接受"
                 checked: Nearby.autoAcceptTrusted
                 onToggled: (c) => Nearby.autoAcceptTrusted = c
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "设置页只放开关；接收 / 发送 / 进度与信任设备管理在开始页顶部的「附近传输」卡片里。接收端会临时开启 Tender-XXXXXX 移动热点，结束后自动恢复原热点与 Wi-Fi。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item { width: 1; height: 12 }
 
             // Away file agent config (enable switch and full transcript live on the away card / page).
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "离开一下（Away）"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "设备链路只走局域网 / 热点直连，不跨互联网；模型请求会发往下面填写的 API 端点（可填本地端点完全离线）。开启后已信任设备可读写、删除本机文件；默认写前备份、删除进回收站并记录审计。开关、请求与完整对话在开始页「离开一下」卡片和「离开一下」页面中。"
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Column {
                 width: parent.width
                 spacing: 6
 
-                Text {
+                TenderText {
+                    role: "caption"
                     text: "API 地址（OpenAI 兼容完整端点，直接 POST 到此地址）"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
                 InputField {
                     id: awayApiUrlField
@@ -1429,11 +1256,10 @@ Rectangle {
                 width: parent.width
                 spacing: 6
 
-                Text {
+                TenderText {
+                    role: "caption"
                     text: "模型"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
                 InputField {
                     id: awayModelField
@@ -1450,11 +1276,10 @@ Rectangle {
                 width: parent.width
                 spacing: 6
 
-                Text {
+                TenderText {
+                    role: "caption"
                     text: "API Key（使用 Windows DPAPI 加密保存，界面与日志不回显）"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
                 Row {
                     width: parent.width
@@ -1486,11 +1311,10 @@ Rectangle {
                         }
                     }
                 }
-                Text {
+                TenderText {
+                    role: "caption"
                     text: Away.apiKeySaved ? "API Key 已保存" : "未保存 API Key"
                     color: Away.apiKeySaved ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 
@@ -1505,7 +1329,8 @@ Rectangle {
                     enabled: !Away.testing
                     onClicked: Away.testConnection()
                 }
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - awayTestBtn.width - 10
                     wrapMode: Text.Wrap
@@ -1514,34 +1339,31 @@ Rectangle {
                           : "用当前配置发送一次最小请求（无工具、10 秒超时），不会输出 API Key。"
                     color: Away.testStatus.indexOf("连接成功") === 0
                            ? Expressive.primaryLight : Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 visible: Away.error.length > 0
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: Away.error
                 color: Expressive.error
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "写前备份（覆盖、追加、永久删除前先备份；备份失败则中止操作）"
                 checked: Away.backupBeforeWrite
                 onToggled: (c) => Away.backupBeforeWrite = c
             }
 
-            ToggleRow {
+            SettingRow {
                 label: "移动热点兜底（双方不在同一局域网时由本机提供 Tender-XXXXXX 热点；开启 Away 期间保持，关闭后恢复原热点）"
                 checked: Away.hotspotFallback
                 onToggled: (c) => Away.hotspotFallback = c
             }
 
-            DirRow {
+            PathRow {
                 label: "接收目录（已信任设备发来的文件保存到此）"
                 value: Away.receiveDir
                 placeholder: "Downloads\\TenderAway"
@@ -1575,21 +1397,19 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
-                    Text {
+                    TenderText {
+                        role: "body"
                         text: "已信任设备管理"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         elide: Text.ElideRight
                         text: "已信任 " + (Away.trustedPeers || []).length
                               + " 台 · 去「附近传输」页配对 / 忘记设备"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
                 Text {
@@ -1627,12 +1447,11 @@ Rectangle {
                         "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
                         "清空", "取消")
                 }
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.verticalCenter: parent.verticalCenter
                     text: "共 " + Away.exchanges.length + " 条 · 不影响审计与备份"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 
@@ -1669,22 +1488,20 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - 72
                     spacing: 2
-                    Text {
+                    TenderText {
+                        role: "body"
                         text: "铜雀 · 应用锁"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                         font.weight: 500
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         text: Lock.configured
                             ? Lock.statusText + (Lock.ruleCount > 0 ? " · " + Lock.ruleCount + " 条规则" : "")
                             : "为程序设置 PIN，切到该程序时自动遮挡"
                         width: parent.width
                         elide: Text.ElideRight
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
                 Text {
@@ -1721,28 +1538,24 @@ Rectangle {
 
             Item { width: 1; height: 12 }
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 text: "关于"
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            Text {
+            TenderText {
+                role: "body"
                 width: parent.width
                 text: "Tender " + App.version
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.body.size
             }
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "设计规格：Expressive.css（MIT）· Windows 8 Microsoft Design Language\n运行时：Qt " + App.qtVersion + "（LGPLv3，动态链接）"
                 color: Expressive.muted
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
     }

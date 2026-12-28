@@ -26,11 +26,11 @@ Item {
         color: root.placeholderColor
         border.width: 1
         border.color: root.successState
-            ? Expressive.withAlpha(App.accentColor, 0.75)
+            ? Expressive.withAlpha(TenderTheme.accentColor, 0.75)
             : Expressive.withAlpha(Expressive.outline, 0.35)
 
         Behavior on border.color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : 160 }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : 160 }
         }
 
         TenderGlyph {
@@ -38,8 +38,8 @@ Item {
             width: root.iconSize
             height: root.iconSize
             kind: root.successState ? "check" : "face"
-            color: root.successState ? App.accentColor : root.glyphColor
-            accentColor: App.accentColor
+            color: root.successState ? TenderTheme.accentColor : root.glyphColor
+            accentColor: TenderTheme.accentColor
             active: root.activeState && !root.successState
             hovered: root.activeState && !root.successState
         }

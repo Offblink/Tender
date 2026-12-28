@@ -431,7 +431,8 @@ Window {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "labelLarge"
                                 id: rowLabel
                                 anchors.left: parent.left
                                 anchors.leftMargin: 16
@@ -441,9 +442,6 @@ Window {
                                 text: modelData.label
                                 elide: Text.ElideRight
                                 color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelLarge.size
-                                font.weight: Expressive.type.labelLarge.weight
                             }
 
                             Row {
@@ -453,14 +451,13 @@ Window {
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 6
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     visible: modelData.value !== undefined && String(modelData.value).length > 0
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.value !== undefined ? modelData.value : ""
                                     elide: Text.ElideRight
                                     color: Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                 }
 
                             }

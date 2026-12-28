@@ -63,7 +63,7 @@ Window {
 
     Timer {
         id: hideTimer
-        interval: App.reducedMotion ? 1 : 180
+        interval: TenderTheme.reducedMotion ? 1 : 180
         onTriggered: {
             if (!win.open)
                 win.hide()
@@ -106,7 +106,7 @@ Window {
         transformOrigin: Item.Center
 
         Behavior on opacity {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 150
                 easing.type: Easing.BezierSpline
@@ -114,7 +114,7 @@ Window {
             }
         }
         Behavior on scale {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 160
                 easing.type: Easing.BezierSpline
@@ -138,42 +138,37 @@ Window {
             width: card.width - 48
             spacing: 10
 
-            Text {
+            TenderText {
+                role: "subtitle"
                 width: parent.width
                 text: "操作失败"
                 wrapMode: Text.Wrap
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.subtitle.size
-                font.weight: Expressive.type.subtitle.weight
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: win.info && win.info.message ? win.info.message : "未知错误"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 elide: Text.ElideMiddle
                 visible: !!(win.info && win.info.path)
                 text: win.info && win.info.path ? win.info.path : ""
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: "「取消」将停止当前任务；源文件不会被删除，已复制的半成品会被清理。"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item {

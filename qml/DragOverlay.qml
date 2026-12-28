@@ -49,12 +49,11 @@ Window {
                 font.weight: 700
             }
 
-            Text {
+            TenderText {
+                role: "labelMedium"
                 anchors.verticalCenter: parent.verticalCenter
                 text: App.dragOverlayText
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelMedium.size
                 font.weight: 500
                 maximumLineCount: 1
             }

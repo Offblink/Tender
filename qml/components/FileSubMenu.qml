@@ -67,7 +67,7 @@ Item {
             return
         open = false
         hoverIndex = -1
-        if (App.reducedMotion)
+        if (TenderTheme.reducedMotion)
             closing = false
         else
             closeTimer.restart()
@@ -90,14 +90,14 @@ Item {
 
     Behavior on opacity {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : (root.open ? 160 : 110)
+            duration: TenderTheme.reducedMotion ? 1 : (root.open ? 160 : 110)
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Expressive.curveMain
         }
     }
     Behavior on scale {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : (root.open ? 170 : 110)
+            duration: TenderTheme.reducedMotion ? 1 : (root.open ? 170 : 110)
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Expressive.curveMain
         }
@@ -159,17 +159,18 @@ Item {
                         anchors.fill: parent
                         radius: Expressive.shapeSm
                         color: row.isActive && row.item.enabled !== false
-                            ? Expressive.withAlpha(App.accentColor, 0.18)
+                            ? Expressive.withAlpha(TenderTheme.accentColor, 0.18)
                             : "transparent"
                         opacity: row.item && row.item.enabled === false ? 0.4 : 1.0
 
                         Behavior on color {
                             ColorAnimation {
-                                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             anchors.left: parent.left
                             anchors.leftMargin: 12
                             anchors.right: shortcutText.left
@@ -178,20 +179,17 @@ Item {
                             text: row.item && row.item.label !== undefined ? row.item.label : ""
                             elide: Text.ElideRight
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: row.isActive ? 600 : 400
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             id: shortcutText
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
                             text: row.item && row.item.shortcut !== undefined ? row.item.shortcut : ""
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
 
                         MouseArea {

@@ -14,7 +14,7 @@ Item {
 
     Behavior on y {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+            duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
             easing.type: Easing.OutBack
             easing.overshoot: Expressive.springOvershoot
         }
@@ -56,13 +56,11 @@ Item {
                         font.family: "Segoe MDL2 Assets"
                         font.pixelSize: 20
                     }
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: modelData.label || ""
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: Expressive.type.labelMedium.weight
                     }
                 }
                 MouseArea {

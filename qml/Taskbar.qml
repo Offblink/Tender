@@ -614,13 +614,12 @@ Window {
                             source: modelData.iconKey.length > 0 ? "image://icon/" + modelData.iconKey : ""
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             visible: modelData.iconKey.length === 0
                             anchors.centerIn: parent
                             text: modelData.name.substring(0, 1)
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                         }
                     }
 
@@ -865,17 +864,17 @@ Window {
                             source: visible ? "image://icon/" + model.iconKey : ""
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             visible: model.iconKey.length === 0
                             x: winSlot.iconOnly ? Math.round((parent.width - width) / 2) : 10
                             anchors.verticalCenter: parent.verticalCenter
                             text: model.title.substring(0, 1)
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             id: titleText
                             visible: !winSlot.iconOnly
                             anchors.left: iconImage.right
@@ -886,9 +885,6 @@ Window {
                             text: model.title
                             elide: Text.ElideRight
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
                     }
 
@@ -1443,27 +1439,23 @@ Window {
                         width: Math.max(clockTimeLabel.implicitWidth, clockDateLabel.implicitWidth)
                         spacing: -1
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             id: clockTimeLabel
                             width: parent.width
                             horizontalAlignment: Text.AlignRight
                             text: win.clockText
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             id: clockDateLabel
                             width: parent.width
                             horizontalAlignment: Text.AlignRight
                             text: win.dateText
                             color: Expressive.content
                             opacity: 0.78
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
-                            font.weight: Expressive.type.labelMedium.weight
                         }
                     }
                 }
@@ -1507,7 +1499,8 @@ Window {
             border.width: 1
             border.color: Expressive.withAlpha(Expressive.content, 0.14)
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
@@ -1515,9 +1508,6 @@ Window {
                 text: win.displayTipText
                 elide: Text.ElideRight
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
-                font.weight: Expressive.type.bodyMedium.weight
             }
         }
     }

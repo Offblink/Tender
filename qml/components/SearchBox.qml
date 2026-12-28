@@ -51,17 +51,17 @@ Item {
             : (root.hovered ? Expressive.surfaceContainerHighest : Expressive.surfaceContainerHighLight)
         border.width: input.activeFocus ? 1.5 : (root.hovered ? 1 : 0)
         border.color: input.activeFocus
-            ? (root.onAccent ? Expressive.withAlpha(root.foregroundColor, 0.55) : App.accentColor)
+            ? (root.onAccent ? Expressive.withAlpha(root.foregroundColor, 0.55) : TenderTheme.accentColor)
             : Expressive.withAlpha(root.foregroundColor, 0.45)
 
         Behavior on color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
         Behavior on border.color {
-            ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
         Behavior on border.width {
-            NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            NumberAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
     }
 
@@ -84,10 +84,10 @@ Item {
         scale: root.hovered ? 1.08 : 1.0
 
         Behavior on opacity {
-            NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+            NumberAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
         }
         Behavior on scale {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 160
                 easing.type: Easing.OutCubic
@@ -113,7 +113,8 @@ Item {
         }
     }
 
-    Text {
+    TenderText {
+        role: "body"
         id: hint
         x: input.x + input.contentWidth + 2
         anchors.verticalCenter: parent.verticalCenter
@@ -123,9 +124,6 @@ Item {
         elide: Text.ElideRight
         clip: true
         color: Expressive.withAlpha(root.foregroundColor, 0.55)
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.body.size
-        font.weight: Expressive.type.body.weight
     }
 
     TextInput {
@@ -138,8 +136,8 @@ Item {
         clip: true
         selectByMouse: true
         color: root.foregroundColor
-        selectionColor: App.accentColor
-        selectedTextColor: App.onAccentColor
+        selectionColor: TenderTheme.accentColor
+        selectedTextColor: TenderTheme.accentInk
         font.family: Expressive.fontFamily
         font.pixelSize: Expressive.type.body.size
         font.weight: Expressive.type.body.weight
@@ -165,14 +163,12 @@ Item {
         }
     }
 
-    Text {
+    TenderText {
+        role: "body"
         anchors.left: input.left
         anchors.verticalCenter: input.verticalCenter
         visible: input.text.length === 0
         text: root.placeholderText
         color: root.placeholderColor
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.body.size
-        font.weight: Expressive.type.body.weight
     }
 }

@@ -323,28 +323,27 @@ Window {
                     width: parent.width - x - 16
                     spacing: 3
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         text: appName
                         elide: Text.ElideRight
                         color: (card.isRoutine || card.isTransfer || card.isCapture || card.isBattery)
                             ? (card.isCapture && captureError ? Expressive.error : App.accentColor)
                             : Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                         font.weight: (card.isRoutine || card.isTransfer || card.isCapture) ? 600 : Expressive.type.caption.weight
                     }
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         width: parent.width
                         visible: title.length > 0
                         text: title
                         elide: Text.ElideRight
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
                         font.weight: 600
                     }
-                    Text {
+                    TenderText {
+                        role: "bodyMedium"
                         width: parent.width
                         visible: body.length > 0
                         text: body
@@ -353,12 +352,11 @@ Window {
                         wrapMode: Text.Wrap
                         color: card.isCapture && captureError
                             ? Expressive.error : Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.bodyMedium.size
                     }
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     id: timeLabel
                     visible: !card.isRoutine
                     anchors.left: parent.left
@@ -367,8 +365,6 @@ Window {
                     anchors.bottomMargin: 20
                     text: timeText
                     color: Expressive.withAlpha(Expressive.contentVariant, 0.85)
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
                 // Routine reminder controls: left group (snooze stepper + 延后),
@@ -413,14 +409,13 @@ Window {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             anchors.verticalCenter: parent.verticalCenter
                             width: 28
                             horizontalAlignment: Text.AlignHCenter
                             text: card.snoozeMinutes
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
                             font.weight: 600
                         }
 
@@ -457,13 +452,11 @@ Window {
                                 ? Expressive.withAlpha(Expressive.content, 0.14)
                                 : Expressive.surfaceContainerLowLight
 
-                            Text {
+                            TenderText {
+                                role: "labelLarge"
                                 anchors.centerIn: parent
                                 text: "延后"
                                 color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelLarge.size
-                                font.weight: Expressive.type.labelLarge.weight
                             }
 
                             MouseArea {
@@ -490,13 +483,11 @@ Window {
                             ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             anchors.centerIn: parent
                             text: "Get It"
                             color: App.onAccentColor
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         MouseArea {
@@ -524,13 +515,11 @@ Window {
                         ? Expressive.withAlpha(Expressive.content, 0.14)
                         : Expressive.surfaceContainerLowLight
 
-                    Text {
+                    TenderText {
+                        role: "labelLarge"
                         anchors.centerIn: parent
                         text: "打开电源设置"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
                     }
 
                     MouseArea {
@@ -566,15 +555,13 @@ Window {
                         ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelLarge"
                         anchors.centerIn: parent
                         text: card.isCapture
                             ? (captureFolder.length > 0 ? "打开所在位置" : "关闭")
                             : (card.isBattery ? "知道了" : "Get It")
                         color: App.onAccentColor
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelLarge.size
-                        font.weight: Expressive.type.labelLarge.weight
                     }
 
                     MouseArea {

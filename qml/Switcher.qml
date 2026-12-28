@@ -178,7 +178,8 @@ Window {
                             source: visible ? "image://icon/" + slot.item.iconKey : ""
                         }
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             anchors.left: thumbPlaceholder.right
                             anchors.leftMargin: 12
                             anchors.right: parent.right
@@ -190,9 +191,6 @@ Window {
                             maximumLineCount: 2
                             wrapMode: Text.Wrap
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
 
                         MouseArea {
@@ -327,7 +325,8 @@ Window {
                         source: visible ? "image://icon/" + modelData.iconKey : ""
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         x: 40
                         y: 130
                         width: parent.width - 52
@@ -337,9 +336,6 @@ Window {
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
                         color: tile.selected ? App.onAccentColor : Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
-                        font.weight: Expressive.type.labelMedium.weight
                     }
 
                     MouseArea {

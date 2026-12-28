@@ -50,7 +50,7 @@ Item {
 
     Behavior on opacity {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+            duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
         }
     }
 
@@ -60,7 +60,7 @@ Item {
 
     Behavior on scale {
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
+            duration: TenderTheme.reducedMotion ? 1 : (mouse.pressed ? 120 : 200)
             easing.type: Easing.OutBack
             easing.overshoot: mouse.pressed ? 1.04 : 1.08
         }
@@ -96,24 +96,24 @@ Item {
         anchors.fill: parent
         radius: Expressive.shapeLgInc
         color: root.selected
-            ? Expressive.withAlpha(App.accentColor, 0.22)
+            ? Expressive.withAlpha(TenderTheme.accentColor, 0.22)
             : (root.dropHighlight
-               ? Expressive.withAlpha(App.accentColor, 0.20)
+               ? Expressive.withAlpha(TenderTheme.accentColor, 0.20)
                : (root.hovered
-                  ? Expressive.withAlpha(App.accentColor, 0.12) : "transparent"))
+                  ? Expressive.withAlpha(TenderTheme.accentColor, 0.12) : "transparent"))
         border.width: (root.selected || root.dropHighlight) ? 2 : (root.hovered ? 1 : 0)
         border.color: (root.selected || root.dropHighlight)
-            ? App.accentColor
-            : Expressive.withAlpha(App.accentColor, 0.50)
+            ? TenderTheme.accentColor
+            : Expressive.withAlpha(TenderTheme.accentColor, 0.50)
 
         Behavior on color {
             ColorAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }
         }
         Behavior on border.color {
             ColorAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
             }
         }
 
@@ -199,7 +199,7 @@ Item {
             radius: 8
             color: Expressive.surfaceContainerHighest
             border.width: 1.5
-            border.color: App.accentColor
+            border.color: TenderTheme.accentColor
 
             TextInput {
                 id: renameInput
@@ -208,7 +208,7 @@ Item {
                 horizontalAlignment: TextInput.AlignHCenter
                 verticalAlignment: TextInput.AlignVCenter
                 color: Expressive.content
-                selectionColor: Expressive.withAlpha(App.accentColor, 0.35)
+                selectionColor: Expressive.withAlpha(TenderTheme.accentColor, 0.35)
                 selectedTextColor: Expressive.content
                 font.family: Expressive.fontFamily
                 font.pixelSize: 12

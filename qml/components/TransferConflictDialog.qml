@@ -68,7 +68,7 @@ Window {
 
     Timer {
         id: hideTimer
-        interval: App.reducedMotion ? 1 : 180
+        interval: TenderTheme.reducedMotion ? 1 : 180
         onTriggered: {
             if (!win.open)
                 win.hide()
@@ -112,7 +112,7 @@ Window {
         transformOrigin: Item.Center
 
         Behavior on opacity {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 150
                 easing.type: Easing.BezierSpline
@@ -120,7 +120,7 @@ Window {
             }
         }
         Behavior on scale {
-            enabled: !App.reducedMotion
+            enabled: !TenderTheme.reducedMotion
             NumberAnimation {
                 duration: 160
                 easing.type: Easing.BezierSpline
@@ -145,36 +145,33 @@ Window {
             width: card.width - 48
             spacing: 10
 
-            Text {
+            TenderText {
+                role: "subtitle"
                 width: parent.width
                 text: win.renameConflict ? "名称已存在" : "目标位置已有同名项目"
                 wrapMode: Text.Wrap
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.subtitle.size
-                font.weight: Expressive.type.subtitle.weight
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 width: parent.width
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
                 text: (win.info && win.info.sourceName ? win.info.sourceName : "")
                     + "  →  " + (win.info && win.info.targetName ? win.info.targetName : "")
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 elide: Text.ElideMiddle
                 text: win.info && win.info.targetPath ? win.info.targetPath : ""
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 visible: !win.renameConflict
                 width: parent.width
                 wrapMode: Text.Wrap
@@ -182,8 +179,6 @@ Window {
                     ? ""
                     : "「替换」覆盖目标文件；「保留两者」自动创建 name (2)；「全部应用」将对本次剩余同名冲突均保留两者。"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             Item {

@@ -14,55 +14,55 @@ Rectangle {
     opacity: enabled ? 1.0 : 0.45
     color: {
         if (buttonRole === 1)
-            return mouse.pressed ? Qt.darker(App.accentColor, 1.15)
-                : (mouse.containsMouse ? Qt.lighter(App.accentColor, 1.08) : App.accentColor)
+            return mouse.pressed ? Qt.darker(TenderTheme.accentColor, 1.15)
+                : (mouse.hovered ? Qt.lighter(TenderTheme.accentColor, 1.08) : TenderTheme.accentColor)
         if (buttonRole === 2 || buttonRole === 3)
-            return mouse.containsMouse
-                ? Expressive.withAlpha(Expressive.contentLight, mouse.pressed ? 0.14 : 0.09)
+            return mouse.hovered
+                ? Expressive.withAlpha(Expressive.content, mouse.pressed ? 0.14 : 0.09)
                 : "transparent"
         if (mouse.pressed)
-            return Expressive.withAlpha(Expressive.contentLight, 0.16)
-        if (mouse.containsMouse)
-            return Expressive.withAlpha(Expressive.contentLight, 0.10)
-        return Expressive.surfaceContainerHighLight
+            return Expressive.withAlpha(Expressive.content, 0.16)
+        if (mouse.hovered)
+            return Expressive.withAlpha(Expressive.content, 0.10)
+        return Expressive.surfaceContainerHigh
     }
     border.width: buttonRole === 2 ? 1 : 0
-    border.color: mouse.containsMouse
-        ? Expressive.withAlpha(App.accentColor, 0.65)
-        : Expressive.outlineLight
-    scale: !enabled ? 1.0 : (mouse.pressed ? 0.96 : (mouse.containsMouse ? 1.03 : 1.0))
+    border.color: mouse.hovered
+        ? Expressive.withAlpha(TenderTheme.accentColor, 0.65)
+        : Expressive.outline
+    scale: !enabled ? 1.0 : (mouse.pressed ? 0.96 : (mouse.hovered ? 1.03 : 1.0))
 
     Behavior on color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        ColorAnimation { duration: TenderTheme.ms(Expressive.motionExpressiveFastEffects) }
     }
     Behavior on border.color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        ColorAnimation { duration: TenderTheme.ms(Expressive.motionExpressiveFastEffects) }
     }
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation {
             duration: mouse.pressed ? 90 : 180
             easing.type: Easing.OutCubic
         }
     }
 
-    Text {
+    TenderText {
         id: label
         anchors.centerIn: parent
         text: root.text
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.labelLarge.size
-        font.weight: Expressive.type.labelLarge.weight
+        role: "labelLarge"
         color: root.buttonRole === 1
-            ? App.onAccentColor
-            : (root.buttonRole === 3 ? Expressive.primaryLight : Expressive.contentLight)
+            ? TenderTheme.accentInk
+            : (root.buttonRole === 3 ? Expressive.primary : Expressive.content)
     }
 
-    MouseArea {
+    StateLayer {
         id: mouse
         anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+        radius: root.radius
+        focusable: true
+        hoverOpacity: 0
+        pressOpacity: 0
         onClicked: root.clicked()
     }
 }

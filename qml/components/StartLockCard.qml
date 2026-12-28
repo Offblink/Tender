@@ -28,7 +28,7 @@ Rectangle {
     scale: hovered ? 1.014 : 1.0
 
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 
@@ -36,7 +36,7 @@ Rectangle {
         y: lockCard.hovered ? -2 : 0
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects
                 easing.type: Easing.OutCubic
             }
         }
@@ -45,7 +45,7 @@ Rectangle {
     Behavior on x {
         enabled: dragRoot.dragId !== "lock" && (dragRoot.shiftAnim || dragRoot.settleId === "lock")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -54,7 +54,7 @@ Rectangle {
     Behavior on y {
         enabled: dragRoot.dragId !== "lock" && (dragRoot.shiftAnim || dragRoot.settleId === "lock")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -105,13 +105,11 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 20
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             id: lockTitle
             text: "铜雀"
             color: Expressive.contentTertiaryContainer
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
 
         Text {
@@ -125,10 +123,10 @@ Rectangle {
             font.family: "Segoe MDL2 Assets"
             font.pixelSize: 13
             Behavior on opacity {
-                NumberAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                NumberAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
             Behavior on scale {
-                enabled: !App.reducedMotion
+                enabled: !TenderTheme.reducedMotion
                 NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
             }
         }
@@ -144,20 +142,19 @@ Rectangle {
         Connections {
             target: lockCardMouse
             function onContainsMouseChanged() {
-                if (lockCardMouse.containsMouse && !App.reducedMotion
+                if (lockCardMouse.containsMouse && !TenderTheme.reducedMotion
                         && dragRoot.dragId === "")
                     lockIconShake.restart()
             }
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: lockSubtitle
             anchors.top: lockTitle.bottom
             anchors.topMargin: 2
             text: "应用锁 · " + Lock.statusText
             color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
         Text {
@@ -171,7 +168,8 @@ Rectangle {
             font.weight: 500
         }
 
-        Text {
+        TenderText {
+            role: "labelMedium"
             id: lockBadge
             visible: Lock.configured
             anchors.right: parent.right
@@ -179,11 +177,10 @@ Rectangle {
             anchors.topMargin: 42
             text: Lock.paused ? "已暂停" : (Lock.overlayVisible ? "已锁定" : "待命")
             color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.78)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.labelMedium.size
         }
 
-        Text {
+        TenderText {
+            role: "bodyMedium"
             id: lockHint
             visible: !Lock.configured
             y: 122
@@ -191,17 +188,14 @@ Rectangle {
             wrapMode: Text.Wrap
             text: "点击设置 PIN 与要锁的程序"
             color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.75)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
         }
 
-        Text {
+        TenderText {
+            role: "caption"
             id: lockFooter
             anchors.bottom: parent.bottom
             text: "管理"
             color: Expressive.withAlpha(Expressive.contentTertiaryContainer, 0.72)
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.caption.size
         }
     }
 }

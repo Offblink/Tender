@@ -73,7 +73,7 @@ Item {
 
         Behavior on y {
             NumberAnimation {
-                duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
+                duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastSpatial
                 easing.type: Easing.OutBack
                 easing.overshoot: Expressive.springOvershoot
             }
@@ -86,25 +86,21 @@ Item {
             width: card.width - 48
             spacing: 12
 
-            Text {
+            TenderText {
+                role: "subtitle"
                 width: parent.width
                 text: root.title
                 wrapMode: Text.Wrap
                 color: Expressive.contentLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.subtitle.size
-                font.weight: Expressive.type.subtitle.weight
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 width: parent.width
                 text: root.message
                 visible: text.length > 0
                 wrapMode: Text.Wrap
                 color: Expressive.contentVariantLight
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
-                font.weight: Expressive.type.bodyMedium.weight
             }
         }
 
@@ -126,21 +122,19 @@ Item {
                 scale: cancelMouse.pressed ? 0.96 : (cancelMouse.containsMouse ? 1.03 : 1.0)
 
                 Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                 }
                 Behavior on scale {
-                    enabled: !App.reducedMotion
+                    enabled: !TenderTheme.reducedMotion
                     NumberAnimation { duration: cancelMouse.pressed ? 90 : 180; easing.type: Easing.OutCubic }
                 }
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     id: cancelLabel
                     anchors.centerIn: parent
                     text: root.cancelText
                     color: Expressive.primaryLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
 
                 MouseArea {
@@ -166,21 +160,19 @@ Item {
                 scale: acceptMouse.pressed ? 0.96 : (acceptMouse.containsMouse ? 1.03 : 1.0)
 
                 Behavior on color {
-                    ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                 }
                 Behavior on scale {
-                    enabled: !App.reducedMotion
+                    enabled: !TenderTheme.reducedMotion
                     NumberAnimation { duration: acceptMouse.pressed ? 90 : 180; easing.type: Easing.OutCubic }
                 }
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     id: acceptLabel
                     anchors.centerIn: parent
                     text: root.acceptText
                     color: Expressive.contentPrimaryLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
 
                 MouseArea {

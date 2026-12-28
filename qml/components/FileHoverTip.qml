@@ -72,25 +72,23 @@ Item {
             width: fileHoverTip.width - 24
             spacing: 4
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 text: host.hoverCardCreatedLabel
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
                 font.weight: 500
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 width: parent.width
                 text: host.hoverCardModifiedLabel
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
     }

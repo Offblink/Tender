@@ -141,20 +141,17 @@ Rectangle {
                     Row {
                         width: parent.width
                         spacing: 10
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: "预览与选区"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
                         Item { width: parent.width - 300; height: 1 }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             anchors.verticalCenter: parent.verticalCenter
                             text: Wallpaper.active ? Wallpaper.statusText : "未启用"
                             color: Wallpaper.active ? App.accentColor : Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -170,13 +167,12 @@ Rectangle {
                             border.width: 1
                             border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.4)
 
-                            Text {
+                            TenderText {
+                                role: "body"
                                 anchors.centerIn: parent
                                 visible: page.selectedPath.length === 0
                                 text: "选择一张 GIF 动图或静态图片开始"
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.body.size
                             }
                         }
 
@@ -334,16 +330,16 @@ Rectangle {
 
                     Row {
                         spacing: 10
-                        Text {
+                        TenderText {
+                            role: "caption"
                             visible: page.selectedPath.length > 0 && gifInfo.ok === true
                             anchors.verticalCenter: parent.verticalCenter
                             text: gifInfo.width + " × " + gifInfo.height
                                 + (gifInfo.frames > 1 ? " · " + gifInfo.frames + " 帧" : " · 静态图片")
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
-                        Text {
+                        TenderText {
+                            role: "caption"
                             visible: page.selectedPath.length > 0 && gifInfo.ok === true
                             anchors.verticalCenter: parent.verticalCenter
                             text: page.selectedCrop.length > 0
@@ -351,8 +347,6 @@ Rectangle {
                                   + Math.round(page.selH * 100) + "%"
                                 : "整图居中铺满屏幕"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -397,33 +391,30 @@ Rectangle {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: page.selectedPath.length > 0
                         text: page.selectedPath
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         visible: page.localError.length > 0 || Wallpaper.error.length > 0
                         text: page.localError.length > 0 ? page.localError : Wallpaper.error
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "在预览图上拖出矩形，就只把这块铺满桌面；松手后按屏幕比例自动成形。取消选区则整图居中铺满，不变形。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
             }

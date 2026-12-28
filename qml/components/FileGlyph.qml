@@ -8,7 +8,7 @@ import Tender
 Item {
     id: root
     property string kind: "folder"
-    property color accentColor: App.accentColor
+    property color accentColor: TenderTheme.accentColor
     property color contentColor: Expressive.content
     property color variantColor: Expressive.contentVariant
     property color surfaceColor: Expressive.surface

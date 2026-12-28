@@ -4,7 +4,7 @@ import Tender
 Item {
     id: root
     property real value: -1   // < 0 means indeterminate
-    property color color: App.accentColor
+    property color color: TenderTheme.accentColor
 
     implicitHeight: 8
     clip: true

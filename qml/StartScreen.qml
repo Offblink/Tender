@@ -337,119 +337,6 @@ Window {
         return out
     }
 
-    component TimeWheel: Item {
-        id: wheel
-        property var values: []
-        property int selectedIndex: 0
-        signal selected(int index)
-
-        readonly property int rowH: 32
-        readonly property var paddedValues: ["", ""].concat(values, ["", ""])
-
-        width: 92
-        height: 160
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: parent.width - 10
-            height: wheel.rowH
-            radius: Expressive.shapeMd
-            color: Expressive.withAlpha(App.accentColor, 0.16)
-            border.width: 1
-            border.color: Expressive.withAlpha(App.accentColor, 0.55)
-        }
-
-        ListView {
-            id: listView
-            anchors.fill: parent
-            clip: true
-            interactive: false
-            model: wheel.paddedValues
-            snapMode: ListView.SnapOneItem
-            highlightRangeMode: ListView.StrictlyEnforceRange
-            highlightFollowsCurrentItem: true
-            highlightMoveDuration: 0
-            preferredHighlightBegin: (wheel.height - wheel.rowH) / 2
-            preferredHighlightEnd: (wheel.height + wheel.rowH) / 2
-            boundsBehavior: Flickable.StopAtBounds
-
-            delegate: Item {
-                id: wheelRow
-                readonly property real distance: Math.abs((index - 2) * wheel.rowH - listView.contentY) / wheel.rowH
-                width: listView.width
-                height: wheel.rowH
-
-                Text {
-                    anchors.centerIn: parent
-                    text: wheel.values[index - 2] !== undefined ? wheel.values[index - 2] : ""
-                    color: wheelRow.distance < 0.5 ? App.accentColor : Expressive.contentLight
-                    opacity: Math.max(0.25, 1 - wheelRow.distance * 0.3)
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: wheelRow.distance < 0.5 ? 22 : 18
-                    font.weight: wheelRow.distance < 0.5 ? 600 : 400
-                }
-            }
-
-            Component.onCompleted: Qt.callLater(function() {
-                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex))
-                listView.currentIndex = idx + 2
-                listView.contentY = idx * wheel.rowH
-            })
-        }
-
-        onSelectedIndexChanged: {
-            var idx = Math.max(0, Math.min(values.length - 1, selectedIndex))
-            listView.currentIndex = idx + 2
-            listView.contentY = idx * rowH
-        }
-
-        MouseArea {
-            id: wheelMouse
-            anchors.fill: parent
-            preventStealing: true
-            property real pressY: 0
-            property real startContentY: 0
-            property bool dragging: false
-
-            onPressed: (mouse) => {
-                pressY = mouse.y
-                startContentY = listView.contentY
-                dragging = false
-            }
-            onPositionChanged: (mouse) => {
-                if (!pressed)
-                    return
-                var dy = mouse.y - pressY
-                if (Math.abs(dy) > 3)
-                    dragging = true
-                if (dragging) {
-                    var maxY = Math.max(0, listView.contentHeight - listView.height)
-                    listView.contentY = Math.max(0, Math.min(maxY, startContentY - dy))
-                }
-            }
-            onReleased: (mouse) => {
-                if (dragging) {
-                    var idx = Math.round(listView.contentY / wheel.rowH)
-                    idx = Math.max(0, Math.min(wheel.values.length - 1, idx))
-                    listView.currentIndex = idx + 2
-                    listView.contentY = idx * wheel.rowH
-                    if (idx !== wheel.selectedIndex)
-                        wheel.selected(idx)
-                }
-                dragging = false
-            }
-            onWheel: (wheelEvent) => {
-                var step = wheelEvent.angleDelta.y > 0 ? -1 : 1
-                var idx = Math.max(0, Math.min(wheel.values.length - 1, wheel.selectedIndex + step))
-                if (idx !== wheel.selectedIndex)
-                    wheel.selected(idx)
-                listView.currentIndex = idx + 2
-                listView.contentY = idx * wheel.rowH
-                wheelEvent.accepted = true
-            }
-        }
-    }
-
     function parseDateKey(text) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""))
         if (!m)
@@ -1121,15 +1008,13 @@ Window {
                             ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             anchors.left: parent.left
                             anchors.leftMargin: 16
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         MouseArea {
@@ -1605,12 +1490,10 @@ Window {
                         width: parent.width
                         spacing: 8
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             text: "已置顶"
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         Item {
@@ -1812,12 +1695,10 @@ Window {
                         width: flick.width
                         spacing: 8
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             text: modelData.group
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         ReorderTileGrid {
@@ -1859,7 +1740,8 @@ Window {
                 width: ListView.view ? ListView.view.width : 0
                 height: modelData.kind === "header" ? 30 : 56
 
-                Text {
+                TenderText {
+                    role: "labelLarge"
                     visible: modelData.kind === "header"
                     anchors.left: parent.left
                     anchors.leftMargin: 16
@@ -1867,9 +1749,6 @@ Window {
                     anchors.bottomMargin: 4
                     text: modelData.kind === "header" ? modelData.title : ""
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.labelLarge.size
-                    font.weight: Expressive.type.labelLarge.weight
                 }
 
                 ListRow {
@@ -1898,15 +1777,13 @@ Window {
                 }
             }
 
-            Text {
+            TenderText {
+                role: "subtitle"
                 visible: results.count === 0
                 anchors.top: parent.top
                 anchors.topMargin: 24
                 text: App.fileSearchBusy ? "正在搜索文件…" : "没有找到应用或文件"
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.subtitle.size
-                font.weight: Expressive.type.subtitle.weight
             }
         }
 
@@ -2041,19 +1918,16 @@ Window {
                     width: parent.width - 48
                     spacing: 10
 
-                    Text {
+                    TenderText {
+                        role: "titleMedium"
                         text: win.routineEditId.length > 0 ? "编辑提醒" : "添加提醒"
                         color: Expressive.contentLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.titleMedium.size
-                        font.weight: Expressive.type.titleMedium.weight
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: "标题"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
 
                     Rectangle {
@@ -2109,11 +1983,10 @@ Window {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         text: "类型"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
 
                     Row {
@@ -2138,13 +2011,12 @@ Window {
                                     ? App.accentColor
                                     : Expressive.outlineVariantLight
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     id: typeChipLabel
                                     anchors.centerIn: parent
                                     text: modelData.label
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                     font.weight: typeChip.selected ? 600 : 400
                                 }
 
@@ -2156,22 +2028,20 @@ Window {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         visible: win.routineFormType === "memo"
                         width: parent.width
                         wrapMode: Text.Wrap
                         text: "没有具体时间要求，不会弹出通知，只在开始屏幕的提醒卡片里作为备忘显示。"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         visible: win.routineFormType === "timed"
                         text: "时间"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
 
                     Item {
@@ -2208,12 +2078,11 @@ Window {
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         visible: win.routineFormType === "timed"
                         text: "重复"
                         color: Expressive.contentVariantLight
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                     }
 
                     Flow {
@@ -2264,13 +2133,12 @@ Window {
                                     }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     id: repeatChipLabel
                                     anchors.centerIn: parent
                                     text: modelData.label
                                     color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
                                     font.weight: repeatChip.selected ? 600 : 400
                                 }
 
@@ -2290,11 +2158,10 @@ Window {
                         width: parent.width
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             text: "日期"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Item {
@@ -2324,7 +2191,8 @@ Window {
                                     ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "bodyMedium"
                                     anchors.left: parent.left
                                     anchors.leftMargin: 12
                                     anchors.right: dateIcon.left
@@ -2337,8 +2205,6 @@ Window {
                                     color: win.routineFormDate.length > 0
                                         ? Expressive.contentLight
                                         : Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
                                 }
 
                                 Text {
@@ -2381,13 +2247,11 @@ Window {
                                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelMedium"
                                     anchors.centerIn: parent
                                     text: "自动"
                                     color: Expressive.primaryLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelMedium.size
-                                    font.weight: Expressive.type.labelMedium.weight
                                 }
 
                                 MouseArea {
@@ -2400,13 +2264,12 @@ Window {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             text: "不选日期时，自动确定为最近一次"
                             width: parent.width
                             wrapMode: Text.Wrap
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
@@ -2415,11 +2278,10 @@ Window {
                         width: parent.width
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "labelMedium"
                             text: "星期"
                             color: Expressive.contentVariantLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelMedium.size
                         }
 
                         Row {
@@ -2468,12 +2330,11 @@ Window {
                                         }
                                     }
 
-                                    Text {
+                                    TenderText {
+                                        role: "labelMedium"
                                         anchors.centerIn: parent
                                         text: modelData.label
                                         color: Expressive.contentLight
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.labelMedium.size
                                         font.weight: dayChip.selected ? 600 : 400
                                     }
 
@@ -2547,32 +2408,29 @@ Window {
                             width: parent.width - 44 - 12
                             spacing: 1
 
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 text: "下次别叫我"
                                 color: Expressive.contentLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                             }
 
-                            Text {
+                            TenderText {
+                                role: "caption"
                                 width: parent.width
                                 text: "仅跳过最近一次，之后自动恢复"
                                 elide: Text.ElideRight
                                 color: Expressive.contentVariantLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.caption.size
                             }
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         visible: win.routineFormError.length > 0
                         width: parent.width
                         text: win.routineFormError
                         wrapMode: Text.Wrap
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
 
                     Item {
@@ -2603,15 +2461,13 @@ Window {
                                 NumberAnimation { duration: routineDeleteMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "labelLarge"
                                 anchors.centerIn: parent
                                 text: win.routineConfirmDelete ? "确认删除" : "删除"
                                 color: win.routineConfirmDelete
                                     ? Expressive.contentError
                                     : Expressive.error
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelLarge.size
-                                font.weight: Expressive.type.labelLarge.weight
                             }
 
                             MouseArea {
@@ -2650,13 +2506,11 @@ Window {
                                     NumberAnimation { duration: routineCancelMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelLarge"
                                     anchors.centerIn: parent
                                     text: "取消"
                                     color: Expressive.primaryLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelLarge.size
-                                    font.weight: Expressive.type.labelLarge.weight
                                 }
 
                                 MouseArea {
@@ -2688,13 +2542,11 @@ Window {
                                     NumberAnimation { duration: routineSaveMouse.pressed ? 90 : 160; easing.type: Easing.OutCubic }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "labelLarge"
                                     anchors.centerIn: parent
                                     text: "保存"
                                     color: App.onAccentColor
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.labelLarge.size
-                                    font.weight: Expressive.type.labelLarge.weight
                                 }
 
                                 MouseArea {
@@ -2746,14 +2598,12 @@ Window {
                         width: parent.width
                         height: 30
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             text: win.routineCalYear + "年" + (win.routineCalMonth + 1) + "月"
                             color: Expressive.contentLight
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
 
                         Row {
@@ -2870,13 +2720,11 @@ Window {
                                 NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "labelMedium"
                                 anchors.centerIn: parent
                                 text: "自动"
                                 color: Expressive.primaryLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                                font.weight: Expressive.type.labelMedium.weight
                             }
 
                             MouseArea {
@@ -2906,13 +2754,11 @@ Window {
                                 NumberAnimation { duration: 160; easing.type: Easing.OutBack; easing.overshoot: 1.08 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "labelMedium"
                                 anchors.centerIn: parent
                                 text: "关闭"
                                 color: Expressive.primaryLight
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                                font.weight: Expressive.type.labelMedium.weight
                             }
 
                             MouseArea {

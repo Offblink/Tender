@@ -260,19 +260,18 @@ Window {
             width: parent.width - 48
             height: 54
 
-            Text {
+            TenderText {
+                role: "titleMedium"
                 id: titleText
                 width: parent.width
                 text: win.actionTitle
                     + (win.fileName.length > 0 ? " — " + win.fileName : "")
                 elide: Text.ElideRight
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.titleMedium.size
-                font.weight: Expressive.type.titleMedium.weight
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 id: pathText
                 anchors.top: titleText.bottom
                 anchors.topMargin: 4
@@ -280,8 +279,6 @@ Window {
                 text: win.path
                 elide: Text.ElideMiddle
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
 
             MouseArea {
@@ -305,26 +302,23 @@ Window {
             border.width: 1
             border.color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
 
-            Text {
+            TenderText {
+                role: "labelLarge"
                 id: holdersTitle
                 x: 16
                 y: 12
                 text: "占用方"
                 color: Expressive.content
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.labelLarge.size
-                font.weight: Expressive.type.labelLarge.weight
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 anchors.right: parent.right
                 anchors.rightMargin: 16
                 anchors.verticalCenter: holdersTitle.verticalCenter
                 visible: Unlock.holders.length > 0
                 text: Unlock.holders.length + " 个"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
 
             ListView {
@@ -351,7 +345,8 @@ Window {
                         width: parent.width - 86
                         spacing: 0
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             width: parent.width
                             elide: Text.ElideRight
                             text: modelData.self
@@ -359,49 +354,45 @@ Window {
                                 : (modelData.name || "?") + " (" + modelData.pid + ")"
                             color: modelData.critical
                                 ? Expressive.error : Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             font.weight: 500
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             width: parent.width
                             elide: Text.ElideMiddle
                             text: modelData.heldPath && modelData.heldPath.length > 0
                                 ? modelData.heldPath
                                 : (modelData.imagePath || "")
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
                     }
 
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.source === "restart-manager" ? "重启管理器"
                             : (modelData.source === "working-directory" ? "工作目录" : "句柄表")
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
             }
 
-            Text {
+            TenderText {
+                role: "bodyMedium"
                 anchors.centerIn: parent
                 anchors.verticalCenterOffset: 10
                 visible: Unlock.holders.length === 0
                 text: win.scanning ? "正在扫描占用进程…"
                     : (win.finished ? "—" : "未发现占用进程")
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.bodyMedium.size
             }
         }
 
-        Text {
+        TenderText {
+            role: "bodyMedium"
             id: statusText
             x: 24
             y: holdersCard.y + holdersCard.height + 10
@@ -420,8 +411,6 @@ Window {
                     return Expressive.error
                 return Expressive.contentVariant
             }
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
         }
 
         InputField {
@@ -452,12 +441,11 @@ Window {
                 onToggled: (c) => win.allowSystem = c
             }
 
-            Text {
+            TenderText {
+                role: "caption"
                 anchors.verticalCenter: parent.verticalCenter
                 text: "允许操作系统目录"
                 color: Expressive.contentVariant
-                font.family: Expressive.fontFamily
-                font.pixelSize: Expressive.type.caption.size
             }
         }
 

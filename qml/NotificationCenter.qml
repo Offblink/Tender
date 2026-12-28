@@ -212,14 +212,12 @@ Window {
                     width: parent.width - 40
                     height: 40
 
-                    Text {
+                    TenderText {
+                        role: "subtitle"
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: "通知"
                         color: Expressive.content
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.subtitle.size
-                        font.weight: Expressive.type.subtitle.weight
                     }
 
                     Rectangle {
@@ -240,13 +238,11 @@ Window {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "labelLarge"
                             anchors.centerIn: parent
                             text: "全部清除"
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.labelLarge.size
-                            font.weight: Expressive.type.labelLarge.weight
                         }
 
                         MouseArea {
@@ -376,7 +372,8 @@ Window {
                             }
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             id: appLabel
                             x: 68
                             y: 12
@@ -386,12 +383,11 @@ Window {
                             color: (card.isRoutine || card.isTransfer || card.isBattery)
                                 ? App.accentColor
                                 : Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                             font.weight: (card.isRoutine || card.isTransfer || card.isBattery) ? 600 : Expressive.type.caption.weight
                         }
 
-                        Text {
+                        TenderText {
+                            role: "caption"
                             anchors.right: parent.right
                             anchors.rightMargin: card.isRoutine ? 78 : 44
                             y: 12
@@ -400,11 +396,10 @@ Window {
                             text: win.timeLabel(kind, timeText, timestamp)
                             elide: Text.ElideRight
                             color: Expressive.withAlpha(Expressive.contentVariant, 0.85)
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.caption.size
                         }
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             x: 68
                             y: 30
                             width: parent.width - x - 14
@@ -412,12 +407,11 @@ Window {
                             text: title || ""
                             elide: Text.ElideRight
                             color: Expressive.content
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
                             font.weight: 600
                         }
 
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             x: 68
                             y: 54
                             width: parent.width - x - 14
@@ -427,8 +421,6 @@ Window {
                             elide: Text.ElideRight
                             wrapMode: Text.Wrap
                             color: Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                         }
 
                         // System notification: dismiss X. Running transfer notices
@@ -480,13 +472,11 @@ Window {
                                 }
                             }
 
-                            Text {
+                            TenderText {
+                                role: "labelMedium"
                                 anchors.centerIn: parent
                                 text: "Get It"
                                 color: App.onAccentColor
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.labelMedium.size
-                                font.weight: Expressive.type.labelMedium.weight
                             }
 
                             MouseArea {
@@ -512,19 +502,17 @@ Window {
                         font.family: "Segoe MDL2 Assets"
                         font.pixelSize: 40
                     }
-                    Text {
+                    TenderText {
+                        role: "body"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "暂无通知历史"
                         color: Expressive.contentVariant
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.body.size
                     }
-                    Text {
+                    TenderText {
+                        role: "caption"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "新通知会保留在这里，直到你清除"
                         color: Expressive.withAlpha(Expressive.contentVariant, 0.75)
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.caption.size
                     }
                 }
             }

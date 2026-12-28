@@ -5,106 +5,6 @@ Rectangle {
     id: page
     color: Expressive.paper
 
-    component KeyCap: Rectangle {
-        property string label: ""
-        width: keyLabel.implicitWidth + 18
-        height: 28
-        radius: 8
-        color: Expressive.surfaceContainerHighLight
-        border.width: 1
-        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.55)
-        Text {
-            id: keyLabel
-            anchors.centerIn: parent
-            text: parent.label
-            color: Expressive.contentLight
-            font.family: "Consolas"
-            font.pixelSize: 12
-            font.weight: 600
-        }
-    }
-
-    component KeyRow: Item {
-        id: rowItem
-        property var keys: []
-        property string desc: ""
-        width: parent ? parent.width : 0
-        height: Math.max(30, descText.implicitHeight + 4)
-        Row {
-            id: keyFlow
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-            Repeater {
-                model: rowItem.keys
-                delegate: KeyCap { label: modelData }
-            }
-        }
-        Text {
-            id: descText
-            anchors.left: keyFlow.right
-            anchors.leftMargin: 16
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            wrapMode: Text.Wrap
-            text: rowItem.desc
-            color: Expressive.contentVariantLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-        }
-    }
-
-    component Bullet: Row {
-        id: bulletRoot
-        property string bodyText: ""
-        width: parent ? parent.width : 0
-        spacing: 10
-        Rectangle {
-            width: 6
-            height: 6
-            radius: 3
-            color: App.accentColor
-            anchors.top: parent.top
-            anchors.topMargin: 7
-        }
-        Text {
-            width: bulletRoot.width - 16
-            wrapMode: Text.Wrap
-            text: bulletRoot.bodyText
-            color: Expressive.contentVariantLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.bodyMedium.size
-            lineHeight: 1.25
-        }
-    }
-
-    component InfoCard: Rectangle {
-        id: card
-        property string title: ""
-        default property alias content: body.data
-        width: parent ? parent.width : 0
-        height: body.implicitHeight + 78
-        radius: Expressive.shapeXl
-        color: Expressive.surfaceContainerLowLight
-        border.width: 1
-        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-        Text {
-            x: 24
-            y: 20
-            text: card.title
-            color: Expressive.contentLight
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
-        }
-        Column {
-            id: body
-            x: 24
-            y: 54
-            width: parent.width - 48
-            spacing: 10
-        }
-    }
-
     Flickable {
         id: flick
         anchors.fill: parent
@@ -159,20 +59,17 @@ Rectangle {
                         width: parent.width - 58 - 16
                         spacing: 4
 
-                        Text {
+                        TenderText {
+                            role: "titleMedium"
                             text: "Tender 是什么"
                             color: Expressive.contentPrimaryContainer
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.titleMedium.size
-                            font.weight: Expressive.type.titleMedium.weight
                         }
-                        Text {
+                        TenderText {
+                            role: "bodyMedium"
                             width: parent.width
                             wrapMode: Text.Wrap
                             text: "Tender 是 Windows 11 上的子操作系统：把开始屏幕、任务栏、窗口切换、运行框、文件管理器、截屏录屏、本地语音输入、媒体查看器、附近传输与提醒工具收在一个原生应用里。每个功能都可以在设置里关掉，退回系统原生界面。"
                             color: Expressive.withAlpha(Expressive.contentPrimaryContainer, 0.88)
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
                             lineHeight: 1.25
                         }
                     }
@@ -195,13 +92,12 @@ Rectangle {
                 KeyRow { keys: ["Win", "PgUp / PgDn"]; desc: "桌面翻页（需在设置 → 桌面里开启「桌面翻页」）" }
                 KeyRow { keys: ["Win", "Shift", "P"]; desc: "立即进入 Tender 锁屏（需先设置主 PIN）" }
                 KeyRow { keys: ["Win", "Shift", "L"]; desc: "进入 / 退出 Tender 待机" }
-                Text {
+                TenderText {
+                    role: "caption"
                     width: parent.width
                     wrapMode: Text.Wrap
                     text: "除待机 / 锁屏外，以上热键都能在「设置 → 热键与切换器」里单独关闭，关闭后使用 Windows 原生行为。按住 Ctrl 约 0.2 秒可临时放大光标附近（设置 → 鼠标）。"
                     color: Expressive.contentVariantLight
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 

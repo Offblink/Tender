@@ -127,14 +127,12 @@ Window {
                 width: parent.width - 40
                 height: 40
 
-                Text {
+                TenderText {
+                    role: "titleMedium"
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: "剪贴板历史"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.titleMedium.size
-                    font.weight: Expressive.type.titleMedium.weight
                 }
 
                 Rectangle {
@@ -147,13 +145,12 @@ Window {
                     opacity: enabled ? 1 : 0.4
                     color: clearMouse.containsMouse ? Expressive.withAlpha(Expressive.error, 0.18) : "transparent"
 
-                    Text {
+                    TenderText {
+                        role: "labelMedium"
                         id: clearLabel
                         anchors.centerIn: parent
                         text: "清空全部"
                         color: Expressive.error
-                        font.family: Expressive.fontFamily
-                        font.pixelSize: Expressive.type.labelMedium.size
                         font.weight: 500
                     }
 
@@ -225,13 +222,12 @@ Window {
                             spacing: 6
 
                             // Text entry: preview up to 4 lines.
-                            Text {
+                            TenderText {
+                                role: "bodyMedium"
                                 visible: row.modelData.kind === "text"
                                 width: contentColumn.width
                                 text: row.modelData.preview || ""
                                 color: Expressive.content
-                                font.family: Expressive.fontFamily
-                                font.pixelSize: Expressive.type.bodyMedium.size
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 4
                                 elide: Text.ElideRight
@@ -264,18 +260,16 @@ Window {
                                 Column {
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 2
-                                    Text {
+                                    TenderText {
+                                        role: "bodyMedium"
                                         text: "图片"
                                         color: Expressive.content
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.bodyMedium.size
                                         font.weight: 500
                                     }
-                                    Text {
+                                    TenderText {
+                                        role: "caption"
                                         text: row.modelData.width + " × " + row.modelData.height
                                         color: Expressive.contentVariant
-                                        font.family: Expressive.fontFamily
-                                        font.pixelSize: Expressive.type.caption.size
                                     }
                                 }
                             }
@@ -350,24 +344,22 @@ Window {
                                             }
                                         }
 
-                                        Text {
+                                        TenderText {
+                                            role: "caption"
                                             width: fileRow.width - 36
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: fileRow.modelData.path
                                             elide: Text.ElideMiddle
                                             color: Expressive.content
-                                            font.family: Expressive.fontFamily
-                                            font.pixelSize: Expressive.type.caption.size
                                         }
                                     }
                                 }
 
-                                Text {
+                                TenderText {
+                                    role: "caption"
                                     visible: row.files.length > 3
                                     text: "还有 " + (row.files.length - 3) + " 个文件"
                                     color: Expressive.contentVariant
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.caption.size
                                 }
                             }
                         }
@@ -419,21 +411,19 @@ Window {
                 anchors.verticalCenterOffset: 8
                 spacing: 8
 
-                Text {
+                TenderText {
+                    role: "bodyMedium"
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "暂无剪贴板记录"
                     color: Expressive.content
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.bodyMedium.size
                     font.weight: 500
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "复制文本、图片或文件后会出现在这里"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
 
@@ -444,24 +434,22 @@ Window {
                 anchors.bottom: parent.bottom
                 height: 40
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.left: parent.left
                     anchors.leftMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
                     text: "↑↓ 选择 · Enter 粘贴 · Del 删除 · Esc 关闭"
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
 
-                Text {
+                TenderText {
+                    role: "caption"
                     anchors.right: parent.right
                     anchors.rightMargin: 20
                     anchors.verticalCenter: parent.verticalCenter
                     text: Clipboard.count + " / " + 40
                     color: Expressive.contentVariant
-                    font.family: Expressive.fontFamily
-                    font.pixelSize: Expressive.type.caption.size
                 }
             }
         }

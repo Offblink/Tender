@@ -1835,6 +1835,7 @@ int main(int argc, char **argv)
         engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("Gallery"));
         if (engine.rootObjects().isEmpty())
             return 1;
+        engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("ThemeBridge"));
         controller.initWindows(true);
     } else {
         for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "ClipboardPanel", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
@@ -1843,6 +1844,7 @@ int main(int argc, char **argv)
             qWarning("Tender: failed to load QML windows");
             return 1;
         }
+        engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("ThemeBridge"));
         controller.initWindows(false);
         for (QObject *obj : engine.rootObjects()) {
             if (auto *win = qobject_cast<QQuickWindow *>(obj)) {

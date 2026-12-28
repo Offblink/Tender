@@ -501,16 +501,14 @@ Window {
             angle: win.coverAngle
         }
 
-        Text {
+        TenderText {
+            role: "titleMedium"
             anchors.left: parent.left
             anchors.leftMargin: 20
             anchors.top: parent.top
             anchors.topMargin: 18
             text: App.pageCover.title !== undefined ? App.pageCover.title : ""
             color: Expressive.content
-            font.family: Expressive.fontFamily
-            font.pixelSize: Expressive.type.titleMedium.size
-            font.weight: Expressive.type.titleMedium.weight
         }
     }
 

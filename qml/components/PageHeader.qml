@@ -32,7 +32,7 @@ Item {
             border.color: Expressive.withAlpha(root.arrowColor, 0.28)
 
             Behavior on color {
-                ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
             }
         }
 
@@ -45,12 +45,12 @@ Item {
             transform: Translate {
                 x: backMouse.containsMouse ? -2 : 0
                 Behavior on x {
-                    enabled: !App.reducedMotion
+                    enabled: !TenderTheme.reducedMotion
                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
             }
             Behavior on scale {
-                enabled: !App.reducedMotion
+                enabled: !TenderTheme.reducedMotion
                 NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.12 }
             }
 
@@ -80,7 +80,8 @@ Item {
         }
     }
 
-    Text {
+    TenderText {
+        role: "headline"
         id: titleText
         anchors.left: root.showBack ? backButton.right : parent.left
         anchors.leftMargin: root.showBack ? 12 : 0
@@ -90,12 +91,10 @@ Item {
         text: root.title
         elide: Text.ElideRight
         color: root.textColor
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.headline.size
-        font.weight: Expressive.type.headline.weight
     }
 
-    Text {
+    TenderText {
+        role: "bodyMedium"
         visible: root.subtitle.length > 0
         anchors.left: titleText.left
         anchors.right: parent.right
@@ -104,8 +103,5 @@ Item {
         text: root.subtitle
         elide: Text.ElideRight
         color: root.subtitleColor
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.bodyMedium.size
-        font.weight: Expressive.type.bodyMedium.weight
     }
 }

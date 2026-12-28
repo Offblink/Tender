@@ -19,17 +19,17 @@ Rectangle {
     height: 56
     radius: Expressive.shapeMd
     color: selected
-        ? App.accentColor
+        ? TenderTheme.accentColor
         : (mouse.containsMouse
            ? Expressive.withAlpha(root.onAccent ? Expressive.content : Expressive.contentLight, 0.09)
            : "transparent")
     scale: selected ? 1.0 : (mouse.pressed ? 0.995 : (mouse.containsMouse ? 1.006 : 1.0))
 
     Behavior on color {
-        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+        ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
     }
     Behavior on scale {
-        enabled: !App.reducedMotion
+        enabled: !TenderTheme.reducedMotion
         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
     }
 
@@ -66,7 +66,7 @@ Rectangle {
             launchTick: root.glyphKind === "websearch" ? App.webSearchTick : 0
             queryTick: root.glyphKind === "websearch" ? root.queryTick : 0
             color: root.selected
-                ? App.onAccentColor
+                ? TenderTheme.accentInk
                 : (root.onAccent ? Expressive.content : Expressive.contentLight)
         }
     }
@@ -81,13 +81,14 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         text: root.glyph
         color: root.selected
-            ? App.onAccentColor
+            ? TenderTheme.accentInk
             : (root.onAccent ? Expressive.content : Expressive.contentLight)
         font.family: "Segoe MDL2 Assets"
         font.pixelSize: 20
     }
 
-    Text {
+    TenderText {
+        role: "body"
         id: titleText
         anchors.left: root.glyphKind.length > 0
             ? customGlyph.right
@@ -104,14 +105,12 @@ Rectangle {
         text: root.title
         elide: Text.ElideRight
         color: root.selected
-            ? App.onAccentColor
+            ? TenderTheme.accentInk
             : (root.onAccent ? Expressive.content : Expressive.contentLight)
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.body.size
-        font.weight: Expressive.type.body.weight
     }
 
-    Text {
+    TenderText {
+        role: "caption"
         visible: root.subtitle.length > 0
         anchors.left: titleText.left
         anchors.right: parent.right
@@ -121,11 +120,8 @@ Rectangle {
         text: root.subtitle
         elide: Text.ElideRight
         color: root.selected
-            ? App.onAccentColor
+            ? TenderTheme.accentInk
             : (root.onAccent ? Expressive.contentVariant : Expressive.contentVariantLight)
-        font.family: Expressive.fontFamily
-        font.pixelSize: Expressive.type.caption.size
-        font.weight: Expressive.type.caption.weight
     }
 
     Rectangle {

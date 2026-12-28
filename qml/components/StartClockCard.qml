@@ -18,7 +18,7 @@ Item {
     Behavior on x {
         enabled: dragRoot.dragId !== "clock" && (dragRoot.shiftAnim || dragRoot.settleId === "clock")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -27,7 +27,7 @@ Item {
     Behavior on y {
         enabled: dragRoot.dragId !== "clock" && (dragRoot.shiftAnim || dragRoot.settleId === "clock")
         NumberAnimation {
-            duration: App.reducedMotion ? 1 : 180
+            duration: TenderTheme.reducedMotion ? 1 : 180
             easing.type: Easing.OutBack
             easing.overshoot: 1.04
         }
@@ -38,8 +38,8 @@ Item {
         tileSize: "large"
         flipable: true
         flipOnHover: true
-        tileColor: App.accentColor
-        foreground: App.onAccentColor
+        tileColor: TenderTheme.accentColor
+        foreground: TenderTheme.accentInk
         title: "时钟"
         centerText: host.clockText
         backTitle: "日期"
