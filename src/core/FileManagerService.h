@@ -49,6 +49,9 @@ class FileManagerService : public QObject
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
+    Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewChanged)
+    Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible
+               NOTIFY previewVisibleChanged)
 
 public:
     enum class HistoryMode {
@@ -101,6 +104,10 @@ public:
     /// thumbnail handler, no ffmpeg/Media Foundation code needed).
     static bool isVideoExtension(const QString &ext);
     static bool isImageExtension(const QString &ext);
+    /// Preview metadata/text for the Explorer preview sidebar. Images expose
+    /// dimensions/format/frames via QImageReader (no full decode), text files
+    /// a bounded UTF-8 snippet, folders and other files their metadata.
+    static QVariantMap buildFilePreview(const QString &path);
     static bool supportsDynWallpaper(const QString &ext);
     static QString videoThumbnailKey(const QString &path, qint64 modified, qint64 size);
     static QImage shellThumbnail(const QString &path, int size = 256);
@@ -179,6 +186,9 @@ public:
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
+    QVariantMap preview() const { return m_preview; }
+    bool previewVisible() const { return m_previewVisible; }
+    Q_INVOKABLE void setPreviewVisible(bool visible);
 
     Q_INVOKABLE bool navigate(const QString &input);
     Q_INVOKABLE bool navigateSelect(const QString &input, const QString &select);
@@ -248,6 +258,8 @@ signals:
     void selectionChanged();
     void statusChanged();
     void sortChanged();
+    void previewChanged();
+    void previewVisibleChanged();
     void locationsChanged();
     void pinRequested(const QString &path, const QString &target);
     void lockAppRequested(const QString &path);
@@ -272,6 +284,7 @@ private:
                        const QStringList &selectNames = {});
     void setError(const QString &error);
     void setLoading(bool loading);
+    void updatePreview();
     void buildLocations();
     void rebuildQuickAccess();
     void rebuildFrequent();
@@ -317,6 +330,8 @@ private:
     int m_lastSelectedRow = -1;
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
+    QVariantMap m_preview;
+    bool m_previewVisible = false;
     bool m_countVisit = false;
     QTimer *m_watchTimer = nullptr; // debounce auto-refresh
     QTimer *m_pollTimer = nullptr;  // short-lived metadata polling (no open handle)

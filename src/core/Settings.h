@@ -89,6 +89,8 @@ public:
     void setFileManagerConfirmDelete(bool value);
     bool fileManagerShowHidden() const;
     void setFileManagerShowHidden(bool value);
+    bool fileManagerPreviewVisible() const;
+    void setFileManagerPreviewVisible(bool value);
     bool folderHandler() const;
     void setFolderHandler(bool value);
     bool redirectWindows() const;

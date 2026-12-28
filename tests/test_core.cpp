@@ -279,6 +279,7 @@ private slots:
     void recycleBinRestorePermanentDeleteAndDrop();
     void fileContextMenuDuplicateFilter();
     void fileManagerStatusSidebarAndVideo();
+    void fileManagerPreviewSidebar();
     void fileManagerUndoStackAndPlan();
     void fileManagerUndoRecycleDelete();
     void fileTransferUndoCompletion();
@@ -6411,6 +6412,138 @@ void TestCore::fileManagerStatusSidebarAndVideo()
                 &sizeTruncated)
             <= 123);
     QVERIFY(sizeTruncated);
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::fileManagerPreviewSidebar()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("sub")));
+    const QString pngPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("pic.png")));
+    {
+        QImage img(40, 20, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(pngPath));
+    }
+    const QString txtPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("note.txt")));
+    {
+        QFile f(txtPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello preview\nsecond line");
+    }
+    const QString binPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("data.bin")));
+    {
+        QFile f(binPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(10, '\0'));
+    }
+    const QString subPath = QDir::toNativeSeparators(d.filePath(QStringLiteral("sub")));
+
+    const QVariantMap image = FileManagerService::buildFilePreview(pngPath);
+    QVERIFY(image.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(image.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
+    QCOMPARE(image.value(QStringLiteral("width")).toInt(), 40);
+    QCOMPARE(image.value(QStringLiteral("height")).toInt(), 20);
+    QCOMPARE(image.value(QStringLiteral("frames")).toInt(), 1);
+    QCOMPARE(image.value(QStringLiteral("format")).toString(), QStringLiteral("PNG"));
+    QVERIFY(image.value(QStringLiteral("url")).toString().startsWith(QStringLiteral("file:")));
+
+    const QVariantMap textPreview = FileManagerService::buildFilePreview(txtPath);
+    QVERIFY(textPreview.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(textPreview.value(QStringLiteral("kind")).toString(), QStringLiteral("text"));
+    QVERIFY(textPreview.value(QStringLiteral("text")).toString()
+                .contains(QStringLiteral("hello preview")));
+
+    const QVariantMap dirPreview = FileManagerService::buildFilePreview(subPath);
+    QVERIFY(dirPreview.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(dirPreview.value(QStringLiteral("kind")).toString(), QStringLiteral("dir"));
+    QCOMPARE(dirPreview.value(QStringLiteral("iconKind")).toString(), QStringLiteral("folder"));
+
+    const QVariantMap missing = FileManagerService::buildFilePreview(
+        QDir::toNativeSeparators(d.filePath(QStringLiteral("missing.png"))));
+    QVERIFY(!missing.value(QStringLiteral("ok")).toBool());
+    QVERIFY(!missing.value(QStringLiteral("error")).toString().isEmpty());
+
+    const QVariantMap other = FileManagerService::buildFilePreview(binPath);
+    QVERIFY(other.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(other.value(QStringLiteral("kind")).toString(), QStringLiteral("other"));
+
+    const QString dirPath = FileManagerService::normalizeInputPath(dataDir.path());
+    {
+        Settings s;
+        QVERIFY(!s.fileManagerPreviewVisible());
+        IconStore icons;
+        FileManagerService svc(&icons, &s);
+        QVERIFY(!svc.previewVisible());
+        QVERIFY(svc.navigate(dirPath));
+        QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dirPath, 5000);
+        auto *model = qobject_cast<FileListModel *>(svc.model());
+        QVERIFY(model);
+        auto rowOf = [model](const QString &name) {
+            for (int r = 0; r < model->count(); ++r) {
+                if (model->entryAt(r)->name == name)
+                    return r;
+            }
+            return -1;
+        };
+        const int rowPng = rowOf(QStringLiteral("pic.png"));
+        const int rowTxt = rowOf(QStringLiteral("note.txt"));
+        const int rowSub = rowOf(QStringLiteral("sub"));
+        QVERIFY(rowPng >= 0 && rowTxt >= 0 && rowSub >= 0);
+
+        // Collapsed by default: selecting does not build a preview.
+        svc.selectRow(rowPng, false, false);
+        QVERIFY(svc.preview().isEmpty());
+        svc.setPreviewVisible(true);
+        QVERIFY(svc.previewVisible());
+        QVERIFY(s.fileManagerPreviewVisible());
+        QCOMPARE(svc.preview().value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("image"));
+        QCOMPARE(svc.preview().value(QStringLiteral("width")).toInt(), 40);
+
+        svc.selectRow(rowTxt, false, false);
+        QCOMPARE(svc.preview().value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("text"));
+        QVERIFY(svc.preview().value(QStringLiteral("text")).toString()
+                    .contains(QStringLiteral("hello preview")));
+
+        svc.selectRow(rowPng, true, false);
+        QCOMPARE(svc.selectedCount(), 2);
+        QVERIFY(svc.preview().value(QStringLiteral("multi")).toBool());
+        QCOMPARE(svc.preview().value(QStringLiteral("count")).toInt(), 2);
+
+        svc.clearSelection();
+        QVERIFY(svc.preview().isEmpty());
+
+        svc.selectRow(rowSub, false, false);
+        QCOMPARE(svc.preview().value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("dir"));
+        QCOMPARE(svc.preview().value(QStringLiteral("typeName")).toString(),
+                 QStringLiteral("文件夹"));
+
+        svc.setPreviewVisible(false);
+        QVERIFY(svc.preview().isEmpty());
+        QVERIFY(!s.fileManagerPreviewVisible());
+
+        // Re-expanding recomputes for the current selection.
+        svc.setPreviewVisible(true);
+        QCOMPARE(svc.preview().value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("dir"));
+        QVERIFY(s.fileManagerPreviewVisible());
+    }
+    {
+        Settings s2;
+        QVERIFY(s2.fileManagerPreviewVisible());
+    }
     if (SUCCEEDED(comHr))
         CoUninitialize();
     qunsetenv("TENDER_CONFIG_DIR");

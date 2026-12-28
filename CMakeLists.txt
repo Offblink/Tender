@@ -296,6 +296,7 @@ set(QML_FILES
     qml/components/FileStatusBar.qml
     qml/components/FileHoverTip.qml
     qml/components/FileSideRow.qml
+    qml/components/FilePreviewPane.qml
     qml/LockOverlay.qml
     qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml

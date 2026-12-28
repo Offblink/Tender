@@ -1341,6 +1341,45 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
 
+                // Preview sidebar toggle (collapsed by default).
+                Rectangle {
+                    id: previewButton
+                    width: previewButtonRow.implicitWidth + 24
+                    height: 36
+                    radius: Expressive.shapeFull
+                    color: File.previewVisible
+                        ? Expressive.withAlpha(App.accentColor, 0.20)
+                        : (previewButtonMouse.containsMouse
+                            ? Expressive.surfaceContainerHigh
+                            : Expressive.surfaceContainerLow)
+
+                    Behavior on color {
+                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                    }
+
+                    Row {
+                        id: previewButtonRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                            text: "预览"
+                            color: File.previewVisible
+                                ? Expressive.content : Expressive.contentVariant
+                            font.family: Expressive.fontFamily
+                            font.pixelSize: Expressive.type.bodyMedium.size
+                            font.weight: File.previewVisible ? 600 : 500
+                        }
+                    }
+
+                    MouseArea {
+                        id: previewButtonMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: File.setPreviewVisible(!File.previewVisible)
+                    }
+                }
+
                 // Sort dropdown trigger.
                 Rectangle {
                     id: sortButton
@@ -1485,7 +1524,7 @@ Window {
             Item {
                 id: mainArea
                 anchors.left: divider.right
-                anchors.right: parent.right
+                anchors.right: File.previewVisible ? previewDivider.left : parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
@@ -1835,6 +1874,34 @@ Window {
                             font.pixelSize: Expressive.type.bodyMedium.size
                         }
                     }
+                }
+            }
+
+            Rectangle {
+                id: previewDivider
+                visible: File.previewVisible
+                width: 1
+                anchors.right: previewPanel.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
+            }
+
+            Rectangle {
+                id: previewPanel
+                visible: File.previewVisible
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 248
+                color: Expressive.surfaceContainerLow
+                clip: true
+
+                FilePreviewPane {
+                    anchors.fill: parent
+                    anchors.margins: 14
+                    preview: File.preview
+                    mode: "explorer"
                 }
             }
         }

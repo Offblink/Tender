@@ -646,10 +646,12 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
     if (m_settings) {
         m_sortKey = m_settings->fileManagerSortKey();
         m_sortDescending = m_settings->fileManagerSortDescending();
+        m_previewVisible = m_settings->fileManagerPreviewVisible();
     }
 
     connect(&m_model, &FileListModel::selectionChanged, this, [this]() {
         emit selectionChanged();
+        updatePreview();
         updateSelectionSize();
         emit statusChanged();
     });
@@ -865,6 +867,126 @@ bool FileManagerService::isImageExtension(const QString &ext)
         QStringLiteral("ico"), QStringLiteral("tif"), QStringLiteral("tiff")
     };
     return exts.contains(e);
+}
+
+namespace {
+bool isTextPreviewExtension(const QString &ext)
+{
+    QString e = ext.trimmed().toLower();
+    if (e.startsWith(QLatin1Char('.')))
+        e.remove(0, 1);
+    static const QSet<QString> exts = {
+        QStringLiteral("txt"), QStringLiteral("md"), QStringLiteral("markdown"),
+        QStringLiteral("log"), QStringLiteral("ini"), QStringLiteral("cfg"),
+        QStringLiteral("conf"), QStringLiteral("json"), QStringLiteral("xml"),
+        QStringLiteral("yaml"), QStringLiteral("yml"), QStringLiteral("toml"),
+        QStringLiteral("csv"), QStringLiteral("tsv"), QStringLiteral("bat"),
+        QStringLiteral("cmd"), QStringLiteral("ps1"), QStringLiteral("sh"),
+        QStringLiteral("py"), QStringLiteral("c"), QStringLiteral("cc"),
+        QStringLiteral("cpp"), QStringLiteral("cxx"), QStringLiteral("h"),
+        QStringLiteral("hpp"), QStringLiteral("hxx"), QStringLiteral("js"),
+        QStringLiteral("mjs"), QStringLiteral("cjs"), QStringLiteral("ts"),
+        QStringLiteral("tsx"), QStringLiteral("jsx"), QStringLiteral("html"),
+        QStringLiteral("htm"), QStringLiteral("css"), QStringLiteral("scss"),
+        QStringLiteral("qml"), QStringLiteral("cmake"), QStringLiteral("java"),
+        QStringLiteral("kt"), QStringLiteral("kts"), QStringLiteral("go"),
+        QStringLiteral("rs"), QStringLiteral("rb"), QStringLiteral("php"),
+        QStringLiteral("sql"), QStringLiteral("gitignore"),
+        QStringLiteral("editorconfig"), QStringLiteral("gradle"),
+        QStringLiteral("properties")
+    };
+    return exts.contains(e);
+}
+} // namespace
+
+QVariantMap FileManagerService::buildFilePreview(const QString &path)
+{
+    QVariantMap out;
+    if (path.isEmpty())
+        return out;
+    const QFileInfo info(path);
+    const QString ext = info.suffix().toLower();
+    out.insert(QStringLiteral("path"), path);
+    out.insert(QStringLiteral("name"), info.fileName());
+    out.insert(QStringLiteral("url"), QUrl::fromLocalFile(path).toString());
+    out.insert(QStringLiteral("kind"), QStringLiteral("other"));
+    out.insert(QStringLiteral("ok"), false);
+    out.insert(QStringLiteral("width"), 0);
+    out.insert(QStringLiteral("height"), 0);
+    out.insert(QStringLiteral("frames"), 1);
+    out.insert(QStringLiteral("format"), QString());
+    out.insert(QStringLiteral("sizeText"), QString());
+    out.insert(QStringLiteral("modifiedText"), QString());
+    out.insert(QStringLiteral("typeName"), QString());
+    out.insert(QStringLiteral("iconKind"),
+               FileIconTheme::kindFor(info.fileName(), info.isDir(), ext));
+    out.insert(QStringLiteral("text"), QString());
+    out.insert(QStringLiteral("error"), QString());
+
+    if (!info.exists()) {
+        out.insert(QStringLiteral("error"), QStringLiteral("找不到该项目"));
+        return out;
+    }
+    const qint64 modifiedMs = info.lastModified().toMSecsSinceEpoch();
+    out.insert(QStringLiteral("modifiedText"), FileListModel::formatModified(modifiedMs));
+    if (info.isDir()) {
+        out.insert(QStringLiteral("kind"), QStringLiteral("dir"));
+        out.insert(QStringLiteral("ok"), true);
+        out.insert(QStringLiteral("typeName"), QStringLiteral("文件夹"));
+        out.insert(QStringLiteral("iconKind"), QStringLiteral("folder"));
+        return out;
+    }
+    out.insert(QStringLiteral("sizeText"), FileListModel::formatSize(info.size()));
+
+    if (isImageExtension(ext)) {
+        QImageReader reader(path);
+        if (!reader.canRead()) {
+            out.insert(QStringLiteral("error"), QStringLiteral("无法读取预览"));
+            return out;
+        }
+        const QSize sz = reader.size();
+        if (sz.isValid()) {
+            out.insert(QStringLiteral("width"), sz.width());
+            out.insert(QStringLiteral("height"), sz.height());
+        }
+        const int frames = reader.imageCount();
+        out.insert(QStringLiteral("frames"), frames > 0 ? frames : 1);
+        out.insert(QStringLiteral("format"), QString::fromLatin1(reader.format()).toUpper());
+        out.insert(QStringLiteral("kind"), QStringLiteral("image"));
+        out.insert(QStringLiteral("ok"), true);
+        return out;
+    }
+
+    if (isTextPreviewExtension(ext)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            out.insert(QStringLiteral("error"), QStringLiteral("无法读取预览"));
+            return out;
+        }
+        constexpr qint64 kMaxTextBytes = 4096;
+        QByteArray bytes = file.read(kMaxTextBytes);
+        file.close();
+        if (bytes.startsWith("\xEF\xBB\xBF"))
+            bytes.remove(0, 3);
+        if (bytes.contains('\0')) {
+            out.insert(QStringLiteral("error"), QStringLiteral("无法预览此文件"));
+            return out;
+        }
+        QString text = QString::fromUtf8(bytes);
+        if (text.contains(QChar::ReplacementCharacter))
+            text = QString::fromLocal8Bit(bytes);
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        if (info.size() > bytes.size())
+            text += QStringLiteral("\n…");
+        out.insert(QStringLiteral("kind"), QStringLiteral("text"));
+        out.insert(QStringLiteral("ok"), true);
+        out.insert(QStringLiteral("text"), text);
+        return out;
+    }
+
+    out.insert(QStringLiteral("ok"), true);
+    return out;
 }
 
 bool FileManagerService::supportsDynWallpaper(const QString &ext)
@@ -1774,6 +1896,7 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
     if (target != previous) {
         m_path = target;
         m_model.clear();
+        updatePreview();
         m_lastSelectedRow = -1;
         m_countVisit = !isRecyclePath(target) && !isShellPath(target);
         ++m_totalSizeRequestId;
@@ -1958,6 +2081,7 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
 
     if (!error.isEmpty()) {
         m_model.clear();
+        updatePreview();
         setError(error);
         setLoading(false);
         return;
@@ -1980,6 +2104,7 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
             }
         }
     }
+    updatePreview();
     setLoading(false);
     updateWatch(path);
     if (m_countVisit) {
@@ -2789,6 +2914,72 @@ void FileManagerService::setSortDescending(bool descending)
     sortEntries(entries);
     m_model.setEntries(std::move(entries));
     emit sortChanged();
+}
+
+void FileManagerService::setPreviewVisible(bool visible)
+{
+    if (m_previewVisible == visible)
+        return;
+    m_previewVisible = visible;
+    if (m_settings)
+        m_settings->setFileManagerPreviewVisible(visible);
+    emit previewVisibleChanged();
+    updatePreview();
+}
+
+void FileManagerService::updatePreview()
+{
+    QVariantMap next;
+    if (m_previewVisible) {
+        const QStringList selected = selectedPaths();
+        if (selected.size() == 1) {
+            const QString target = selected.first();
+            const FileEntry *entry = nullptr;
+            for (const FileEntry &candidate : m_model.entries()) {
+                if (candidate.path.compare(target, Qt::CaseInsensitive) == 0) {
+                    entry = &candidate;
+                    break;
+                }
+            }
+            if (entry && entry->deletedAt > 0) {
+                // Recycle-bin items no longer exist at their original path:
+                // show stored metadata instead of touching the filesystem.
+                next.insert(QStringLiteral("path"), entry->path);
+                next.insert(QStringLiteral("name"), entry->name);
+                next.insert(QStringLiteral("url"), QString());
+                next.insert(QStringLiteral("kind"), QStringLiteral("other"));
+                next.insert(QStringLiteral("ok"), true);
+                next.insert(QStringLiteral("width"), 0);
+                next.insert(QStringLiteral("height"), 0);
+                next.insert(QStringLiteral("frames"), 1);
+                next.insert(QStringLiteral("format"), QString());
+                next.insert(QStringLiteral("sizeText"), FileListModel::formatSize(entry->size));
+                next.insert(QStringLiteral("modifiedText"),
+                            FileListModel::formatModified(entry->modified));
+                next.insert(QStringLiteral("typeName"), entry->typeName);
+                next.insert(QStringLiteral("iconKind"), entry->iconKind);
+                next.insert(QStringLiteral("text"), QString());
+                next.insert(QStringLiteral("error"), QString());
+            } else {
+                next = buildFilePreview(target);
+                if (entry) {
+                    if (!entry->typeName.isEmpty())
+                        next.insert(QStringLiteral("typeName"), entry->typeName);
+                    if (!entry->iconKind.isEmpty())
+                        next.insert(QStringLiteral("iconKind"), entry->iconKind);
+                    if (next.value(QStringLiteral("name")).toString().isEmpty())
+                        next.insert(QStringLiteral("name"), entry->name);
+                }
+            }
+        } else if (selected.size() > 1) {
+            next.insert(QStringLiteral("multi"), true);
+            next.insert(QStringLiteral("count"), selected.size());
+        }
+    }
+    if (next == m_preview)
+        return;
+    m_preview = next;
+    emit previewChanged();
 }
 
 void FileManagerService::moveQuickAccess(int from, int to)

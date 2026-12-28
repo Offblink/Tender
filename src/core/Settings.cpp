@@ -601,6 +601,19 @@ void Settings::setFileManagerShowHidden(bool value)
     m_settings.sync();
 }
 
+bool Settings::fileManagerPreviewVisible() const
+{
+    return m_settings.value(QStringLiteral("fileManager.previewVisible"), false).toBool();
+}
+
+void Settings::setFileManagerPreviewVisible(bool value)
+{
+    if (fileManagerPreviewVisible() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.previewVisible"), value);
+    m_settings.sync();
+}
+
 QStringList Settings::fileManagerCustomIcons() const
 {
     return m_settings.value(QStringLiteral("fileManager.customIcons")).toStringList();
