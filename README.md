@@ -182,6 +182,11 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | [pinyin-data](https://github.com/mozillazg/pinyin-data) | 开始屏中文应用与文件名的离线拼音匹配：`tools/gen_pinyin_data.py` 从 `pinyin.txt` 生成 `src/core/PinyinData.inc`（MIT） |
 | [Fungi](https://github.com/CN-Fungi/Fungi) | 局域网跨主机 Agent 互联与文件/消息收发参考：附近传输与「离开一下」的局域网多端通信设计 |
 | [SenseVoice](https://github.com/QwenAudio/SenseVoice) | 本地离线语音识别模型：Win+H 语音输入经 sherpa-onnx 加载 SenseVoice int8 模型与自动标点 |
+| [OpenCV](https://github.com/opencv/opencv) | 图像处理与人脸识别基础库（4.10 预编译，动态链接）；人脸检测与特征提取经其人脸识别和 DNN 接口调用 |
+| [opencv_zoo](https://github.com/opencv/opencv_zoo) | 人脸模型来源：YuNet 检测（MIT）与 SFace 特征（Apache-2.0），首次使用时从仓库 raw 地址下载 |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | 本地离线语音推理运行时（2.0.4，动态链接），并提供 SenseVoice / CT-Transformer / Silero VAD 模型下载 |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | 语音活动检测模型：Win+H 语音输入经 sherpa-onnx 加载 `silero_vad.onnx` |
+| [UserChoiceLatestHash](https://github.com/cssxn/UserChoiceLatestHash) | Win11 `UserChoiceLatest` 哈希算法（MIT），vendor 在 `third_party/UserChoiceLatestHash`，用于媒体与文件关联 |
 | [voidtools/ES](https://github.com/voidtools/ES) | Everything 命令行接口参考：全机文件与文件夹检索的命令行查询方式 |
 
 ## 友情项目
