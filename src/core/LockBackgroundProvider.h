@@ -1,19 +1,25 @@
 #pragma once
 
+#include <QImage>
+#include <QMutex>
 #include <QQuickImageProvider>
 
-class LockService;
-
-/// Serves the in-memory desktop snapshot captured right before the idle lock
-/// screen appears. Never persisted to disk. QML requests a small sourceSize to
-/// get a soft (downscaled + smooth-upscaled) backdrop.
+/// Serves the bundled idle-lock artwork as a small stack of pre-blurred
+/// levels (0 = sharp, higher = blurrier). QML crossfades adjacent levels with
+/// the reveal progress so the backdrop blurs progressively while swiping up,
+/// without a shader or the Qt Quick Effects module.
 class LockBackgroundProvider : public QQuickImageProvider
 {
 public:
-    explicit LockBackgroundProvider(LockService *lock);
+    enum { LevelCount = 4 };
+
+    LockBackgroundProvider();
 
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 
 private:
-    LockService *m_lock = nullptr;
+    QImage levelImage(int index);
+
+    QMutex m_mutex;
+    QImage m_levels[LevelCount];
 };

@@ -450,6 +450,20 @@ bool LockService::handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface)
             collapseLockScreen();
         return true;
     }
+    // Directional keys mirror the swipe gestures: Up = swipe up (reveal the
+    // panel from the cover), Down = swipe down (collapse the panel back to the
+    // cover). The opposite direction in each state is a no-op — up and down
+    // are inverse actions, not interchangeable.
+    if (lockScreenSurface && key == Qt::Key_Up) {
+        if (!m_lockScreenRevealed)
+            revealLockScreen(); // reveals + starts every usable biometric factor
+        return true;
+    }
+    if (lockScreenSurface && key == Qt::Key_Down) {
+        if (m_lockScreenRevealed)
+            collapseLockScreen();
+        return true;
+    }
     const QString text = ke->text();
     const bool pinChar = text.size() == 1 && isAsciiAlnum(text.at(0));
     // The idle lock opens on a quiet cover page; any key (letters, digits,

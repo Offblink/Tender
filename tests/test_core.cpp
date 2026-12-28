@@ -13523,6 +13523,22 @@ void TestCore::lockIdleGuardAndResetSemantics()
     QVERIFY(lock.simulateLockScreenKey(Qt::Key_Escape));
     QVERIFY(!lock.lockScreenRevealed());
     QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    // Directional keys mirror the swipe gestures: Up = swipe up (reveals on
+    // the cover), Down = swipe down (collapses the panel). The opposite
+    // direction in each state is a no-op and never stands in for the other.
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Down));
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Up));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts + 1);
+    starts = lock.lockScreenVerifyStartCount();
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Up));
+    QVERIFY(lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
+    QVERIFY(lock.simulateLockScreenKey(Qt::Key_Down));
+    QVERIFY(!lock.lockScreenRevealed());
+    QCOMPARE(lock.lockScreenVerifyStartCount(), starts);
     lock.hideIdleLock();
     QVERIFY(lock.showIdleLock());
     QVERIFY(!lock.lockScreenRevealed());

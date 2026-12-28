@@ -21,7 +21,7 @@
 4. **人脸沿用现有实现**：OpenCV YuNet + SFace，DPAPI 模板，0.48 阈值、连续 3 帧；模型首次使用时下载。不新增模型、不新增第三方依赖（仅新增系统 `winbio.lib` 链接）。
 5. **视觉区分**（用户 2026-12-26 明确）：
    - 应用锁遮罩保持现有 `#141218` 暗底 + 居中卡片（叠加在被锁程序上）；
-   - 闲置锁屏必须**另做一套全屏视觉**：壁纸/桌面快照模糊底 + 渐变暗角 + 大时钟日期 + 头像 + 半透明玻璃卡片；**禁止纯黑 `#000000`**。
+   - 闲置锁屏必须**另做一套全屏视觉**：内置固定玻璃质感插画背景（封面清晰，上滑过程中渐进模糊，揭示后完全模糊）+ 大时钟日期 + 头像 + 半透明玻璃卡片；**禁止纯黑 `#000000`**。
    - 两者都使用 `Expressive.*` token，尊重 `App.reducedMotion` 与 150% DPI。
 6. **安全边界如实声明**：自绘锁屏是正常桌面上的置顶窗口，**不是** Windows 安全锁屏；`Ctrl+Alt+Del` 不可拦截。设置页/帮助页必须写明。
 7. **不破坏既有行为**：现有铜雀功能（规则、独立 PIN、密保重置、恢复码、解锁会话、应用锁 PIN/人脸流程、待机 `Win+Shift+L`）保持不变；只做增量。
@@ -161,7 +161,7 @@
 | FR-03 | 铜雀模块指纹设置 | `LockPage` 新增「指纹解锁」区：状态徽标、说明、全局开关、打开 Windows 登录选项按钮；不提供 Tender 自建指纹录入；不存任何指纹数据 |
 | FR-04 | 敏感操作弹窗支持指纹 | `askPin()` 的 PIN 弹窗显示人脸 + 指纹；指纹匹配后走一次性 grant → 执行 pendingAction 一次；关闭取消释放；不能跨 grant 复用 |
 | FR-05 | 闲置锁屏触发 | 已设主 PIN 且 `idleLock.enabled` 时，无输入达到 `idleLock.timeoutSec` 进入锁屏；待机中到达阈值则 Standby → IdleLock；跳过全屏应用、录屏/截屏遮罩、Away、应用锁遮罩、Windows 安全桌面/已锁；不误锁未配置 PIN 的配置 |
-| FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；非纯黑壁纸/模糊背景 + 时钟日期；**初始为安静封面页**（头像 + 名字 + 「已锁定」 + 底部「点击、上滑或按任意键解锁」提示，无玻璃卡片 / PIN 圆点 / 生物识别图标），点击、上滑、滚轮（任意方向）或任意键（空格 / 回车 / 方向键 / 数字字母 / 修饰键等，`LockService::revealLockScreen()` / `lockScreenRevealed`）才淡入解锁面板（头像 + 半透明玻璃卡片）；面板揭示后自动开始可用的人脸 / 指纹识别（与铜雀应用锁一致）；Esc 或下滑（位移 > 48px）（`LockService::collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 重置状态、stage 回 pin），封面态 Esc / 下滑保持封面不揭示不启动识别；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
+| FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；内置固定插画背景（封面清晰；上滑拖动过程中按进度渐进模糊，揭示后完全模糊）+ 时钟日期；**初始为安静封面页**（头像 + 名字 + 「已锁定」 + 底部「点击、上滑或按任意键解锁」提示，无玻璃卡片 / PIN 圆点 / 生物识别图标），点击、上滑、滚轮上滚、方向上键或任意键（空格 / 回车 / 数字字母 / 修饰键等，`LockService::revealLockScreen()` / `lockScreenRevealed`）才淡入解锁面板（头像 + 半透明玻璃卡片）；面板揭示后自动开始可用的人脸 / 指纹识别（与铜雀应用锁一致）；Esc、下滑（位移 > 48px）、滚轮下滚或方向下键（`LockService::collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 重置状态、stage 回 pin）；滚轮上/下与方向键上/下分别只对应上滑/下滑，反方向在对应状态为无操作（不可上下混用），封面态 Esc / 下滑保持封面不揭示不启动识别；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
 | FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏的封面页**不自动启动**生物识别（不碰摄像头/指纹传感器）；揭示解锁面板后**自动**开始可用因子——与铜雀应用锁一致（`revealLockScreen()` 内部调 `beginLockScreenVerify()`；直接键入 PIN 字符 / 退格揭示时不启动）；点击生物识别图标或按空格键可重新开始；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
 | FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
@@ -341,14 +341,12 @@ signals:
   - 释放时清空 `m_winDown/m_altDown/m_swallowUps/m_forwardedKeys` 等状态，防止残留修饰键卡住。
 - 不能拦截 `Ctrl+Alt+Del`（SAS）；设为已知限制。锁定态下 `Win+L` 被吞后不调用系统锁屏；用户要系统锁屏可退出 Tender 或另设（不在本轮）。
 
-### 10.4 锁屏背景图（非纯黑）
+### 10.4 锁屏背景图（内置固定插画 + 渐进模糊）
 
-- 新增 `QQuickImageProvider`（如 `src/core/LockBackgroundProvider.{h,cpp}` 或放在 LockService 内的小 provider）：`engine.addImageProvider("lockbackground", ...)`（`main.cpp` 注册，参照 `FeelThumbProvider`）。
-- `LockService::captureLockBackground()` 在 `showIdleLock()` **显示之前**抓取当前虚拟桌面：
-  - Win32 `GetDC(NULL)` + `CreateCompatibleDC/Bitmap` + `BitBlt(..., SRCCOPY | CAPTUREBLT)` 覆盖虚拟屏（物理像素；150% DPI 无需缩放），转 `QImage::Format_RGB32`（注意上下翻转/`BITMAPINFO` 正高度）；只保存在内存，不写盘。
-  - 失败回退：`SystemParametersInfoW(SPI_GETDESKWALLPAPER)` 的静态壁纸路径（Qt Image 可读）；再失败由 QML 使用非纯黑渐变兜底（如 `#1B1A22 → #2A2733`）。
-  - 缓存 `QImage m_lockBackground` + `quint64 m_lockBackgroundToken`；QML `Image { source: "image://lockbackground/bg?" + Lock.lockScreenBackgroundToken }`，切屏/更新时 token 变化刷新。
-- QML 叠加：轻模糊（可用 `QtQuick.Effects.MultiEffect` 或预生成模糊图；若不引入效果模块则用半透明暗色渐变 + 轻噪点） + 暗角 scrim；确保画面不是纯黑（验收需采样像素非 `#000000`）。
+- 2026-12-28 起背景改为**内置固定插画** `assets/lock_background.jpg`（2848×1600 粉蓝紫玻璃质感图，`qt_add_resources` 打进 `:/assets/lock_background.jpg`），不再抓取桌面快照（`LockService::captureLockBackground` / `lockScreenBackgroundToken` 已删除）。QML 底部保留同色系渐变兜底（`#B7DCE5 → #A7A3E0 → #8F86D9`），图片缺失也不纯黑。
+- `src/core/LockBackgroundProvider.{h,cpp}`：`image://lockbackground/<level>`（0..3）返回预生成模糊级别；级别 0 为原图（`Format_RGB32`），级别 1..3 按 `sigma = 14 / 36 / 76`（源图像素，3 遍 box blur 近似高斯，先缩到 1/2 分辨率生成以省内存/纹理），按请求懒生成并加锁缓存。无 shader、不引入 `QtQuick.Effects` 模块。
+- QML：`Repeater` 4 个 `Image` 叠放（`PreserveAspectCrop`、`smooth`、`asynchronous`），`opacity` 由 `win.blurPosition`（= `revealProgress` × 3）驱动相邻两级交叉淡化：封面 `revealProgress = 0` 清晰；上滑拖动 `dragProgress` 按 140px 线性 0→1；揭示 / 收起 / 点击 / 按键 / 滚轮走 220ms `OutCubic` Behavior；`App.reducedMotion` 时直接跳变。
+- 封面 / 时钟 / 底部声明用深色 ink（`coverInk #1B1A22` / `coverInkVariant #3B3747`），玻璃卡片用 85% 暗底 `#D91F1D26` 保持白字可读；原深色快照用的紫色 tint / 暗角 / 卡片光晕已移除。
 
 ### 10.5 QML / 组件
 
@@ -410,25 +408,25 @@ signals:
 
 | | 铜雀应用锁（`LockOverlay`） | 闲置锁屏（`LockScreenWindow`） |
 |---|---|---|
-| 背景 | `#141218` 94% + 被锁程序画面 | 当前桌面/壁纸模糊快照 + 渐变暗角（非纯黑） |
+| 背景 | `#141218` 94% + 被锁程序画面 | 内置固定插画（封面清晰，上滑渐进模糊；非纯黑） |
 | 构图 | 居中 460px 卡片，标题「<App> 已被锁定」，时钟 40px | 左上/顶部大时钟（约 96–120px）与日期；头像+显示名；底部/居中玻璃卡片 |
 | 内容 | 人脸+指纹图标、PIN 圆点、忘记 PIN / 退出程序 | 人脸+指纹图标、PIN 圆点、错误提示、忘记 PIN → 密保/恢复码/新 PIN |
 | 文案 | 应用名 + PIN 提示 | 「已锁定」/输入 PIN 或使用指纹/人脸 |
 
 ### 12.2 闲置锁屏布局与 token
 
-- 背景：`Image`（image provider）+ scrim（`Rectangle` 渐变 `#000000` 0% → 55%/65% 或深色 `#141218` 半透明），不得整屏纯黑；时钟/日期用 `Expressive.fontFamily`、浅色 ink（白/近白），阴影或暗角保证可读。
+- 背景：内置固定插画 4 级模糊栈（`image://lockbackground/0..3`，相邻级按 `revealProgress` 交叉淡化）；封面清晰 → 拖动上滑 0→1 渐进模糊 → 揭示后完全模糊；不得整屏纯黑（图缺失由浅色渐变兜底）；时钟/日期用 `Expressive.fontFamily`、深色 ink（`#1B1A22`）。
 - 顶部：日期（如「2026年12月26日 星期六」）+ 大号时间 `HH:mm`（每秒更新）；位置左上留白 64/72px（参考 Win11 锁屏但用 Expressive）。
-- 封面页与解锁面板两态：初始（`lockScreenRevealed == false`）只显示背景 + 左上时钟日期 + 主屏居中大头像（首字母）+ 显示名 + 「已锁定」+ 底部提示「点击、上滑或按任意键解锁」，不渲染（且禁用）玻璃卡片、PIN 圆点、生物识别图标、忘记 PIN；整屏点击、上滑（位移 > 48px）、滚轮（任意方向）或任意键（`LockService::handlePinKeyPress` 先揭示面板再按原语义处理该键）：空格 / 回车 / 方向键 / 修饰键等揭示并自动开始可用的人脸 / 指纹识别（`revealLockScreen()` → `beginLockScreenVerify()`；封面态空缓冲按回车只揭示、不报「未输完 PIN」错误），数字 / 字母 / 退格仅揭示不启动识别 → `lockScreenRevealed=true`，封面淡出（200ms）同时现有解锁面板淡入上浮（220ms）；面板下按 Esc 或下滑（位移 > 48px，与封面上滑互为反向手势）（`collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 错误 / 重置状态回 pin）；封面态 Esc / 下滑不揭示；待机黑幕覆盖、隐藏锁屏、重新显示锁屏均复位回封面页。
+- 封面页与解锁面板两态：初始（`lockScreenRevealed == false`）只显示背景 + 左上时钟日期 + 主屏居中大头像（首字母）+ 显示名 + 「已锁定」+ 底部提示「点击、上滑或按任意键解锁」，不渲染（且禁用）玻璃卡片、PIN 圆点、生物识别图标、忘记 PIN；整屏点击、上滑（位移 > 48px）、滚轮上滚、方向上键或任意键（`LockService::handlePinKeyPress` 先揭示面板再按原语义处理该键）：空格 / 回车 / 修饰键等揭示并自动开始可用的人脸 / 指纹识别（`revealLockScreen()` → `beginLockScreenVerify()`；封面态空缓冲按回车只揭示、不报「未输完 PIN」错误），数字 / 字母 / 退格仅揭示不启动识别 → `lockScreenRevealed=true`，封面淡出（200ms）同时现有解锁面板淡入上浮（220ms）；面板下按 Esc、下滑（位移 > 48px）、滚轮下滚或方向下键（与封面上滑互为反向）（`collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 错误 / 重置状态回 pin）；封面态 Esc / 下滑不揭示；待机黑幕覆盖、隐藏锁屏、重新显示锁屏均复位回封面页。
 - 用户区：圆形头像占位（首字母或 Tender 头像，不新增图片资源依赖）+ 当前 Windows 显示名（`GetUserNameW`/`GetUserNameExW(NameDisplay)`，回退 `USERNAME`）。
-- 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#331F1D26` + 细边框 `#33FFFFFF`；内含：
+- 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#D91F1D26`（85% 暗色，亮背景上保证白字可读）+ 细边框 `#33FFFFFF`；内含：
   - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；封面页不自动开始识别（图标静止）；揭示解锁面板后自动启动所有可用因子并并行识别（与铜雀应用锁一致；封面直接键入 PIN 不启动）；点击图标或按空格键可重新开始；选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；再次点击图标重试。
   - PIN 圆点（`●/○`，accent 已填充）+ 「输入 6 位 PIN 自动解锁」提示；
   - 错误文本（`danger` 色）；
   - 「忘记 PIN」链接（进入重置阶段）。
 - 重置阶段复用 `LockOverlay` 的密保/恢复码/新 PIN 表单样式，但放在锁屏玻璃卡片内，背景仍保持非黑壁纸。
 - 动效：进入锁屏淡入/上浮 180–240ms `Expressive.curveMain`；时钟秒变化不做抖动；错误抖动同现有 5 段；`App.reducedMotion` 时 duration=1。
-- 多屏：窗口几何覆盖全部屏幕并集；背景按虚拟屏抓取对齐；内容在主屏居中/左上布局（按主屏几何换算）。
+- 多屏：窗口几何覆盖全部屏幕并集；背景铺满虚拟屏（`PreserveAspectCrop`）；内容在主屏居中/左上布局（按主屏几何换算）。
 - 应用锁遮罩：将原人脸/指纹两个图标合并为单一生物识别图标（内部图标按当前方式切换，点击重试）；保持现有圆角卡片和布局，不改成锁屏风格。
 - 铜雀设置页敏感操作弹窗（`LockPage.askPin`）：同样只显示单一生物识别图标（原人脸预览卡片与指纹行合并为一行，状态文本随当前方式切换，重试按钮自适应「重试人脸/重试指纹」），不再并排显示两个加载图标。
 
@@ -569,7 +567,7 @@ signals:
 | 待机界面`StandbyWindow` | 保持纯黑现状 | 只有锁屏「不再纯黑」 |
 | 独立 TongQue WinUI 3 | 不在本轮 | 需另立 spec（WinUI 人脸方案不同） |
 | Windows 原生锁屏选项 | 不在本轮 | 安全边界写入文档；后续可加 `LockWorkStation()` 真安全模式 |
-| 锁屏背景 | 桌面快照模糊 + 暗角，失败回退壁纸/渐变 | 仅内存，不落盘 |
+| 锁屏背景 | 内置插画 + 4 级预模糊渐进淡化，失败回退浅色渐变 | 编译进资源，无运行时快照 |
 
 ---
 
@@ -598,4 +596,6 @@ signals:
 - 2026-12-27 卡片下方「返回 (Esc)」胶囊按钮按用户反馈（「底下那个 esc 按钮好丑」）移除，仅保留 Esc 快捷键与下滑手势；面板提示文案末尾补「· Esc 返回封面」。
 - 2026-12-27 修复下滑返回无效（用户反馈「下滑我也不行」）：根因是 QML `MouseArea` 在拖拽后仍会发 `clicked`，`onReleased` 里 `collapseLockScreen()` 刚回封面，紧随的 `onClicked` 又因 `!win.revealed` 调 `revealLockScreen()` 把它撤销（上滑揭示之所以“能用”只是因 clicked 时已 revealed 成了 no-op）。修复：`coverArea` 增加 `swiped` 标志，`onReleased` 中 `Math.abs(dy) > 48` 即 `swiped = true` 并按方向执行揭示/返回，`onClicked` 在 `swiped` 时直接 return；同时封面上错误方向的下滑也不会被 clicked 误触成揭示。
 - 2026-12-27 闲置锁屏揭示后自动识别 + 返回动作：`revealLockScreen()` 在置 `m_lockScreenRevealed=true` 后立即调 `beginLockScreenVerify()`（与铜雀应用锁一样并行启动可用人脸 + 指纹；封面页本身仍静默）；`handlePinKeyPress` 封面键入 PIN 字符 / 退格仅揭示不启动识别，空格 / 回车 / 方向键 / 修饰键等揭示并启动识别（`keepJustStartedBiometrics` 防止同一次按键随即取消），Enter 封面空缓冲仍不报错；新增 `Q_INVOKABLE collapseLockScreen()`（面板 Pin 阶段 Esc 于 `handlePinKeyPress`、重置阶段 Esc 于 `eventFilter`，以及下滑手势触发；原卡片下方「返回 (Esc)」胶囊按钮后按用户视觉反馈移除）：回封面、停止人脸 / 指纹、清空 PIN / 错误 / 重置状态回 pin；封面态 Esc 不揭示不启动；单测 `lockIdleGuardAndResetSemantics` 补揭示自动启动计数、Esc 返回、封面 Esc 无效、点击路径 reveal 启动、PIN 键入不启动、reset 阶段 collapse 断言；README / HelpPage / LockPage / SPEC 文案同步。
+- 2026-12-28 锁屏背景改为固定插画 + 上滑渐进模糊（用户提供无界滤镜风格插画）：`assets/lock_background.jpg`（2848×1600，55 KB）经 `qt_add_resources` 打进资源；`LockBackgroundProvider` 重写为服务 `image://lockbackground/0..3` 四级预模糊（0 原图；1..3 sigma 14/36/76 源图像素，3 遍 box blur 近似高斯，1/2 分辨率生成并加锁懒缓存）；删除桌面快照抓取（`LockService::captureLockBackground` / `lockScreenBackgroundToken` / `m_lockBackground*` / `lockScreenBackgroundChanged`）。`LockScreenWindow.qml`：4 个 `Image` 叠放、按 `blurPosition = revealProgress × 3` 相邻级交叉淡化；`revealProgress` 在拖动时由 `dragProgress` 驱动（封面上滑 140px 0→1，面板下滑 1→0），点击/按键/滚轮/Esc 走 220ms `OutCubic` Behavior（`reducedMotion` 直接跳变）；移除旧紫色 tint / 暗角 / 卡片光晕，时钟、封面、底部声明改深色 ink，玻璃卡片底色加深为 `#D91F1D26`。文案同步 README / HelpPage / LockPage / SPEC。
+- 2026-12-28 方向语义修正（用户要求「上滑对应下滑，滚轮也是、方向键也是，不要上下皆可」）：滚轮与方向键按方向拆分——滚轮上滚 = 上滑（封面揭示）、滚轮下滚 = 下滑（面板回封面，封面无操作）、方向键 ↑ = 上滑（封面揭示并启动识别，面板无操作）、方向键 ↓ = 下滑（面板回封面，封面无操作）；`LockService::handlePinKeyPress` 在 Pin 阶段优先处理 `Key_Up` / `Key_Down`，QML `coverArea.onWheel` 改为只看 `angleDelta.y > 0` 揭示 / `< 0` 收起（不再任意方向揭示）；单测 `lockIdleGuardAndResetSemantics` 补方向键正反断言；README / HelpPage / LockPage / SPEC 文案同步。
 

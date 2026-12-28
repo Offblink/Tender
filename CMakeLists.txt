@@ -337,6 +337,13 @@ qt_add_resources(Tender "sounds"
         assets/sounds/battery-low.wav
 )
 
+qt_add_resources(Tender "lockbackground"
+    PREFIX "/assets"
+    BASE "assets"
+    FILES
+        assets/lock_background.jpg
+)
+
 add_custom_command(TARGET Tender POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/cursors"

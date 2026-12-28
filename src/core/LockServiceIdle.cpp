@@ -64,68 +64,6 @@ void LockService::setIdleLockTimeoutSec(int seconds)
     emit changed();
 }
 
-void LockService::captureLockBackground()
-{
-    // Snapshot the current virtual desktop before the lock window covers it.
-    // Kept in memory only; never written to disk.
-    QImage image;
-    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    if (vw > 0 && vh > 0) {
-        HDC screen = GetDC(nullptr);
-        if (screen) {
-            HDC mem = CreateCompatibleDC(screen);
-            BITMAPINFO bi{};
-            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            bi.bmiHeader.biWidth = vw;
-            bi.bmiHeader.biHeight = -vh;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            bi.bmiHeader.biCompression = BI_RGB;
-            void *bits = nullptr;
-            HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-            if (bmp && bits) {
-                HGDIOBJ old = SelectObject(mem, bmp);
-                if (BitBlt(mem, 0, 0, vw, vh, screen, vx, vy, SRCCOPY | CAPTUREBLT)) {
-                    image = QImage(vw, vh, QImage::Format_RGB32);
-                    if (!image.isNull())
-                        std::memcpy(image.bits(), bits, static_cast<size_t>(vw) * vh * 4);
-                }
-                SelectObject(mem, old);
-            }
-            if (bmp)
-                DeleteObject(bmp);
-            DeleteDC(mem);
-            ReleaseDC(nullptr, screen);
-        }
-    }
-    if (image.isNull()) {
-        wchar_t path[MAX_PATH]{};
-        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) && path[0]) {
-            const QImage wall(QString::fromWCharArray(path));
-            if (!wall.isNull())
-                image = wall;
-        }
-    }
-    if (image.isNull()) {
-        // Last resort: a non-black gradient so the lock screen never goes pure black.
-        image = QImage(64, 64, QImage::Format_RGB32);
-        for (int y = 0; y < image.height(); ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
-            const int r = 27 + (42 - 27) * y / 63;
-            const int g = 26 + (39 - 26) * y / 63;
-            const int b = 34 + (51 - 34) * y / 63;
-            for (int x = 0; x < image.width(); ++x)
-                line[x] = qRgb(r, g, b);
-        }
-    }
-    m_lockBackground = image;
-    ++m_lockBackgroundToken;
-    emit lockScreenBackgroundChanged();
-}
-
 bool LockService::showIdleLock()
 {
     return showIdleLockInternal(true);
@@ -175,10 +113,8 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
         return false;
     if (requireConfigured && !configured())
         return false;
-    if (m_lockScreenWindow) {
-        captureLockBackground();
+    if (m_lockScreenWindow)
         updateSurfaceGeometry(m_lockScreenWindow);
-    }
     m_lockScreenUserName = QString::fromUtf8(kLockScreenName);
     m_stage = Stage::Pin;
     m_pinBuffer.clear();
@@ -225,7 +161,6 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
     emit idleLockVisibleChanged();
     emit overlayChanged();
     emit changed();
-    emit lockScreenBackgroundChanged();
     return true;
 }
 

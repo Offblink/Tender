@@ -4,15 +4,16 @@ import Tender
 
 // Idle lock screen: a full virtual-desktop topmost window shown after the idle
 // threshold (or tray "锁定屏幕" / --lock-screen-preview). Visuals are distinct
-// from the compact #141218 app-lock card: blurred desktop snapshot + scrim,
-// big clock/date on the primary screen. It opens on a quiet cover page
-// (clock + avatar + name, no card / PIN dots / icons) and only reveals the
-// unlock panel (avatar + glass card with PIN / face / fingerprint) after the
-// user clicks, swipes up, scrolls (any wheel direction) or presses any key.
-// Revealing starts every usable biometric factor at once (like the app-lock
-// overlay); Esc or swiping down goes back to the cover page. PIN input is
-// captured natively by LockService::eventFilter while in the "pin" stage,
-// exactly like the app lock overlay.
+// from the compact #141218 app-lock card: bundled pastel glass artwork (sharp
+// on the cover, progressively blurred while swiping up, fully blurred behind
+// the unlock panel) + big clock/date on the primary screen. It opens on a
+// quiet cover page (clock + avatar + name, no card / PIN dots / icons) and
+// only reveals the unlock panel (avatar + glass card with PIN / face /
+// fingerprint) after the user clicks, swipes up, scrolls (any wheel direction)
+// or presses any key. Revealing starts every usable biometric factor at once
+// (like the app-lock overlay); Esc or swiping down goes back to the cover
+// page. PIN input is captured natively by LockService::eventFilter while in
+// the "pin" stage, exactly like the app lock overlay.
 Window {
     id: win
     objectName: "lockScreenWindow"
@@ -21,12 +22,17 @@ Window {
     visibility: Window.Hidden
     title: "Tender 锁屏"
 
+    // Card (dark glass) palette — stays white-on-dark for legibility.
     readonly property color ink: "#F5F2FA"
     readonly property color inkVariant: "#D6D0DC"
+    // Cover / clock palette — the fixed artwork is light, so text outside the
+    // card is dark ink instead of white.
+    readonly property color coverInk: "#1B1A22"
+    readonly property color coverInkVariant: "#3B3747"
     readonly property color accent: "#D0BCFF"
     readonly property color accentInk: "#381E72"
     readonly property color danger: "#FFB4AB"
-    readonly property color cardBg: "#401F1D26"
+    readonly property color cardBg: "#D91F1D26"
     readonly property color cardBorder: "#33FFFFFF"
     readonly property int edge: 72
 
@@ -40,6 +46,19 @@ Window {
     // (Space, Enter, arrows, digits, ...) reveals the unlock panel and starts
     // recognition; Esc / swipe down collapses back to the cover.
     readonly property bool revealed: Lock.lockScreenRevealed || Lock.overlayStage !== "pin"
+
+    // Backdrop blur follows the swipe: 0 = sharp cover, 1 = blurred unlock
+    // panel. A drag drives it directly; clicks / keys / wheel / Esc animate
+    // through the Behavior below.
+    readonly property int blurLevelCount: 4
+    property bool dragging: false
+    property real dragProgress: 0
+    property real revealProgress: Math.max(0, Math.min(1, dragging ? dragProgress : (revealed ? 1 : 0)))
+    readonly property real blurPosition: revealProgress * (blurLevelCount - 1)
+    Behavior on revealProgress {
+        enabled: !dragging && !App.reducedMotion
+        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+    }
 
     function refreshClock() {
         var now = new Date()
@@ -63,6 +82,8 @@ Window {
             bioIndicator.pinned = false
             bioIndicator.pinnedMode = ""
             bioPinTimer.stop()
+            dragging = false
+            dragProgress = 0
         }
     }
 
@@ -73,64 +94,47 @@ Window {
         onTriggered: win.refreshClock()
     }
 
-    // ---------------- Backdrop (never pure black) ----------------
+    // ---------------- Backdrop: fixed artwork + progressive blur ----------------
+    // Bundled pastel glass artwork served by LockBackgroundProvider at four
+    // blur levels (0 = sharp). The cover stays sharp; adjacent levels
+    // crossfade with revealProgress so swiping up blurs the backdrop smoothly
+    // using two textures per frame (no shader / effects module). The flat
+    // gradient underneath keeps the screen non-black if the image is missing.
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: "#3F3858" }
-            GradientStop { position: 0.55; color: "#2A2640" }
-            GradientStop { position: 1.0; color: "#4A4168" }
+            GradientStop { position: 0.0; color: "#B7DCE5" }
+            GradientStop { position: 0.55; color: "#A7A3E0" }
+            GradientStop { position: 1.0; color: "#8F86D9" }
         }
     }
 
-    Image {
-        id: bgImage
+    Item {
+        id: bgStack
         anchors.fill: parent
-        source: (Lock.idleLockVisible && Lock.lockScreenBackgroundToken > 0)
-            ? ("image://lockbackground/bg?" + Lock.lockScreenBackgroundToken)
-            : ""
-        fillMode: Image.PreserveAspectCrop
-        smooth: true
-        asynchronous: false
-        // Ask for a tiny bitmap and let bilinear upscaling soften it: a cheap
-        // blur that needs no effects module.
-        sourceSize.width: Math.max(1, Math.round(width / 16))
-        sourceSize.height: Math.max(1, Math.round(height / 16))
-        visible: status === Image.Ready
-        opacity: 0.86
-    }
 
-    // Violet tint over the snapshot: keeps the backdrop visibly non-black even
-    // when the captured screen was mostly dark (e.g. a dark terminal).
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#66463E66" }
-            GradientStop { position: 0.5; color: "#333B3450" }
-            GradientStop { position: 1.0; color: "#774A4166" }
+        Repeater {
+            model: win.blurLevelCount
+            delegate: Image {
+                anchors.fill: parent
+                source: Lock.idleLockVisible ? ("image://lockbackground/" + index) : ""
+                fillMode: Image.PreserveAspectCrop
+                smooth: true
+                asynchronous: true
+                cache: true
+                mipmap: false
+                visible: opacity > 0
+                opacity: {
+                    var t = win.blurPosition
+                    var lo = Math.floor(t)
+                    if (index === lo)
+                        return 1
+                    if (index === lo + 1)
+                        return t - lo
+                    return 0
+                }
+            }
         }
-    }
-
-    // Vignette / scrim so the clock and glass card stay legible.
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#99141218" }
-            GradientStop { position: 0.42; color: "#33141218" }
-            GradientStop { position: 0.72; color: "#4D141218" }
-            GradientStop { position: 1.0; color: "#B3141218" }
-        }
-    }
-
-    // A soft accent glow behind the card area keeps the composite off-black.
-    Rectangle {
-        x: card.x - 160
-        y: card.y - 120
-        width: card.width + 320
-        height: card.height + 240
-        radius: width / 2
-        color: "#1FD0BCFF"
-        opacity: 0.55
     }
 
     MouseArea {
@@ -144,8 +148,23 @@ Window {
         onPressed: function(mouse) {
             pressY = mouse.y
             swiped = false
+            // A press takes over revealProgress so the backdrop blurs with
+            // the finger; a plain click releases without moving it and
+            // reveals through the Behavior in onClicked.
+            win.dragging = true
+            win.dragProgress = win.revealed ? 1 : 0
             if (Lock.overlayStage === "pin")
                 Lock.reassertOverlayFocus()
+        }
+        onPositionChanged: function(mouse) {
+            if (!pressed)
+                return
+            var dy = mouse.y - pressY
+            // Swipe up 140px on the cover ramps the blur 0 -> 1; swiping down
+            // on the revealed panel ramps it 1 -> 0.
+            win.dragProgress = win.revealed
+                ? Math.max(0, Math.min(1, 1 - dy / 140))
+                : Math.max(0, Math.min(1, -dy / 140))
         }
         onReleased: function(mouse) {
             // Swipe up on the cover reveals the unlock panel (mouse drag or
@@ -162,6 +181,14 @@ Window {
                 else if (win.revealed && dy > 0)
                     Lock.collapseLockScreen()
             }
+            // Hand back to the revealProgress binding: past-threshold swipes
+            // animate on to 1/0, short or wrong-way drags spring back.
+            win.dragging = false
+            win.dragProgress = 0
+        }
+        onCanceled: {
+            win.dragging = false
+            win.dragProgress = 0
         }
         onClicked: {
             if (swiped)
@@ -170,9 +197,14 @@ Window {
                 Lock.revealLockScreen()
         }
         onWheel: function(wheel) {
-            // Any wheel direction on the cover brings up the unlock panel.
-            if (!win.revealed && (wheel.angleDelta.x !== 0 || wheel.angleDelta.y !== 0))
+            // Wheel direction mirrors the swipe direction: scrolling up
+            // reveals (like swiping up), scrolling down goes back to the
+            // cover (like swiping down). The opposite direction in each state
+            // is a no-op; horizontal / neutral wheel motion does nothing.
+            if (wheel.angleDelta.y > 0 && !win.revealed)
                 Lock.revealLockScreen()
+            else if (wheel.angleDelta.y < 0 && win.revealed)
+                Lock.collapseLockScreen()
         }
     }
 
@@ -184,16 +216,14 @@ Window {
 
         Text {
             text: win.clockText
-            color: win.ink
-            style: Text.Raised
-            styleColor: "#66000000"
+            color: win.coverInk
             font.family: Expressive.fontFamily
             font.pixelSize: 112
             font.weight: 200
         }
         Text {
             text: win.dateText
-            color: win.inkVariant
+            color: win.coverInkVariant
             font.family: Expressive.fontFamily
             font.pixelSize: 26
             font.weight: 400
@@ -229,14 +259,14 @@ Window {
                 width: 104
                 height: 104
                 radius: 52
-                color: "#33D0BCFF"
+                color: "#59FFFFFF"
                 border.width: 1
-                border.color: "#66FFFFFF"
+                border.color: "#99FFFFFF"
 
                 Text {
                     anchors.centerIn: parent
                     text: Lock.lockScreenUserInitial
-                    color: win.ink
+                    color: win.coverInk
                     font.family: Expressive.fontFamily
                     font.pixelSize: 40
                     font.weight: 600
@@ -246,9 +276,7 @@ Window {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: Lock.lockScreenUserName
-                color: win.ink
-                style: Text.Raised
-                styleColor: "#66000000"
+                color: win.coverInk
                 font.family: Expressive.fontFamily
                 font.pixelSize: 34
                 font.weight: 300
@@ -257,7 +285,7 @@ Window {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "已锁定"
-                color: win.inkVariant
+                color: win.coverInkVariant
                 font.family: Expressive.fontFamily
                 font.pixelSize: 15
             }
@@ -268,10 +296,10 @@ Window {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 96
             text: "点击、上滑或按任意键解锁"
-            color: win.inkVariant
+            color: win.coverInkVariant
             font.family: Expressive.fontFamily
             font.pixelSize: 16
-            opacity: 0.86
+            opacity: 0.8
         }
     }
 
@@ -748,7 +776,7 @@ Window {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 36
         text: "Tender 锁屏只遮挡屏幕，不是 Windows 安全锁屏 · 按 Ctrl+Alt+Del 可打开系统安全界面"
-        color: "#66FFFFFF"
+        color: "#991B1A22"
         font.family: Expressive.fontFamily
         font.pixelSize: 13
     }

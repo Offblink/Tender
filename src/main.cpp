@@ -1766,8 +1766,7 @@ int main(int argc, char **argv)
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
     engine.addImageProvider(QStringLiteral("feelthumb"), new FeelThumbProvider(256));
-    engine.addImageProvider(QStringLiteral("lockbackground"),
-                            new LockBackgroundProvider(controller.lockService()));
+    engine.addImageProvider(QStringLiteral("lockbackground"), new LockBackgroundProvider());
     engine.addImageProvider(QStringLiteral("capture"),
                             new CaptureImageProvider(controller.captureService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);

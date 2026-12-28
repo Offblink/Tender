@@ -5,7 +5,6 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
-#include <QImage>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -86,7 +85,6 @@ class LockService : public QObject
     Q_PROPERTY(bool idleLockEnabled READ idleLockEnabled NOTIFY changed)
     Q_PROPERTY(int idleLockTimeoutSec READ idleLockTimeoutSec NOTIFY changed)
     Q_PROPERTY(bool lockScreenFaceUsable READ lockScreenFaceUsable NOTIFY faceChanged)
-    Q_PROPERTY(quint64 lockScreenBackgroundToken READ lockScreenBackgroundToken NOTIFY lockScreenBackgroundChanged)
     Q_PROPERTY(QString lockScreenUserName READ lockScreenUserName NOTIFY overlayChanged)
     Q_PROPERTY(QString lockScreenUserInitial READ lockScreenUserInitial NOTIFY overlayChanged)
     Q_PROPERTY(int lockScreenOriginX READ lockScreenOriginX NOTIFY overlayChanged)
@@ -167,8 +165,6 @@ public:
     int idleLockTimeoutSec() const { return m_idleLockTimeoutSec; }
     bool lockScreenFaceUsable() const;
     bool lockScreenFingerprintUsable() const;
-    quint64 lockScreenBackgroundToken() const { return m_lockBackgroundToken; }
-    QImage lockScreenBackground() const { return m_lockBackground; }
     QString lockScreenUserName() const { return m_lockScreenUserName; }
     QString lockScreenUserInitial() const;
     int lockScreenOriginX() const { return m_lockScreenOriginX; }
@@ -311,7 +307,6 @@ signals:
     void fingerprintChanged();
     void fingerprintGranted();
     void idleLockVisibleChanged();
-    void lockScreenBackgroundChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -364,7 +359,6 @@ private:
     void updateOverlayGeometry();
     void updateSurfaceGeometry(QQuickWindow *window);
     HWND overlayHwnd() const;
-    void captureLockBackground();
     bool handlePinKeyPress(QKeyEvent *ke, bool lockScreenSurface);
     void startFingerprintVerify(FingerprintMode mode);
     void onFingerprintState(const QString &state, const QString &text);
@@ -427,8 +421,6 @@ private:
     bool m_idleLockStandbyCovered = false;
     bool m_idleLockEnabled = true;
     int m_idleLockTimeoutSec = 600;
-    QImage m_lockBackground;
-    quint64 m_lockBackgroundToken = 0;
     QString m_lockScreenUserName;
     int m_lockScreenOriginX = 0;
     int m_lockScreenOriginY = 0;
