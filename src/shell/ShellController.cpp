@@ -1507,6 +1507,11 @@ void ShellController::shutdown()
 
 void ShellController::handleSecondInstance(const QString &command)
 {
+    if (command.trimmed() == QStringLiteral("quit")) {
+        // Graceful shutdown works even while a lock surface is up.
+        emit quitRequested();
+        return;
+    }
     if (lockActive()) {
         if (m_lock)
             m_lock->reassertOverlayFocus();

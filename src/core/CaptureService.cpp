@@ -2,6 +2,7 @@
 
 #include "core/CaptureLog.h"
 #include "core/OcrService.h"
+#include "core/RecordingRecovery.h"
 #include "core/ScreenRecorder.h"
 #include "core/SelectionGeometry.h"
 #include "core/Settings.h"
@@ -128,6 +129,39 @@ CaptureService::CaptureService(Settings *settings, QObject *parent)
         if (!penColor.isEmpty())
             m_colorPen = QColor(penColor);
     }
+    recoverOrphanedRecordings();
+}
+
+QString CaptureService::recordingDirectory() const
+{
+    QString dir = m_settings ? m_settings->captureRecordDir() : QString();
+    if (dir.trimmed().isEmpty())
+        dir = QDir(QDir::homePath()).filePath(QStringLiteral("Videos/Captures"));
+    return dir;
+}
+
+void CaptureService::recoverOrphanedRecordings()
+{
+    const RecordingRecovery::Result result =
+        RecordingRecovery::recoverInDirectory(recordingDirectory());
+    for (const QString &path : result.recovered)
+        CaptureLog::write(QStringLiteral("恢复未完成的录屏（上次进程异常结束）：path=%1").arg(path));
+    for (const QString &path : result.unrecoverable)
+        CaptureLog::write(QStringLiteral("遗留未完成录屏无法恢复（缺少 moov 初始化段）：path=%1").arg(path));
+    if (result.recovered.isEmpty())
+        return;
+    m_recoveredPaths = result.recovered;
+    // QML toast windows and their connections are created after this
+    // constructor returns; announce the recovery once the shell is up.
+    QTimer::singleShot(1800, this, [this]() {
+        if (m_recoveredPaths.isEmpty())
+            return;
+        const QString path = m_recoveredPaths.last();
+        CaptureLog::write(QStringLiteral("提示已恢复未完成的录屏：path=%1").arg(path));
+        showToast(QStringLiteral("已恢复未完成的录屏"),
+                  QFileInfo(path).absolutePath(), QFileInfo(path).fileName(), false);
+        m_recoveredPaths.clear();
+    });
 }
 
 CaptureService::~CaptureService()
@@ -151,11 +185,21 @@ void CaptureService::shutdown()
     if (m_ocr)
         m_ocr->cancel();
     if (m_recorder && m_recorder->recording()) {
-        CaptureLog::write(QStringLiteral("shutdown：丢弃正在进行的录屏 path=%1 state=%2")
-                              .arg(m_recordingPath, m_state));
-        m_discarding = true;
-        m_recorder->discard();
-        m_discarding = false;
+        if (m_discarding) {
+            CaptureLog::write(QStringLiteral("shutdown：丢弃正在进行的录屏 path=%1 state=%2")
+                                  .arg(m_recordingPath, m_state));
+            m_recorder->discard();
+        } else {
+            // Quitting Tender (tray Quit, `Tender.exe --quit`, Windows session
+            // end) must keep an in-progress recording: stop() blocks until the
+            // writer is finalized and the .part.mp4 is renamed to .mp4.
+            CaptureLog::write(QStringLiteral("shutdown：结束并保存正在进行的录屏 path=%1 state=%2")
+                                  .arg(m_recordingPath, m_state));
+            m_elapsedTimer.stop();
+            m_shuttingDown = true;
+            m_recorder->stop(); // emits finished synchronously -> onRecorderFinished
+            m_shuttingDown = false;
+        }
     }
     if (m_state != QStringLiteral("idle")) {
         CaptureLog::write(QStringLiteral("shutdown：关闭捕获会话 state=%1").arg(m_state));
@@ -1634,9 +1678,7 @@ void CaptureService::startRecording()
         abortCapture();
         return;
     }
-    QString dir = m_settings ? m_settings->captureRecordDir() : QString();
-    if (dir.trimmed().isEmpty())
-        dir = QDir(QDir::homePath()).filePath(QStringLiteral("Videos/Captures"));
+    QString dir = recordingDirectory();
     QDir().mkpath(dir);
     const QString path = uniquePath(dir, QStringLiteral("Tender_Recording_") + timestamp(),
                                     QStringLiteral(".mp4"));
@@ -1747,8 +1789,9 @@ void CaptureService::onRecorderFinished(bool ok, const QString &path)
                                    QString::number(stats.value(QStringLiteral("durationMs")).toLongLong()),
                                    QString::number(stats.value(QStringLiteral("frames")).toLongLong()),
                                    QString::number(QFileInfo(path).size())));
-        showToast(QStringLiteral("录屏已保存"),
-                  QFileInfo(path).absolutePath(), QFileInfo(path).fileName(), false);
+        if (!m_shuttingDown)
+            showToast(QStringLiteral("录屏已保存"),
+                      QFileInfo(path).absolutePath(), QFileInfo(path).fileName(), false);
     } else {
         const QString reason = error.isEmpty() ? QStringLiteral("未知错误") : error;
         CaptureLog::write(QStringLiteral("录屏失败：%1 | path=%2 duration=%3ms frames=%4")

@@ -53,6 +53,7 @@
 #include "core/MagnifierService.h"
 #include "core/CaptureWindowList.h"
 #include "core/CaptureEscape.h"
+#include "core/RecordingRecovery.h"
 #include "core/OcrService.h"
 #include "core/ScreenSnapshot.h"
 #include "core/ScrollCapture.h"
@@ -330,6 +331,7 @@ private slots:
     void selectionGeometryMoveResize();
     void captureModelTextEditMoveAndBatch();
     void captureEscapeLayering();
+    void recordingRecoveryOrphans();
     void scrollCaptureStitchAndBands();
     void nearbyCryptoPrimitives();
     void nearbyProtocolFramesAndNames();
@@ -7925,6 +7927,80 @@ void TestCore::captureEscapeLayering()
     QCOMPARE(resolve(s), Action::ExitTool);
     s.toolActive = false;
     QCOMPARE(resolve(s), Action::DiscardEditing);
+}
+
+void TestCore::recordingRecoveryOrphans()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = dir.path();
+
+    const auto box = [](const char *type, const QByteArray &payload) {
+        QByteArray b;
+        const quint32 size = static_cast<quint32>(payload.size() + 8);
+        b.append(static_cast<char>((size >> 24) & 0xFF));
+        b.append(static_cast<char>((size >> 16) & 0xFF));
+        b.append(static_cast<char>((size >> 8) & 0xFF));
+        b.append(static_cast<char>(size & 0xFF));
+        b.append(type, 4);
+        b.append(payload);
+        return b;
+    };
+    const QByteArray ftyp = box("ftyp", QByteArray("isom\x00\x00\x02\x00", 8));
+    const QByteArray moov = box("moov", QByteArray(64, '\0'));
+    const QByteArray mdat = box("mdat", QByteArray(64, 'x'));
+    const auto writeBytes = [](const QString &path, const QByteArray &data) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        return f.write(data) == data.size();
+    };
+
+    // Fragmented-MP4 leftover (ftyp + moov + fragments) -> recovered.
+    const QString partA = root + QStringLiteral("/Tender_Recording_a.mp4.part.mp4");
+    QVERIFY(writeBytes(partA, ftyp + moov + mdat));
+    // Legacy non-fragmented leftover (no moov) -> left untouched.
+    const QString partB = root + QStringLiteral("/Tender_Recording_b.mp4.part.mp4");
+    QVERIFY(writeBytes(partB, ftyp + mdat));
+    // Recovery target name already taken -> unique name.
+    const QString finalC = root + QStringLiteral("/Tender_Recording_c.mp4");
+    QVERIFY(writeBytes(finalC, QByteArray("existing")));
+    const QString partC = root + QStringLiteral("/Tender_Recording_c.mp4.part.mp4");
+    QVERIFY(writeBytes(partC, ftyp + moov + mdat));
+    // Active writer holds the file (share mode 0) -> skipped.
+    const QString partD = root + QStringLiteral("/Tender_Recording_d.mp4.part.mp4");
+    QVERIFY(writeBytes(partD, ftyp + moov + mdat));
+    HANDLE lock = CreateFileW(partD.toStdWString().c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(lock != INVALID_HANDLE_VALUE);
+
+    const RecordingRecovery::Result res = RecordingRecovery::recoverInDirectory(root);
+
+    QVERIFY2(res.recovered.contains(root + QStringLiteral("/Tender_Recording_a.mp4")),
+             qPrintable(res.recovered.join(QLatin1Char(','))));
+    QVERIFY(QFileInfo::exists(root + QStringLiteral("/Tender_Recording_a.mp4")));
+    QVERIFY(!QFileInfo::exists(partA));
+
+    QVERIFY(res.unrecoverable.contains(partB));
+    QVERIFY(QFileInfo::exists(partB));
+
+    QVERIFY2(res.recovered.contains(root + QStringLiteral("/Tender_Recording_c_2.mp4")),
+             qPrintable(res.recovered.join(QLatin1Char(','))));
+    QCOMPARE(QFileInfo(finalC).size(), qint64(8));
+
+    QVERIFY(res.skipped.contains(partD));
+    QVERIFY(QFileInfo::exists(partD));
+    CloseHandle(lock);
+
+    // Once the lock is gone the previously skipped part is recovered; the
+    // moov-less legacy leftover is still left untouched.
+    const RecordingRecovery::Result again = RecordingRecovery::recoverInDirectory(root);
+    QVERIFY(again.recovered.contains(root + QStringLiteral("/Tender_Recording_d.mp4")));
+    QVERIFY(again.unrecoverable.contains(partB));
+    QVERIFY(!QFileInfo::exists(partD));
+    QVERIFY(!RecordingRecovery::hasMoovInitSegment(partB));
+    QVERIFY(RecordingRecovery::hasMoovInitSegment(root + QStringLiteral("/Tender_Recording_a.mp4")));
+    QVERIFY(RecordingRecovery::recoverInDirectory(root).recovered.isEmpty());
 }
 
 void TestCore::scrollCaptureStitchAndBands()

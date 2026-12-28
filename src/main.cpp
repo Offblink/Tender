@@ -316,6 +316,8 @@ int main(int argc, char **argv)
     QCommandLineOption quitAfterOpt(QStringLiteral("quit-after"),
                                     QStringLiteral("Quit after N ms (smoke tests)"),
                                     QStringLiteral("ms"));
+    QCommandLineOption quitOpt(QStringLiteral("quit"),
+                               QStringLiteral("Ask the running Tender instance to quit gracefully (saves in-progress recording), then exit"));
     QCommandLineOption showClipboardOpt(QStringLiteral("show-clipboard"),
                                         QStringLiteral("Show Tender clipboard history on launch"));
     QCommandLineOption clipboardProbeOpt(QStringLiteral("clipboard-probe"),
@@ -630,7 +632,7 @@ int main(int argc, char **argv)
                        taskProbeOpt, taskEndOpt,
                        galleryOpt, showStartOpt, showCharmsOpt, switcherOpt,
                        showClipboardOpt, clipboardProbeOpt, clipboardCaptureOpt,
-                       pageOpt, probeOpt, noHookOpt, quitAfterOpt, allowMultiOpt,
+                       pageOpt, probeOpt, noHookOpt, quitAfterOpt, quitOpt, allowMultiOpt,
                        openFolderOpt, showFileWindowOpt, filePathOpt, fileProbeOpt,
                        fileContextProbeOpt, folderAssocProbeOpt, applyFolderAssocOpt,
                        restoreFolderAssocOpt, redirectProbeOpt, noFolderRedirectOpt,
@@ -1663,6 +1665,21 @@ int main(int argc, char **argv)
 
     const bool galleryOnly = parser.isSet(galleryOpt);
     const bool allowMultiple = parser.isSet(allowMultiOpt);
+
+    if (parser.isSet(quitOpt)) {
+        // Graceful remote quit: ask the running primary instance to shut down
+        // (CaptureService finalizes an active recording on the way out) and
+        // wait briefly for it to exit. Never starts a new shell instance.
+        QLocalSocket probe;
+        probe.connectToServer(QStringLiteral("Tender.SingleInstance"));
+        if (!probe.waitForConnected(500))
+            return 0;
+        probe.write("quit\n");
+        probe.flush();
+        probe.waitForBytesWritten(500);
+        probe.waitForDisconnected(10000);
+        return 0;
+    }
 
     QString openFolderPath;
     const bool openFolderRequested = parser.isSet(openFolderOpt);

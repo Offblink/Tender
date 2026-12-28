@@ -1034,7 +1034,13 @@ struct ScreenRecorder::Impl {
             setError(QStringLiteral("创建 SinkWriter 属性失败：%1").arg(hrHex(hr)));
             return false;
         }
-        hr = attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
+        // Fragmented MP4: the initialization segment (ftyp + moov) is written
+        // when recording starts and every fragment (moof + mdat) is flushed as
+        // it is encoded. A regular MP4 only gets its moov at Finalize, so if
+        // Tender is force-killed / crashes mid-recording the .part.mp4 has no
+        // moov and cannot be played or recovered. With fMP4 a killed recording
+        // is already a valid, playable file (renamed to .mp4 on next start).
+        hr = attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
         if (FAILED(hr)) {
             setError(QStringLiteral("设置 MP4 容器属性失败：%1").arg(hrHex(hr)));
             return false;

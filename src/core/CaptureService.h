@@ -12,6 +12,7 @@
 #include <QPoint>
 #include <QRect>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -298,6 +299,8 @@ private:
     void beginNestedCapture(const QString &mode);
     void returnToRecordingFromNested();
     QPoint screenshotDir() const;
+    QString recordingDirectory() const;
+    void recoverOrphanedRecordings();
 
     // Scrolling capture (long screenshot)
     void startScrollCapture();
@@ -369,6 +372,8 @@ private:
     qint64 m_recElapsedMs = 0;
     QString m_recError;
     bool m_discarding = false;
+    bool m_shuttingDown = false;
+    QStringList m_recoveredPaths;
     QString m_recordingPath;
     // Recording session stays alive while a full screenshot/OCR capture
     // session runs in the same overlays (nested capture).
