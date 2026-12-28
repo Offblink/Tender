@@ -1524,7 +1524,7 @@ Window {
             Item {
                 id: mainArea
                 anchors.left: divider.right
-                anchors.right: File.previewVisible ? previewDivider.left : parent.right
+                anchors.right: previewDivider.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
@@ -1879,8 +1879,7 @@ Window {
 
             Rectangle {
                 id: previewDivider
-                visible: File.previewVisible
-                width: 1
+                width: previewPanel.width > 0.5 ? 1 : 0
                 anchors.right: previewPanel.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -1889,19 +1888,40 @@ Window {
 
             Rectangle {
                 id: previewPanel
-                visible: File.previewVisible
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: 248
+                width: File.previewVisible ? 248 : 0
                 color: Expressive.surfaceContainerLow
                 clip: true
 
+                Behavior on width {
+                    enabled: !App.reducedMotion
+                    NumberAnimation {
+                        duration: Expressive.motionExpressiveFastSpatial
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
                 FilePreviewPane {
-                    anchors.fill: parent
-                    anchors.margins: 14
+                    anchors.left: parent.left
+                    anchors.leftMargin: 14
+                    anchors.top: parent.top
+                    anchors.topMargin: 14
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 14
+                    width: 220
+                    opacity: File.previewVisible ? 1 : 0
                     preview: File.preview
                     mode: "explorer"
+
+                    Behavior on opacity {
+                        enabled: !App.reducedMotion
+                        NumberAnimation {
+                            duration: Expressive.motionExpressiveDefaultEffects
+                            easing.type: Easing.OutCubic
+                        }
+                    }
                 }
             }
         }
