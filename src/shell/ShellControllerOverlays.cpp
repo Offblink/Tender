@@ -272,7 +272,7 @@ void ShellController::showCharms()
         emit charmsClosingChanged();
     }
     const QRect g = primaryGeometry();
-    const int w = 86;
+    const int w = 116;
     if (!m_charmsWindow->isVisible()) {
         rememberForeground();
         const int barH = (m_taskbarWindow && m_taskbarWindow->isVisible()) ? 40 : 48;
@@ -493,54 +493,38 @@ void ShellController::clearNotificationHistory()
     }
 }
 
-void ShellController::performShare(HWND target)
-{
-    if (!target || !IsWindow(target))
-        target = GetDesktopWindow();
-
-    const wchar_t *className = L"Windows.ApplicationModel.DataTransfer.DataTransferManager";
-    HSTRING cls = nullptr;
-    if (FAILED(WindowsCreateString(className, static_cast<UINT32>(wcslen(className)), &cls)))
-        return;
-    IDataTransferManagerInterop *interop = nullptr;
-    const HRESULT hr = RoGetActivationFactory(cls, IID_PPV_ARGS(&interop));
-    WindowsDeleteString(cls);
-    if (FAILED(hr) || !interop)
-        return;
-
-    IUnknown *dtm = nullptr;
-    if (SUCCEEDED(interop->GetForWindow(target, IID_PPV_ARGS(&dtm)))) {
-        interop->ShowShareUIForWindow(target);
-        if (dtm)
-            dtm->Release();
-    }
-    interop->Release();
-}
-
 void ShellController::charmsAction(const QString &action)
 {
-    if (action == QStringLiteral("search")) {
-        hideCharms(false);
-        showStart();
-        emit focusSearchRequested();
-    } else if (action == QStringLiteral("start")) {
-        hideCharms(false);
-        toggleStart();
-    } else if (action == QStringLiteral("settings")) {
-        hideCharms(false);
-        openPage(QStringLiteral("settings"));
-    } else if (action == QStringLiteral("share")) {
-        HWND target = m_prevForeground;
-        if (!target || !IsWindow(target)) {
-            const HWND fg = GetForegroundWindow();
-            target = winutil::isWindowOurs(fg) ? GetDesktopWindow() : fg;
+    // Actions that open another surface hide the strip at once so it never
+    // lingers over (or inside a snapshot of) the surface that replaces it.
+    const auto hideImmediately = [this]() {
+        if (m_charmsClosing) {
+            m_charmsClosing = false;
+            emit charmsClosingChanged();
         }
-        hideCharms(true);
-        if (target && target != GetDesktopWindow())
-            WindowTracker::activateWindow(target);
-        performShare(target);
-    } else if (action == QStringLiteral("device")) {
-        openSystemSettings(QStringLiteral("bluetooth"));
+        m_charmsRestoreForeground = false;
+        if (m_charmsWindow && m_charmsWindow->isVisible())
+            m_charmsWindow->hide();
+    };
+    if (action == QStringLiteral("capture-screenshot") || action == QStringLiteral("capture-record")
+        || action == QStringLiteral("capture-ocr") || action == QStringLiteral("capture-scroll")) {
+        hideImmediately();
+        requestCaptureMode(action.mid(8));
+    } else if (action == QStringLiteral("brightness")) {
+        hideImmediately();
+        showFlyout(QStringLiteral("brightness"));
+    } else if (action == QStringLiteral("nearby") || action == QStringLiteral("away")
+               || action == QStringLiteral("settings")) {
+        openPage(action);
+    } else if (action == QStringLiteral("lock")) {
+        hideImmediately();
+        lockNow();
+    } else if (action == QStringLiteral("standby")) {
+        hideImmediately();
+        enterStandby();
+    } else if (action == QStringLiteral("shutdown") || action == QStringLiteral("restart")) {
+        hideImmediately();
+        powerAction(action);
     }
 }
 

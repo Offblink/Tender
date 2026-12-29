@@ -531,7 +531,8 @@ void ShellController::updateClickAwayHook()
 {
     const bool needed = (m_flyoutWindow && m_flyoutWindow->isVisible())
         || (m_trayMenuWindow && m_trayMenuWindow->isVisible())
-        || (m_notificationCenterWindow && m_notificationCenterWindow->isVisible());
+        || (m_notificationCenterWindow && m_notificationCenterWindow->isVisible())
+        || (m_charmsWindow && m_charmsWindow->isVisible());
     if (needed)
         installClickAwayHook();
     else
@@ -573,7 +574,8 @@ LRESULT CALLBACK ShellController::mouseHookProc(int nCode, WPARAM wParam, LPARAM
         const bool menuOpen = self->m_trayMenuWindow && self->m_trayMenuWindow->isVisible();
         const bool notifyOpen = self->m_notificationCenterWindow
             && self->m_notificationCenterWindow->isVisible();
-        if (flyoutOpen || menuOpen || notifyOpen) {
+        const bool charmsOpen = self->m_charmsWindow && self->m_charmsWindow->isVisible();
+        if (flyoutOpen || menuOpen || notifyOpen || charmsOpen) {
             QMetaObject::invokeMethod(
                 self, [self, x, y]() { self->handleGlobalMouseDown(x, y); },
                 Qt::QueuedConnection);
@@ -589,7 +591,8 @@ void ShellController::handleGlobalMouseDown(int x, int y)
     const bool flyoutVisible = m_flyoutWindow && m_flyoutWindow->isVisible();
     const bool menuVisible = m_trayMenuWindow && m_trayMenuWindow->isVisible();
     const bool notifyVisible = m_notificationCenterWindow && m_notificationCenterWindow->isVisible();
-    if (!flyoutVisible && !menuVisible && !notifyVisible)
+    const bool charmsVisible = m_charmsWindow && m_charmsWindow->isVisible();
+    if (!flyoutVisible && !menuVisible && !notifyVisible && !charmsVisible)
         return;
 
     const auto physicalRect = [](QQuickWindow *window) -> QRect {
@@ -613,4 +616,6 @@ void ShellController::handleGlobalMouseDown(int x, int y)
         hideContextMenu();
     if (notifyVisible && !physicalRect(m_notificationCenterWindow).contains(pos))
         closeNotificationCenter();
+    if (charmsVisible && !physicalRect(m_charmsWindow).contains(pos))
+        hideCharms(true);
 }

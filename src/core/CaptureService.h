@@ -153,7 +153,7 @@ public:
     QImage selectionImage() const; // cropped to selection size (window image or desktop crop)
 
     // Session control
-    Q_INVOKABLE void begin(bool windowMode = false);
+    Q_INVOKABLE void begin(bool windowMode = false, const QString &modeOverride = QString());
     void beginPreview(const QString &mode, const QImage &syntheticDesktop);
     Q_INVOKABLE void abortCapture();
     Q_INVOKABLE void escape();

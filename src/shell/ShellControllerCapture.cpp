@@ -93,6 +93,16 @@
 #include "shell/ShellControllerSupport.h"
 
 using namespace tendershell;
+void ShellController::requestCaptureMode(const QString &mode)
+{
+    if (lockActive() || !m_capture)
+        return;
+    if (m_capture->state() != QStringLiteral("idle"))
+        return;
+    m_capture->setExcludedWindowHwnds(captureExcludedWindowHwnds());
+    m_capture->begin(false, mode);
+}
+
 void ShellController::requestCapture(bool windowMode)
 {
     if (lockActive() || !m_capture)

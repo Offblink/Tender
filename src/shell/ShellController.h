@@ -205,6 +205,7 @@ public:
     AwayService *awayService() const { return m_away; }
     FeelService *feelService() const { return m_feel; }
     void requestCapture(bool windowMode);
+    void requestCaptureMode(const QString &mode);
     void beginCapturePreview(const QString &mode, const QImage &image);
     void showCaptureOverlays();
     void hideCaptureOverlays();
@@ -664,7 +665,6 @@ private:
     void updateSnapAssistThumbnails();
     void unregisterSnapAssistThumbnails();
     QQuickWindow *fileWindowForHwnd(quintptr hwnd) const;
-    void performShare(HWND target);
     void seedPinnedDefaults();
     QVariantMap pinnedAppInfo(const QString &appId) const;
     void toggleFilePathPinned(const QString &path, const QString &where);

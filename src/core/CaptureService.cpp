@@ -422,7 +422,7 @@ void CaptureService::refreshWindows()
     emit hoverChanged();
 }
 
-void CaptureService::begin(bool windowMode)
+void CaptureService::begin(bool windowMode, const QString &modeOverride)
 {
     if (m_state != QStringLiteral("idle"))
         return;
@@ -475,6 +475,11 @@ void CaptureService::begin(bool windowMode)
 
     QString mode = windowMode ? QStringLiteral("screenshot")
                               : (m_settings ? m_settings->captureLastMode() : QStringLiteral("screenshot"));
+    if (!modeOverride.isEmpty() && validMode(modeOverride)) {
+        mode = modeOverride;
+        if (m_settings)
+            m_settings->setCaptureLastMode(mode);
+    }
     if (!validMode(mode))
         mode = QStringLiteral("screenshot");
     m_mode = mode;

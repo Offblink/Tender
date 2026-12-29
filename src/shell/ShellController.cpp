@@ -1012,7 +1012,8 @@ void ShellController::initWindows(bool galleryOnly)
     // The global WH_MOUSE_LL hook is only needed while one of these popups is
     // visible; keep it uninstalled at idle so mouse input never waits on the
     // Qt main thread.
-    for (QQuickWindow *popup : {m_flyoutWindow, m_trayMenuWindow, m_notificationCenterWindow}) {
+    for (QQuickWindow *popup : {m_flyoutWindow, m_trayMenuWindow, m_notificationCenterWindow,
+                                m_charmsWindow}) {
         if (popup) {
             connect(popup, &QQuickWindow::visibleChanged, this,
                     [this]() { updateClickAwayHook(); });
