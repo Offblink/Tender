@@ -205,12 +205,15 @@ Window {
             PopupSurface {
                 anchors.fill: parent
                 hairline: false
+                // The scroll viewport is inset by the corner radius so clipped
+                // rows never poke out past the rounded corners.
+                radius: Expressive.shapeLg
 
                 Flickable {
                     id: flick
                     anchors.fill: parent
-                    anchors.topMargin: 10
-                    anchors.bottomMargin: 10
+                    anchors.topMargin: Expressive.shapeLg
+                    anchors.bottomMargin: Expressive.shapeLg
                     contentWidth: width
                     contentHeight: contentColumn.implicitHeight
                     clip: true
@@ -389,7 +392,7 @@ Window {
             Rectangle {
                 visible: win.powerConfirm.length > 0
                 anchors.fill: parent
-                radius: Expressive.shapeXl
+                radius: Expressive.shapeLg
                 color: Expressive.surfaceContainerHigh
                 border.width: 1
                 border.color: Expressive.glassBorder
