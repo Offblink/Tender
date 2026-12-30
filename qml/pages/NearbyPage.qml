@@ -459,16 +459,8 @@ Rectangle {
                             role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "接收文件"
+                            text: "自动接收"
                             color: Expressive.contentLight
-                        }
-                        Button {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: receiving ? "停止接收" : "接收文件"
-                            buttonRole: receiving ? 2 : 1
-                            enabled: Nearby.enabled && (receiving || !Nearby.busy)
-                            onClicked: receiving ? Nearby.stopReceive() : Nearby.startReceive("")
                         }
                     }
 
@@ -479,7 +471,7 @@ Rectangle {
                         text: {
                             if (receiving) {
                                 if (Nearby.state === "listening")
-                                    return "等待附近设备… 对方在附近设备列表选中这台电脑后即可发送。"
+                                    return "等待发送端连接…"
                                 if (Nearby.state === "starting")
                                     return "正在准备热点与监听端口…"
                                 if (Nearby.state === "stopping")
@@ -488,7 +480,7 @@ Rectangle {
                                     return "与 " + Nearby.peerName + " 连接中 · " + Nearby.statusText
                                 return Nearby.statusText
                             }
-                            return "收到附近设备的发送请求时会自动开启热点并接收，无需手动点击；也可以在这里手动进入等待。"
+                            return "附近设备选中这台电脑发送时，会自动开启热点并接收，无需任何操作。"
                         }
                         color: Expressive.contentVariantLight
                     }
