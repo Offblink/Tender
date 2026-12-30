@@ -19,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QNetworkProxy>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -115,6 +116,8 @@ SenderOutcome senderAttempt(NearbyStore &store, const NearbySenderOptions &optio
 {
     SenderOutcome out;
     QTcpSocket socket;
+    // 局域网直连（热点 192.168.137.1），不能被 Windows 系统代理接管。
+    socket.setProxy(QNetworkProxy::NoProxy);
     socket.connectToHost(options.host, options.port);
     if (!socket.waitForConnected(options.connectTimeoutMs)) {
         out.error = QStringLiteral("连接接收端失败：%1").arg(socket.errorString());

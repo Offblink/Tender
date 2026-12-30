@@ -48,8 +48,11 @@ class NearbyTransferService : public QObject
     Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
     Q_PROPERTY(QVariantList sendFiles READ sendFiles NOTIFY sendFilesChanged)
     Q_PROPERTY(QString sendSummary READ sendSummary NOTIFY sendFilesChanged)
+    Q_PROPERTY(QString sendTargetId READ sendTargetId NOTIFY targetChanged)
+    Q_PROPERTY(QString sendTargetName READ sendTargetName NOTIFY targetChanged)
     Q_PROPERTY(bool wifiRestored READ wifiRestored NOTIFY stateChanged)
     Q_PROPERTY(bool bleActive READ bleActive NOTIFY stateChanged)
+    Q_PROPERTY(bool presenceActive READ presenceActive NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
 
 public:
@@ -96,8 +99,11 @@ public:
     QVariantList trustedPeers() const;
     QVariantList sendFiles() const;
     QString sendSummary() const;
+    QString sendTargetId() const { return m_sendTargetId; }
+    QString sendTargetName() const { return m_sendTargetName; }
     bool wifiRestored() const { return m_wifiRestored; }
     bool bleActive() const { return m_bleActive; }
+    bool presenceActive() const { return m_presenceActive.load(); }
     bool busy() const { return m_active.load(); }
 
     NearbyStore &store() { return m_store; }
@@ -115,6 +121,8 @@ public:
     Q_INVOKABLE void removeSendFile(const QString &path);
     Q_INVOKABLE void clearSendFiles();
     Q_INVOKABLE void startSendQueue();
+    Q_INVOKABLE void setSendTarget(const QString &deviceId, const QString &name = QString());
+    Q_INVOKABLE void clearSendTarget();
     Q_INVOKABLE void forgetPeer(const QString &deviceId);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void retry();
@@ -143,12 +151,17 @@ signals:
     void devicesChanged();
     void peersChanged();
     void sendFilesChanged();
+    void targetChanged();
     void activeChanged();
 
 private:
     void receiveWorker(QString dir, const QString &localName, bool autoAccept, int listenSeconds,
                        bool bleEnabled, bool autoAcceptTrusted);
-    void sendWorker(QStringList files, bool bleEnabled, bool autoAcceptTrusted);
+    void sendWorker(QStringList files, bool bleEnabled, bool autoAcceptTrusted,
+                    const QString &targetDeviceId);
+    void presenceWorker(QString localName, QString deviceId);
+    void syncPresence();
+    void stopPresence();
     bool waitForDecision(int kind, const QString &sas, const NearbyOffer &offer);
     void postState(const QString &state, const QString &status, const QString &error = QString());
     void postProgress(quint32 fileId, const QString &name, quint64 done, quint64 total);
@@ -163,11 +176,15 @@ private:
     std::function<bool()> m_lockChecker;
     std::function<bool()> m_hotspotBusyChecker;
     std::thread m_worker;
+    std::thread m_presenceThread;
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_active{false};
     std::atomic<bool> m_hotspotInUse{false};
+    std::atomic<bool> m_presenceCancel{false};
+    std::atomic<bool> m_presenceActive{false};
+    class QTimer *m_syncTimer = nullptr;
 
-    std::mutex m_storeMutex;
+    mutable std::mutex m_storeMutex;
     std::mutex m_waitMutex;
     std::condition_variable m_waitCv;
     int m_waitKind = 0;
@@ -190,6 +207,8 @@ private:
     QVariantList m_transfers;
     QVariantList m_devices;
     QVariantList m_pendingSendFiles;
+    QString m_sendTargetId;
+    QString m_sendTargetName;
     bool m_wifiRestored = true;
     bool m_bleActive = false;
 };

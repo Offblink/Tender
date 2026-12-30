@@ -177,7 +177,6 @@ Rectangle {
                             }
                         }
                     }
-
                 }
             }
 
@@ -228,22 +227,231 @@ Rectangle {
                 }
             }
 
-            // ---------- Receive ----------
+            // ---------- Trusted devices ----------
             Rectangle {
                 width: col.width
-                height: receiveCol.implicitHeight + 40
+                height: trustCol.implicitHeight + 40
                 radius: Expressive.shapeXl
                 color: Expressive.surfaceContainerLowLight
                 border.width: 1
                 border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
 
                 Column {
-                    id: receiveCol
+                    id: trustCol
                     x: 20
                     y: 20
                     width: parent.width - 40
                     spacing: 10
 
+                    Item {
+                        width: parent.width
+                        height: 40
+                        TenderText {
+                            role: "titleMedium"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "信任设备"
+                            color: Expressive.contentLight
+                        }
+                        TenderText {
+                            role: "caption"
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Nearby.presenceActive ? "正在自动发现附近设备…"
+                                  : (Nearby.enabled ? (Nearby.busy ? "传输中 · 发现已暂停" : "自动发现已暂停")
+                                                    : "未启用")
+                            color: Expressive.contentVariantLight
+                        }
+                    }
+
+                    TenderText {
+                        role: "caption"
+                        text: "附近设备（自动发现，无需先点接收）"
+                        color: Expressive.contentVariantLight
+                    }
+                    TenderText {
+                        role: "bodyMedium"
+                        visible: Nearby.devices.length === 0
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: Nearby.enabled
+                              ? (Nearby.presenceActive ? "正在搜索附近设备…（对方需打开 Tender 并启用附近传输）"
+                                                       : "附近设备列表会在空闲时自动刷新。")
+                              : "启用附近传输后会自动发现附近的设备。"
+                        color: Expressive.contentVariantLight
+                    }
+                    Repeater {
+                        model: Nearby.devices
+                        delegate: Rectangle {
+                            width: trustCol.width
+                            height: 56
+                            radius: Expressive.shapeMd
+                            color: modelData.deviceId === Nearby.sendTargetId
+                                   ? Expressive.withAlpha(Expressive.primaryLight, 0.16)
+                                   : Expressive.surfaceContainerHighLight
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 10
+                                spacing: 10
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - pickDeviceBtn.width - 24
+                                    spacing: 2
+                                    TenderText {
+                                        role: "bodyMedium"
+                                        text: modelData.name && modelData.name.length > 0
+                                              ? modelData.name : (modelData.deviceId || "附近设备")
+                                        color: Expressive.contentLight
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: "ID " + (modelData.deviceId || "—")
+                                              + (modelData.state === "listening" ? " · 正在接收" : " · 空闲")
+                                              + (modelData.trusted ? " · 已信任" : " · 未信任")
+                                        color: Expressive.contentVariantLight
+                                        font.family: "Cascadia Mono"
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+                                }
+                                Button {
+                                    id: pickDeviceBtn
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.deviceId === Nearby.sendTargetId ? "已选为目标" : "设为发送目标"
+                                    buttonRole: modelData.deviceId === Nearby.sendTargetId ? 2 : 1
+                                    enabled: Nearby.enabled && !Nearby.busy
+                                    onClicked: Nearby.setSendTarget(modelData.deviceId,
+                                                                    modelData.name && modelData.name.length > 0
+                                                                    ? modelData.name : modelData.deviceId)
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {
+                        width: parent.width
+                    }
+
+                    TenderText {
+                        role: "caption"
+                        text: "已信任设备"
+                        color: Expressive.contentVariantLight
+                    }
+                    TenderText {
+                        role: "caption"
+                        visible: Nearby.trustedPeers.length === 0
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "还没有信任设备。首次与陌生设备传输时会显示 6 位配对码，双方确认一致后自动记住。"
+                        color: Expressive.contentVariantLight
+                    }
+                    Repeater {
+                        model: Nearby.trustedPeers
+                        delegate: Rectangle {
+                            width: trustCol.width
+                            height: 56
+                            radius: Expressive.shapeMd
+                            color: modelData.deviceId === Nearby.sendTargetId
+                                   ? Expressive.withAlpha(Expressive.primaryLight, 0.16)
+                                   : Expressive.surfaceContainerHighLight
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 10
+                                spacing: 10
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - sendTrustedBtn.width - forgetBtn.width - 34
+                                    spacing: 2
+                                    TenderText {
+                                        role: "bodyMedium"
+                                        text: modelData.name && modelData.name.length > 0 ? modelData.name : modelData.deviceId
+                                        color: Expressive.contentLight
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        elide: Text.ElideRight
+                                        text: "ID " + modelData.deviceId + " · 指纹 " + modelData.fingerprint
+                                        color: Expressive.contentVariantLight
+                                        font.family: "Cascadia Mono"
+                                        font.pixelSize: Expressive.type.caption.size
+                                    }
+                                }
+                                Button {
+                                    id: sendTrustedBtn
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "发送给此设备"
+                                    buttonRole: 1
+                                    enabled: Nearby.enabled && !Nearby.busy
+                                    onClicked: Nearby.setSendTarget(modelData.deviceId, modelData.name)
+                                }
+                                Button {
+                                    id: forgetBtn
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "忘记"
+                                    buttonRole: 3
+                                    onClicked: Nearby.forgetPeer(modelData.deviceId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- Operations ----------
+            Rectangle {
+                width: col.width
+                height: opsCol.implicitHeight + 40
+                radius: Expressive.shapeXl
+                color: Expressive.surfaceContainerLowLight
+                border.width: 1
+                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                Column {
+                    id: opsCol
+                    x: 20
+                    y: 20
+                    width: parent.width - 40
+                    spacing: 12
+
+                    TenderText {
+                        role: "titleMedium"
+                        text: "操作"
+                        color: Expressive.contentLight
+                    }
+
+                    // -- send target --
+                    Row {
+                        width: parent.width
+                        spacing: 10
+                        TenderText {
+                            role: "bodyMedium"
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "发送目标："
+                            color: Expressive.contentVariantLight
+                        }
+                        TenderText {
+                            role: "bodyMedium"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 110 - clearTargetBtn.width
+                            elide: Text.ElideMiddle
+                            text: Nearby.sendTargetId.length > 0
+                                  ? (Nearby.sendTargetName.length > 0 ? Nearby.sendTargetName : Nearby.sendTargetId)
+                                  : "未选择（自动寻找附近接收端）"
+                            color: Nearby.sendTargetId.length > 0 ? Expressive.primaryLight : Expressive.contentVariantLight
+                        }
+                        Button {
+                            id: clearTargetBtn
+                            visible: Nearby.sendTargetId.length > 0
+                            text: "清除"
+                            buttonRole: 3
+                            enabled: !Nearby.busy
+                            onClicked: Nearby.clearSendTarget()
+                        }
+                    }
+
+                    // -- receive --
                     Item {
                         width: parent.width
                         height: 40
@@ -271,7 +479,7 @@ Rectangle {
                         text: {
                             if (receiving) {
                                 if (Nearby.state === "listening")
-                                    return "等待附近设备… 对方在「附近传输 → 发送」里会看到这台电脑。"
+                                    return "等待附近设备… 对方在附近设备列表选中这台电脑后即可发送。"
                                 if (Nearby.state === "starting")
                                     return "正在准备热点与监听端口…"
                                 if (Nearby.state === "stopping")
@@ -280,7 +488,7 @@ Rectangle {
                                     return "与 " + Nearby.peerName + " 连接中 · " + Nearby.statusText
                                 return Nearby.statusText
                             }
-                            return "点击后 Tender 会临时开启移动热点并监听，等待附近设备发送文件。"
+                            return "点击「接收文件」后 Tender 会临时开启移动热点并监听，等待附近设备发送文件。"
                         }
                         color: Expressive.contentVariantLight
                     }
@@ -327,25 +535,12 @@ Rectangle {
                             color: Expressive.contentVariantLight
                         }
                     }
-                }
-            }
 
-            // ---------- Send ----------
-            Rectangle {
-                width: col.width
-                height: sendCol.implicitHeight + 40
-                radius: Expressive.shapeXl
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+                    Divider {
+                        width: parent.width
+                    }
 
-                Column {
-                    id: sendCol
-                    x: 20
-                    y: 20
-                    width: parent.width - 40
-                    spacing: 10
-
+                    // -- send --
                     Item {
                         width: parent.width
                         height: 40
@@ -391,7 +586,7 @@ Rectangle {
                     Repeater {
                         model: Nearby.sendFiles
                         delegate: Rectangle {
-                            width: sendCol.width
+                            width: opsCol.width
                             height: 40
                             radius: Expressive.shapeMd
                             color: Expressive.surfaceContainerHighLight
@@ -455,7 +650,9 @@ Rectangle {
                         text: {
                             if (sending) {
                                 if (Nearby.state === "discovering")
-                                    return "正在扫描附近接收端…"
+                                    return Nearby.sendTargetId.length > 0
+                                           ? "正在搜索目标设备（对方需点击「接收文件」）…"
+                                           : "正在扫描附近接收端…"
                                 if (Nearby.state === "joining")
                                     return "正在加入接收端热点（会暂时断开当前 Wi-Fi）…"
                                 if (Nearby.state === "connecting")
@@ -464,7 +661,7 @@ Rectangle {
                                     return "与 " + Nearby.peerName + " 传输中 · " + Nearby.statusText
                                 return Nearby.statusText
                             }
-                            return "选择文件后点击发送。发送端会自动扫描并加入接收端热点，完成后自动恢复原 Wi-Fi。"
+                            return "先在上方选中附近或已信任设备，再选择文件发送。发送端会自动加入接收端热点，完成后恢复原 Wi-Fi。"
                         }
                         color: Expressive.contentVariantLight
                     }
@@ -620,83 +817,11 @@ Rectangle {
                 }
             }
 
-            // ---------- Trusted peers ----------
-            Rectangle {
-                width: col.width
-                height: peerCol.implicitHeight + 40
-                radius: Expressive.shapeXl
-                color: Expressive.surfaceContainerLowLight
-                border.width: 1
-                border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                Column {
-                    id: peerCol
-                    x: 20
-                    y: 20
-                    width: parent.width - 40
-                    spacing: 10
-
-                    TenderText {
-                        role: "titleMedium"
-                        text: "已信任设备"
-                        color: Expressive.contentLight
-                    }
-                    TenderText {
-                        role: "caption"
-                        visible: Nearby.trustedPeers.length === 0
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        text: "还没有信任设备。首次与陌生设备传输时会显示 6 位配对码，双方确认一致后自动记住。"
-                        color: Expressive.contentVariantLight
-                    }
-                    Repeater {
-                        model: Nearby.trustedPeers
-                        delegate: Rectangle {
-                            width: peerCol.width
-                            height: 56
-                            radius: Expressive.shapeMd
-                            color: Expressive.surfaceContainerHighLight
-                            Row {
-                                anchors.fill: parent
-                                anchors.leftMargin: 14
-                                anchors.rightMargin: 10
-                                spacing: 10
-                                Column {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - forgetBtn.width - 24
-                                    spacing: 2
-                                    TenderText {
-                                        role: "bodyMedium"
-                                        text: modelData.name && modelData.name.length > 0 ? modelData.name : modelData.deviceId
-                                        color: Expressive.contentLight
-                                    }
-                                    Text {
-                                        width: parent.width
-                                        elide: Text.ElideRight
-                                        text: "ID " + modelData.deviceId + " · 指纹 " + modelData.fingerprint
-                                        color: Expressive.contentVariantLight
-                                        font.family: "Cascadia Mono"
-                                        font.pixelSize: Expressive.type.caption.size
-                                    }
-                                }
-                                Button {
-                                    id: forgetBtn
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "忘记"
-                                    buttonRole: 3
-                                    onClicked: Nearby.forgetPeer(modelData.deviceId)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             TenderText {
                 role: "caption"
                 width: col.width
                 wrapMode: Text.Wrap
-                text: "提示：首次接收时 Windows 防火墙可能弹出提示，请允许 Tender 访问「专用网络」。传输使用热点直连，不经过互联网，并通过 6 位配对码与端到端加密校验。"
+                text: "提示：首次作为接收端时 Tender 会请求管理员权限，自动为 Windows 防火墙添加入站规则（TCP 47654 · 仅本地子网）；否则对方会连接超时。传输使用热点直连，不经过互联网，并通过 6 位配对码与端到端加密校验。"
                 color: Expressive.muted
             }
         }
