@@ -67,6 +67,20 @@ Rectangle {
     readonly property bool receiving: Nearby.role === "receive" && Nearby.busy
     readonly property bool sending: Nearby.role === "send" && Nearby.busy
 
+    // 已信任但当前不在附近设备列表里的设备（避免同一设备在上面出现两次）
+    readonly property var trustedOffline: {
+        var nearbyIds = {}
+        for (var i = 0; i < Nearby.devices.length; ++i)
+            nearbyIds[Nearby.devices[i].deviceId] = true
+        var out = []
+        for (var j = 0; j < Nearby.trustedPeers.length; ++j) {
+            var p = Nearby.trustedPeers[j]
+            if (!nearbyIds[p.deviceId])
+                out.push(p)
+        }
+        return out
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -340,14 +354,16 @@ Rectangle {
                     }
                     TenderText {
                         role: "caption"
-                        visible: Nearby.trustedPeers.length === 0
+                        visible: page.trustedOffline.length === 0
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "还没有记录。向附近设备发送过一次后会自动出现在这里。"
+                        text: Nearby.trustedPeers.length > 0
+                              ? "已在附近列表中的设备不重复显示；离线后再来这里选。"
+                              : "还没有记录。向附近设备发送过一次后会自动出现在这里。"
                         color: Expressive.contentVariantLight
                     }
                     Repeater {
-                        model: Nearby.trustedPeers
+                        model: page.trustedOffline
                         delegate: Rectangle {
                             width: trustCol.width
                             height: 56
@@ -381,7 +397,7 @@ Rectangle {
                                 Button {
                                     id: sendTrustedBtn
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "发送给此设备"
+                                    text: "设为发送目标"
                                     buttonRole: 1
                                     enabled: Nearby.enabled && !Nearby.busy
                                     onClicked: Nearby.setSendTarget(modelData.deviceId, modelData.name)
