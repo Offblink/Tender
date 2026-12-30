@@ -32,6 +32,7 @@
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
 #include "core/UnlockService.h"
+#include "core/WindowsAutoLock.h"
 #include "core/UpdateService.h"
 #include "core/UsageService.h"
 #include "core/VoiceService.h"
@@ -438,6 +439,13 @@ int main(int argc, char **argv)
     QCommandLineOption unlockLogOpt(QStringLiteral("unlock-log"),
                                     QStringLiteral("Log path for --unlock-schedule"),
                                     QStringLiteral("file"));
+    QCommandLineOption windowsAutoLockOpt(
+        QStringLiteral("windows-autolock"),
+        QStringLiteral("Internal elevated helper: set Windows require-password-on-wake (AC[,DC] 0/1) and exit"),
+        QStringLiteral("values"));
+    QCommandLineOption windowsAutoLockLogOpt(QStringLiteral("windows-autolock-log"),
+                                             QStringLiteral("Result JSON path for --windows-autolock"),
+                                             QStringLiteral("file"));
     QCommandLineOption updateApplyOpt(QStringLiteral("update-apply"),
                                       QStringLiteral("Internal: apply update from this exe's folder to <dir> and restart"),
                                       QStringLiteral("dir"));
@@ -666,6 +674,7 @@ int main(int argc, char **argv)
                        faceProbeImageOpt, faceProbeImage2Opt, faceProbeOutOpt,
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
+                       windowsAutoLockOpt, windowsAutoLockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
                        updateApplyOpt, updateOldPidOpt, updateNoRestartOpt, updateProbeOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
@@ -1336,6 +1345,19 @@ int main(int argc, char **argv)
         if (!err.isEmpty())
             qWarning("Tender unlock-schedule: %s", qPrintable(err));
         return rc;
+    }
+
+    if (parser.isSet(windowsAutoLockOpt)) {
+        int ac = 0;
+        int dc = 0;
+        if (!WindowsAutoLock::parsePair(parser.value(windowsAutoLockOpt), &ac, &dc)) {
+            qWarning("Tender windows-autolock: expected 0, 1 or ac,dc");
+            return 2;
+        }
+        return WindowsAutoLock::runCli(
+            ac, dc, parser.isSet(windowsAutoLockLogOpt)
+                       ? parser.value(windowsAutoLockLogOpt)
+                       : QString());
     }
 
     if (parser.isSet(unlockScanOpt)) {

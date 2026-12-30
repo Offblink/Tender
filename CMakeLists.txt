@@ -205,6 +205,8 @@ set(APP_SOURCES
     src/core/WindowTracker.cpp
     src/core/Win32Util.h
     src/core/Win32Util.cpp
+    src/core/WindowsAutoLock.h
+    src/core/WindowsAutoLock.cpp
     src/core/IconProvider.h
     src/core/IconProvider.cpp
     src/shell/HotkeyState.h
@@ -456,6 +458,7 @@ if(BUILD_TESTING)
         src/core/BatteryAlertService.h src/core/BatteryAlertService.cpp
         src/core/VoicePunctuation.h src/core/VoicePunctuation.cpp
         src/core/Win32Util.h src/core/Win32Util.cpp
+        src/core/WindowsAutoLock.h src/core/WindowsAutoLock.cpp
         src/core/SearchService.h src/core/SearchService.cpp
         src/core/Pinyin.h src/core/Pinyin.cpp src/core/PinyinData.inc
         src/core/EverythingSearch.h src/core/EverythingSearch.cpp

@@ -37,6 +37,8 @@ class Settings : public QObject
     Q_PROPERTY(bool batteryTakeover READ batteryTakeover WRITE setBatteryTakeover NOTIFY batteryTakeoverChanged)
     Q_PROPERTY(int batteryLowThreshold READ batteryLowThreshold WRITE setBatteryLowThreshold NOTIFY batteryLowThresholdChanged)
     Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
+    Q_PROPERTY(bool replaceWindowsAutoLock READ replaceWindowsAutoLock WRITE setReplaceWindowsAutoLock
+               NOTIFY replaceWindowsAutoLockChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -184,6 +186,14 @@ public:
     bool usageEnabled() const;
     void setUsageEnabled(bool value);
 
+    bool replaceWindowsAutoLock() const;
+    void setReplaceWindowsAutoLock(bool value);
+    int windowsAutoLockPrevAc() const;
+    int windowsAutoLockPrevDc() const;
+    void setWindowsAutoLockPrev(int ac, int dc);
+    bool windowsAutoLockDeclined() const;
+    void setWindowsAutoLockDeclined(bool value);
+
     // Voice input (Win+H dictation)
     bool voiceWinH() const;
     void setVoiceWinH(bool value);
@@ -325,6 +335,7 @@ signals:
     void batteryTakeoverChanged();
     void batteryLowThresholdChanged();
     void usageEnabledChanged();
+    void replaceWindowsAutoLockChanged();
     void cursorChanged();
     void magnifierChanged();
     void feelTakeoverChanged();

@@ -28,6 +28,7 @@
 #include "core/StateService.h"
 #include "core/RoutineService.h"
 #include "core/Settings.h"
+#include "core/WindowsAutoLock.h"
 #include "core/BatteryAlertService.h"
 #include "core/TrayProbe.h"
 #include "core/FingerprintService.h"
@@ -213,6 +214,7 @@ class TestCore : public QObject
 
 private slots:
     void settingsDefaultsAndPersistence();
+    void windowsAutoLockSettingsAndRead();
     void searchRanking();
     void searchPinyin();
     void searchCorrection();
@@ -14439,6 +14441,57 @@ void TestCore::updateApplyCopiesTreeAndVerifies()
     // Source == target is rejected without touching files.
     QVERIFY(UpdateService::applyUpdate(src, src, 0, true, &error) != 0);
     QVERIFY(!error.isEmpty());
+}
+
+void TestCore::windowsAutoLockSettingsAndRead()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray prevConfig = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    {
+        Settings s;
+        QVERIFY(s.replaceWindowsAutoLock());
+        QCOMPARE(s.windowsAutoLockPrevAc(), -1);
+        QCOMPARE(s.windowsAutoLockPrevDc(), -1);
+        QVERIFY(!s.windowsAutoLockDeclined());
+        s.setReplaceWindowsAutoLock(false);
+        QVERIFY(!s.replaceWindowsAutoLock());
+        s.setWindowsAutoLockPrev(1, 0);
+        QCOMPARE(s.windowsAutoLockPrevAc(), 1);
+        QCOMPARE(s.windowsAutoLockPrevDc(), 0);
+        s.setWindowsAutoLockDeclined(true);
+        QVERIFY(s.windowsAutoLockDeclined());
+    }
+    {
+        Settings s;
+        QVERIFY(!s.replaceWindowsAutoLock());
+        QCOMPARE(s.windowsAutoLockPrevAc(), 1);
+        QCOMPARE(s.windowsAutoLockPrevDc(), 0);
+        QVERIFY(s.windowsAutoLockDeclined());
+    }
+    int ac = -1;
+    int dc = -1;
+    QVERIFY(WindowsAutoLock::parsePair(QStringLiteral("0"), &ac, &dc));
+    QCOMPARE(ac, 0);
+    QCOMPARE(dc, 0);
+    QVERIFY(WindowsAutoLock::parsePair(QStringLiteral("1"), &ac, &dc));
+    QCOMPARE(ac, 1);
+    QCOMPARE(dc, 1);
+    QVERIFY(WindowsAutoLock::parsePair(QStringLiteral("1,0"), &ac, &dc));
+    QCOMPARE(ac, 1);
+    QCOMPARE(dc, 0);
+    QVERIFY(!WindowsAutoLock::parsePair(QStringLiteral("2"), &ac, &dc));
+    QVERIFY(!WindowsAutoLock::parsePair(QStringLiteral("0,2"), &ac, &dc));
+    QVERIFY(!WindowsAutoLock::parsePair(QString(), &ac, &dc));
+    const WindowsAutoLock::State st = WindowsAutoLock::read();
+    QVERIFY(st.ok);
+    QVERIFY(st.ac == 0 || st.ac == 1);
+    QVERIFY(st.dc == 0 || st.dc == 1);
+    if (prevConfig.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfig);
 }
 
 QTEST_MAIN(TestCore)

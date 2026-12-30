@@ -883,6 +883,49 @@ Rectangle {
                         color: Expressive.contentVariantLight
                     }
 
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.6)
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 32
+                        Toggle {
+                            id: replaceWindowsAutoLockToggle
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: App.replaceWindowsAutoLock
+                            onToggled: (c) => App.setReplaceWindowsAutoLock(c)
+                        }
+                        TenderText {
+                            role: "bodyMedium"
+                            anchors.left: replaceWindowsAutoLockToggle.right
+                            anchors.leftMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "关闭 Windows 自动锁屏（唤醒无需登录）"
+                            color: Expressive.contentLight
+                        }
+                    }
+
+                    TenderText {
+                        role: "caption"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "只关闭 Windows 的「唤醒时需要密码」：睡眠 / Modern Standby 唤醒后直接回到桌面，Windows PIN 保留。Win+L、Ctrl+Alt+Del 与开机登录仍由 Windows 负责。首次启用可能需要管理员许可（UAC）；退出 Tender 不会恢复该设置；关闭开关会恢复原来的设置。"
+                        color: Expressive.contentVariantLight
+                    }
+
+                    TenderText {
+                        role: "caption"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: App.windowsAutoLockStatus.length > 0
+                        text: App.windowsAutoLockStatus
+                        color: Expressive.contentVariantLight
+                    }
+
                     Connections {
                         target: Lock
                         function onChanged() {

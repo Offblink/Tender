@@ -101,6 +101,8 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeySettingsEnabled READ hotkeySettingsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool replaceWindowsAutoLock READ replaceWindowsAutoLock NOTIFY windowsAutoLockChanged)
+    Q_PROPERTY(QString windowsAutoLockStatus READ windowsAutoLockStatus NOTIFY windowsAutoLockChanged)
     Q_PROPERTY(bool startClosing READ startClosing NOTIFY startClosingChanged)
     Q_PROPERTY(bool startVisible READ startVisible NOTIFY startVisibleChanged)
     Q_PROPERTY(int webSearchTick READ webSearchTick NOTIFY webSearchTickChanged)
@@ -383,6 +385,8 @@ public:
     bool hotkeySettingsEnabled() const;
     bool hotkeyNotificationsEnabled() const;
     bool mediaKeysEnabled() const;
+    bool replaceWindowsAutoLock() const;
+    QString windowsAutoLockStatus() const { return m_windowsAutoLockStatus; }
     bool startClosing() const { return m_startClosing; }
     bool charmsClosing() const { return m_charmsClosing; }
     bool notificationCenterClosing() const { return m_notificationCenterClosing; }
@@ -491,6 +495,7 @@ public:
     Q_INVOKABLE void setHotkeySettingsEnabled(bool value);
     Q_INVOKABLE void setHotkeyNotificationsEnabled(bool value);
     Q_INVOKABLE void setMediaKeysEnabled(bool value);
+    Q_INVOKABLE void setReplaceWindowsAutoLock(bool enabled);
     Q_INVOKABLE void setSwitcherAltTab(bool value);
     Q_INVOKABLE void setSwitcherWinTab(bool value);
     Q_INVOKABLE void setSwitcherThumbnails(bool value);
@@ -594,6 +599,7 @@ public:
 
 signals:
     void settingsChanged();
+    void windowsAutoLockChanged();
     void themeChanged();
     void appsChanged();
     void windowsChanged();
@@ -882,6 +888,10 @@ private:
     void updateUsagePause();
     void disableWindowsScreensaver();
     void restoreWindowsScreensaver();
+    void applyWindowsAutoLockSetting(bool interactive);
+    void refreshWindowsAutoLockStatus(const QString &extra = QString());
+    bool applyConsoleLock(int ac, int dc, QString *error, bool *cancelled);
+    QString m_windowsAutoLockStatus;
     QString m_pickerRequester;
     QString m_pickerContext;
     bool m_pickerMulti = false;

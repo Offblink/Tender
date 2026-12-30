@@ -13,6 +13,7 @@
 #include "core/LockService.h"
 #include "core/WallpaperService.h"
 #include "core/UnlockService.h"
+#include "core/WindowsAutoLock.h"
 #include "core/UsageService.h"
 #include "core/CaptureLog.h"
 #include "core/CaptureService.h"
@@ -298,6 +299,127 @@ void ShellController::restoreWindowsScreensaver()
                       QSettings::NativeFormat);
         reg.setValue(QStringLiteral("ScreenSaveActive"), QStringLiteral("1"));
     }
+}
+
+bool ShellController::replaceWindowsAutoLock() const
+{
+    return m_settings && m_settings->replaceWindowsAutoLock();
+}
+
+void ShellController::refreshWindowsAutoLockStatus(const QString &extra)
+{
+    const WindowsAutoLock::State st = WindowsAutoLock::read();
+    QString text;
+    if (!st.ok)
+        text = QStringLiteral("无法读取 Windows 电源设置（错误 %1）").arg(st.error);
+    else if (st.ac == 0 && st.dc == 0)
+        text = QStringLiteral("当前：Windows 唤醒无需登录（保留 PIN）");
+    else
+        text = QStringLiteral("当前：Windows 唤醒后需要登录");
+    if (!extra.isEmpty())
+        text += QStringLiteral(" · ") + extra;
+    m_windowsAutoLockStatus = text;
+    emit windowsAutoLockChanged();
+}
+
+bool ShellController::applyConsoleLock(int ac, int dc, QString *error, bool *cancelled)
+{
+    if (cancelled)
+        *cancelled = false;
+    const quint32 err = WindowsAutoLock::writeDirectPair(ac, dc);
+    if (err == 0)
+        return true;
+    if (err == ERROR_ACCESS_DENIED || err == ERROR_PRIVILEGE_NOT_HELD) {
+        QString elevatedError;
+        const WindowsAutoLock::Result result =
+            WindowsAutoLock::applyElevated(ac, dc, &elevatedError);
+        if (result == WindowsAutoLock::Result::Ok)
+            return true;
+        if (result == WindowsAutoLock::Result::Cancelled) {
+            if (cancelled)
+                *cancelled = true;
+            if (error)
+                *error = QStringLiteral("已取消管理员许可");
+            return false;
+        }
+        if (error) {
+            *error = elevatedError.isEmpty() ? QStringLiteral("管理员进程未能修改电源设置")
+                                             : elevatedError;
+        }
+        return false;
+    }
+    if (error)
+        *error = QStringLiteral("写入电源设置失败（错误 %1）").arg(err);
+    return false;
+}
+
+void ShellController::applyWindowsAutoLockSetting(bool interactive)
+{
+    if (!m_settings)
+        return;
+    if (!m_settings->replaceWindowsAutoLock()) {
+        refreshWindowsAutoLockStatus();
+        return;
+    }
+    const WindowsAutoLock::State st = WindowsAutoLock::read();
+    if (!st.ok) {
+        refreshWindowsAutoLockStatus(QStringLiteral("读取失败"));
+        return;
+    }
+    if (st.ac == 0 && st.dc == 0) {
+        m_settings->setWindowsAutoLockDeclined(false);
+        refreshWindowsAutoLockStatus(QStringLiteral("已生效"));
+        return;
+    }
+    if (!interactive && m_settings->windowsAutoLockDeclined()) {
+        refreshWindowsAutoLockStatus(QStringLiteral("需要管理员授权，可在设置页重新开启"));
+        return;
+    }
+    m_settings->setWindowsAutoLockPrev(st.ac, st.dc);
+    QString error;
+    bool cancelled = false;
+    if (applyConsoleLock(0, 0, &error, &cancelled)) {
+        m_settings->setWindowsAutoLockDeclined(false);
+        refreshWindowsAutoLockStatus(QStringLiteral("已关闭"));
+        return;
+    }
+    if (cancelled) {
+        m_settings->setWindowsAutoLockDeclined(true);
+        refreshWindowsAutoLockStatus(QStringLiteral("需要管理员授权（已取消）"));
+    } else {
+        refreshWindowsAutoLockStatus(QStringLiteral("设置失败：%1").arg(error));
+    }
+}
+
+void ShellController::setReplaceWindowsAutoLock(bool enabled)
+{
+    if (!m_settings)
+        return;
+    m_settings->setReplaceWindowsAutoLock(enabled);
+    m_settings->setWindowsAutoLockDeclined(false);
+    if (enabled) {
+        applyWindowsAutoLockSetting(true);
+        return;
+    }
+    int ac = m_settings->windowsAutoLockPrevAc();
+    int dc = m_settings->windowsAutoLockPrevDc();
+    if (ac < 0)
+        ac = 1;
+    if (dc < 0)
+        dc = 1;
+    const WindowsAutoLock::State st = WindowsAutoLock::read();
+    if (st.ok && st.ac == ac && st.dc == dc) {
+        refreshWindowsAutoLockStatus();
+        return;
+    }
+    QString error;
+    bool cancelled = false;
+    if (applyConsoleLock(ac, dc, &error, &cancelled)) {
+        refreshWindowsAutoLockStatus(QStringLiteral("已恢复 Windows 唤醒锁屏"));
+        return;
+    }
+    refreshWindowsAutoLockStatus(cancelled ? QStringLiteral("恢复已取消，需要管理员授权")
+                                           : QStringLiteral("恢复失败：%1").arg(error));
 }
 
 namespace {

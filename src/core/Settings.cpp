@@ -1140,6 +1140,50 @@ void Settings::setUsageEnabled(bool value)
     emit usageEnabledChanged();
 }
 
+bool Settings::replaceWindowsAutoLock() const
+{
+    return m_settings.value(QStringLiteral("lock.replaceWindowsAutoLock"), true).toBool();
+}
+
+void Settings::setReplaceWindowsAutoLock(bool value)
+{
+    if (replaceWindowsAutoLock() == value)
+        return;
+    m_settings.setValue(QStringLiteral("lock.replaceWindowsAutoLock"), value);
+    m_settings.sync();
+    emit replaceWindowsAutoLockChanged();
+}
+
+int Settings::windowsAutoLockPrevAc() const
+{
+    return m_settings.value(QStringLiteral("lock.windowsAutoLockPrevAc"), -1).toInt();
+}
+
+int Settings::windowsAutoLockPrevDc() const
+{
+    return m_settings.value(QStringLiteral("lock.windowsAutoLockPrevDc"), -1).toInt();
+}
+
+void Settings::setWindowsAutoLockPrev(int ac, int dc)
+{
+    m_settings.setValue(QStringLiteral("lock.windowsAutoLockPrevAc"), ac);
+    m_settings.setValue(QStringLiteral("lock.windowsAutoLockPrevDc"), dc);
+    m_settings.sync();
+}
+
+bool Settings::windowsAutoLockDeclined() const
+{
+    return m_settings.value(QStringLiteral("lock.windowsAutoLockDeclined"), false).toBool();
+}
+
+void Settings::setWindowsAutoLockDeclined(bool value)
+{
+    if (windowsAutoLockDeclined() == value)
+        return;
+    m_settings.setValue(QStringLiteral("lock.windowsAutoLockDeclined"), value);
+    m_settings.sync();
+}
+
 bool Settings::voiceWinH() const
 {
     return m_settings.value(QStringLiteral("voice.winH"), true).toBool();

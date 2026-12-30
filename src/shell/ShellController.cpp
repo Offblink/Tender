@@ -1303,6 +1303,7 @@ void ShellController::start(bool enableHookAndTray)
     updateDialogWatcher();
     ensureDialogShieldWindow();
     disableWindowsScreensaver();
+    applyWindowsAutoLockSetting(false);
     // Keep the idle ticker running even when standby is off: the idle lock
     // has its own threshold and can be enabled independently.
     m_standbyIdleTimer.start();
