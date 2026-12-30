@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 
@@ -85,6 +86,9 @@ private:
     void onCheckFinished(QNetworkReply *reply);
     void startDownloadRequest(bool allowProxy);
     void onDownloadFinished(QNetworkReply *reply);
+    bool ensureDownloadFile(QNetworkReply *reply);
+    void scheduleDownloadRetry(bool allowProxy, int delayMs, const QString &status);
+    void failDownload(const QString &message);
     void launchApply(const QString &sourceDir);
 
     Settings *m_settings = nullptr;
@@ -93,6 +97,7 @@ private:
     QProcess *m_extractProc = nullptr;
     QFile *m_file = nullptr;
     QTimer *m_autoTimer = nullptr;
+    QTimer *m_retryTimer = nullptr;
     ReleaseInfo m_latest;
     QString m_status;
     QString m_error;
@@ -107,6 +112,16 @@ private:
     bool m_checkUsingProxy = false;
     bool m_checkRetriedDirect = false;
     bool m_downloadUsingProxy = false;
-    bool m_downloadRetriedDirect = false;
+    bool m_pendingRetryProxy = false;
+    bool m_directFallbackUsed = false;
+    bool m_resumeInvalid = false;
+    bool m_resumeRestartAttempted = false;
+    bool m_fatalDownloadError = false;
+    QString m_fatalDownloadMessage;
+    int m_proxyRetryCount = 0;
+    int m_directRetryCount = 0;
+    qint64 m_requestedOffset = 0;
+    qint64 m_remoteTotal = 0;
+    QElapsedTimer m_attemptTimer;
     int m_progress = 0;
 };

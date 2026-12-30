@@ -312,6 +312,7 @@ private slots:
     void unlockScanFindsWorkingDirHolder();
     void updateVersionAndReleaseParsing();
     void updateApplyCopiesTreeAndVerifies();
+    void updateDownloadResumesAfterMidstreamDisconnect();
     void transferProgressTotals();
     void transferKeepFinishedRetainsResults();
     void transferLaneClassificationAndReordering();
@@ -14441,6 +14442,174 @@ void TestCore::updateApplyCopiesTreeAndVerifies()
     // Source == target is rejected without touching files.
     QVERIFY(UpdateService::applyUpdate(src, src, 0, true, &error) != 0);
     QVERIFY(!error.isEmpty());
+}
+
+void TestCore::updateDownloadResumesAfterMidstreamDisconnect()
+{
+    struct EnvGuard {
+        QByteArray key;
+        QByteArray old;
+        bool had = false;
+        explicit EnvGuard(const char *k)
+            : key(k)
+        {
+            had = qEnvironmentVariableIsSet(k);
+            if (had)
+                old = qgetenv(k);
+        }
+        ~EnvGuard()
+        {
+            if (had)
+                qputenv(key.constData(), old);
+            else
+                qunsetenv(key.constData());
+        }
+        void set(const QByteArray &value) { qputenv(key.constData(), value); }
+    };
+    EnvGuard configEnv("TENDER_CONFIG_DIR");
+    EnvGuard apiEnv("TENDER_UPDATE_API_URL");
+
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    configEnv.set(configDir.path().toUtf8());
+
+    QByteArray payload;
+    payload.reserve(220000);
+    for (int i = 0; i < 220000; ++i)
+        payload.append(char((i * 31 + 7) & 0xff));
+    const int firstChunk = payload.size() / 2;
+    const QString tag = QStringLiteral("v99.0.0-test.%1").arg(QCoreApplication::applicationPid());
+    const QString assetName = QStringLiteral("Tender-update-resume.zip");
+    const QString updateDir =
+        QDir(QDir::tempPath()).filePath(QStringLiteral("TenderUpdate-%1").arg(tag));
+    QDir(updateDir).removeRecursively();
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    const QByteArray releaseJson =
+        QStringLiteral(R"JSON([{"tag_name":"%1","name":"resume test","draft":false,
+        "html_url":"%2/release","body":"resume",
+        "assets":[{"name":"%3","browser_download_url":"%2/redirect","size":%4}]}])JSON")
+            .arg(tag, baseUrl, assetName)
+            .arg(payload.size())
+            .toUtf8();
+    int assetRequests = 0;
+    QByteArray seenRange;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            auto respond = [&, sock]() {
+                QByteArray request = sock->property("reqBuf").toByteArray();
+                request += sock->readAll();
+                sock->setProperty("reqBuf", request);
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                const QList<QByteArray> lines =
+                    request.left(request.indexOf("\r\n\r\n")).split('\n');
+                const QByteArray path = lines.value(0).trimmed().split(' ').value(1);
+                QByteArray range;
+                for (int i = 1; i < lines.size(); ++i) {
+                    const QByteArray line = lines.at(i).trimmed();
+                    if (line.toLower().startsWith("range:"))
+                        range = line.mid(6).trimmed();
+                }
+                if (path == "/redirect") {
+                    sock->write("HTTP/1.1 302 Found\r\nLocation: /asset\r\nContent-Length: 0\r\n"
+                                "Connection: close\r\n\r\n");
+                    sock->flush();
+                    sock->disconnectFromHost();
+                    return;
+                }
+                if (path == "/releases") {
+                    const QByteArray response =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + QByteArray::number(releaseJson.size())
+                        + "\r\nConnection: close\r\n\r\n" + releaseJson;
+                    sock->write(response);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                    return;
+                }
+                if (path == "/asset") {
+                    ++assetRequests;
+                    if (range.isEmpty()) {
+                        QByteArray response =
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                            "Content-Length: "
+                            + QByteArray::number(payload.size())
+                            + "\r\nConnection: close\r\n\r\n";
+                        response += payload.left(firstChunk);
+                        sock->write(response);
+                        sock->flush();
+                        sock->disconnectFromHost();
+                        return;
+                    }
+                    seenRange = range;
+                    const QByteArray prefix = "bytes=";
+                    bool ok = false;
+                    const qint64 start =
+                        range.mid(prefix.size()).split('-').value(0).toLongLong(&ok);
+                    if (!range.startsWith(prefix) || !ok || start < 0
+                        || start >= payload.size()) {
+                        sock->write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n"
+                                    "Connection: close\r\n\r\n");
+                        sock->flush();
+                        sock->disconnectFromHost();
+                        return;
+                    }
+                    const QByteArray remaining = payload.mid(int(start));
+                    QByteArray response =
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n"
+                        "Content-Range: bytes "
+                        + QByteArray::number(start) + "-"
+                        + QByteArray::number(payload.size() - 1) + "/"
+                        + QByteArray::number(payload.size()) + "\r\nContent-Length: "
+                        + QByteArray::number(remaining.size())
+                        + "\r\nConnection: close\r\n\r\n";
+                    response += remaining;
+                    sock->write(response);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                    return;
+                }
+                sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->flush();
+                sock->disconnectFromHost();
+            };
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, respond);
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            if (sock->bytesAvailable() > 0)
+                respond();
+        }
+    });
+
+    apiEnv.set((baseUrl + QStringLiteral("/releases")).toUtf8());
+    Settings settings;
+    UpdateService service(&settings);
+    service.checkNow();
+    QTRY_VERIFY_WITH_TIMEOUT(!service.checking(), 5000);
+    QVERIFY2(service.updateAvailable(), qPrintable(service.error()));
+    QCOMPARE(service.assetSize(), qint64(payload.size()));
+    service.installUpdate();
+    QTRY_VERIFY_WITH_TIMEOUT(!service.downloading() && !service.installing(), 12000);
+    QVERIFY2(!service.error().isEmpty(), "expected extraction failure for dummy payload");
+    QCOMPARE(assetRequests, 2);
+    QCOMPARE(seenRange, QByteArrayLiteral("bytes=") + QByteArray::number(firstChunk) + "-");
+    const QString zipPath = QDir(updateDir).filePath(assetName);
+    {
+        QFile f(zipPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), payload);
+    }
+    {
+        QFile f(QDir(Settings::configDir()).filePath(QStringLiteral("logs/update.log")));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray log = f.readAll();
+        QVERIFY(log.contains("downloadAttempt"));
+        QVERIFY(log.contains("attemptFinished"));
+        QVERIFY(log.contains("downloadComplete"));
+    }
+    QDir(updateDir).removeRecursively();
 }
 
 void TestCore::windowsAutoLockSettingsAndRead()

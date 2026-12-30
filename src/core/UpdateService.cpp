@@ -33,6 +33,10 @@
 
 namespace {
 
+constexpr int kMaxProxyDownloadRetries = 3;
+constexpr int kMaxDirectDownloadRetries = 2;
+constexpr int kRetryBaseDelayMs = 1000;
+
 QUrl updateApiUrl()
 {
     const QString env = qEnvironmentVariable("TENDER_UPDATE_API_URL").trimmed();
@@ -118,13 +122,63 @@ QString sanitizeToken(const QString &raw)
     return out.isEmpty() ? QStringLiteral("latest") : out.left(64);
 }
 
+QString updateLogPath()
+{
+    return QDir(Settings::configDir())
+        .filePath(QStringLiteral("logs/update.log"));
+}
+
 void appendUpdateLog(const QString &line)
 {
-    QFile f(QDir(QDir::tempPath()).filePath(QStringLiteral("TenderUpdate-apply.log")));
+    const QString path = updateLogPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
     if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
         f.write((QDateTime::currentDateTime().toString(Qt::ISODate) + QLatin1Char(' ') + line
                  + QLatin1Char('\n'))
                     .toUtf8());
+}
+
+bool parseContentRange(const QByteArray &value, qint64 *start, qint64 *total)
+{
+    const QByteArray v = value.trimmed();
+    if (!v.startsWith("bytes "))
+        return false;
+    const QByteArray rest = v.mid(6);
+    const int dash = rest.indexOf('-');
+    if (dash <= 0)
+        return false;
+    bool ok = false;
+    const qint64 begin = rest.left(dash).trimmed().toLongLong(&ok);
+    if (!ok)
+        return false;
+    if (start)
+        *start = begin;
+    if (total) {
+        *total = -1;
+        const int slash = rest.indexOf('/');
+        if (slash > dash) {
+            const QByteArray totalText = rest.mid(slash + 1).trimmed();
+            if (totalText != "*") {
+                bool totalOk = false;
+                const qint64 parsed = totalText.toLongLong(&totalOk);
+                if (totalOk)
+                    *total = parsed;
+            }
+        }
+    }
+    return true;
+}
+
+QString proxyDescription(const QNetworkProxy &proxy)
+{
+    if (proxy.type() == QNetworkProxy::NoProxy)
+        return QStringLiteral("direct");
+    return QStringLiteral("%1://%2:%3")
+        .arg(proxy.type() == QNetworkProxy::HttpProxy ? QStringLiteral("http")
+                                                      : QStringLiteral("proxy"))
+        .arg(proxy.hostName())
+        .arg(proxy.port());
 }
 
 bool waitProcessExit(qint64 pid, int timeoutMs)
@@ -296,10 +350,19 @@ UpdateService::UpdateService(Settings *settings, QObject *parent)
     m_autoTimer->setSingleShot(true);
     connect(m_autoTimer, &QTimer::timeout, this, &UpdateService::maybeAutoCheck);
     m_autoTimer->start(6000);
+    m_retryTimer = new QTimer(this);
+    m_retryTimer->setSingleShot(true);
+    connect(m_retryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_downloading || m_cancelled)
+            return;
+        startDownloadRequest(m_pendingRetryProxy);
+    });
 }
 
 UpdateService::~UpdateService()
 {
+    if (m_retryTimer)
+        m_retryTimer->stop();
     if (m_reply) {
         m_reply->disconnect(this);
         m_reply->abort();
@@ -447,6 +510,17 @@ void UpdateService::installUpdate()
     m_downloading = true;
     m_progress = 0;
     m_error.clear();
+    m_proxyRetryCount = 0;
+    m_directRetryCount = 0;
+    m_directFallbackUsed = false;
+    m_resumeInvalid = false;
+    m_resumeRestartAttempted = false;
+    m_fatalDownloadError = false;
+    m_fatalDownloadMessage.clear();
+    m_requestedOffset = 0;
+    m_remoteTotal = 0;
+    if (m_retryTimer)
+        m_retryTimer->stop();
     m_status = QStringLiteral("正在下载 %1…").arg(m_latest.assetName);
     emit changed();
     const QString base = QDir(QDir::tempPath()).filePath(
@@ -462,24 +536,32 @@ void UpdateService::installUpdate()
                                         ? QStringLiteral("Tender-update.zip")
                                         : m_latest.assetName);
     m_partPath = m_zipPath + QStringLiteral(".part");
-    m_downloadRetriedDirect = false;
+    appendUpdateLog(QStringLiteral("installStart tag=%1 asset=%2 size=%3 url=%4")
+                        .arg(m_latest.tag, m_latest.assetName,
+                             QString::number(m_latest.assetSize), m_latest.assetUrl));
     startDownloadRequest(true);
 }
 
 void UpdateService::startDownloadRequest(bool allowProxy)
 {
-    QFile::remove(m_partPath);
-    m_file = new QFile(m_partPath, this);
-    if (!m_file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        const QString errText = m_file->errorString();
-        delete m_file;
-        m_file = nullptr;
-        m_downloading = false;
-        m_error = QStringLiteral("无法写入更新文件：%1").arg(errText);
-        m_status = QStringLiteral("下载失败");
-        emit changed();
-        return;
+    if (m_retryTimer)
+        m_retryTimer->stop();
+    QFileInfo partInfo(m_partPath);
+    qint64 offset = partInfo.exists() ? partInfo.size() : 0;
+    if (offset < 0)
+        offset = 0;
+    if (m_latest.assetSize > 0 && offset > m_latest.assetSize) {
+        appendUpdateLog(QStringLiteral("partial larger than asset (%1 > %2); discarding")
+                            .arg(offset)
+                            .arg(m_latest.assetSize));
+        QFile::remove(m_partPath);
+        offset = 0;
     }
+    m_requestedOffset = offset;
+    m_resumeInvalid = false;
+    m_fatalDownloadError = false;
+    m_fatalDownloadMessage.clear();
+    m_remoteTotal = 0;
     const QUrl url(m_latest.assetUrl);
     const QNetworkProxy proxy =
         allowProxy ? proxyForUrl(url) : QNetworkProxy(QNetworkProxy::NoProxy);
@@ -490,27 +572,157 @@ void UpdateService::startDownloadRequest(bool allowProxy)
                   QStringLiteral("Tender/%1").arg(currentVersion()));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                      QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Qt 6.8.3 over an HTTP proxy occasionally drops HTTP/2 asset streams;
+    // HTTP/1.1 was stable in the issue repro. Keep downloads on HTTP/1.1.
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     req.setTransferTimeout(30000);
-    QNetworkReply *reply = m_nam->get(req);
-    m_reply = reply;
-    connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
-        if (m_file)
-            m_file->write(reply->readAll());
-    });
-    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
-        if (!m_downloading)
-            return;
-        const qint64 denom = total > 0 ? total : m_latest.assetSize;
-        if (denom <= 0)
-            return;
-        const qint64 pct64 = qBound<qint64>(qint64(0), received * 100 / denom, qint64(100));
-        const int pct = int(pct64);
+    if (offset > 0)
+        req.setRawHeader("Range",
+                         QByteArrayLiteral("bytes=") + QByteArray::number(offset) + "-");
+    m_attemptTimer.start();
+    appendUpdateLog(QStringLiteral("downloadAttempt proxy=%1 url=%2 offset=%3 size=%4")
+                        .arg(proxyDescription(proxy), m_latest.assetUrl)
+                        .arg(offset)
+                        .arg(m_latest.assetSize));
+    if (offset > 0 && m_latest.assetSize > 0) {
+        const int pct = int(
+            qBound<qint64>(qint64(0), offset * 100 / m_latest.assetSize, qint64(100)));
         if (pct != m_progress) {
             m_progress = pct;
             emit changed();
         }
+    }
+    QNetworkReply *reply = m_nam->get(req);
+    m_reply = reply;
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
+        if (!m_downloading) {
+            reply->readAll();
+            return;
+        }
+        if (!ensureDownloadFile(reply)) {
+            reply->readAll();
+            return;
+        }
+        const QByteArray chunk = reply->readAll();
+        if (chunk.isEmpty() || !m_file)
+            return;
+        if (m_file->write(chunk) != chunk.size()) {
+            m_fatalDownloadError = true;
+            m_fatalDownloadMessage =
+                QStringLiteral("无法写入更新文件：%1").arg(m_file->errorString());
+            appendUpdateLog(QStringLiteral("writeFailed %1").arg(m_fatalDownloadMessage));
+            reply->abort();
+        }
     });
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            [this, reply](qint64 received, qint64 total) {
+                if (!m_downloading)
+                    return;
+                const int status =
+                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const qint64 base = status == 206 ? m_requestedOffset : 0;
+                qint64 denom = 0;
+                if (status == 206) {
+                    if (m_remoteTotal > 0)
+                        denom = m_remoteTotal;
+                    else if (m_latest.assetSize > 0)
+                        denom = m_latest.assetSize;
+                    else if (total > 0)
+                        denom = base + total;
+                } else {
+                    denom = total > 0 ? total : m_latest.assetSize;
+                }
+                if (denom <= 0)
+                    return;
+                const qint64 receivedTotal = base + received;
+                const qint64 pct64 =
+                    qBound<qint64>(qint64(0), receivedTotal * 100 / denom, qint64(100));
+                const int pct = int(pct64);
+                if (pct != m_progress) {
+                    m_progress = pct;
+                    emit changed();
+                }
+            });
     connect(reply, &QNetworkReply::finished, this, [this, reply]() { onDownloadFinished(reply); });
+}
+
+bool UpdateService::ensureDownloadFile(QNetworkReply *reply)
+{
+    if (m_file)
+        return true;
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status != 200 && status != 206)
+        return false;
+    qint64 offset = 0;
+    QIODevice::OpenMode mode = QIODevice::WriteOnly | QIODevice::Truncate;
+    if (status == 206) {
+        qint64 start = -1;
+        qint64 total = -1;
+        const bool parsed = parseContentRange(reply->rawHeader("Content-Range"), &start, &total);
+        const QFileInfo partInfo(m_partPath);
+        if (!parsed || m_requestedOffset <= 0 || start != m_requestedOffset
+            || !partInfo.exists() || partInfo.size() != m_requestedOffset) {
+            appendUpdateLog(QStringLiteral("resumeInvalid requested=%1 contentRange=%2 parsed=%3 "
+                                           "start=%4 exists=%5 partSize=%6")
+                                .arg(m_requestedOffset)
+                                .arg(QString::fromLatin1(reply->rawHeader("Content-Range")))
+                                .arg(parsed)
+                                .arg(start)
+                                .arg(partInfo.exists())
+                                .arg(partInfo.size()));
+            m_resumeInvalid = true;
+            if (!reply->isFinished())
+                reply->abort();
+            return false;
+        }
+        offset = m_requestedOffset;
+        m_remoteTotal = total;
+        mode = QIODevice::WriteOnly | QIODevice::Append;
+    } else if (m_requestedOffset > 0) {
+        appendUpdateLog(QStringLiteral("server ignored Range offset=%1; restarting from 0")
+                            .arg(m_requestedOffset));
+        m_progress = 0;
+        emit changed();
+    }
+    m_file = new QFile(m_partPath, this);
+    if (!m_file->open(mode)) {
+        const QString errText = m_file->errorString();
+        delete m_file;
+        m_file = nullptr;
+        m_fatalDownloadError = true;
+        m_fatalDownloadMessage = QStringLiteral("无法写入更新文件：%1").arg(errText);
+        appendUpdateLog(QStringLiteral("openFailed path=%1 err=%2").arg(m_partPath, errText));
+        if (!reply->isFinished())
+            reply->abort();
+        return false;
+    }
+    return true;
+}
+
+void UpdateService::scheduleDownloadRetry(bool allowProxy, int delayMs, const QString &status)
+{
+    m_pendingRetryProxy = allowProxy;
+    m_status = status;
+    appendUpdateLog(QStringLiteral("retryScheduled delayMs=%1 allowProxy=%2 status=%3")
+                        .arg(delayMs)
+                        .arg(allowProxy ? 1 : 0)
+                        .arg(status));
+    emit changed();
+    if (m_retryTimer)
+        m_retryTimer->start(delayMs);
+}
+
+void UpdateService::failDownload(const QString &message)
+{
+    if (m_retryTimer)
+        m_retryTimer->stop();
+    m_downloading = false;
+    m_installing = false;
+    m_progress = 0;
+    m_error = message;
+    m_status = QStringLiteral("下载失败");
+    appendUpdateLog(QStringLiteral("downloadFailed %1").arg(message));
+    emit changed();
 }
 
 void UpdateService::cancelDownload()
@@ -518,61 +730,188 @@ void UpdateService::cancelDownload()
     if (!m_downloading)
         return;
     m_cancelled = true;
-    if (m_reply)
+    if (m_retryTimer)
+        m_retryTimer->stop();
+    if (m_reply) {
         m_reply->abort();
+        return;
+    }
+    m_downloading = false;
+    m_installing = false;
+    QFile::remove(m_partPath);
+    m_status = QStringLiteral("已取消下载");
+    m_progress = 0;
+    m_cancelled = false;
+    appendUpdateLog(QStringLiteral("downloadCancelled (during retry backoff)"));
+    emit changed();
 }
 
 void UpdateService::onDownloadFinished(QNetworkReply *reply)
 {
     m_reply = nullptr;
-    reply->deleteLater();
-    if (m_file) {
-        m_file->write(reply->readAll());
-        m_file->flush();
-        m_file->close();
-        delete m_file;
-        m_file = nullptr;
-    }
+    if (m_retryTimer)
+        m_retryTimer->stop();
     const QNetworkReply::NetworkError netErr = reply->error();
     const QString netErrText = reply->errorString();
     const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
     const int status = statusAttr.isValid() ? statusAttr.toInt() : 0;
+    const qint64 elapsedMs = m_attemptTimer.isValid() ? m_attemptTimer.elapsed() : 0;
     if (m_cancelled) {
+        reply->readAll();
+        reply->deleteLater();
+        if (m_file) {
+            m_file->close();
+            delete m_file;
+            m_file = nullptr;
+        }
         m_downloading = false;
+        m_installing = false;
         QFile::remove(m_partPath);
         m_status = QStringLiteral("已取消下载");
         m_progress = 0;
         m_cancelled = false;
+        appendUpdateLog(QStringLiteral("downloadCancelled"));
         emit changed();
         return;
     }
-    const bool failed = netErr != QNetworkReply::NoError || status >= 400;
-    if (failed && m_downloadUsingProxy && !m_downloadRetriedDirect
-        && (netErr != QNetworkReply::NoError || status == 403 || status == 429)) {
-        m_downloadRetriedDirect = true;
+    const bool validStatus = status == 200 || status == 206;
+    if (validStatus && !m_fatalDownloadError && !m_resumeInvalid)
+        ensureDownloadFile(reply);
+    if (validStatus && m_file && !m_fatalDownloadError && !m_resumeInvalid) {
+        const QByteArray tail = reply->readAll();
+        if (!tail.isEmpty() && m_file->write(tail) != tail.size()) {
+            m_fatalDownloadError = true;
+            m_fatalDownloadMessage =
+                QStringLiteral("无法写入更新文件：%1").arg(m_file->errorString());
+            appendUpdateLog(QStringLiteral("writeFailed %1").arg(m_fatalDownloadMessage));
+        }
+    } else {
+        reply->readAll();
+    }
+    qint64 fileSize = 0;
+    if (m_file) {
+        m_file->flush();
+        fileSize = m_file->size();
+        m_file->close();
+        delete m_file;
+        m_file = nullptr;
+    }
+    appendUpdateLog(QStringLiteral("attemptFinished proxy=%1 status=%2 err=%3(%4) fileBytes=%5 "
+                                   "requestedOffset=%6 elapsedMs=%7")
+                        .arg(m_downloadUsingProxy ? QStringLiteral("proxy")
+                                                  : QStringLiteral("direct"))
+                        .arg(status)
+                        .arg(int(netErr))
+                        .arg(netErrText)
+                        .arg(fileSize)
+                        .arg(m_requestedOffset)
+                        .arg(elapsedMs));
+    reply->deleteLater();
+    if (m_fatalDownloadError) {
+        failDownload(m_fatalDownloadMessage);
+        return;
+    }
+    if (m_resumeInvalid) {
+        if (!m_resumeRestartAttempted) {
+            m_resumeRestartAttempted = true;
+            QFile::remove(m_partPath);
+            appendUpdateLog(QStringLiteral("resumeInvalid; restarting full download"));
+            m_status = QStringLiteral("续传校验失败，正在重新下载…");
+            emit changed();
+            startDownloadRequest(m_downloadUsingProxy);
+            return;
+        }
+        failDownload(QStringLiteral("下载更新失败：续传校验失败"));
+        return;
+    }
+    if (status == 416 && m_requestedOffset > 0 && !m_resumeRestartAttempted) {
+        m_resumeRestartAttempted = true;
         QFile::remove(m_partPath);
-        startDownloadRequest(false);
+        appendUpdateLog(QStringLiteral("http416 offset=%1; restarting full download")
+                            .arg(m_requestedOffset));
+        m_status = QStringLiteral("正在重新下载…");
+        emit changed();
+        startDownloadRequest(m_downloadUsingProxy);
+        return;
+    }
+    bool incomplete = false;
+    bool failed = netErr != QNetworkReply::NoError || !validStatus;
+    QString failureDetail;
+    if (status >= 400)
+        failureDetail = QStringLiteral("HTTP %1").arg(status);
+    else if (netErr != QNetworkReply::NoError)
+        failureDetail = netErrText;
+    else if (!validStatus)
+        failureDetail = QStringLiteral("HTTP %1").arg(status);
+    if (!failed && m_latest.assetSize > 0 && fileSize != m_latest.assetSize) {
+        incomplete = true;
+        failed = true;
+        failureDetail =
+            QStringLiteral("数据不完整（%1/%2 字节）").arg(fileSize).arg(m_latest.assetSize);
+        appendUpdateLog(QStringLiteral("sizeMismatch got=%1 expected=%2")
+                            .arg(fileSize)
+                            .arg(m_latest.assetSize));
+    }
+    if (failed) {
+        const bool retryable = netErr != QNetworkReply::NoError || incomplete || status == 403
+            || status == 408 || status == 429 || status >= 500;
+        if (!retryable) {
+            failDownload(QStringLiteral("下载更新失败：%1").arg(failureDetail));
+            return;
+        }
+        if (m_downloadUsingProxy) {
+            if (m_proxyRetryCount < kMaxProxyDownloadRetries) {
+                ++m_proxyRetryCount;
+                const int delayMs = kRetryBaseDelayMs << (m_proxyRetryCount - 1);
+                appendUpdateLog(QStringLiteral("proxyFail detail=%1 retry=%2/%3 delayMs=%4")
+                                    .arg(failureDetail)
+                                    .arg(m_proxyRetryCount)
+                                    .arg(kMaxProxyDownloadRetries)
+                                    .arg(delayMs));
+                scheduleDownloadRetry(
+                    true, delayMs,
+                    QStringLiteral("代理连接中断，%1 秒后重试（%2/%3）…")
+                        .arg(delayMs / 1000)
+                        .arg(m_proxyRetryCount)
+                        .arg(kMaxProxyDownloadRetries));
+                return;
+            }
+            if (!m_directFallbackUsed) {
+                m_directFallbackUsed = true;
+                appendUpdateLog(
+                    QStringLiteral("proxyRetriesExhausted detail=%1; falling back to direct")
+                        .arg(failureDetail));
+                scheduleDownloadRetry(false, 800, QStringLiteral("代理重试失败，正在直连重试…"));
+                return;
+            }
+        } else if (m_directRetryCount < kMaxDirectDownloadRetries) {
+            ++m_directRetryCount;
+            const int delayMs = kRetryBaseDelayMs << (m_directRetryCount - 1);
+            appendUpdateLog(QStringLiteral("directFail detail=%1 retry=%2/%3 delayMs=%4")
+                                .arg(failureDetail)
+                                .arg(m_directRetryCount)
+                                .arg(kMaxDirectDownloadRetries)
+                                .arg(delayMs));
+            scheduleDownloadRetry(false, delayMs,
+                                  QStringLiteral("下载中断，%1 秒后重试（%2/%3）…")
+                                      .arg(delayMs / 1000)
+                                      .arg(m_directRetryCount)
+                                      .arg(kMaxDirectDownloadRetries));
+            return;
+        }
+        failDownload(QStringLiteral("下载更新失败：%1").arg(failureDetail));
+        return;
+    }
+    appendUpdateLog(QStringLiteral("downloadComplete file=%1 bytes=%2 elapsedMs=%3")
+                        .arg(m_zipPath)
+                        .arg(fileSize)
+                        .arg(elapsedMs));
+    QFile::remove(m_zipPath);
+    if (!QFile::rename(m_partPath, m_zipPath)) {
+        failDownload(QStringLiteral("无法保存更新压缩包"));
         return;
     }
     m_downloading = false;
-    if (failed) {
-        QFile::remove(m_partPath);
-        m_progress = 0;
-        m_error = QStringLiteral("下载更新失败：%1")
-                       .arg(status >= 400 ? QStringLiteral("HTTP %1").arg(status) : netErrText);
-        m_status = QStringLiteral("下载失败");
-        emit changed();
-        return;
-    }
-    QFile::remove(m_zipPath);
-    if (!QFile::rename(m_partPath, m_zipPath)) {
-        QFile::remove(m_partPath);
-        m_progress = 0;
-        m_error = QStringLiteral("无法保存更新压缩包");
-        m_status = QStringLiteral("下载失败");
-        emit changed();
-        return;
-    }
     m_progress = 100;
     m_installing = true;
     m_status = QStringLiteral("正在解压更新…");
@@ -591,14 +930,20 @@ void UpdateService::onDownloadFinished(QNetworkReply *reply)
         m_installing = false;
         m_error = QStringLiteral("找不到 tar.exe，无法解压更新包");
         m_status = QStringLiteral("更新失败");
+        appendUpdateLog(QStringLiteral("extractFailed tar not found"));
         emit changed();
         return;
     }
+    appendUpdateLog(QStringLiteral("extractStart tar=%1 zip=%2 dir=%3")
+                        .arg(tar, m_zipPath, m_extractDir));
     m_extractProc = new QProcess(this);
     connect(m_extractProc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus exitStatus) {
                 m_extractProc->deleteLater();
                 m_extractProc = nullptr;
+                appendUpdateLog(QStringLiteral("extractFinished exit=%1 status=%2")
+                                    .arg(code)
+                                    .arg(int(exitStatus)));
                 if (m_cancelled) {
                     m_installing = false;
                     m_status = QStringLiteral("已取消更新");
@@ -622,9 +967,11 @@ void UpdateService::onDownloadFinished(QNetworkReply *reply)
                     m_installing = false;
                     m_error = QStringLiteral("更新包内容不完整：未找到 Tender.exe");
                     m_status = QStringLiteral("更新失败");
+                    appendUpdateLog(QStringLiteral("extractFailed missing Tender.exe"));
                     emit changed();
                     return;
                 }
+                appendUpdateLog(QStringLiteral("extractReady source=%1").arg(sourceDir));
                 launchApply(sourceDir);
             });
     m_extractProc->start(tar, {QStringLiteral("-xf"), m_zipPath, QStringLiteral("-C"), m_extractDir});
@@ -641,9 +988,13 @@ void UpdateService::launchApply(const QString &sourceDir)
         m_installing = false;
         m_error = QStringLiteral("无法启动更新程序");
         m_status = QStringLiteral("更新失败");
+        appendUpdateLog(QStringLiteral("launchApplyFailed exe=%1 source=%2")
+                            .arg(newExe, sourceDir));
         emit changed();
         return;
     }
+    appendUpdateLog(QStringLiteral("launchApply exe=%1 source=%2 target=%3")
+                        .arg(newExe, sourceDir, targetDir));
     m_status = QStringLiteral("正在重启并应用更新…");
     emit changed();
     emit restartRequested();
