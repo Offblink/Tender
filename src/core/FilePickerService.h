@@ -3,15 +3,18 @@
 #include "core/FileListModel.h"
 
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QThreadPool>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include <atomic>
+#include <memory>
 
 class Settings;
 class IconStore;
+class QTimer;
 
 /// Tender's own file/folder picker backend (replaces every QFileDialog).
 /// Shares directory enumeration, icon overrides, sorting and path rules with
@@ -50,7 +53,8 @@ class FilePickerService : public QObject
     Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible
                NOTIFY previewVisibleChanged)
-    Q_PROPERTY(QString statusText READ statusText NOTIFY selectionChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
+    Q_PROPERTY(QString selectedSizeText READ selectedSizeText NOTIFY statusChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
 
@@ -136,6 +140,7 @@ public:
     bool previewVisible() const { return m_previewVisible; }
     Q_INVOKABLE void setPreviewVisible(bool visible);
     QString statusText() const;
+    QString selectedSizeText() const { return m_selectedSizeText; }
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
 
@@ -164,9 +169,34 @@ public:
     Q_INVOKABLE void setSortKey(const QString &key);
     Q_INVOKABLE void setSortDescending(bool descending);
     Q_INVOKABLE QString rowPath(int row) const;
+    Q_INVOKABLE QString rowName(int row) const;
     Q_INVOKABLE bool rowSelectable(int row) const;
     Q_INVOKABLE void setSort(const QString &key);
 
+    // Explorer-like operations shared with the file window.
+    Q_INVOKABLE void setWatching(bool enabled);
+    Q_INVOKABLE bool isValidNewName(const QString &name) const;
+    Q_INVOKABLE bool requestRename(const QString &path, const QString &newName);
+    Q_INVOKABLE void createNewFolder();
+    Q_INVOKABLE QStringList selectedPaths() const;
+    Q_INVOKABLE int selectedRow() const;
+    Q_INVOKABLE void setSelectedPaths(const QStringList &paths);
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void cutSelection();
+    Q_INVOKABLE void clearCut();
+    Q_INVOKABLE void paste();
+    Q_INVOKABLE void deleteSelection(bool permanent);
+    Q_INVOKABLE bool confirmDelete() const;
+    Q_INVOKABLE void dropPaths(const QVariantList &paths, const QString &targetPath,
+                               const QString &action);
+    Q_INVOKABLE QVariantList contextMenuItems(const QString &path, bool backdrop);
+    Q_INVOKABLE void invokeContextMenu(const QString &action, const QString &path);
+    Q_INVOKABLE void copyPath(const QString &path);
+    Q_INVOKABLE void openInExplorer(const QString &target);
+    Q_INVOKABLE QString localPathFromUrl(const QString &url) const;
+
+    void finishTransfer(const QStringList &selectNames, bool clearCut, bool wasDelete);
+    void applySelectionSize(int requestId, qint64 bytes, bool truncated);
     void applyScanResult(int requestId, const QString &path, QVector<FileEntry> entries,
                          const QString &error, const QStringList &selectNames);
 
@@ -188,6 +218,13 @@ signals:
     void previewChanged();
     void previewVisibleChanged();
     void sortChanged();
+    void statusChanged();
+    void transferRequested(const QString &kind, const QStringList &sources,
+                           const QString &destDir, bool permanent,
+                           const QStringList &selectNames, bool clearClipboardAfter);
+    void renameRequested(const QString &path, const QString &newName);
+    void newFolderRequested(const QString &dir, const QString &name);
+    void explorerLaunched(const QString &dir);
 
 private:
     enum class HistoryMode { NewEntry, Back, Forward, Refresh, Initial };
@@ -206,6 +243,12 @@ private:
     void setLoading(bool loading);
     QString saveValidationError(const QString &name) const;
     QString completeSaveFileNameForOpen() const;
+    void stopWatch();
+    void updateWatch(const QString &path);
+    void pollWatch();
+    void updateSelectionSize();
+    const FileEntry *entryForPath(const QString &path) const;
+    int rowForPath(const QString &path) const;
 
     Settings *m_settings = nullptr;
     IconStore *m_icons = nullptr;
@@ -237,6 +280,17 @@ private:
     QStringList m_forward;
     QString m_sortKey = QStringLiteral("name");
     bool m_sortDescending = false;
+    QString m_selectedSizeText;
+    QSet<QString> m_cutPaths;
     QThreadPool m_pool;
+    QThreadPool m_sizePool;
+    std::shared_ptr<std::atomic<bool>> m_sizeCancel;
+    int m_sizeRequestId = 0;
+    QTimer *m_pollTimer = nullptr;
+    QTimer *m_watchTimer = nullptr;
+    bool m_watchEnabled = true;
+    bool m_watchValid = false;
+    quint64 m_watchCreation = 0;
+    qint64 m_watchLastWrite = 0;
     std::atomic<int> m_requestId{0};
 };

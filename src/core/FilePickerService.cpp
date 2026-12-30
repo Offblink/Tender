@@ -1,16 +1,26 @@
 #include "core/FilePickerService.h"
 
 #include "core/FileManagerService.h"
+#include "core/FileTransferService.h"
 #include "core/Settings.h"
+#include "core/UnlockService.h"
 #include "core/Win32Util.h"
+#include "core/WindowRaise.h"
 
 #include <objbase.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <knownfolders.h>
 
+#include <algorithm>
+#include <memory>
+
+#include <QClipboard>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QRegularExpression>
 #include <QJsonArray>
@@ -19,6 +29,7 @@
 #include <QMetaObject>
 #include <QRunnable>
 #include <QSet>
+#include <QTimer>
 #include <QUrl>
 
 namespace {
@@ -106,6 +117,50 @@ private:
     QStringList m_selectNames;
 };
 
+class PickerSizeTask : public QRunnable
+{
+public:
+    PickerSizeTask(FilePickerService *service, int requestId, qint64 fileBytes,
+                   QStringList dirPaths, std::shared_ptr<std::atomic<bool>> cancel)
+        : m_service(service)
+        , m_requestId(requestId)
+        , m_fileBytes(fileBytes)
+        , m_dirPaths(std::move(dirPaths))
+        , m_cancel(std::move(cancel))
+    {
+    }
+
+    void run() override
+    {
+        qint64 total = m_fileBytes;
+        bool truncated = false;
+        for (const QString &path : m_dirPaths) {
+            if (m_cancel && m_cancel->load())
+                return;
+            bool dirTruncated = false;
+            total += FileManagerService::boundedDirectorySize(path, 500, 30000, &dirTruncated);
+            if (dirTruncated)
+                truncated = true;
+        }
+        FilePickerService *service = m_service;
+        if (!service)
+            return;
+        QMetaObject::invokeMethod(
+            service,
+            [service, id = m_requestId, total, truncated]() {
+                service->applySelectionSize(id, total, truncated);
+            },
+            Qt::QueuedConnection);
+    }
+
+private:
+    FilePickerService *m_service = nullptr;
+    int m_requestId = 0;
+    qint64 m_fileBytes = 0;
+    QStringList m_dirPaths;
+    std::shared_ptr<std::atomic<bool>> m_cancel;
+};
+
 } // namespace
 
 FilePickerService::FilePickerService(Settings *settings, QObject *parent, IconStore *icons)
@@ -114,6 +169,7 @@ FilePickerService::FilePickerService(Settings *settings, QObject *parent, IconSt
     , m_icons(icons)
 {
     m_pool.setMaxThreadCount(1);
+    m_sizePool.setMaxThreadCount(1);
     if (m_settings) {
         m_sortKey = m_settings->fileManagerSortKey();
         m_sortDescending = m_settings->fileManagerSortDescending();
@@ -122,15 +178,43 @@ FilePickerService::FilePickerService(Settings *settings, QObject *parent, IconSt
     connect(&m_model, &FileListModel::selectionChanged, this, [this]() {
         m_selectedPath = selectedPath();
         updatePreview();
+        updateSelectionSize();
         emit selectionChanged();
     });
     connect(&m_model, &FileListModel::countChanged, this, [this]() { emit selectionChanged(); });
+    connect(this, &FilePickerService::selectionChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::modeChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::pathChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::filterChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::fileNameChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::loadingChanged, this, &FilePickerService::statusChanged);
+    connect(this, &FilePickerService::errorChanged, this, &FilePickerService::statusChanged);
+    m_pollTimer = new QTimer(this);
+    m_pollTimer->setInterval(450);
+    connect(m_pollTimer, &QTimer::timeout, this, &FilePickerService::pollWatch);
+    m_watchTimer = new QTimer(this);
+    m_watchTimer->setSingleShot(true);
+    m_watchTimer->setInterval(120);
+    connect(m_watchTimer, &QTimer::timeout, this, [this]() {
+        if (!m_watchEnabled)
+            return;
+        if (m_loading) {
+            m_watchTimer->start();
+            return;
+        }
+        if (!m_path.isEmpty())
+            refresh();
+    });
 }
 
 FilePickerService::~FilePickerService()
 {
+    stopWatch();
     m_requestId.fetch_add(1);
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
     m_pool.waitForDone();
+    m_sizePool.waitForDone();
 }
 
 QStringList FilePickerService::validModes()
@@ -749,8 +833,11 @@ QString FilePickerService::statusText() const
         return QStringLiteral("保存到当前文件夹");
     }
     QString text = QStringLiteral("%1 项").arg(m_model.count());
-    if (m_model.selectedCount() > 0)
+    if (m_model.selectedCount() > 0) {
         text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
+        if (!m_selectedSizeText.isEmpty())
+            text += QStringLiteral(" · ") + m_selectedSizeText;
+    }
     if (m_multi)
         text += QStringLiteral(" · Ctrl/Shift 多选，Ctrl+A 全选");
     return text;
@@ -760,6 +847,12 @@ QString FilePickerService::rowPath(int row) const
 {
     const FileEntry *entry = m_model.entryAt(row);
     return entry ? entry->path : QString();
+}
+
+QString FilePickerService::rowName(int row) const
+{
+    const FileEntry *entry = m_model.entryAt(row);
+    return entry ? entry->name : QString();
 }
 
 bool FilePickerService::rowSelectable(int row) const
@@ -1033,7 +1126,15 @@ void FilePickerService::open(const QString &mode, const QString &filter, const Q
     m_fileName = m_mode == QStringLiteral("saveFile") ? suggestedName.trimmed() : QString();
     m_back.clear();
     m_forward.clear();
+    m_cutPaths.clear();
+    m_selectedSizeText.clear();
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
+    m_sizeCancel.reset();
+    ++m_sizeRequestId;
+    stopWatch();
     m_model.clear();
+    m_model.setCutPaths({});
     m_selectedPath.clear();
     m_preview.clear();
     m_error.clear();
@@ -1107,6 +1208,7 @@ void FilePickerService::activateHistory(int index)
         return;
     recordHistory(path);
     m_active = false;
+    stopWatch();
     m_requestId.fetch_add(1);
     setLoading(false);
     emit activeChanged();
@@ -1138,6 +1240,9 @@ void FilePickerService::cancel()
     if (!m_active)
         return;
     m_active = false;
+    stopWatch();
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
     m_requestId.fetch_add(1);
     setLoading(false);
     emit activeChanged();
@@ -1155,6 +1260,9 @@ void FilePickerService::accept()
         if (m_historyFirst)
             recordHistory(paths.first());
         m_active = false;
+        stopWatch();
+        if (m_sizeCancel)
+            m_sizeCancel->store(true);
         m_requestId.fetch_add(1);
         setLoading(false);
         emit activeChanged();
@@ -1167,6 +1275,9 @@ void FilePickerService::accept()
     if (m_historyFirst)
         recordHistory(p);
     m_active = false;
+    stopWatch();
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
     m_requestId.fetch_add(1);
     setLoading(false);
     emit activeChanged();
@@ -1194,6 +1305,7 @@ void FilePickerService::loadDirectory(const QString &target, HistoryMode mode,
         emit historyChanged();
     }
     if (target != previous) {
+        stopWatch();
         m_path = target;
         m_anchorRow = -1;
         m_model.clear();
@@ -1307,7 +1419,7 @@ void FilePickerService::refresh()
 {
     if (m_path.isEmpty())
         return;
-    loadDirectory(m_path, HistoryMode::Refresh);
+    loadDirectory(m_path, HistoryMode::Refresh, selectedPaths());
 }
 
 void FilePickerService::selectRow(int row, bool ctrl, bool shift)
@@ -1383,6 +1495,574 @@ void FilePickerService::selectAll()
         m_model.selectPaths(paths);
 }
 
+void FilePickerService::stopWatch()
+{
+    if (m_pollTimer)
+        m_pollTimer->stop();
+    if (m_watchTimer)
+        m_watchTimer->stop();
+    m_watchValid = false;
+}
+
+void FilePickerService::updateWatch(const QString &path)
+{
+    if (!m_pollTimer)
+        return;
+    m_pollTimer->stop();
+    if (m_watchTimer)
+        m_watchTimer->stop();
+    m_watchValid = false;
+    if (!m_watchEnabled || path.isEmpty() || !m_active
+        || m_view != QStringLiteral("browse")
+        || FileManagerService::isRecyclePath(path)
+        || FileManagerService::isShellPath(path))
+        return;
+    quint64 creation = 0;
+    qint64 lastWrite = 0;
+    if (!FileManagerService::directoryStamp(path, &creation, &lastWrite))
+        return;
+    m_watchCreation = creation;
+    m_watchLastWrite = lastWrite;
+    m_watchValid = true;
+    m_pollTimer->start();
+}
+
+void FilePickerService::pollWatch()
+{
+    if (!m_watchEnabled || m_loading || m_path.isEmpty() || !m_watchValid)
+        return;
+    if (FileManagerService::isRecyclePath(m_path) || FileManagerService::isShellPath(m_path))
+        return;
+    quint64 creation = 0;
+    qint64 lastWrite = 0;
+    const bool exists = FileManagerService::directoryStamp(m_path, &creation, &lastWrite);
+    if (!exists || creation != m_watchCreation) {
+        stopWatch();
+        if (exists) {
+            refresh();
+        } else if (canUp()) {
+            up();
+        } else {
+            setError(QStringLiteral("找不到该文件夹：") + m_path);
+        }
+        return;
+    }
+    if (lastWrite != m_watchLastWrite) {
+        m_watchLastWrite = lastWrite;
+        if (m_watchTimer && !m_watchTimer->isActive())
+            m_watchTimer->start();
+    }
+}
+
+void FilePickerService::setWatching(bool enabled)
+{
+    if (m_watchEnabled == enabled)
+        return;
+    m_watchEnabled = enabled;
+    if (!enabled) {
+        stopWatch();
+    } else {
+        updateWatch(m_path);
+        if (!m_loading && !m_path.isEmpty() && m_active)
+            refresh();
+    }
+}
+
+const FileEntry *FilePickerService::entryForPath(const QString &path) const
+{
+    for (const FileEntry &e : m_model.entries()) {
+        if (e.path.compare(path, Qt::CaseInsensitive) == 0)
+            return &e;
+    }
+    return nullptr;
+}
+
+int FilePickerService::rowForPath(const QString &path) const
+{
+    const QVector<FileEntry> &entries = m_model.entries();
+    for (int r = 0; r < entries.size(); ++r) {
+        if (entries.at(r).path.compare(path, Qt::CaseInsensitive) == 0)
+            return r;
+    }
+    return -1;
+}
+
+QStringList FilePickerService::selectedPaths() const
+{
+    const QSet<QString> selected = m_model.selectedPaths();
+    QStringList out;
+    if (selected.isEmpty())
+        return out;
+    for (const FileEntry &e : m_model.entries()) {
+        if (selected.contains(e.path))
+            out.append(e.path);
+    }
+    return out;
+}
+
+int FilePickerService::selectedRow() const
+{
+    const QSet<QString> selected = m_model.selectedPaths();
+    if (selected.isEmpty())
+        return -1;
+    const QVector<FileEntry> &entries = m_model.entries();
+    for (int r = 0; r < entries.size(); ++r) {
+        if (selected.contains(entries.at(r).path))
+            return r;
+    }
+    return -1;
+}
+
+void FilePickerService::setSelectedPaths(const QStringList &paths)
+{
+    QSet<QString> selected;
+    selected.reserve(paths.size());
+    for (const QString &p : paths) {
+        if (!p.isEmpty())
+            selected.insert(QDir::toNativeSeparators(p));
+    }
+    m_model.restoreSelection(selected);
+}
+
+void FilePickerService::updateSelectionSize()
+{
+    const int id = ++m_sizeRequestId;
+    if (m_sizeCancel)
+        m_sizeCancel->store(true);
+    m_sizeCancel.reset();
+    const QSet<QString> selected = m_model.selectedPaths();
+    if (selected.isEmpty()) {
+        if (!m_selectedSizeText.isEmpty()) {
+            m_selectedSizeText.clear();
+            emit statusChanged();
+        }
+        return;
+    }
+    qint64 total = 0;
+    bool hasDir = false;
+    QStringList dirPaths;
+    for (const FileEntry &e : m_model.entries()) {
+        if (!selected.contains(e.path))
+            continue;
+        if (e.isDir) {
+            hasDir = true;
+            dirPaths.append(e.path);
+        } else {
+            total += e.size;
+        }
+    }
+    if (!hasDir) {
+        const QString text = FileListModel::formatSize(total);
+        if (m_selectedSizeText != text) {
+            m_selectedSizeText = text;
+            emit statusChanged();
+        }
+        return;
+    }
+    const QString pending = QStringLiteral("计算中…");
+    if (m_selectedSizeText != pending) {
+        m_selectedSizeText = pending;
+        emit statusChanged();
+    }
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_sizeCancel = cancel;
+    m_sizePool.start(new PickerSizeTask(this, id, total, dirPaths, cancel));
+}
+
+void FilePickerService::applySelectionSize(int requestId, qint64 bytes, bool truncated)
+{
+    if (requestId != m_sizeRequestId)
+        return;
+    QString text = FileListModel::formatSize(bytes);
+    if (truncated)
+        text += QLatin1Char('+');
+    if (m_selectedSizeText != text) {
+        m_selectedSizeText = text;
+        emit statusChanged();
+    }
+}
+
+bool FilePickerService::isValidNewName(const QString &name) const
+{
+    return UnlockService::validateName(name.trimmed(), nullptr);
+}
+
+bool FilePickerService::requestRename(const QString &path, const QString &newName)
+{
+    if (path.isEmpty() || recycleView() || FileManagerService::isRecyclePath(path)
+        || FileManagerService::isShellPath(path))
+        return false;
+    const QString name = newName.trimmed();
+    QString err;
+    if (!UnlockService::validateName(name, &err)) {
+        setError(err);
+        return false;
+    }
+    if (name == QFileInfo(path).fileName())
+        return false;
+    emit renameRequested(path, name);
+    return true;
+}
+
+void FilePickerService::createNewFolder()
+{
+    if (m_path.isEmpty() || recycleView() || FileManagerService::isShellPath(m_path))
+        return;
+    emit newFolderRequested(m_path, QString());
+}
+
+bool FilePickerService::confirmDelete() const
+{
+    return m_settings ? m_settings->fileManagerConfirmDelete() : true;
+}
+
+void FilePickerService::copySelection()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || recycleView())
+        return;
+    if (FileManagerService::writeClipboardPaths(paths, false)) {
+        m_cutPaths.clear();
+        m_model.setCutPaths({});
+    }
+}
+
+void FilePickerService::cutSelection()
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty() || recycleView())
+        return;
+    bool allAlreadyCut = !m_cutPaths.isEmpty();
+    for (const QString &p : paths) {
+        if (!m_cutPaths.contains(p)) {
+            allAlreadyCut = false;
+            break;
+        }
+    }
+    if (allAlreadyCut) {
+        for (const QString &p : paths)
+            m_cutPaths.remove(p);
+        m_model.setCutPaths(m_cutPaths);
+        if (m_cutPaths.isEmpty())
+            FileManagerService::clearClipboardPaths();
+        else
+            FileManagerService::writeClipboardPaths(m_cutPaths.values(), true);
+        return;
+    }
+    if (FileManagerService::writeClipboardPaths(paths, true)) {
+        m_cutPaths = QSet<QString>(paths.begin(), paths.end());
+        m_model.setCutPaths(m_cutPaths);
+    }
+}
+
+void FilePickerService::clearCut()
+{
+    if (m_cutPaths.isEmpty())
+        return;
+    m_cutPaths.clear();
+    m_model.setCutPaths({});
+}
+
+void FilePickerService::paste()
+{
+    if (m_path.isEmpty() || recycleView() || FileManagerService::isShellPath(m_path))
+        return;
+    QStringList paths;
+    bool cut = false;
+    if (!FileManagerService::readClipboardPaths(&paths, &cut))
+        return;
+    QStringList names;
+    names.reserve(paths.size());
+    for (const QString &p : paths)
+        names.append(QFileInfo(p).fileName());
+    emit transferRequested(cut ? QStringLiteral("move") : QStringLiteral("copy"), paths, m_path,
+                           false, names, cut);
+}
+
+void FilePickerService::deleteSelection(bool permanent)
+{
+    const QStringList paths = selectedPaths();
+    if (paths.isEmpty())
+        return;
+    const bool perm = permanent || recycleView() || FileManagerService::isShellPath(m_path);
+    emit transferRequested(QStringLiteral("delete"), paths, QString(), perm, QStringList(), false);
+}
+
+void FilePickerService::dropPaths(const QVariantList &paths, const QString &targetPath,
+                                  const QString &action)
+{
+    if (!m_active)
+        return;
+    if (FileManagerService::isShellPath(m_path) && !recycleView())
+        return;
+    QStringList sources;
+    sources.reserve(paths.size());
+    for (const QVariant &v : paths) {
+        const QString p = FileManagerService::normalizeInputPath(v.toString());
+        if (!p.isEmpty() && !sources.contains(p))
+            sources.append(p);
+    }
+    if (sources.isEmpty())
+        return;
+
+    const bool targetIsRecycle = FileManagerService::isRecyclePath(targetPath)
+        || targetPath.compare(QStringLiteral("shell:RecycleBinFolder"), Qt::CaseInsensitive) == 0;
+    if (targetIsRecycle) {
+        QStringList toDelete;
+        for (const QString &src : sources) {
+            if (!FileTransferService::isRecycleItemPath(src))
+                toDelete.append(src);
+        }
+        if (!toDelete.isEmpty())
+            emit transferRequested(QStringLiteral("delete"), toDelete, QString(), false,
+                                   QStringList(), false);
+        return;
+    }
+
+    const bool recycleSources = std::any_of(
+        sources.cbegin(), sources.cend(),
+        [](const QString &src) { return FileTransferService::isRecycleItemPath(src); });
+    if (recycleView() || recycleSources) {
+        if (FileManagerService::isShellPath(targetPath))
+            return;
+        QString dest = FileManagerService::normalizeInputPath(targetPath);
+        if (dest.isEmpty())
+            return;
+        const DWORD attrs = pickerPathAttributes(dest);
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            return;
+        if (!pickerIsDir(attrs))
+            dest = FileManagerService::normalizeInputPath(QFileInfo(dest).absolutePath());
+        if (dest.isEmpty())
+            return;
+        emit transferRequested(QStringLiteral("restore"), sources, dest, false,
+                               QStringList(), false);
+        return;
+    }
+
+    QString dest = targetPath.isEmpty() ? m_path : FileManagerService::normalizeInputPath(targetPath);
+    if (dest.isEmpty())
+        dest = m_path;
+    const DWORD attrs = pickerPathAttributes(dest);
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+        return;
+    if (!pickerIsDir(attrs))
+        dest = FileManagerService::normalizeInputPath(QFileInfo(dest).absolutePath());
+    if (dest.isEmpty())
+        return;
+
+    if (action.compare(QStringLiteral("link"), Qt::CaseInsensitive) == 0) {
+        for (const QString &src : sources)
+            FileManagerService::createShellShortcut(src, dest);
+        if (dest.compare(m_path, Qt::CaseInsensitive) == 0)
+            refresh();
+        return;
+    }
+
+    const bool copy = action.compare(QStringLiteral("copy"), Qt::CaseInsensitive) == 0;
+    QStringList filtered;
+    for (const QString &src : sources) {
+        if (FileTransferService::isDescendantOrSelf(dest, src))
+            continue;
+        if (!copy) {
+            const QString parent = FileManagerService::normalizeInputPath(QFileInfo(src).absolutePath());
+            if (parent.compare(dest, Qt::CaseInsensitive) == 0)
+                continue;
+        }
+        filtered.append(src);
+    }
+    if (filtered.isEmpty())
+        return;
+    emit transferRequested(copy ? QStringLiteral("copy") : QStringLiteral("move"), filtered,
+                           dest, false, QStringList(), false);
+}
+
+QVariantList FilePickerService::contextMenuItems(const QString &path, bool backdrop)
+{
+    QVariantList items;
+    auto makeItem = [](const QString &id, const QString &label, const QString &shortcut,
+                       bool enabled) {
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), id);
+        map.insert(QStringLiteral("label"), label);
+        map.insert(QStringLiteral("shortcut"), shortcut);
+        map.insert(QStringLiteral("enabled"), enabled);
+        map.insert(QStringLiteral("checked"), false);
+        map.insert(QStringLiteral("separator"), false);
+        map.insert(QStringLiteral("submenu"), QVariantList());
+        return map;
+    };
+    auto addSep = [&items, &makeItem]() {
+        QVariantMap sep = makeItem(QString(), QString(), QString(), false);
+        sep.insert(QStringLiteral("separator"), true);
+        items.append(sep);
+    };
+    const bool recycle = recycleView();
+    const bool shellDir = FileManagerService::isShellPath(m_path);
+    QStringList clipPaths;
+    bool clipCut = false;
+    const bool hasClipboard = !recycle && !shellDir && !m_path.isEmpty()
+        && FileManagerService::readClipboardPaths(&clipPaths, &clipCut) && !clipPaths.isEmpty();
+
+    if (backdrop) {
+        items.append(makeItem(QStringLiteral("newFolder"), QStringLiteral("新建目录"),
+                              QStringLiteral("Ctrl+Shift+N"),
+                              !recycle && !shellDir && !m_path.isEmpty()));
+        addSep();
+        items.append(makeItem(QStringLiteral("paste"), QStringLiteral("粘贴"),
+                              QStringLiteral("Ctrl+V"), hasClipboard));
+        items.append(makeItem(QStringLiteral("refresh"), QStringLiteral("刷新"),
+                              QStringLiteral("F5"), !m_path.isEmpty()));
+        addSep();
+        items.append(makeItem(QStringLiteral("openInExplorer"), QStringLiteral("用资源管理器打开"),
+                              QString(), !m_path.isEmpty()));
+        return items;
+    }
+
+    const FileEntry *entry = entryForPath(path);
+    const bool exists = entry != nullptr;
+    const bool isDir = entry && entry->isDir;
+    const bool canMutate = exists && !recycle && !FileManagerService::isShellPath(path);
+    items.append(makeItem(QStringLiteral("open"), QStringLiteral("打开"), QString(),
+                          exists && (isDir || entrySelectable(*entry))));
+    items.append(makeItem(QStringLiteral("rename"), QStringLiteral("重命名"),
+                          QStringLiteral("F2"), canMutate));
+    addSep();
+    items.append(makeItem(QStringLiteral("copy"), QStringLiteral("复制"),
+                          QStringLiteral("Ctrl+C"), exists && !recycle));
+    items.append(makeItem(QStringLiteral("cut"), QStringLiteral("剪切"),
+                          QStringLiteral("Ctrl+X"), exists && !recycle));
+    items.append(makeItem(QStringLiteral("delete"), QStringLiteral("删除"),
+                          QStringLiteral("Delete"), exists && !recycle));
+    addSep();
+    items.append(makeItem(QStringLiteral("copyPath"), QStringLiteral("复制文件地址"),
+                          QStringLiteral("Ctrl+Shift+C"), exists));
+    items.append(makeItem(QStringLiteral("openInExplorer"), QStringLiteral("在资源管理器中显示"),
+                          QString(), exists));
+    return items;
+}
+
+void FilePickerService::invokeContextMenu(const QString &action, const QString &path)
+{
+    if (action == QStringLiteral("open")) {
+        const FileEntry *entry = entryForPath(path);
+        if (!entry)
+            return;
+        if (entry->isDir) {
+            navigate(entry->path);
+            return;
+        }
+        const int row = rowForPath(path);
+        if (row < 0 || recycleView() || !entrySelectable(*entry))
+            return;
+        selectRow(row, false, false);
+        accept();
+    } else if (action == QStringLiteral("copy")) {
+        copySelection();
+    } else if (action == QStringLiteral("cut")) {
+        cutSelection();
+    } else if (action == QStringLiteral("paste")) {
+        paste();
+    } else if (action == QStringLiteral("delete")) {
+        deleteSelection(false);
+    } else if (action == QStringLiteral("deletePermanent")) {
+        deleteSelection(true);
+    } else if (action == QStringLiteral("copyPath")) {
+        copyPath(path);
+    } else if (action == QStringLiteral("openInExplorer")) {
+        openInExplorer(path.isEmpty() ? m_path : path);
+    } else if (action == QStringLiteral("newFolder")) {
+        createNewFolder();
+    } else if (action == QStringLiteral("refresh")) {
+        refresh();
+    }
+}
+
+void FilePickerService::copyPath(const QString &path)
+{
+    QStringList targets;
+    const QStringList sel = selectedPaths();
+    if (!path.isEmpty()) {
+        if (sel.contains(path) && sel.size() > 1)
+            targets = sel;
+        else
+            targets.append(path);
+    } else if (!sel.isEmpty()) {
+        targets = sel;
+    }
+    if (targets.isEmpty())
+        return;
+    QStringList native;
+    native.reserve(targets.size());
+    for (const QString &t : targets)
+        native.append(QDir::toNativeSeparators(t));
+    QGuiApplication::clipboard()->setText(native.join(QLatin1Char('\n')));
+}
+
+void FilePickerService::openInExplorer(const QString &target)
+{
+    auto launchExplorer = [](const QString &params) {
+        winraise::launchAndRaise([&](DWORD *pid) {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize = sizeof(sei);
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+            sei.lpVerb = L"open";
+            sei.lpFile = L"explorer.exe";
+            const std::wstring wparams = params.toStdWString();
+            sei.lpParameters = wparams.c_str();
+            sei.nShow = SW_SHOWNORMAL;
+            if (!ShellExecuteExW(&sei))
+                return false;
+            if (sei.hProcess) {
+                if (pid)
+                    *pid = GetProcessId(sei.hProcess);
+                CloseHandle(sei.hProcess);
+            }
+            return true;
+        });
+    };
+    if (FileManagerService::isShellPath(target)
+        || target.trimmed().startsWith(QStringLiteral("::{"), Qt::CaseInsensitive)) {
+        emit explorerLaunched(target);
+        launchExplorer(target);
+        return;
+    }
+    const QString normalized = FileManagerService::normalizeInputPath(target);
+    if (normalized.isEmpty())
+        return;
+    if (pickerIsDir(pickerPathAttributes(normalized))) {
+        emit explorerLaunched(normalized);
+        launchExplorer(QStringLiteral("\"%1\"").arg(normalized));
+    } else {
+        const QString parent = FileManagerService::normalizeInputPath(QFileInfo(normalized).absolutePath());
+        if (!parent.isEmpty())
+            emit explorerLaunched(parent);
+        launchExplorer(QStringLiteral("/select,\"%1\"").arg(normalized));
+    }
+}
+
+QString FilePickerService::localPathFromUrl(const QString &url) const
+{
+    const QUrl u(url);
+    if (!u.isLocalFile())
+        return QString();
+    return QDir::toNativeSeparators(u.toLocalFile());
+}
+
+void FilePickerService::finishTransfer(const QStringList &selectNames, bool clearCut,
+                                       bool wasDelete)
+{
+    if (clearCut) {
+        m_cutPaths.clear();
+        m_model.setCutPaths({});
+        FileManagerService::clearClipboardPaths();
+    }
+    if (wasDelete)
+        m_model.clearSelection();
+    if (!m_path.isEmpty() && m_active)
+        loadDirectory(m_path, HistoryMode::Refresh, selectNames);
+}
+
 void FilePickerService::setSortKey(const QString &key)
 {
     static const QStringList allowed = {
@@ -1449,12 +2129,18 @@ void FilePickerService::applyScanResult(int requestId, const QString &path,
     FileManagerService::applyShellFileIcons(m_icons, entries);
     applyFilterAndSort(entries);
     m_model.setEntries(std::move(entries));
+    m_model.setCutPaths(m_cutPaths);
     m_model.clearSelection();
     m_anchorRow = -1;
-    if (!selectNames.isEmpty())
-        m_model.selectPaths(selectNames);
+    QStringList resolvedSelection = selectNames;
+    if (!m_multi && resolvedSelection.size() > 1)
+        resolvedSelection = QStringList{resolvedSelection.last()};
+    if (!resolvedSelection.isEmpty())
+        m_model.selectPaths(resolvedSelection);
     m_selectedPath = selectedPath();
     updatePreview();
     setLoading(false);
+    updateWatch(path);
     emit selectionChanged();
+    emit statusChanged();
 }

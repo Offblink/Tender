@@ -26,7 +26,8 @@ Rectangle {
             width: parent.width
             visible: root.text.length > 0
             text: root.text
-            wrapMode: Text.NoWrap
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
             elide: Text.ElideRight
             color: Expressive.content
             font.weight: 500

@@ -262,6 +262,7 @@ private slots:
     void filePickerServiceSelectionAndAccept();
     void pickerOpenWithHistory();
     void filePickerApiGeneralization();
+    void pickerAutoRefreshSelectionSizeAndOps();
     void pickerIpcProtocolAndService();
     void transferRulesConflictAndNames();
     void transferConflictProbe();
@@ -4710,6 +4711,135 @@ void TestCore::filePickerApiGeneralization()
     if (SUCCEEDED(comHr))
         CoUninitialize();
     qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::pickerAutoRefreshSelectionSizeAndOps()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    const QByteArray prevConfig = qgetenv("TENDER_CONFIG_DIR");
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+    QDir d(dataDir.path());
+    QVERIFY(QDir().mkpath(d.filePath(QStringLiteral("sub"))));
+    auto writeFile = [&d](const QString &name, const QByteArray &bytes) {
+        QFile f(d.filePath(name));
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(bytes);
+        f.close();
+        return true;
+    };
+    QVERIFY(writeFile(QStringLiteral("a.txt"), QByteArray("hello")));
+    QVERIFY(writeFile(QStringLiteral("b.txt"), QByteArray("xy")));
+    {
+        Settings s;
+        FilePickerService picker(&s);
+        picker.setSortKey(QStringLiteral("name"));
+        picker.setSortDescending(false);
+        picker.open(QStringLiteral("openFile"), QStringLiteral("*.txt"), dir);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
+        auto *model = qobject_cast<FileListModel *>(picker.model());
+        QVERIFY(model);
+        QTRY_COMPARE_WITH_TIMEOUT(model->count(), 3, 3000);
+        auto rowFor = [model](const QString &name) {
+            for (int r = 0; r < model->count(); ++r) {
+                if (model->index(r, 0).data(FileListModel::NameRole).toString() == name)
+                    return r;
+            }
+            return -1;
+        };
+        const int ra = rowFor(QStringLiteral("a.txt"));
+        QVERIFY(ra >= 0);
+        QVERIFY(picker.rowSelectable(ra));
+        picker.selectRow(ra, false, false);
+        QCOMPARE(picker.selectedRow(), ra);
+        QCOMPARE(picker.selectedPaths().size(), 1);
+        QCOMPARE(picker.selectedSizeText(), FileListModel::formatSize(5));
+        QVERIFY(picker.statusText().contains(FileListModel::formatSize(5)));
+        QCOMPARE(picker.rowName(ra), QStringLiteral("a.txt"));
+
+        // Auto-refresh picks up new files and preserves the selection.
+        QVERIFY(writeFile(QStringLiteral("c.txt"), QByteArray("z")));
+        QTRY_VERIFY_WITH_TIMEOUT(model->count() == 4, 5000);
+        QCOMPARE(picker.selectedPaths().size(), 1);
+        QCOMPARE(picker.selectedPaths().first(),
+                 FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("a.txt"))));
+
+        // setWatching(false) pauses refresh (rename editor); true resumes.
+        picker.setWatching(false);
+        QVERIFY(writeFile(QStringLiteral("d.txt"), QByteArray("z")));
+        QTest::qWait(700);
+        QCOMPARE(model->count(), 4);
+        picker.setWatching(true);
+        QTRY_VERIFY_WITH_TIMEOUT(model->count() == 5, 5000);
+
+        // Menu items, name validation and op signals.
+        QVERIFY(!picker.isValidNewName(QStringLiteral("bad|name")));
+        QVERIFY(picker.isValidNewName(QStringLiteral("renamed.txt")));
+        auto hasId = [](const QVariantList &items, const QString &id) {
+            for (const QVariant &v : items) {
+                if (v.toMap().value(QStringLiteral("id")).toString() == id)
+                    return true;
+            }
+            return false;
+        };
+        const int raNow = rowFor(QStringLiteral("a.txt"));
+        const QVariantList cardMenu = picker.contextMenuItems(picker.rowPath(raNow), false);
+        QVERIFY(hasId(cardMenu, QStringLiteral("rename")));
+        QVERIFY(hasId(cardMenu, QStringLiteral("copy")));
+        QVERIFY(hasId(cardMenu, QStringLiteral("cut")));
+        QVERIFY(hasId(cardMenu, QStringLiteral("delete")));
+        QVERIFY(hasId(cardMenu, QStringLiteral("copyPath")));
+        QVERIFY(hasId(cardMenu, QStringLiteral("openInExplorer")));
+        const QVariantList bgMenu = picker.contextMenuItems(QString(), true);
+        QVERIFY(hasId(bgMenu, QStringLiteral("newFolder")));
+        QVERIFY(hasId(bgMenu, QStringLiteral("paste")));
+        QVERIFY(hasId(bgMenu, QStringLiteral("refresh")));
+
+        QSignalSpy renameSpy(&picker, &FilePickerService::renameRequested);
+        QVERIFY(picker.requestRename(picker.rowPath(raNow), QStringLiteral("renamed.txt")));
+        QCOMPARE(renameSpy.count(), 1);
+        QCOMPARE(renameSpy.at(0).at(1).toString(), QStringLiteral("renamed.txt"));
+
+        QSignalSpy folderSpy(&picker, &FilePickerService::newFolderRequested);
+        picker.createNewFolder();
+        QCOMPARE(folderSpy.count(), 1);
+        QCOMPARE(folderSpy.at(0).at(0).toString(), dir);
+
+        QSignalSpy transferSpy(&picker, &FilePickerService::transferRequested);
+        picker.selectRow(rowFor(QStringLiteral("b.txt")), false, false);
+        picker.deleteSelection(false);
+        QCOMPARE(transferSpy.count(), 1);
+        QCOMPARE(transferSpy.at(0).at(0).toString(), QStringLiteral("delete"));
+        QCOMPARE(transferSpy.at(0).at(3).toBool(), false);
+
+        transferSpy.clear();
+        const QString subNormalized =
+            FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("sub")));
+        picker.dropPaths(QVariantList{d.filePath(QStringLiteral("b.txt"))}, subNormalized,
+                         QStringLiteral("copy"));
+        QCOMPARE(transferSpy.count(), 1);
+        QCOMPARE(transferSpy.at(0).at(0).toString(), QStringLiteral("copy"));
+        QCOMPARE(transferSpy.at(0).at(2).toString(), subNormalized);
+
+        // finishTransfer refreshes and selects the produced name.
+        QVERIFY(QFile::rename(d.filePath(QStringLiteral("a.txt")),
+                              d.filePath(QStringLiteral("renamed.txt"))));
+        picker.finishTransfer(QStringList{QStringLiteral("renamed.txt")}, false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!picker.loading(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(model->count() == 5, 3000);
+        QCOMPARE(picker.selectedPaths().size(), 1);
+        QCOMPARE(QFileInfo(picker.selectedPaths().first()).fileName(),
+                 QStringLiteral("renamed.txt"));
+        picker.cancel();
+    }
+    if (prevConfig.isEmpty())
+        qunsetenv("TENDER_CONFIG_DIR");
+    else
+        qputenv("TENDER_CONFIG_DIR", prevConfig);
 }
 
 void TestCore::pickerIpcProtocolAndService()

@@ -401,6 +401,37 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this](const QStringList &paths) { handlePickerResultMany(paths); });
     connect(m_picker, &FilePickerService::cancelled, this,
             [this]() { handlePickerResult(false, QString()); });
+    connect(m_picker, &FilePickerService::transferRequested, this,
+            [this](const QString &kind, const QStringList &sources, const QString &destDir,
+                   bool permanent, const QStringList &selectNames, bool clearClipboardAfter) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueFromFileManager(
+                    kind, sources, destDir, permanent, selectNames, clearClipboardAfter);
+                if (id > 0)
+                    m_pickerTransferTasks.insert(id);
+            });
+    connect(m_picker, &FilePickerService::renameRequested, this,
+            [this](const QString &path, const QString &newName) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueRename(path, newName);
+                if (id > 0)
+                    m_pickerTransferTasks.insert(id);
+            });
+    connect(m_picker, &FilePickerService::newFolderRequested, this,
+            [this](const QString &dir, const QString &name) {
+                if (!m_transfer)
+                    return;
+                const int id = m_transfer->enqueueNewFolder(dir, name);
+                if (id > 0)
+                    m_pickerTransferTasks.insert(id);
+            });
+    connect(m_picker, &FilePickerService::explorerLaunched, this,
+            [this](const QString &dir) {
+                if (m_shellWatcher)
+                    m_shellWatcher->suppressPath(dir, 8000);
+            });
     connect(m_transfer, &FileTransferService::unlockRequested, this,
             [this](const QString &path, const QString &hint, const QString &dest) {
                 openUnlockForPath(path, hint, dest);
@@ -430,16 +461,23 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
             [this](const QStringList &selectNames, bool clearCut, bool wasDelete) {
                 FileManagerService *svc = m_lastCompletedFileService.data();
                 m_lastCompletedFileService.clear();
+                QPointer<FilePickerService> picker = m_lastCompletedPicker;
+                m_lastCompletedPicker.clear();
                 if (svc)
                     svc->finishTransfer(selectNames, clearCut, wasDelete);
+                else if (picker)
+                    picker->finishTransfer(selectNames, clearCut, wasDelete);
             });
     connect(m_transfer, &FileTransferService::taskCompleted, this,
             [this](int taskId, bool ok, const QString &kind, const QStringList &sources,
                    const QString &destDir, const QString &newName, bool permanent,
                    const QStringList &producedNames, const QStringList &producedPaths,
                    bool undoOrigin) {
+                const bool pickerOrigin = m_pickerTransferTasks.remove(taskId);
                 FileManagerService *origin = m_taskFileOrigin.take(taskId).data();
                 m_lastCompletedFileService = origin;
+                if (pickerOrigin)
+                    m_lastCompletedPicker = m_picker;
                 if (ok && !undoOrigin) {
                     if (kind == QStringLiteral("rename") && !sources.isEmpty()
                         && !producedPaths.isEmpty()) {

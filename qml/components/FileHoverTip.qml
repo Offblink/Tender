@@ -4,6 +4,7 @@ import Tender
 Item {
     id: fileHoverRoot
     property var host: null
+    property real maxWidth: 300
     anchors.fill: parent
     z: 950
 
@@ -52,7 +53,7 @@ Item {
         z: 950
         text: host.hoverCardCreatedLabel
         detail: host.hoverCardModifiedLabel
-        width: Math.ceil(Math.min(300, Math.max(112,
+        width: Math.ceil(Math.min(maxWidth, Math.max(112,
                    Math.max(fileTipCreatedMetrics.advanceWidth,
                             fileTipModifiedMetrics.advanceWidth) + 24)))
         height: fileHoverTip.implicitHeight

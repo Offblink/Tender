@@ -21,21 +21,71 @@ Window {
     property rect normalGeometry: Qt.rect(0, 0, 920, 640)
     property string pendingAction: ""
     property bool pendingDeletePermanent: false
+    property var pendingDropPaths: []
     property int cardMinWidth: 124
     property int cardHeight: 142
     property int historyIndex: -1
     property int historyMenuIndex: -1
+    property string renamePath: ""
+    property string renameOriginal: ""
+    property string renameNewName: ""
+    property string lastClickPath: ""
+    property double lastClickAt: 0
+    property bool pendingNewFolderRename: false
+    property Item draggingCard: null
+    property string dragTargetLabel: ""
+    property bool marqueePressed: false
+    property bool marqueeActive: false
+    property string marqueeMode: ""
+    property real marqueePressX: 0
+    property real marqueePressY: 0
+    property real marqueeMouseX: 0
+    property real marqueeMouseY: 0
+    property real marqueeStartX: 0
+    property real marqueeStartY: 0
+    property real marqueeCurrentX: 0
+    property real marqueeCurrentY: 0
+    property var marqueeBase: []
+    property int marqueeModifiers: 0
+    property bool marqueeAdditive: false
+    property int smudgeAnchorRow: -1
+    property bool smudgeRemove: false
+    property bool marqueePressOnCard: false
+    property int marqueePressRow: -1
+    property bool menuBackdrop: false
+    property string menuPath: ""
+    property var menuItems: []
+    property string hoverCardPath: ""
+    property string hoverCardName: ""
+    property string hoverCardSize: ""
+    property string hoverCardCreated: ""
+    property string hoverCardModified: ""
+    property real hoverCardX: 0
+    property real hoverCardY: 0
+    property bool hoverCardActive: false
+    property string typeAheadBuffer: ""
+    property double typeAheadAt: 0
+    property int focusRow: -1
 
     readonly property bool historyView: Picker.view === "history"
     readonly property bool menuOpen: sortMenu.open || sortMenu.closing
                                  || historyMenu.open || historyMenu.closing
                                  || filterMenu.open || filterMenu.closing
+                                 || contextMenu.open || contextMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen
                                              || saveNameInput.activeFocus
+                                             || filterInput.activeFocus
+                                             || renamePath.length > 0
+                                             || confirmDialog.open
+                                             || marqueePressed || marqueeActive
     readonly property bool previewAvailable: !historyView
         && (Picker.mode === "pickImage" || Picker.mode === "pickIcon"
             || Picker.mode === "openFile" || Picker.mode === "saveFile")
     readonly property bool previewShown: previewAvailable && Picker.previewVisible
+    readonly property string hoverCardCreatedLabel: hoverCardName.length > 0
+        ? hoverCardName : "—"
+    readonly property string hoverCardModifiedLabel: "大小："
+        + (hoverCardSize.length > 0 ? hoverCardSize : "—")
 
     function playOpen() {
         motion.stop()
@@ -72,6 +122,60 @@ Window {
         }
     }
 
+    Timer {
+        id: dragHintEndTimer
+        interval: 120
+        repeat: false
+        onTriggered: App.endExternalDragHint()
+    }
+
+    Timer {
+        id: focusTimer
+        interval: 90
+        repeat: false
+        onTriggered: win.ensureGridFocus()
+    }
+
+    function ensureGridFocus() {
+        if (!win.visible || win.historyView || Picker.mode === "saveFile"
+                || win.renamePath.length > 0 || win.menuOpen || confirmDialog.open
+                || marqueePressed || marqueeActive)
+            return
+        if (filterInput.activeFocus || saveNameInput.activeFocus || breadcrumb.editing)
+            return
+        grid.forceActiveFocus()
+    }
+
+    Timer {
+        id: newFolderRenameTimer
+        interval: 2500
+        onTriggered: win.pendingNewFolderRename = false
+    }
+
+    Timer {
+        id: marqueeScrollTimer
+        interval: 30
+        repeat: true
+        onTriggered: {
+            if (!win.marqueeActive || !win.marqueePressed) {
+                stop()
+                return
+            }
+            var edge = 34
+            var maxY = Math.max(0, grid.contentHeight - grid.height)
+            var ny = grid.contentY
+            if (win.marqueeMouseY < edge)
+                ny -= 16
+            else if (win.marqueeMouseY > grid.height - edge)
+                ny += 16
+            ny = Math.max(0, Math.min(maxY, ny))
+            if (ny !== grid.contentY) {
+                grid.contentY = ny
+                win.applyMarqueeSelection()
+            }
+        }
+    }
+
     function selectSaveStem() {
         var name = saveNameInput.text
         var dot = name.lastIndexOf(".")
@@ -81,11 +185,22 @@ Window {
             saveNameInput.selectAll()
     }
 
+    onActiveChanged: {
+        if (active && visible)
+            focusTimer.restart()
+    }
+
     onVisibleChanged: {
         if (visible) {
             win.pendingAction = ""
             win.historyIndex = -1
             win.historyMenuIndex = -1
+            win.renamePath = ""
+            win.renameOriginal = ""
+            win.pendingNewFolderRename = false
+            win.focusRow = -1
+            win.typeAheadBuffer = ""
+            win.hideCardTooltip()
             filterInput.text = Picker.filter
             saveNameInput.text = Picker.fileName
             win.playOpen()
@@ -96,12 +211,45 @@ Window {
                         win.selectSaveStem()
                     }
                 })
+            } else if (!win.historyView) {
+                focusTimer.restart()
             }
+        } else {
+            focusTimer.stop()
+            win.hideCardTooltip()
+            win.cancelMarquee()
+            if (win.renamePath.length > 0)
+                win.cancelRename()
         }
     }
 
     Connections {
         target: Picker
+        function onPathChanged() {
+            win.hideCardTooltip()
+            win.lastClickPath = ""
+            win.pendingNewFolderRename = false
+            win.focusRow = -1
+            win.typeAheadBuffer = ""
+            if (win.renamePath.length > 0)
+                win.cancelRename()
+        }
+        function onSelectionChanged() {
+            if (win.pendingNewFolderRename && Picker.selectedCount === 1
+                    && !Picker.recycleView && win.renamePath.length === 0) {
+                win.pendingNewFolderRename = false
+                newFolderRenameTimer.stop()
+                win.startRename(Picker.selectedPath)
+            }
+            if (Picker.selectedCount > 0 && win.renamePath.length === 0) {
+                var r = Picker.selectedRow()
+                if (r >= 0)
+                    win.focusRow = r
+            }
+        }
+        function onSortChanged() {
+            win.hideCardTooltip()
+        }
         function onModeChanged() {
             filterInput.text = Picker.filter
             saveNameInput.text = Picker.fileName
@@ -119,6 +267,622 @@ Window {
     onClosing: function(close) {
         close.accepted = false
         Picker.cancel()
+    }
+
+    // ---------------- card hover tooltip ----------------
+    function hideCardTooltip() {
+        fileHoverTip.stopTimer()
+        hoverCardPath = ""
+        hoverCardActive = false
+    }
+
+    function cardHoverEntered(path, name, sizeText, gx, gy) {
+        if (win.renamePath.length > 0 || win.menuOpen || win.marqueePressed
+                || win.marqueeActive || win.draggingCard !== null)
+            return
+        if (hoverCardPath === path) {
+            hoverCardX = gx
+            hoverCardY = gy
+            return
+        }
+        hoverCardPath = path
+        hoverCardName = name ? name : ""
+        hoverCardSize = sizeText ? sizeText : ""
+        hoverCardX = gx
+        hoverCardY = gy
+        hoverCardActive = false
+        fileHoverTip.restartTimer()
+    }
+
+    function cardHoverMoved(path, gx, gy) {
+        if (path !== hoverCardPath)
+            return
+        hoverCardX = gx
+        hoverCardY = gy
+    }
+
+    function cardHoverExited(path) {
+        if (path !== hoverCardPath)
+            return
+        hideCardTooltip()
+    }
+
+    // ---------------- rename / new folder / delete ----------------
+    function startRename(path) {
+        hideCardTooltip()
+        if (Picker.recycleView || path.length === 0)
+            return
+        var fname = path.replace(/[\\/]+$/, "")
+        var idx = Math.max(fname.lastIndexOf("\\"), fname.lastIndexOf("/"))
+        if (idx >= 0)
+            fname = fname.substring(idx + 1)
+        win.renameOriginal = fname
+        win.renameNewName = fname
+        win.renamePath = path
+        win.lastClickPath = ""
+        Picker.setWatching(false)
+    }
+
+    function cancelRename() {
+        if (win.renamePath.length === 0)
+            return
+        win.renamePath = ""
+        win.renameOriginal = ""
+        Picker.setWatching(true)
+    }
+
+    function commitRename() {
+        if (win.renamePath.length === 0)
+            return
+        var path = win.renamePath
+        var name = win.renameNewName.trim()
+        if (name.length === 0 || name === win.renameOriginal) {
+            win.cancelRename()
+            return
+        }
+        if (!Picker.isValidNewName(name))
+            return
+        win.renamePath = ""
+        win.renameOriginal = ""
+        Picker.setWatching(true)
+        Picker.requestRename(path, name)
+    }
+
+    function handleNameClick(path) {
+        if (Picker.recycleView || win.renamePath.length > 0)
+            return
+        var now = Date.now()
+        var delta = now - win.lastClickAt
+        if (path === win.lastClickPath && delta > App.doubleClickInterval && delta <= 1500) {
+            win.lastClickPath = ""
+            win.startRename(path)
+            return
+        }
+        win.lastClickPath = path
+        win.lastClickAt = now
+    }
+
+    function triggerNewFolder() {
+        if (Picker.recycleView || Picker.path.length === 0)
+            return
+        win.pendingNewFolderRename = true
+        newFolderRenameTimer.restart()
+        Picker.createNewFolder()
+    }
+
+    function requestDelete(permanent) {
+        if (Picker.selectedCount <= 0)
+            return
+        var effPermanent = permanent || Picker.recycleView
+        if (Picker.confirmDelete()) {
+            win.pendingAction = "delete"
+            win.pendingDeletePermanent = effPermanent
+            confirmDialog.hasCancel = true
+            confirmDialog.show(effPermanent ? "永久删除" : "删除到回收站",
+                effPermanent
+                    ? "将永久删除选中的 " + Picker.selectedCount + " 个项目，此操作不可恢复。"
+                    : "将把选中的 " + Picker.selectedCount + " 个项目移入回收站。",
+                effPermanent ? "永久删除" : "删除", "取消")
+        } else {
+            Picker.deleteSelection(effPermanent)
+        }
+    }
+
+    function confirmAccepted() {
+        var action = win.pendingAction
+        win.pendingAction = ""
+        if (action === "delete")
+            Picker.deleteSelection(win.pendingDeletePermanent)
+        else if (action === "dropRecycle") {
+            Picker.dropPaths(win.pendingDropPaths, "shell:RecycleBinFolder", "move")
+            win.pendingDropPaths = []
+        }
+    }
+
+    function runMenuAction(action, path) {
+        if (action === "delete")
+            return win.requestDelete(false)
+        if (action === "deletePermanent")
+            return win.requestDelete(true)
+        if (action === "rename") {
+            win.startRename(path.length > 0 ? path : Picker.selectedPath)
+            return
+        }
+        if (action === "newFolder") {
+            win.triggerNewFolder()
+            return
+        }
+        Picker.invokeContextMenu(action, path)
+    }
+
+    function showContextMenu(path, backdrop, x, y) {
+        sortMenu.close()
+        filterMenu.close()
+        hideCardTooltip()
+        win.menuPath = path
+        win.menuBackdrop = backdrop
+        win.menuItems = Picker.contextMenuItems(path, backdrop)
+        contextMenu.show(x, y)
+    }
+
+    function openSelectionMenuFromKeyboard() {
+        var p = grid.mapToItem(surface, grid.width / 2, Math.min(grid.height - 40, 120))
+        if (Picker.selectedCount > 0 && Picker.selectedPath.length > 0)
+            win.showContextMenu(Picker.selectedPath, false, p.x, p.y)
+        else
+            win.showContextMenu("", true, p.x, p.y)
+    }
+
+    // ---------------- drag / drop ----------------
+    function currentFolderLabel() {
+        if (Picker.recycleView)
+            return "回收站"
+        if (Picker.breadcrumb && Picker.breadcrumb.length > 0)
+            return Picker.breadcrumb[Picker.breadcrumb.length - 1].name
+        return "当前目录"
+    }
+
+    function externalActionName(proposed) {
+        if (proposed === Qt.CopyAction)
+            return "copy"
+        if (proposed === Qt.LinkAction)
+            return "link"
+        return "move"
+    }
+
+    function dragHintTarget(label, proposed) {
+        App.updateExternalDragHint(label || "", externalActionName(proposed))
+        dragHintEndTimer.restart()
+    }
+
+    function dragHintRecycle() {
+        App.updateExternalDragHint("", "delete")
+        dragHintEndTimer.restart()
+    }
+
+    function dragHintExited() {
+        dragHintEndTimer.restart()
+    }
+
+    function dragHintEnded() {
+        dragHintEndTimer.stop()
+        App.endExternalDragHint()
+    }
+
+    function handleDroppedPaths(paths, targetPath, recycleTarget, action) {
+        if (!paths || paths.length === 0)
+            return
+        var isRecycle = recycleTarget
+            || String(targetPath).toLowerCase() === "shell:recyclebinfolder"
+        if (isRecycle) {
+            Picker.dropPaths(paths, "shell:RecycleBinFolder", "move")
+            return
+        }
+        Picker.dropPaths(paths, targetPath,
+                         action === "copy" || action === "link" ? action : "move")
+    }
+
+    function acceptDrop(drop, targetPath, recycleTarget) {
+        win.dragHintEnded()
+        var paths = []
+        if (drop.source && drop.source.dragPaths && drop.source.dragPaths.length > 0) {
+            paths = drop.source.dragPaths
+        } else if (drop.hasUrls) {
+            for (var i = 0; i < drop.urls.length; ++i) {
+                var p = Picker.localPathFromUrl(String(drop.urls[i]))
+                if (p.length > 0 && paths.indexOf(p) < 0)
+                    paths.push(p)
+            }
+        }
+        if (paths.length === 0)
+            return
+        var action = "move"
+        if (drop.proposedAction === Qt.CopyAction)
+            action = "copy"
+        else if (drop.proposedAction === Qt.LinkAction)
+            action = "link"
+        drop.acceptProposedAction()
+        win.handleDroppedPaths(paths, targetPath, recycleTarget, action)
+    }
+
+    // ---------------- marquee / Ctrl+drag smudge selection ----------------
+    function copyPathList(list) {
+        var out = []
+        if (!list)
+            return out
+        for (var i = 0; i < list.length; ++i)
+            out.push(String(list[i]))
+        return out
+    }
+
+    function nearestRowAt(viewX, viewY) {
+        if (grid.count <= 0 || grid.cellWidth <= 0 || grid.cellHeight <= 0)
+            return -1
+        var px = viewX + grid.contentX
+        var py = viewY + grid.contentY
+        var col = Math.floor(px / grid.cellWidth)
+        var row = Math.floor(py / grid.cellHeight)
+        if (col < 0)
+            col = 0
+        if (col >= grid.cols)
+            col = grid.cols - 1
+        if (row < 0)
+            row = 0
+        var idx = row * grid.cols + col
+        if (idx >= grid.count)
+            idx = grid.count - 1
+        return idx < 0 ? 0 : idx
+    }
+
+    function rowsIntersectingMarquee(sx, sy, cx, cy) {
+        var rows = []
+        if (grid.count <= 0 || grid.cellWidth <= 0 || grid.cellHeight <= 0)
+            return rows
+        var x1 = Math.min(sx, cx)
+        var x2 = Math.max(sx, cx)
+        var y1 = Math.min(sy, cy)
+        var y2 = Math.max(sy, cy)
+        var cw = grid.cellWidth
+        var ch = grid.cellHeight
+        for (var i = 0; i < grid.count; ++i) {
+            if (!Picker.rowSelectable(i))
+                continue
+            var col = i % grid.cols
+            var row = Math.floor(i / grid.cols)
+            var rx = col * cw + 6
+            var ry = row * ch + 6
+            var rw = cw - 12
+            var rh = win.cardHeight
+            if (rx < x2 && rx + rw > x1 && ry < y2 && ry + rh > y1)
+                rows.push(i)
+        }
+        return rows
+    }
+
+    function beginMarqueePress(mouse) {
+        win.marqueePressed = true
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        win.marqueePressRow = win.rowIndexAt(mouse.x, mouse.y)
+        win.marqueePressOnCard = win.marqueePressRow >= 0
+        win.marqueePressX = mouse.x
+        win.marqueePressY = mouse.y
+        win.marqueeMouseX = mouse.x
+        win.marqueeMouseY = mouse.y
+        win.marqueeStartX = mouse.x + grid.contentX
+        win.marqueeStartY = mouse.y + grid.contentY
+        win.marqueeCurrentX = win.marqueeStartX
+        win.marqueeCurrentY = win.marqueeStartY
+        win.marqueeBase = win.copyPathList(Picker.selectedPaths())
+        win.marqueeModifiers = mouse.modifiers
+        win.marqueeAdditive = (mouse.modifiers & Qt.ShiftModifier) !== 0
+        win.smudgeAnchorRow = -1
+        win.smudgeRemove = false
+        marqueeScrollTimer.stop()
+    }
+
+    function updateMarquee(mouse) {
+        if (!win.marqueePressed)
+            return
+        win.marqueeMouseX = mouse.x
+        win.marqueeMouseY = mouse.y
+        if (!win.marqueeActive) {
+            if (Math.abs(mouse.x - win.marqueePressX) <= 4
+                    && Math.abs(mouse.y - win.marqueePressY) <= 4)
+                return
+            if ((win.marqueeModifiers & Qt.ControlModifier) !== 0 && Picker.multi) {
+                if (grid.count <= 0)
+                    return
+                win.marqueeMode = "smudge"
+                var anchor = win.nearestRowAt(win.marqueePressX, win.marqueePressY)
+                win.smudgeAnchorRow = anchor
+                var anchorPath = anchor >= 0 ? Picker.rowPath(anchor) : ""
+                win.smudgeRemove = anchorPath.length > 0
+                        && win.marqueeBase.indexOf(anchorPath) >= 0
+            } else {
+                win.marqueeMode = "rect"
+            }
+            win.marqueeActive = true
+        }
+        win.updateMarqueeAutoScroll()
+        win.applyMarqueeSelection()
+    }
+
+    function updateMarqueeAutoScroll() {
+        if (!win.marqueeActive) {
+            marqueeScrollTimer.stop()
+            return
+        }
+        var edge = 34
+        var near = win.marqueeMouseY < edge || win.marqueeMouseY > grid.height - edge
+        if (near && grid.contentHeight > grid.height + 1)
+            marqueeScrollTimer.restart()
+        else
+            marqueeScrollTimer.stop()
+    }
+
+    function applyMarqueeSelection() {
+        if (!win.marqueeActive)
+            return
+        var curX = win.marqueeMouseX + grid.contentX
+        var curY = win.marqueeMouseY + grid.contentY
+        win.marqueeCurrentX = curX
+        win.marqueeCurrentY = curY
+        var result = []
+        var seen = {}
+        if (win.marqueeMode === "smudge") {
+            var idx = win.nearestRowAt(win.marqueeMouseX, win.marqueeMouseY)
+            if (idx < 0 || win.smudgeAnchorRow < 0)
+                return
+            var lo = Math.min(win.smudgeAnchorRow, idx)
+            var hi = Math.max(win.smudgeAnchorRow, idx)
+            var rangePaths = {}
+            for (var r = lo; r <= hi; ++r) {
+                if (!Picker.rowSelectable(r))
+                    continue
+                var rp = Picker.rowPath(r)
+                if (rp.length > 0)
+                    rangePaths[rp] = true
+            }
+            if (win.smudgeRemove) {
+                for (var i = 0; i < win.marqueeBase.length; ++i) {
+                    var bp = win.marqueeBase[i]
+                    if (!rangePaths[bp] && !seen[bp]) {
+                        seen[bp] = true
+                        result.push(bp)
+                    }
+                }
+            } else {
+                for (var j = 0; j < win.marqueeBase.length; ++j) {
+                    var basePath = win.marqueeBase[j]
+                    if (!seen[basePath]) {
+                        seen[basePath] = true
+                        result.push(basePath)
+                    }
+                }
+                for (var rr = lo; rr <= hi; ++rr) {
+                    if (!Picker.rowSelectable(rr))
+                        continue
+                    var addPath = Picker.rowPath(rr)
+                    if (addPath.length > 0 && !seen[addPath]) {
+                        seen[addPath] = true
+                        result.push(addPath)
+                    }
+                }
+            }
+        } else {
+            var hits = win.rowsIntersectingMarquee(win.marqueeStartX, win.marqueeStartY,
+                                                   curX, curY)
+            if (win.marqueeAdditive && Picker.multi) {
+                for (var b = 0; b < win.marqueeBase.length; ++b) {
+                    var p = win.marqueeBase[b]
+                    if (!seen[p]) {
+                        seen[p] = true
+                        result.push(p)
+                    }
+                }
+            }
+            for (var h = 0; h < hits.length; ++h) {
+                var hp = Picker.rowPath(hits[h])
+                if (hp.length > 0 && !seen[hp]) {
+                    seen[hp] = true
+                    result.push(hp)
+                }
+            }
+        }
+        if (!Picker.multi) {
+            if (result.length > 0)
+                result = [result[result.length - 1]]
+            else
+                result = win.marqueeAdditive ? win.marqueeBase : []
+        }
+        Picker.setSelectedPaths(result)
+    }
+
+    function endMarquee() {
+        if (!win.marqueePressed)
+            return
+        var wasActive = win.marqueeActive
+        win.marqueePressed = false
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        marqueeScrollTimer.stop()
+        if (!wasActive) {
+            if (win.marqueePressOnCard && win.marqueePressRow >= 0) {
+                Picker.selectRow(win.marqueePressRow, true, false)
+            } else {
+                Picker.clearSelection()
+                win.lastClickPath = ""
+            }
+        }
+        win.marqueePressOnCard = false
+        win.marqueePressRow = -1
+        grid.forceActiveFocus()
+    }
+
+    function cancelMarquee() {
+        if (!win.marqueePressed && !win.marqueeActive)
+            return
+        win.marqueePressed = false
+        win.marqueeActive = false
+        win.marqueeMode = ""
+        win.marqueePressOnCard = false
+        win.marqueePressRow = -1
+        marqueeScrollTimer.stop()
+        Picker.setSelectedPaths(win.marqueeBase)
+    }
+
+    // ---------------- keyboard navigation ----------------
+    function selectableRowAtOrAfter(start, step) {
+        var row = start
+        while (row >= 0 && row < grid.count) {
+            if (Picker.rowSelectable(row))
+                return row
+            row += step
+        }
+        return -1
+    }
+
+    function moveGridSelection(delta, extend, toggle) {
+        if (grid.count <= 0)
+            return
+        var cur = win.focusRow
+        if (cur < 0 || cur >= grid.count)
+            cur = Picker.selectedRow()
+        var row = -1
+        if (cur < 0) {
+            // No focus/selection yet: first arrow press selects the first
+            // selectable item instead of offsetting from a virtual -1.
+            row = win.selectableRowAtOrAfter(delta > 0 ? 0 : grid.count - 1,
+                                             delta > 0 ? 1 : -1)
+        } else {
+            var step = delta > 0 ? 1 : -1
+            row = win.selectableRowAtOrAfter(cur + delta, step)
+        }
+        if (row < 0)
+            return
+        Picker.selectRow(row, toggle, extend)
+        win.focusRow = row
+        grid.currentIndex = row
+        grid.positionViewAtIndex(row, GridView.Contain)
+        grid.forceActiveFocus()
+    }
+
+    function gridStepRows() {
+        var ch = grid.cellHeight > 0 ? grid.cellHeight : 154
+        return Math.max(1, Math.floor(grid.height / ch))
+    }
+
+    function jumpGridSelection(targetRow, extend) {
+        if (grid.count <= 0)
+            return
+        var row = targetRow
+        if (row >= grid.count)
+            row = grid.count - 1
+        if (row < 0)
+            row = 0
+        var cur = win.focusRow >= 0 ? win.focusRow : Picker.selectedRow()
+        var step = row < cur ? -1 : 1
+        var found = win.selectableRowAtOrAfter(row, step)
+        if (found < 0)
+            found = win.selectableRowAtOrAfter(row, -step)
+        if (found < 0)
+            return
+        Picker.selectRow(found, false, extend)
+        win.focusRow = found
+        grid.currentIndex = found
+        grid.positionViewAtIndex(found, GridView.Contain)
+        grid.forceActiveFocus()
+    }
+
+    function typeAhead(text) {
+        var now = Date.now()
+        if (now - win.typeAheadAt > 800)
+            win.typeAheadBuffer = ""
+        win.typeAheadAt = now
+        win.typeAheadBuffer += text.toLowerCase()
+        var n = grid.count
+        if (n <= 0)
+            return
+        var start = (win.focusRow >= 0 ? win.focusRow : Picker.selectedRow()) + 1
+        if (start < 0)
+            start = 0
+        for (var k = 0; k < n; ++k) {
+            var r = (start + k) % n
+            if (!Picker.rowSelectable(r))
+                continue
+            if (Picker.rowName(r).toLowerCase().indexOf(win.typeAheadBuffer) === 0) {
+                Picker.selectRow(r, false, false)
+                win.focusRow = r
+                grid.currentIndex = r
+                grid.positionViewAtIndex(r, GridView.Contain)
+                return
+            }
+        }
+    }
+
+    function handleGridKey(event) {
+        var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+        var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+        var cols = grid.cols
+        switch (event.key) {
+        case Qt.Key_Left:
+            win.moveGridSelection(-1, shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_Right:
+            win.moveGridSelection(1, shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_Up:
+            win.moveGridSelection(-cols, shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_Down:
+            win.moveGridSelection(cols, shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_Home:
+            win.jumpGridSelection(shift ? win.focusRow : 0, shift)
+            event.accepted = true
+            return
+        case Qt.Key_End:
+            win.jumpGridSelection(grid.count - 1, shift)
+            event.accepted = true
+            return
+        case Qt.Key_PageUp:
+            win.moveGridSelection(-cols * win.gridStepRows(), shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_PageDown:
+            win.moveGridSelection(cols * win.gridStepRows(), shift, ctrl)
+            event.accepted = true
+            return
+        case Qt.Key_Space:
+            if (win.previewAvailable) {
+                Picker.setPreviewVisible(!Picker.previewVisible)
+                event.accepted = true
+                return
+            }
+            break
+        case Qt.Key_Menu:
+            win.openSelectionMenuFromKeyboard()
+            event.accepted = true
+            return
+        case Qt.Key_F2:
+            if (Picker.selectedCount === 1 && !Picker.recycleView) {
+                win.startRename(Picker.selectedPath)
+                event.accepted = true
+                return
+            }
+            break
+        }
+        if (!ctrl && !(event.modifiers & Qt.AltModifier)
+                && !(event.modifiers & Qt.MetaModifier)
+                && event.text.length === 1 && event.text.charCodeAt(0) >= 32) {
+            win.typeAhead(event.text)
+            event.accepted = true
+        }
     }
 
     function sortLabel(key) {
@@ -307,6 +1071,11 @@ Window {
     Rectangle {
         id: surface
         anchors.fill: parent
+        focus: true
+        Keys.onPressed: (event) => {
+            if (!win.shortcutsBlocked && !win.historyView)
+                win.handleGridKey(event)
+        }
         radius: win.maximized ? 0 : Expressive.shapeXl
         Behavior on radius {
             enabled: !App.reducedMotion
@@ -491,6 +1260,23 @@ Window {
                 segments: Picker.breadcrumb
                 path: Picker.recycleView ? "shell:RecycleBinFolder" : Picker.path
                 onNavigateRequested: (target) => Picker.navigate(target)
+                onPathsDropped: (paths, target, action) => {
+                    var isRecycle = String(target).toLowerCase() === "shell:recyclebinfolder"
+                    if (!win.recycleView || isRecycle)
+                        win.handleDroppedPaths(paths, target, isRecycle, action)
+                }
+                onDragTargetEntered: (name) => { win.dragTargetLabel = name }
+                onDragTargetMoved: (name, proposed) => {
+                    if (win.recycleView && name === "回收站")
+                        win.dragHintRecycle()
+                    else
+                        win.dragHintTarget(name, proposed)
+                }
+                onDragTargetExited: (name) => {
+                    if (win.dragTargetLabel === name)
+                        win.dragTargetLabel = ""
+                    win.dragHintExited()
+                }
             }
         }
 
@@ -539,8 +1325,8 @@ Window {
                         Repeater {
                             model: Picker.quickAccess
                             delegate: FileSideRow {
-                                host: null
-                                dropEnabled: false
+                                host: win
+                                dropEnabled: true
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -571,8 +1357,8 @@ Window {
                         Repeater {
                             model: Picker.frequent
                             delegate: FileSideRow {
-                                host: null
-                                dropEnabled: false
+                                host: win
+                                dropEnabled: true
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -603,8 +1389,8 @@ Window {
                         Repeater {
                             model: Picker.locations
                             delegate: FileSideRow {
-                                host: null
-                                dropEnabled: false
+                                host: win
+                                dropEnabled: true
                                 width: sideColumn.width
                                 rowData: modelData
                                 current: modelData && modelData.path === Picker.path
@@ -659,25 +1445,63 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 12
 
+                    // Blank-area drop target (current directory). Sits under the
+                    // GridView so folder-card drop areas take priority.
+                    DropArea {
+                        anchors.fill: parent
+                        onEntered: (drag) => {
+                            win.dragTargetLabel = win.currentFolderLabel()
+                            if (Picker.recycleView)
+                                win.dragHintRecycle()
+                            else
+                                win.dragHintTarget(win.dragTargetLabel, drag.proposedAction)
+                        }
+                        onPositionChanged: (drag) => {
+                            if (Picker.recycleView)
+                                win.dragHintRecycle()
+                            else
+                                win.dragHintTarget(win.currentFolderLabel(), drag.proposedAction)
+                        }
+                        onExited: {
+                            if (win.dragTargetLabel === win.currentFolderLabel())
+                                win.dragTargetLabel = ""
+                            win.dragHintExited()
+                        }
+                        onDropped: (drop) => win.acceptDrop(drop, Picker.path, Picker.recycleView)
+                    }
+
                     GridView {
                         id: grid
                         anchors.fill: parent
                         clip: true
                         model: Picker.model
+                        activeFocusOnTab: true
                         readonly property int cols: Math.max(1,
                             Math.floor((width + 12) / (win.cardMinWidth + 12)))
                         cellWidth: Math.floor(width / cols)
                         cellHeight: win.cardHeight + 12
                         boundsBehavior: Flickable.StopAtBounds
                         cacheBuffer: 300
+                        onCountChanged: {
+                            win.hideCardTooltip()
+                            if (win.focusRow >= grid.count)
+                                win.focusRow = grid.count - 1
+                        }
+                        onContentYChanged: win.hideCardTooltip()
+                        Keys.onPressed: (event) => win.handleGridKey(event)
 
                         delegate: Item {
                             id: cardSlot
                             required property string name
                             required property string path
+                            required property bool isDir
                             required property string iconKind
                             required property string iconFile
                             required property string iconKey
+                            required property string extension
+                            required property string createdText
+                            required property string modifiedText
+                            required property string sizeText
                             required property bool selected
                             required property bool hidden
                             required property bool cut
@@ -693,25 +1517,237 @@ Window {
                                 width: parent.width - 12
                                 height: win.cardHeight
                                 name: cardSlot.name
+                                path: cardSlot.path
                                 iconKind: cardSlot.iconKind.length > 0 ? cardSlot.iconKind : "file"
                                 iconFile: cardSlot.iconFile
                                 iconKey: cardSlot.iconKey
+                                isLnk: String(cardSlot.extension || "").toLowerCase() === "lnk"
+                                       || String(cardSlot.path || "").toLowerCase().endsWith(".lnk")
                                 selected: cardSlot.selected
                                 hidden: cardSlot.hidden
                                 cut: cardSlot.cut
                                 showDeleted: false
                                 deletedText: cardSlot.deletedText
-                                onClicked: (ctrl, shift) => {
+                                renaming: win.renamePath === cardSlot.path
+                                dragEnabled: win.renamePath.length === 0 && !win.marqueeActive
+                                             && !win.marqueePressed && !Picker.recycleView
+                                dragPaths: cardSlot.selected ? Picker.selectedPaths()
+                                                             : [cardSlot.path]
+                                onHoverEntered: (gx, gy) => win.cardHoverEntered(
+                                    cardSlot.path, cardSlot.name, cardSlot.sizeText, gx, gy)
+                                onHoverMoved: (gx, gy) => win.cardHoverMoved(cardSlot.path, gx, gy)
+                                onHoverExited: win.cardHoverExited(cardSlot.path)
+                                onDragStarting: {
+                                    win.hideCardTooltip()
+                                    win.draggingCard = card
+                                    win.dragTargetLabel = ""
+                                }
+                                onDragRequested: {
+                                    var dragPathsCopy = card.dragPaths
+                                    var dragAction = App.dragActionModifier()
+                                    Qt.callLater(function() {
+                                        if (card.dragging && dragPathsCopy
+                                                && dragPathsCopy.length > 0)
+                                            App.startFileDrag(win, dragPathsCopy, dragAction)
+                                        if (win.draggingCard === card) {
+                                            win.draggingCard = null
+                                            win.dragTargetLabel = ""
+                                        }
+                                        card.dragging = false
+                                        card.dragged = true
+                                    })
+                                }
+                                onDraggingChanged: {
+                                    if (!card.dragging && win.draggingCard === card) {
+                                        win.draggingCard = null
+                                        win.dragTargetLabel = ""
+                                    }
+                                }
+                                onClicked: (ctrl, shift, onName) => {
+                                    win.hideCardTooltip()
                                     if (Picker.mode === "saveFile" && saveNameInput.activeFocus)
                                         saveNameInput.focus = false
                                     Picker.selectRow(cardSlot.index, ctrl, shift)
+                                    win.focusRow = cardSlot.index
                                     grid.currentIndex = cardSlot.index
                                     grid.forceActiveFocus()
                                 }
+                                onNameClicked: (ctrl, shift) => {
+                                    win.handleNameClick(cardSlot.path)
+                                }
                                 onDoubleClicked: (ctrl, shift) => {
+                                    win.hideCardTooltip()
+                                    win.lastClickPath = ""
+                                    Picker.selectRow(cardSlot.index, false, false)
+                                    win.focusRow = cardSlot.index
                                     Picker.activateRow(cardSlot.index)
                                 }
                             }
+
+                            // Folder card as a drop target.
+                            Rectangle {
+                                z: 8
+                                x: 6
+                                y: 6
+                                width: parent.width - 12
+                                height: win.cardHeight
+                                radius: Expressive.shapeLgInc
+                                color: "transparent"
+                                border.width: 2
+                                border.color: App.accentColor
+                                visible: cardDrop.containsDrag
+                            }
+                            DropArea {
+                                id: cardDrop
+                                z: 9
+                                anchors.fill: parent
+                                enabled: cardSlot.isDir && !Picker.recycleView
+                                    && win.renamePath.length === 0
+                                onEntered: (drag) => {
+                                    win.dragTargetLabel = cardSlot.name
+                                    win.dragHintTarget(cardSlot.name, drag.proposedAction)
+                                }
+                                onPositionChanged: (drag) => win.dragHintTarget(
+                                    cardSlot.name, drag.proposedAction)
+                                onExited: {
+                                    if (win.dragTargetLabel === cardSlot.name)
+                                        win.dragTargetLabel = ""
+                                    win.dragHintExited()
+                                }
+                                onDropped: (drop) => win.acceptDrop(drop, cardSlot.path, false)
+                            }
+
+                            // Inline rename editor (F2 / slow double-click / new folder).
+                            Rectangle {
+                                id: renameBox
+                                visible: win.renamePath === cardSlot.path
+                                z: 20
+                                x: 10
+                                y: 6 + win.cardHeight - 50
+                                width: cardSlot.width - 20
+                                height: 36
+                                radius: Expressive.shapeSm
+                                color: Expressive.surfaceContainerHigh
+                                border.width: 1.5
+                                border.color: App.accentColor
+                                onVisibleChanged: {
+                                    if (visible) {
+                                        Qt.callLater(function() {
+                                            if (win.renamePath === cardSlot.path) {
+                                                renameInput.text = win.renameNewName
+                                                renameInput.forceActiveFocus()
+                                                var dot = win.renameNewName.lastIndexOf(".")
+                                                renameInput.select(0, dot > 0 ? dot
+                                                                    : win.renameNewName.length)
+                                            }
+                                        })
+                                    }
+                                }
+                                TextInput {
+                                    id: renameInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: Expressive.content
+                                    selectionColor: App.accentColor
+                                    selectedTextColor: Expressive.content
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                    clip: true
+                                    selectByMouse: true
+                                    onTextEdited: win.renameNewName = text
+                                    Keys.onReturnPressed: win.commitRename()
+                                    Keys.onEnterPressed: win.commitRename()
+                                    Keys.onEscapePressed: win.cancelRename()
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus && win.renamePath === cardSlot.path)
+                                            win.commitRename()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right click: on a card selects + opens its menu, on blank opens the backdrop menu.
+                    // Left drag on blank: marquee (Shift = additive); Ctrl+drag = smudge paint
+                    // selection when multi-select is active; plain left click clears selection.
+                    MouseArea {
+                        id: gridRightClick
+                        z: 5
+                        anchors.fill: parent
+                        hoverEnabled: false
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: (mouse) => {
+                            win.hideCardTooltip()
+                            var idx = win.rowIndexAt(mouse.x, mouse.y)
+                            if (mouse.button === Qt.LeftButton) {
+                                if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
+                                    if (win.renamePath.length > 0)
+                                        win.commitRename()
+                                    win.beginMarqueePress(mouse)
+                                    mouse.accepted = true
+                                    return
+                                }
+                                if (idx >= 0) {
+                                    mouse.accepted = false
+                                    return
+                                }
+                                if (win.renamePath.length > 0)
+                                    win.commitRename()
+                                win.beginMarqueePress(mouse)
+                                mouse.accepted = true
+                                return
+                            }
+                            if (mouse.button !== Qt.RightButton)
+                                return
+                            var p = mapToItem(surface, mouse.x, mouse.y)
+                            if (idx >= 0) {
+                                var clickPath = Picker.rowPath(idx)
+                                var already = win.copyPathList(Picker.selectedPaths())
+                                        .indexOf(clickPath) >= 0
+                                if (!already) {
+                                    Picker.selectRow(idx, false, false)
+                                    win.focusRow = idx
+                                    grid.currentIndex = idx
+                                }
+                                win.showContextMenu(clickPath, false, p.x, p.y)
+                            } else {
+                                if (win.renamePath.length > 0)
+                                    win.commitRename()
+                                Picker.clearSelection()
+                                win.showContextMenu("", true, p.x, p.y)
+                            }
+                            mouse.accepted = true
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (win.marqueePressed)
+                                win.updateMarquee(mouse)
+                        }
+                        onReleased: (mouse) => {
+                            if (mouse.button === Qt.LeftButton && win.marqueePressed)
+                                win.endMarquee()
+                        }
+                        onCanceled: win.cancelMarquee()
+                    }
+
+                    Item {
+                        id: marqueeLayer
+                        z: 7
+                        anchors.fill: parent
+                        clip: true
+                        visible: win.marqueeActive && win.marqueeMode === "rect"
+
+                        Rectangle {
+                            x: Math.min(win.marqueeStartX, win.marqueeCurrentX) - grid.contentX
+                            y: Math.min(win.marqueeStartY, win.marqueeCurrentY) - grid.contentY
+                            width: Math.abs(win.marqueeCurrentX - win.marqueeStartX)
+                            height: Math.abs(win.marqueeCurrentY - win.marqueeStartY)
+                            radius: 4
+                            color: Expressive.withAlpha(App.accentColor, 0.14)
+                            border.width: 1.5
+                            border.color: App.accentColor
                         }
                     }
 
@@ -1203,6 +2239,46 @@ Window {
             }
         }
 
+        // ---------------- card hover tooltip: size / modified / created ----------------
+        FileHoverTip {
+            id: fileHoverTip
+            host: win
+            maxWidth: 460
+        }
+
+        // ---------------- context menu overlay ----------------
+        Item {
+            id: contextOverlay
+            anchors.fill: parent
+            z: 910
+            visible: contextMenu.open || contextMenu.closing
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                onPressed: (mouse) => {
+                    contextMenu.close()
+                    if (!win.historyView)
+                        surface.forceActiveFocus()
+                    mouse.accepted = true
+                }
+            }
+
+            FileMenu {
+                id: contextMenu
+                items: win.menuItems
+                onTriggered: (id) => win.runMenuAction(id, win.menuPath)
+            }
+        }
+
+        ConfirmDialog {
+            id: confirmDialog
+            anchors.fill: parent
+            z: 1000
+            onAccepted: win.confirmAccepted()
+            onCancelled: win.pendingAction = ""
+        }
+
         // ---------------- resize handles ----------------
         WindowResizeFrame {
             z: 850
@@ -1214,12 +2290,14 @@ Window {
     // ---------------- keyboard ----------------
     Shortcut {
         sequence: "Ctrl+L"
-        enabled: !win.menuOpen && !win.historyView
+        enabled: !win.menuOpen && !win.historyView && !confirmDialog.open
+            && win.renamePath.length === 0
         onActivated: breadcrumb.startEdit()
     }
     Shortcut {
         sequence: "F5"
-        enabled: !win.menuOpen && !win.historyView
+        enabled: !win.menuOpen && !win.historyView && !confirmDialog.open
+            && win.renamePath.length === 0
         onActivated: Picker.refresh()
     }
     Shortcut {
@@ -1264,9 +2342,11 @@ Window {
     }
     Shortcut {
         sequence: "Esc"
-        enabled: !win.menuOpen
+        enabled: !win.menuOpen && !confirmDialog.open && win.renamePath.length === 0
         onActivated: {
-            if (filterInput.activeFocus) {
+            if (win.marqueePressed || win.marqueeActive) {
+                win.cancelMarquee()
+            } else if (filterInput.activeFocus) {
                 filterInput.focus = false
                 filterInput.text = Picker.filter
             } else {
@@ -1277,6 +2357,54 @@ Window {
     Shortcut {
         sequence: "Ctrl+W"
         onActivated: Picker.cancel()
+    }
+    Shortcut {
+        sequence: "F2"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount === 1
+            && !Picker.recycleView
+        onActivated: win.startRename(Picker.selectedPath)
+    }
+    Shortcut {
+        sequence: "Delete"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount > 0
+        onActivated: win.requestDelete(false)
+    }
+    Shortcut {
+        sequence: "Shift+Delete"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount > 0
+        onActivated: win.requestDelete(true)
+    }
+    Shortcut {
+        sequence: "Ctrl+C"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount > 0
+            && !Picker.recycleView
+        onActivated: Picker.copySelection()
+    }
+    Shortcut {
+        sequence: "Ctrl+X"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount > 0
+            && !Picker.recycleView
+        onActivated: Picker.cutSelection()
+    }
+    Shortcut {
+        sequence: "Ctrl+V"
+        enabled: !win.shortcutsBlocked && !win.historyView && !Picker.recycleView
+        onActivated: Picker.paste()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+C"
+        enabled: !win.shortcutsBlocked && !win.historyView && Picker.selectedCount > 0
+        onActivated: Picker.copyPath("")
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: !win.shortcutsBlocked && !win.historyView && !Picker.recycleView
+        onActivated: win.triggerNewFolder()
+    }
+    Shortcut {
+        sequence: "F10"
+        enabled: !win.shortcutsBlocked && !win.historyView
+        onActivated: win.openSelectionMenuFromKeyboard()
     }
 
 }

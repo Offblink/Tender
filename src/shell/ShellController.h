@@ -797,6 +797,8 @@ private:
     bool m_syncingFileLocations = false;
     QHash<int, QPointer<FileManagerService>> m_taskFileOrigin;
     QPointer<FileManagerService> m_lastCompletedFileService;
+    QSet<int> m_pickerTransferTasks;
+    QPointer<FilePickerService> m_lastCompletedPicker;
     QPointer<FileManagerService> m_pickerFileOrigin;
     FilePickerService *m_picker = nullptr;
     PickerIpcService *m_pickerIpc = nullptr;
