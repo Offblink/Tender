@@ -875,6 +875,10 @@ private:
     // keep the screen black and arm the lock so the next input reveals the
     // lock screen instead of exiting standby by itself.
     bool m_standbyLockPending = false;
+    // Set when standby was entered from a physical hotkey chord: wait until
+    // Win/Shift/L are released, then re-baseline the input tick so the
+    // release itself is not mistaken for a wake event.
+    bool m_standbyWaitHotkeyRelease = false;
     qint64 m_standbyEnterMs = 0;
     qint64 m_idleLockEnterMs = 0;
     DWORD m_standbyInputTick = 0;

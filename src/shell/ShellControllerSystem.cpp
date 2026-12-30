@@ -514,6 +514,7 @@ void ShellController::enterStandby()
         m_standbyInputTick = lii.dwTime;
     GetCursorPos(&m_standbyCursorPos);
     m_standbyEnterMs = static_cast<qint64>(GetTickCount64());
+    m_standbyWaitHotkeyRelease = m_hook && m_hook->standbyChordDown();
     m_standbyVisible = true;
     // A lock screen that idled into standby stays active underneath: the
     // curtain is only a black cover, so waking reveals the lock again.
@@ -542,6 +543,7 @@ void ShellController::exitStandby()
     m_standbyLockPending = false;
     const bool lockShowing = m_lock && m_lock->idleLockVisible();
     m_standbyVisible = false;
+    m_standbyWaitHotkeyRelease = false;
     m_standbyWakeTimer.stop();
     if (m_standbyWindow)
         m_standbyWindow->hide();
@@ -628,8 +630,25 @@ void ShellController::onStandbyWakeTick()
         }
     }
     // Swallowed hotkey releases (Win/Shift/L) still bump the system input
-    // tick; ignore them briefly so entering standby does not immediately exit.
-    if (static_cast<qint64>(GetTickCount64()) - m_standbyEnterMs < 400)
+    // tick. Wait for the chord to be fully released, then re-baseline the
+    // input tick and cursor so those releases cannot wake standby.
+    const qint64 now64 = static_cast<qint64>(GetTickCount64());
+    if (m_standbyWaitHotkeyRelease) {
+        if (m_hook && m_hook->standbyChordDown() && now64 - m_standbyEnterMs < 3000)
+            return;
+        m_standbyWaitHotkeyRelease = false;
+        lii = LASTINPUTINFO{};
+        lii.cbSize = sizeof(lii);
+        if (GetLastInputInfo(&lii))
+            m_standbyInputTick = lii.dwTime;
+        POINT pt{};
+        if (GetCursorPos(&pt))
+            m_standbyCursorPos = pt;
+        m_standbyEnterMs = now64;
+        return;
+    }
+    // Ignore any residual tick bumps right after entering / re-baselining.
+    if (now64 - m_standbyEnterMs < 400)
         return;
     lii = LASTINPUTINFO{};
     lii.cbSize = sizeof(lii);

@@ -100,6 +100,12 @@ public:
     bool altTabActive() const { return m_altTabActive; }
     bool ctrlDown() const { return m_ctrlDown; }
     bool shiftDown() const { return m_shiftDown; }
+    /// True while any key of the Win+Shift+L standby chord is still held
+    /// (including swallowed L key-down tracked in m_swallowUps).
+    bool standbyChordDown() const
+    {
+        return m_winDown || m_shiftDown || m_swallowUps.contains(KeyL);
+    }
     bool hasLatchedKeys() const;
 
     static bool isWinKey(int vk);

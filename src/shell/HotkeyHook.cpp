@@ -515,6 +515,12 @@ bool HotkeyHook::winDown() const
     return m_state.winDown();
 }
 
+bool HotkeyHook::standbyChordDown() const
+{
+    std::lock_guard<std::mutex> lock(g_stateMutex);
+    return m_state.standbyChordDown();
+}
+
 void HotkeyHook::markWinComboConsumed()
 {
     std::lock_guard<std::mutex> lock(g_stateMutex);

@@ -42,6 +42,8 @@ public:
     void setLocked(bool locked);
     /// Thread-safe: true while the hook holds Win down (for Win+wheel).
     bool winDown() const;
+    /// Thread-safe: true while Win/Shift/L of the standby hotkey are held.
+    bool standbyChordDown() const;
     /// Thread-safe: mark the current Win hold as a consumed combo.
     void markWinComboConsumed();
     /// Injects Win+Left/Right tagged as synthetic input so our own low-level
