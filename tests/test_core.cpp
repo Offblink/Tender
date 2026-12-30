@@ -586,7 +586,7 @@ void TestCore::settingsDefaultsAndPersistence()
 
     {
         Settings s;
-        QCOMPARE(s.accent(), QStringLiteral("cobalt"));
+        QCOMPARE(s.accent(), QStringLiteral("violet"));
         QCOMPARE(s.hotkeyStart(), QStringLiteral("win"));
         QCOMPARE(s.hotkeyCharms(), QStringLiteral("win+c"));
         QCOMPARE(s.hotkeySettings(), QStringLiteral("win+s"));
@@ -598,39 +598,44 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.fileManagerQuickAccess(), QStringList());
         QVERIFY(!s.hasFileManagerQuickAccess());
         QCOMPARE(s.fileManagerFrequent(), QStringList());
-        QCOMPARE(s.fileManagerSortKey(), QStringLiteral("name"));
-        QCOMPARE(s.fileManagerSortDescending(), false);
+        QCOMPARE(s.fileManagerSortKey(), QStringLiteral("modified"));
+        QCOMPARE(s.fileManagerSortDescending(), true);
         QCOMPARE(s.fileManagerShowHidden(), false);
         QCOMPARE(s.fileManagerCustomIcons(), QStringList());
         QCOMPARE(s.fileManagerAdminRun(), QStringList());
         QCOMPARE(s.mediaKeysEnabled(), true);
         QCOMPARE(s.takeoverFileDialogs(), false);
-        QCOMPARE(s.taskbarMode(), QStringLiteral("native"));
+        QCOMPARE(s.taskbarMode(), QStringLiteral("metro"));
         QCOMPARE(s.closeOnLaunch(), true);
         QCOMPARE(s.switcherAltTab(), true);
         QCOMPARE(s.switcherWinTab(), true);
         QCOMPARE(s.switcherThumbnails(), true);
-        QCOMPARE(s.autostart(), false);
+        QCOMPARE(s.autostart(), true);
         QCOMPARE(s.usageEnabled(), true);
-        QCOMPARE(s.startCardLayout(), QStringList());
+        QCOMPARE(s.startCardLayout(),
+                 (QStringList{QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
+                              QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
+                              QStringLiteral("help:1119:0"), QStringLiteral("nearby:0:264"),
+                              QStringLiteral("away:264:264"), QStringLiteral("usage:548:264"),
+                              QStringLiteral("lock:827:264")}));
         QCOMPARE(s.startAppOrder(), QStringList());
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
-                                                  QStringLiteral("reminder"),
-                                                  QStringLiteral("nearby"),
-                                                  QStringLiteral("away"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
+                                                  QStringLiteral("reminder"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
+                                                  QStringLiteral("nearby"),
+                                                  QStringLiteral("away"),
                                                   QStringLiteral("help")}));
-        QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("connectivity"),
-                                             QStringLiteral("volume"),
+        QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("volume"),
                                              QStringLiteral("brightness"),
+                                             QStringLiteral("connectivity"),
                                              QStringLiteral("battery")}));
 
         s.setAccent(QStringLiteral("teal"));
         s.setReducedMotion(true);
-        s.setTaskbarMode(QStringLiteral("metro"));
+        s.setTaskbarMode(QStringLiteral("native"));
         s.setTaskbarMode(QStringLiteral("bogus"));
         s.setHotkeyStart(QStringLiteral("off"));
         s.setHotkeySettings(QStringLiteral("off"));
@@ -653,7 +658,7 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.awayApiUrl(), QString());
         QCOMPARE(s.awayModel(), QString());
         QCOMPARE(s.awayBackupBeforeWrite(), true);
-        QCOMPARE(s.awayHotspotFallback(), false);
+        QCOMPARE(s.awayHotspotFallback(), true);
         QCOMPARE(s.awayReceiveDir(), QString());
         QCOMPARE(s.awayLastPeerId(), QString());
 
@@ -679,17 +684,17 @@ void TestCore::settingsDefaultsAndPersistence()
                         QStringLiteral("volume"), QStringLiteral("battery")});
         QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("battery"),
                                              QStringLiteral("volume"),
-                                             QStringLiteral("connectivity"),
-                                             QStringLiteral("brightness")}));
+                                             QStringLiteral("brightness"),
+                                             QStringLiteral("connectivity")}));
         s.setUsageEnabled(false);
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("clock"),
                                                   QStringLiteral("reminder"),
-                                                  QStringLiteral("nearby"),
-                                                  QStringLiteral("away"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
+                                                  QStringLiteral("nearby"),
+                                                  QStringLiteral("away"),
                                                   QStringLiteral("help")}));
     }
     {
@@ -729,16 +734,16 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s2.startAppOrder(), (QStringList{QStringLiteral("b"), QStringLiteral("a")}));
         QCOMPARE(s2.trayOrder(), (QStringList{QStringLiteral("battery"),
                                               QStringLiteral("volume"),
-                                              QStringLiteral("connectivity"),
-                                              QStringLiteral("brightness")}));
+                                              QStringLiteral("brightness"),
+                                              QStringLiteral("connectivity")}));
         QCOMPARE(s2.startCardOrder(), (QStringList{QStringLiteral("state"),
                                                    QStringLiteral("weather"),
                                                    QStringLiteral("clock"),
                                                    QStringLiteral("reminder"),
-                                                   QStringLiteral("nearby"),
-                                                   QStringLiteral("away"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
+                                                   QStringLiteral("nearby"),
+                                                   QStringLiteral("away"),
                                                    QStringLiteral("help")}));
     }
     qunsetenv("TENDER_CONFIG_DIR");
@@ -2229,6 +2234,8 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         Settings s;
         IconStore icons;
         FileManagerService svc(&icons, &s);
+        svc.setSortKey(QStringLiteral("name"));
+        svc.setSortDescending(false);
         const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
         QVERIFY(svc.navigate(dir));
         QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
@@ -4253,6 +4260,25 @@ void TestCore::filePickerFiltersAndProbe()
         QStringLiteral("pickIcon"), d.filePath(QStringLiteral("missing.ico")));
     QVERIFY(!badPreview.value(QStringLiteral("ok")).toBool());
     QVERIFY(!badPreview.value(QStringLiteral("error")).toString().isEmpty());
+    const QVariantMap openTxt = FilePickerService::buildPreview(
+        QStringLiteral("openFile"), d.filePath(QStringLiteral("note.txt")));
+    QVERIFY(openTxt.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(openTxt.value(QStringLiteral("kind")).toString(), QStringLiteral("text"));
+    QVERIFY(openTxt.value(QStringLiteral("text")).toString().contains(QStringLiteral("x")));
+    const QVariantMap openPng = FilePickerService::buildPreview(
+        QStringLiteral("openFile"), pngPath);
+    QVERIFY(openPng.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(openPng.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
+    QCOMPARE(openPng.value(QStringLiteral("width")).toInt(), 20);
+    const QVariantMap savePng = FilePickerService::buildPreview(
+        QStringLiteral("saveFile"), pngPath);
+    QVERIFY(savePng.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(savePng.value(QStringLiteral("kind")).toString(), QStringLiteral("image"));
+    const QVariantMap openExe = FilePickerService::buildPreview(
+        QStringLiteral("openFile"), d.filePath(QStringLiteral("tool.exe")));
+    QVERIFY(openExe.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(openExe.value(QStringLiteral("kind")).toString(), QStringLiteral("other"));
+    QVERIFY(!openExe.value(QStringLiteral("iconKind")).toString().isEmpty());
 }
 
 void TestCore::filePickerServiceSelectionAndAccept()
@@ -4282,6 +4308,10 @@ void TestCore::filePickerServiceSelectionAndAccept()
         FilePickerService picker(&s);
         QSignalSpy pickedSpy(&picker, &FilePickerService::picked);
         QSignalSpy cancelSpy(&picker, &FilePickerService::cancelled);
+        QVERIFY(!picker.previewVisible());
+        picker.setPreviewVisible(true);
+        QVERIFY(picker.previewVisible());
+        QVERIFY(s.fileManagerPickerPreviewVisible());
 
         picker.open(QStringLiteral("pickIcon"), QString(), dir);
         QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && picker.path() == dir, 5000);
@@ -4333,6 +4363,19 @@ void TestCore::filePickerServiceSelectionAndAccept()
         QCOMPARE(model->count(), 4);
         QVERIFY(picker.filterPresets().size() >= 2);
         QCOMPARE(picker.filterHint(), QStringLiteral("所有文件 (*)"));
+        int rowNote = -1;
+        for (int r = 0; r < model->count(); ++r) {
+            if (model->index(r, 0).data(FileListModel::NameRole).toString()
+                == QStringLiteral("note.txt"))
+                rowNote = r;
+        }
+        QVERIFY(rowNote >= 0);
+        picker.selectRow(rowNote, false, false);
+        QVERIFY(picker.preview().value(QStringLiteral("ok")).toBool());
+        QCOMPARE(picker.preview().value(QStringLiteral("kind")).toString(),
+                 QStringLiteral("text"));
+        QVERIFY(picker.preview().value(QStringLiteral("text")).toString().contains(
+            QStringLiteral("x")));
         picker.setFilter(QStringLiteral("txt"));
         QTRY_VERIFY_WITH_TIMEOUT(!picker.loading() && model->count() == 2, 5000);
         QCOMPARE(picker.filter(), QStringLiteral("txt"));
@@ -4511,6 +4554,8 @@ void TestCore::filePickerApiGeneralization()
     {
         Settings s;
         FilePickerService picker(&s);
+        picker.setSortKey(QStringLiteral("name"));
+        picker.setSortDescending(false);
 
         // Explicit wildcard in a multi-pattern filter means "all files".
         QVERIFY(FilePickerService::parseFilter(
@@ -6841,9 +6886,9 @@ void TestCore::desktopIconLayoutAndPersistence()
     // Settings defaults.
     {
         Settings s;
-        QVERIFY(!s.desktopIconsEnabled());
+        QVERIFY(s.desktopIconsEnabled());
         QVERIFY(!s.desktopIconsAutoArrange());
-        QVERIFY(!s.desktopIconsPagingEnabled());
+        QVERIFY(s.desktopIconsPagingEnabled());
         QVERIFY(s.desktopIconsShowRecycleBin());
         QCOMPARE(s.desktopIconsStatus(), QStringLiteral("disabled"));
         s.setDesktopIconsShowRecycleBin(false);
@@ -7606,11 +7651,11 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureRecordDir(), QString());
         QCOMPARE(s.captureRecordFps(), 30);
         QCOMPARE(s.captureRecordSystemAudio(), true);
-        QCOMPARE(s.captureRecordMic(), false);
+        QCOMPARE(s.captureRecordMic(), true);
         QCOMPARE(s.captureOcrLanguage(), QStringLiteral("auto"));
-        QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#FFFFFF"));
-        QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#FFFFFF"));
-        QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+        QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#ff5a5f"));
+        QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#ff5a5f"));
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#4c8df6"));
         QVERIFY(s.captureRecBarPos().x() < -90000);
         QVERIFY(s.captureTopBarPos().x() < -90000);
 
@@ -7641,7 +7686,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureRecordMic(), true);
         QCOMPARE(s.captureOcrLanguage(), QStringLiteral("zh-Hans-CN"));
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#123456"));
-        QCOMPARE(s.captureColor(QStringLiteral("pen")), QString());
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#4c8df6"));
         QCOMPARE(s.captureRecBarPos(), QPoint(320, 48));
         QCOMPARE(s.captureTopBarPos(), QPoint(140, 260));
     }
@@ -12175,6 +12220,7 @@ void TestCore::feelServiceOpenQueueAndViewState()
     QVERIFY(writeTestFile(d.filePath(QStringLiteral("readme.txt")), "x"));
 
     Settings settings;
+    settings.setFeelSortMode(QStringLiteral("name"));
     FeelService feel(&settings);
     const QString a10 = FeelService::normalizePath(d.filePath(QStringLiteral("a10.png")));
     feel.openFile(a10);
@@ -12471,12 +12517,12 @@ void TestCore::feelSettingsDefaultsAndPersistence()
         Settings s;
         QCOMPARE(s.feelSeekStepSec(), 5);
         QCOMPARE(s.feelVolumeStepPct(), 5);
-        QCOMPARE(s.feelVolume(), 80);
+        QCOMPARE(s.feelVolume(), 19);
         QCOMPARE(s.feelPlayMode(), QStringLiteral("list"));
         QCOMPARE(s.feelSpeed(), 1.0);
-        QCOMPARE(s.feelSortMode(), QStringLiteral("name"));
+        QCOMPARE(s.feelSortMode(), QStringLiteral("time_desc"));
         QCOMPARE(s.feelOcrEnabled(), true);
-        QCOMPARE(s.feelDirectDelete(), false);
+        QCOMPARE(s.feelDirectDelete(), true);
         QCOMPARE(s.feelShortcuts(), QStringList());
 
         s.setFeelSeekStepSec(99);
@@ -13052,8 +13098,10 @@ void TestCore::mediaAssociationApplyRestore()
     qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
     {
         Settings s;
-        QCOMPARE(s.feelTakeover(), false);
+        QCOMPARE(s.feelTakeover(), true);
         QCOMPARE(s.feelTakeoverStatus(), QStringLiteral("disabled"));
+        s.setFeelTakeover(false);
+        QCOMPARE(s.feelTakeover(), false);
         s.setFeelTakeover(true);
         s.setFeelTakeoverStatus(QStringLiteral("ok"));
         QCOMPARE(s.feelTakeover(), true);
@@ -13267,21 +13315,20 @@ void TestCore::magnifierSettingsAndGeometry()
     qputenv("TENDER_CONFIG_DIR", cfg.path().toUtf8());
     {
         Settings s;
-        QCOMPARE(s.magnifierEnabled(), true);
+        QCOMPARE(s.magnifierEnabled(), false);
         QCOMPARE(s.magnifierZoom(), 2.5);
         QCOMPARE(s.magnifierSize(), 220);
         QCOMPARE(s.magnifierOffset(), 16);
         QSignalSpy spy(&s, &Settings::magnifierChanged);
-        s.setMagnifierEnabled(false);
         s.setMagnifierZoom(9.0);
         s.setMagnifierSize(20);
         s.setMagnifierOffset(500);
-        QCOMPARE(spy.count(), 4);
+        QCOMPARE(spy.count(), 3);
         QCOMPARE(s.magnifierZoom(), 6.0);
         QCOMPARE(s.magnifierSize(), 120);
         QCOMPARE(s.magnifierOffset(), 80);
         s.setMagnifierZoom(6.0); // unchanged -> no signal
-        QCOMPARE(spy.count(), 4);
+        QCOMPARE(spy.count(), 3);
         const QJsonObject probe = MagnifierService::probeObject();
         QCOMPARE(probe.value(QStringLiteral("enabled")).toBool(), false);
         QCOMPARE(probe.value(QStringLiteral("zoom")).toDouble(), 6.0);
@@ -13369,13 +13416,15 @@ void TestCore::batteryAlertSettingsAndState()
     qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
     {
         Settings s;
-        QCOMPARE(s.batteryTakeover(), false);
+        QCOMPARE(s.batteryTakeover(), true);
         QCOMPARE(s.batteryLowThreshold(), 20);
         QSignalSpy takeoverSpy(&s, &Settings::batteryTakeoverChanged);
         QSignalSpy thresholdSpy(&s, &Settings::batteryLowThresholdChanged);
+        s.setBatteryTakeover(false);
+        QCOMPARE(takeoverSpy.count(), 1);
         s.setBatteryTakeover(true);
         s.setBatteryTakeover(true); // unchanged -> no signal
-        QCOMPARE(takeoverSpy.count(), 1);
+        QCOMPARE(takeoverSpy.count(), 2);
         s.setBatteryLowThreshold(3);
         QCOMPARE(s.batteryLowThreshold(), 5);
         s.setBatteryLowThreshold(99);

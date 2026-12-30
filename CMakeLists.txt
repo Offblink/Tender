@@ -301,6 +301,8 @@ set(QML_FILES
     qml/components/FileHoverTip.qml
     qml/components/FileSideRow.qml
     qml/components/FilePreviewPane.qml
+    qml/components/PreviewToggleButton.qml
+    qml/components/PreviewSidebar.qml
     qml/LockOverlay.qml
     qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml
@@ -397,6 +399,13 @@ qt_add_resources(Tender "lockbackground"
     BASE "assets"
     FILES
         assets/lock_background.jpg
+)
+
+qt_add_resources(Tender "defaultwallpaper"
+    PREFIX "/assets"
+    BASE "assets"
+    FILES
+        assets/default_wallpaper.png
 )
 
 add_custom_command(TARGET Tender POST_BUILD

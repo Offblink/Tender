@@ -32,7 +32,10 @@ Window {
                                  || filterMenu.open || filterMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen
                                              || saveNameInput.activeFocus
-    readonly property bool previewPanel: Picker.mode === "pickImage" || Picker.mode === "pickIcon"
+    readonly property bool previewAvailable: !historyView
+        && (Picker.mode === "pickImage" || Picker.mode === "pickIcon"
+            || Picker.mode === "openFile" || Picker.mode === "saveFile")
+    readonly property bool previewShown: previewAvailable && Picker.previewVisible
 
     function playOpen() {
         motion.stop()
@@ -424,6 +427,13 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
 
+                PreviewToggleButton {
+                    id: previewButton
+                    visible: win.previewAvailable
+                    checked: Picker.previewVisible
+                    onToggled: Picker.setPreviewVisible(!Picker.previewVisible)
+                }
+
                 Rectangle {
                     id: sortButton
                     width: sortButtonRow.implicitWidth + 28
@@ -626,28 +636,21 @@ Window {
                 color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
             }
 
-            // Preview panel for image/icon pickers.
-            Rectangle {
-                id: previewPanel
-                visible: win.previewPanel
+            // Preview panel for image/icon/openFile/saveFile pickers.
+            PreviewSidebar {
+                id: previewSidebar
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: 248
-                color: Expressive.surfaceContainerLow
-
-                FilePreviewPane {
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    preview: Picker.preview
-                    mode: Picker.mode
-                }
+                shown: win.previewShown
+                preview: Picker.preview
+                mode: Picker.mode
             }
 
             Item {
                 id: mainArea
                 anchors.left: divider.right
-                anchors.right: win.previewPanel ? previewPanel.left : parent.right
+                anchors.right: previewSidebar.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 

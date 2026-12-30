@@ -100,7 +100,7 @@ QRect MagnifierService::grabPhysicalRect(const QPoint &cursorPhysical, const QRe
 QJsonObject MagnifierService::probeObject()
 {
     QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    const bool enabled = ini.value(QStringLiteral("cursor.magnifier.enabled"), true).toBool();
+    const bool enabled = ini.value(QStringLiteral("cursor.magnifier.enabled"), false).toBool();
     const qreal zoom = clampZoom(ini.value(QStringLiteral("cursor.magnifier.zoom"), 2.5).toDouble());
     const int size = clampSize(ini.value(QStringLiteral("cursor.magnifier.size"), 220).toInt());
     const int offset = clampOffset(ini.value(QStringLiteral("cursor.magnifier.offset"), 16).toInt());

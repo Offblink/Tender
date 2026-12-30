@@ -14,7 +14,7 @@
 #include <QSysInfo>
 
 namespace {
-const QString kAccent = QStringLiteral("cobalt");
+const QString kAccent = QStringLiteral("violet");
 const QString kHotkeyStart = QStringLiteral("win");
 const QString kHotkeyCharms = QStringLiteral("win+c");
 const QString kTaskbarNative = QStringLiteral("native");
@@ -23,10 +23,10 @@ const QString kTaskbarMetro = QStringLiteral("metro");
 QStringList normalizeStartCardOrder(const QStringList &input)
 {
     static const QStringList defaults = {
-        QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
-        QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
-        QStringLiteral("help")
+        QStringLiteral("clock"), QStringLiteral("weather"),
+        QStringLiteral("state"), QStringLiteral("reminder"),
+        QStringLiteral("lock"), QStringLiteral("usage"),
+        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -40,11 +40,22 @@ QStringList normalizeStartCardOrder(const QStringList &input)
     return out;
 }
 
+QStringList defaultStartCardLayout()
+{
+    return {
+        QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
+        QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
+        QStringLiteral("help:1119:0"), QStringLiteral("nearby:0:264"),
+        QStringLiteral("away:264:264"), QStringLiteral("usage:548:264"),
+        QStringLiteral("lock:827:264")
+    };
+}
+
 QStringList normalizeTrayOrder(const QStringList &input)
 {
     static const QStringList defaults = {
-        QStringLiteral("connectivity"), QStringLiteral("volume"),
-        QStringLiteral("brightness"), QStringLiteral("battery")
+        QStringLiteral("volume"), QStringLiteral("brightness"),
+        QStringLiteral("connectivity"), QStringLiteral("battery")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -538,12 +549,12 @@ void Settings::setFileManagerFrequent(const QStringList &entries)
 QString Settings::fileManagerSortKey() const
 {
     const QString key = m_settings.value(QStringLiteral("fileManager.sortKey"),
-                                         QStringLiteral("name")).toString();
+                                         QStringLiteral("modified")).toString();
     static const QStringList allowed = {
         QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
         QStringLiteral("modified"), QStringLiteral("created")
     };
-    return allowed.contains(key) ? key : QStringLiteral("name");
+    return allowed.contains(key) ? key : QStringLiteral("modified");
 }
 
 void Settings::setFileManagerSortKey(const QString &key)
@@ -552,8 +563,9 @@ void Settings::setFileManagerSortKey(const QString &key)
         QStringLiteral("name"), QStringLiteral("type"), QStringLiteral("size"),
         QStringLiteral("modified"), QStringLiteral("created")
     };
-    const QString normalized = allowed.contains(key) ? key : QStringLiteral("name");
-    if (m_settings.value(QStringLiteral("fileManager.sortKey"), QStringLiteral("name")).toString()
+    const QString normalized = allowed.contains(key) ? key : QStringLiteral("modified");
+    if (m_settings.value(QStringLiteral("fileManager.sortKey"),
+                         QStringLiteral("modified")).toString()
         == normalized)
         return;
     m_settings.setValue(QStringLiteral("fileManager.sortKey"), normalized);
@@ -563,7 +575,7 @@ void Settings::setFileManagerSortKey(const QString &key)
 bool Settings::fileManagerSortDescending() const
 {
     return m_settings.value(QStringLiteral("fileManager.sortOrder"),
-                            QStringLiteral("asc")).toString() == QStringLiteral("desc");
+                            QStringLiteral("desc")).toString() == QStringLiteral("desc");
 }
 
 void Settings::setFileManagerSortDescending(bool value)
@@ -614,6 +626,19 @@ void Settings::setFileManagerPreviewVisible(bool value)
     m_settings.sync();
 }
 
+bool Settings::fileManagerPickerPreviewVisible() const
+{
+    return m_settings.value(QStringLiteral("fileManager.pickerPreviewVisible"), false).toBool();
+}
+
+void Settings::setFileManagerPickerPreviewVisible(bool value)
+{
+    if (fileManagerPickerPreviewVisible() == value)
+        return;
+    m_settings.setValue(QStringLiteral("fileManager.pickerPreviewVisible"), value);
+    m_settings.sync();
+}
+
 QStringList Settings::fileManagerCustomIcons() const
 {
     return m_settings.value(QStringLiteral("fileManager.customIcons")).toStringList();
@@ -655,7 +680,7 @@ void Settings::setFileManagerOpenWithHistory(const QStringList &paths)
 
 bool Settings::desktopIconsEnabled() const
 {
-    return m_settings.value(QStringLiteral("desktopIcons.enabled"), false).toBool();
+    return m_settings.value(QStringLiteral("desktopIcons.enabled"), true).toBool();
 }
 
 void Settings::setDesktopIconsEnabled(bool value)
@@ -697,7 +722,7 @@ void Settings::setDesktopIconsShowRecycleBin(bool value)
 
 bool Settings::desktopIconsPagingEnabled() const
 {
-    return m_settings.value(QStringLiteral("desktopIcons.paging.enabled"), false).toBool();
+    return m_settings.value(QStringLiteral("desktopIcons.paging.enabled"), true).toBool();
 }
 
 void Settings::setDesktopIconsPagingEnabled(bool value)
@@ -726,7 +751,7 @@ void Settings::setDesktopIconsStatus(const QString &status)
 
 bool Settings::folderHandler() const
 {
-    return m_settings.value(QStringLiteral("fileManager.folderHandler"), false).toBool();
+    return m_settings.value(QStringLiteral("fileManager.folderHandler"), true).toBool();
 }
 
 void Settings::setFolderHandler(bool value)
@@ -740,7 +765,7 @@ void Settings::setFolderHandler(bool value)
 
 bool Settings::redirectWindows() const
 {
-    return m_settings.value(QStringLiteral("fileManager.redirectWindows"), false).toBool();
+    return m_settings.value(QStringLiteral("fileManager.redirectWindows"), true).toBool();
 }
 
 void Settings::setRedirectWindows(bool value)
@@ -823,7 +848,7 @@ void Settings::setMediaKeysEnabled(bool value)
 
 QString Settings::taskbarMode() const
 {
-    const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarNative).toString();
+    const QString v = m_settings.value(QStringLiteral("taskbar.mode"), kTaskbarMetro).toString();
     return v == kTaskbarMetro ? kTaskbarMetro : kTaskbarNative;
 }
 
@@ -838,7 +863,7 @@ void Settings::setTaskbarMode(const QString &value)
 
 bool Settings::autostart() const
 {
-    return m_settings.value(QStringLiteral("autostart"), false).toBool();
+    return m_settings.value(QStringLiteral("autostart"), true).toBool();
 }
 
 void Settings::setAutostart(bool value)
@@ -918,8 +943,10 @@ void Settings::setTrayOrder(const QStringList &order)
 
 QStringList Settings::startCardLayout() const
 {
-    return normalizeStartCardLayout(
-        m_settings.value(QStringLiteral("start.cardLayout")).toStringList());
+    const QStringList raw = m_settings.contains(QStringLiteral("start.cardLayout"))
+        ? m_settings.value(QStringLiteral("start.cardLayout")).toStringList()
+        : defaultStartCardLayout();
+    return normalizeStartCardLayout(raw);
 }
 
 void Settings::setStartCardLayout(const QStringList &layout)
@@ -978,7 +1005,7 @@ void Settings::setWeatherLast(const QString &value)
 
 bool Settings::notifyTakeover() const
 {
-    return m_settings.value(QStringLiteral("notify.takeover"), false).toBool();
+    return m_settings.value(QStringLiteral("notify.takeover"), true).toBool();
 }
 
 void Settings::setNotifyTakeover(bool value)
@@ -1006,7 +1033,7 @@ void Settings::setSoundEnabled(bool value)
 
 bool Settings::batteryTakeover() const
 {
-    return m_settings.value(QStringLiteral("battery.takeover"), false).toBool();
+    return m_settings.value(QStringLiteral("battery.takeover"), true).toBool();
 }
 
 void Settings::setBatteryTakeover(bool value)
@@ -1088,7 +1115,7 @@ void Settings::setDynCrop(const QString &value)
 
 bool Settings::dynActive() const
 {
-    return m_settings.value(QStringLiteral("dyn.active"), false).toBool();
+    return m_settings.value(QStringLiteral("dyn.active"), true).toBool();
 }
 
 void Settings::setDynActive(bool value)
@@ -1157,7 +1184,7 @@ void Settings::setCursorCustom(bool value)
 
 bool Settings::magnifierEnabled() const
 {
-    return m_settings.value(QStringLiteral("cursor.magnifier.enabled"), true).toBool();
+    return m_settings.value(QStringLiteral("cursor.magnifier.enabled"), false).toBool();
 }
 
 void Settings::setMagnifierEnabled(bool value)
@@ -1317,7 +1344,7 @@ void Settings::setCaptureRecordSystemAudio(bool value)
 
 bool Settings::captureRecordMic() const
 {
-    return m_settings.value(QStringLiteral("capture.recordMic"), false).toBool();
+    return m_settings.value(QStringLiteral("capture.recordMic"), true).toBool();
 }
 
 void Settings::setCaptureRecordMic(bool value)
@@ -1346,9 +1373,9 @@ void Settings::setCaptureOcrLanguage(const QString &value)
 QString Settings::captureColor(const QString &tool) const
 {
     const QString key = QStringLiteral("capture.color.") + tool;
-    const QString fallback = tool == QStringLiteral("pen") ? QString()
+    const QString fallback = tool == QStringLiteral("pen") ? QStringLiteral("#4c8df6")
                          : (tool == QStringLiteral("text") || tool == QStringLiteral("arrow")
-                                ? QStringLiteral("#FFFFFF") : QString());
+                                ? QStringLiteral("#ff5a5f") : QString());
     return m_settings.value(key, fallback).toString();
 }
 
@@ -1428,7 +1455,7 @@ void Settings::setNearbyDeviceName(const QString &value)
 
 bool Settings::nearbyAutoAcceptTrusted() const
 {
-    return m_settings.value(QStringLiteral("nearby.autoAcceptTrusted"), false).toBool();
+    return m_settings.value(QStringLiteral("nearby.autoAcceptTrusted"), true).toBool();
 }
 
 void Settings::setNearbyAutoAcceptTrusted(bool value)
@@ -1528,7 +1555,7 @@ void Settings::setAwayBackupBeforeWrite(bool value)
 
 bool Settings::awayHotspotFallback() const
 {
-    return m_settings.value(QStringLiteral("away.hotspotFallback"), false).toBool();
+    return m_settings.value(QStringLiteral("away.hotspotFallback"), true).toBool();
 }
 
 void Settings::setAwayHotspotFallback(bool value)
@@ -1573,6 +1600,9 @@ void Settings::setAwayLastPeerId(const QString &value)
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())
+        return;
+    if (!qEnvironmentVariableIsEmpty("TENDER_CONFIG_DIR")
+        || !qEnvironmentVariableIsEmpty("WAG_CONFIG_DIR"))
         return;
     QSettings run(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
                   QSettings::NativeFormat);
@@ -1660,7 +1690,7 @@ void Settings::setFeelVolumeStepPct(int value)
 
 int Settings::feelVolume() const
 {
-    return qBound(0, m_settings.value(QStringLiteral("feel.volume"), 80).toInt(), 100);
+    return qBound(0, m_settings.value(QStringLiteral("feel.volume"), 19).toInt(), 100);
 }
 
 void Settings::setFeelVolume(int value)
@@ -1702,7 +1732,8 @@ void Settings::setFeelSpeed(double value)
 
 QString Settings::feelSortMode() const
 {
-    const QString v = m_settings.value(QStringLiteral("feel.sortMode"), QStringLiteral("name")).toString();
+    const QString v = m_settings.value(QStringLiteral("feel.sortMode"),
+                                       QStringLiteral("time_desc")).toString();
     if (v == QStringLiteral("time_desc") || v == QStringLiteral("time_asc"))
         return v;
     return QStringLiteral("name");
@@ -1727,7 +1758,7 @@ void Settings::setFeelOcrEnabled(bool value)
 
 bool Settings::feelDirectDelete() const
 {
-    return m_settings.value(QStringLiteral("feel.directDelete"), false).toBool();
+    return m_settings.value(QStringLiteral("feel.directDelete"), true).toBool();
 }
 
 void Settings::setFeelDirectDelete(bool value)
@@ -1747,7 +1778,7 @@ void Settings::setFeelShortcuts(const QStringList &entries)
 
 bool Settings::feelTakeover() const
 {
-    return m_settings.value(QStringLiteral("feel.takeover"), false).toBool();
+    return m_settings.value(QStringLiteral("feel.takeover"), true).toBool();
 }
 
 void Settings::setFeelTakeover(bool value)

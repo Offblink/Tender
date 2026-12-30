@@ -1213,42 +1213,10 @@ Window {
                 spacing: 6
 
                 // Preview sidebar toggle (collapsed by default).
-                Rectangle {
+                PreviewToggleButton {
                     id: previewButton
-                    width: previewButtonRow.implicitWidth + 24
-                    height: 36
-                    radius: Expressive.shapeFull
-                    color: File.previewVisible
-                        ? Expressive.withAlpha(App.accentColor, 0.20)
-                        : (previewButtonMouse.containsMouse
-                            ? Expressive.surfaceContainerHigh
-                            : Expressive.surfaceContainerLow)
-
-                    Behavior on color {
-                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-                    }
-
-                    Row {
-                        id: previewButtonRow
-                        anchors.centerIn: parent
-                        spacing: 6
-                        Text {
-                            text: "预览"
-                            color: File.previewVisible
-                                ? Expressive.content : Expressive.contentVariant
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.bodyMedium.size
-                            font.weight: File.previewVisible ? 600 : 500
-                        }
-                    }
-
-                    MouseArea {
-                        id: previewButtonMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: File.setPreviewVisible(!File.previewVisible)
-                    }
+                    checked: File.previewVisible
+                    onToggled: File.setPreviewVisible(!File.previewVisible)
                 }
 
                 // Sort dropdown trigger.
@@ -1395,7 +1363,7 @@ Window {
             Item {
                 id: mainArea
                 anchors.left: divider.right
-                anchors.right: previewDivider.left
+                anchors.right: previewSidebar.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
 
@@ -1748,52 +1716,14 @@ Window {
                 }
             }
 
-            Rectangle {
-                id: previewDivider
-                width: previewPanel.width > 0.5 ? 1 : 0
-                anchors.right: previewPanel.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                color: Expressive.withAlpha(Expressive.outlineVariant, 0.5)
-            }
-
-            Rectangle {
-                id: previewPanel
+            PreviewSidebar {
+                id: previewSidebar
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: File.previewVisible ? 248 : 0
-                color: Expressive.surfaceContainerLow
-                clip: true
-
-                Behavior on width {
-                    enabled: !App.reducedMotion
-                    NumberAnimation {
-                        duration: Expressive.motionExpressiveFastSpatial
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                FilePreviewPane {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 14
-                    anchors.top: parent.top
-                    anchors.topMargin: 14
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 14
-                    width: 220
-                    opacity: File.previewVisible ? 1 : 0
-                    preview: File.preview
-                    mode: "explorer"
-
-                    Behavior on opacity {
-                        enabled: !App.reducedMotion
-                        NumberAnimation {
-                            duration: Expressive.motionExpressiveDefaultEffects
-                            easing.type: Easing.OutCubic
-                        }
-                    }
-                }
+                shown: File.previewVisible
+                preview: File.preview
+                mode: "explorer"
             }
         }
 

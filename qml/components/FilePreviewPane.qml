@@ -2,8 +2,8 @@ import QtQuick
 import Tender
 
 // Shared preview column for the Tender file picker and the Explorer preview
-// sidebar. `mode` selects picker-specific icon/image layouts or `explorer`,
-// which also renders text snippets and self-drawn file glyphs.
+// sidebar. `mode` selects picker-specific icon/image layouts, generic file
+// previews for openFile/saveFile, or `explorer` (text snippets + file glyphs).
 Item {
     id: mp
     property var preview: ({})
@@ -11,15 +11,17 @@ Item {
 
     readonly property bool isIcon: mode === "pickIcon"
     readonly property bool isExplorer: mode === "explorer"
+    readonly property bool isGeneric: mode === "openFile" || mode === "saveFile"
+    readonly property bool detailsMode: isExplorer || isGeneric
     readonly property bool ready: !!(preview && preview.ok === true)
     readonly property string url: preview && preview.url ? preview.url : ""
     readonly property string kind: preview && preview.kind
-        ? preview.kind : (isExplorer ? "other" : "image")
+        ? preview.kind : (detailsMode ? "other" : "image")
     readonly property int frames: preview && preview.frames ? preview.frames : 1
     readonly property bool imageReady: ready && !isIcon
         && (mode === "pickImage" || kind === "image")
     readonly property bool textReady: ready && kind === "text"
-    readonly property bool glyphReady: ready && isExplorer && !imageReady && !textReady
+    readonly property bool glyphReady: ready && detailsMode && !imageReady && !textReady
     readonly property bool multi: !!(preview && preview.multi)
 
     Column {
@@ -29,7 +31,7 @@ Item {
         spacing: 12
 
         Text {
-            text: mp.isIcon ? "图标预览" : (mp.isExplorer ? "预览" : "图片预览")
+            text: mp.isIcon ? "图标预览" : (mp.detailsMode ? "预览" : "图片预览")
             color: Expressive.content
             font.family: Expressive.fontFamily
             font.pixelSize: Expressive.type.labelLarge.size
@@ -221,7 +223,7 @@ Item {
                 if (!mp.preview)
                     return ""
                 var parts = []
-                if (mp.isExplorer && mp.preview.typeName && mp.kind !== "image")
+                if (mp.detailsMode && mp.preview.typeName && mp.kind !== "image")
                     parts.push(mp.preview.typeName)
                 if (mp.preview.width > 0)
                     parts.push(mp.preview.width + " × " + mp.preview.height)
@@ -231,14 +233,14 @@ Item {
                     parts.push(mp.frames + " 帧")
                 if (mp.preview.sizeText)
                     parts.push(mp.preview.sizeText)
-                if (mp.isExplorer && mp.preview.modifiedText)
+                if (mp.detailsMode && mp.preview.modifiedText)
                     parts.push(mp.preview.modifiedText)
                 return parts.join(" · ")
             }
         }
 
         Text {
-            visible: mp.isExplorer && !mp.multi && !!(mp.preview && mp.preview.path)
+            visible: mp.detailsMode && !mp.multi && !!(mp.preview && mp.preview.path)
             width: parent.width
             text: mp.preview && mp.preview.path ? mp.preview.path : ""
             elide: Text.ElideMiddle

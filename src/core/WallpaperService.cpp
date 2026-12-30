@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -117,6 +118,38 @@ QString ownedWallpaperPath(const QString &source, QString *error)
     for (const QFileInfo &entry : stale) {
         if (entry.absoluteFilePath().compare(target, Qt::CaseInsensitive) != 0)
             QFile::remove(entry.absoluteFilePath());
+    }
+    return target;
+}
+
+QString ensureBundledDefaultWallpaper(QString *error)
+{
+    const QString dir = ownedWallpaperDir();
+    if (!QDir().mkpath(dir)) {
+        if (error)
+            *error = QStringLiteral("无法创建默认壁纸目录");
+        return {};
+    }
+    const QString target = QDir(dir).filePath(QStringLiteral("wallpaper.png"));
+    if (QFileInfo::exists(target) && QFileInfo(target).size() > 0)
+        return target;
+    QFile source(QStringLiteral(":/assets/default_wallpaper.png"));
+    if (!source.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = QStringLiteral("无法读取内置默认壁纸");
+        return {};
+    }
+    const QByteArray bytes = source.readAll();
+    if (bytes.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("内置默认壁纸为空");
+        return {};
+    }
+    QSaveFile out(target);
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+        if (error)
+            *error = QStringLiteral("无法写入默认壁纸文件");
+        return {};
     }
     return target;
 }
@@ -713,8 +746,16 @@ void WallpaperService::startFromSettings()
 {
     if (!m_settings || !m_settings->dynActive())
         return;
-    const QString path = m_settings->dynPath();
-    if (path.isEmpty() || !QFileInfo::exists(path)) {
+    QString path = m_settings->dynPath();
+    if (path.isEmpty()) {
+        QString error;
+        path = ensureBundledDefaultWallpaper(&error);
+        if (path.isEmpty()) {
+            m_settings->setDynActive(false);
+            return;
+        }
+    }
+    if (!QFileInfo::exists(path)) {
         m_settings->setDynActive(false);
         return;
     }

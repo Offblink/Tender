@@ -1076,7 +1076,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "reminder", "nearby", "away", "weather", "state", "lock", "usage", "help"]
+                        var defaults = ["clock", "weather", "state", "reminder", "lock", "usage", "nearby", "away", "help"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)

@@ -48,6 +48,8 @@ class FilePickerService : public QObject
     Q_PROPERTY(QString selectedPath READ selectedPath NOTIFY selectionChanged)
     Q_PROPERTY(bool confirmEnabled READ confirmEnabled NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewChanged)
+    Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible
+               NOTIFY previewVisibleChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY selectionChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
@@ -131,6 +133,8 @@ public:
     QStringList selectedPathsOrdered() const;
     bool confirmEnabled() const;
     QVariantMap preview() const { return m_preview; }
+    bool previewVisible() const { return m_previewVisible; }
+    Q_INVOKABLE void setPreviewVisible(bool visible);
     QString statusText() const;
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
@@ -182,6 +186,7 @@ signals:
     void historyChanged();
     void selectionChanged();
     void previewChanged();
+    void previewVisibleChanged();
     void sortChanged();
 
 private:
@@ -219,6 +224,7 @@ private:
     QString m_error;
     QString m_selectedPath;
     QVariantMap m_preview;
+    bool m_previewVisible = false;
     bool m_active = false;
     bool m_multi = false;
     int m_anchorRow = -1;

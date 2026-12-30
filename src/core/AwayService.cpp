@@ -719,7 +719,7 @@ bool AwayService::hotspotFallback() const
     if (m_settings)
         return m_settings->awayHotspotFallback();
     const QSettings ini(Settings::configFile(), QSettings::IniFormat);
-    return ini.value(QStringLiteral("away.hotspotFallback"), false).toBool();
+    return ini.value(QStringLiteral("away.hotspotFallback"), true).toBool();
 }
 
 void AwayService::setHotspotFallback(bool value)
@@ -1090,7 +1090,7 @@ void AwayService::listenWorker()
     const bool hotspotRequested =
         m_settings ? m_settings->awayHotspotFallback()
                    : QSettings(Settings::configFile(), QSettings::IniFormat)
-                         .value(QStringLiteral("away.hotspotFallback"), false)
+                         .value(QStringLiteral("away.hotspotFallback"), true)
                          .toBool();
 
     HotspotController::Backup original;
@@ -1764,7 +1764,7 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
     const bool hostWanted =
         hotspotFallback
         || QSettings(Settings::configFile(), QSettings::IniFormat)
-               .value(QStringLiteral("away.hotspotFallback"), false)
+               .value(QStringLiteral("away.hotspotFallback"), true)
                .toBool();
     HotspotController::Backup original;
     bool originalCaptured = false;

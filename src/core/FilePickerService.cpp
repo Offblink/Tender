@@ -117,6 +117,7 @@ FilePickerService::FilePickerService(Settings *settings, QObject *parent, IconSt
     if (m_settings) {
         m_sortKey = m_settings->fileManagerSortKey();
         m_sortDescending = m_settings->fileManagerSortDescending();
+        m_previewVisible = m_settings->fileManagerPickerPreviewVisible();
     }
     connect(&m_model, &FileListModel::selectionChanged, this, [this]() {
         m_selectedPath = selectedPath();
@@ -373,10 +374,11 @@ bool FilePickerService::canSelect(const QString &mode, const QString &filter,
 
 QVariantMap FilePickerService::buildPreview(const QString &mode, const QString &path)
 {
-    Q_UNUSED(mode);
-    QVariantMap out;
     if (path.isEmpty())
-        return out;
+        return {};
+    if (mode == QStringLiteral("openFile") || mode == QStringLiteral("saveFile"))
+        return FileManagerService::buildFilePreview(path);
+    QVariantMap out;
     out.insert(QStringLiteral("path"), path);
     out.insert(QStringLiteral("url"), QUrl::fromLocalFile(path).toString());
     out.insert(QStringLiteral("name"), QFileInfo(path).fileName());
@@ -799,6 +801,16 @@ void FilePickerService::applyFilterAndSort(QVector<FileEntry> &entries) const
     entries = std::move(kept);
 }
 
+void FilePickerService::setPreviewVisible(bool visible)
+{
+    if (m_previewVisible == visible)
+        return;
+    m_previewVisible = visible;
+    if (m_settings)
+        m_settings->setFileManagerPickerPreviewVisible(visible);
+    emit previewVisibleChanged();
+}
+
 void FilePickerService::updatePreview()
 {
     QVariantMap next;
@@ -806,6 +818,26 @@ void FilePickerService::updatePreview()
         const QString sel = selectedPath();
         if (!sel.isEmpty())
             next = buildPreview(m_mode, sel);
+    } else if (m_mode == QStringLiteral("openFile") || m_mode == QStringLiteral("saveFile")) {
+        const int count = m_model.selectedCount();
+        if (count > 1) {
+            next.insert(QStringLiteral("multi"), true);
+            next.insert(QStringLiteral("count"), count);
+        } else {
+            const QString sel = selectedPath();
+            if (!sel.isEmpty()) {
+                next = buildPreview(m_mode, sel);
+                for (const FileEntry &e : m_model.entries()) {
+                    if (e.path != sel)
+                        continue;
+                    if (!e.typeName.isEmpty())
+                        next.insert(QStringLiteral("typeName"), e.typeName);
+                    if (!e.iconKind.isEmpty())
+                        next.insert(QStringLiteral("iconKind"), e.iconKind);
+                    break;
+                }
+            }
+        }
     }
     if (next == m_preview)
         return;
