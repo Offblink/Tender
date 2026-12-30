@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Tender VERSION 0.2.0 LANGUAGES CXX)
+project(Tender VERSION 0.2.1 LANGUAGES CXX)
 enable_language(RC)
 
 set(CMAKE_CXX_STANDARD 20)

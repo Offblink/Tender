@@ -764,7 +764,7 @@ QVariantList collectOverflowItems(bool *ok, QString *error)
 
 QVariantMap probe(bool includeOverflow, bool *ok, QString *error)
 {
-    const QString tenderVersion = QStringLiteral("0.2.0");
+    const QString tenderVersion = QCoreApplication::applicationVersion();
     const QString build = FolderAssociation::windowsBuildString();
     const QVariantList resident = collectResidentItems();
     QVariantList overflow;

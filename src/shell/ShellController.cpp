@@ -847,7 +847,7 @@ QString ShellController::fileSearchStatus() const
 
 QString ShellController::version() const
 {
-    return QStringLiteral("0.2.0");
+    return QCoreApplication::applicationVersion();
 }
 
 QString ShellController::qtVersion() const
