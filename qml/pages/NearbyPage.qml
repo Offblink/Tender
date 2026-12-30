@@ -308,8 +308,7 @@ Rectangle {
                                         width: parent.width
                                         elide: Text.ElideRight
                                         text: "ID " + (modelData.deviceId || "—")
-                                              + (modelData.state === "listening" ? " · 正在接收" : " · 空闲")
-                                              + (modelData.trusted ? " · 已信任" : " · 未信任")
+                                              + (modelData.state === "listening" ? " · 正在接收" : " · 可发送")
                                         color: Expressive.contentVariantLight
                                         font.family: "Cascadia Mono"
                                         font.pixelSize: Expressive.type.caption.size
@@ -323,7 +322,8 @@ Rectangle {
                                     enabled: Nearby.enabled && !Nearby.busy
                                     onClicked: Nearby.setSendTarget(modelData.deviceId,
                                                                     modelData.name && modelData.name.length > 0
-                                                                    ? modelData.name : modelData.deviceId)
+                                                                    ? modelData.name : modelData.deviceId,
+                                                                    modelData.address || "")
                                 }
                             }
                         }
@@ -343,7 +343,7 @@ Rectangle {
                         visible: Nearby.trustedPeers.length === 0
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "还没有信任设备。首次与陌生设备传输时会显示 6 位配对码，双方确认一致后自动记住。"
+                        text: "还没有记录。向附近设备发送过一次后会自动出现在这里。"
                         color: Expressive.contentVariantLight
                     }
                     Repeater {
@@ -372,7 +372,7 @@ Rectangle {
                                     Text {
                                         width: parent.width
                                         elide: Text.ElideRight
-                                        text: "ID " + modelData.deviceId + " · 指纹 " + modelData.fingerprint
+                                        text: "ID " + modelData.deviceId
                                         color: Expressive.contentVariantLight
                                         font.family: "Cascadia Mono"
                                         font.pixelSize: Expressive.type.caption.size
@@ -488,7 +488,7 @@ Rectangle {
                                     return "与 " + Nearby.peerName + " 连接中 · " + Nearby.statusText
                                 return Nearby.statusText
                             }
-                            return "点击「接收文件」后 Tender 会临时开启移动热点并监听，等待附近设备发送文件。"
+                            return "收到附近设备的发送请求时会自动开启热点并接收，无需手动点击；也可以在这里手动进入等待。"
                         }
                         color: Expressive.contentVariantLight
                     }
@@ -651,7 +651,7 @@ Rectangle {
                             if (sending) {
                                 if (Nearby.state === "discovering")
                                     return Nearby.sendTargetId.length > 0
-                                           ? "正在搜索目标设备（对方需点击「接收文件」）…"
+                                           ? Nearby.statusText.length > 0 ? Nearby.statusText : "正在通知目标设备自动开启接收…"
                                            : "正在扫描附近接收端…"
                                 if (Nearby.state === "joining")
                                     return "正在加入接收端热点（会暂时断开当前 Wi-Fi）…"
@@ -661,7 +661,7 @@ Rectangle {
                                     return "与 " + Nearby.peerName + " 传输中 · " + Nearby.statusText
                                 return Nearby.statusText
                             }
-                            return "先在上方选中附近或已信任设备，再选择文件发送。发送端会自动加入接收端热点，完成后恢复原 Wi-Fi。"
+                            return "先在上方选中附近或已信任设备，再选择文件直接发送。对方会自动开启接收，无需对方操作或确认码；完成后恢复原 Wi-Fi。"
                         }
                         color: Expressive.contentVariantLight
                     }
@@ -821,7 +821,7 @@ Rectangle {
                 role: "caption"
                 width: col.width
                 wrapMode: Text.Wrap
-                text: "提示：首次作为接收端时 Tender 会请求管理员权限，自动为 Windows 防火墙添加入站规则（TCP 47654 · 仅本地子网）；否则对方会连接超时。传输使用热点直连，不经过互联网，并通过 6 位配对码与端到端加密校验。"
+                text: "提示：在「附近设备」里选中目标后直接点发送，对方会自动开启热点并接收，无需对方手动接受，也无需配对码。首次作为接收端时 Tender 会请求管理员权限添加 Windows 防火墙入站规则（TCP 47654 · 仅本地子网）。传输使用热点直连与端到端加密。"
                 color: Expressive.muted
             }
         }
@@ -837,161 +837,4 @@ Rectangle {
         anchors.rightMargin: 24
     }
 
-    // ---------- SAS confirmation overlay ----------
-    Item {
-        anchors.fill: parent
-        visible: Nearby.sasPending
-        z: 900
-
-        Rectangle {
-            anchors.fill: parent
-            color: Expressive.withAlpha(Expressive.contentLight, 0.45)
-        }
-
-        Rectangle {
-            width: 460
-            height: sasCol.implicitHeight + 48
-            anchors.centerIn: parent
-            radius: Expressive.shapeXl
-            color: Expressive.surfaceContainerHighLight
-
-            Column {
-                id: sasCol
-                x: 24
-                y: 24
-                width: parent.width - 48
-                spacing: 12
-
-                TenderText {
-                    role: "subtitle"
-                    width: parent.width
-                    text: "核对配对码"
-                    color: Expressive.contentLight
-                }
-                TenderText {
-                    role: "bodyMedium"
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: "请确认对端设备「" + (Nearby.peerName.length > 0 ? Nearby.peerName : "未知设备") + "」屏幕上显示同样的 6 位数字。不一致说明可能有人在中间冒充，请拒绝。"
-                    color: Expressive.contentVariantLight
-                }
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    text: Nearby.sasCode.length === 6
-                          ? Nearby.sasCode.substring(0, 3) + " " + Nearby.sasCode.substring(3)
-                          : Nearby.sasCode
-                    color: Expressive.contentLight
-                    font.family: "Cascadia Mono"
-                    font.pixelSize: 44
-                    font.weight: 600
-                    font.letterSpacing: 2
-                }
-                Row {
-                    anchors.right: parent.right
-                    spacing: 8
-                    Button {
-                        text: "不一致，拒绝"
-                        buttonRole: 2
-                        onClicked: Nearby.confirmSas(false)
-                    }
-                    Button {
-                        text: "一致，继续"
-                        buttonRole: 1
-                        onClicked: Nearby.confirmSas(true)
-                    }
-                }
-            }
-        }
-    }
-
-    // ---------- Offer confirmation overlay ----------
-    Item {
-        anchors.fill: parent
-        visible: Nearby.offerPending
-        z: 900
-
-        Rectangle {
-            anchors.fill: parent
-            color: Expressive.withAlpha(Expressive.contentLight, 0.45)
-        }
-
-        Rectangle {
-            width: 520
-            height: Math.min(flick.height - 120, offerCol.implicitHeight + 48)
-            anchors.centerIn: parent
-            radius: Expressive.shapeXl
-            color: Expressive.surfaceContainerHighLight
-
-            Column {
-                id: offerCol
-                x: 24
-                y: 24
-                width: parent.width - 48
-                spacing: 12
-
-                TenderText {
-                    role: "subtitle"
-                    width: parent.width
-                    text: "接收文件请求"
-                    color: Expressive.contentLight
-                }
-                TenderText {
-                    role: "bodyMedium"
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: (Nearby.peerName.length > 0 ? "来自 " + Nearby.peerName + "：" : "来自附近设备：") + Nearby.offerSummary
-                    color: Expressive.contentVariantLight
-                }
-                Rectangle {
-                    width: parent.width
-                    height: Math.min(220, offerFilesCol.implicitHeight + 16)
-                    radius: Expressive.shapeLg
-                    color: Expressive.surfaceContainerLowLight
-                    clip: true
-                    Column {
-                        id: offerFilesCol
-                        x: 12
-                        y: 8
-                        width: parent.width - 24
-                        spacing: 4
-                        Repeater {
-                            model: Nearby.offerFiles
-                            delegate: Row {
-                                width: offerFilesCol.width
-                                spacing: 8
-                                TenderText {
-                                    role: "bodyMedium"
-                                    width: parent.width - offerSizeText.width - 8
-                                    elide: Text.ElideMiddle
-                                    text: modelData.name
-                                    color: Expressive.contentLight
-                                }
-                                TenderText {
-                                    role: "caption"
-                                    id: offerSizeText
-                                    text: page.formatBytes(modelData.size)
-                                    color: Expressive.contentVariantLight
-                                }
-                            }
-                        }
-                    }
-                }
-                Row {
-                    anchors.right: parent.right
-                    spacing: 8
-                    Button {
-                        text: "拒绝"
-                        buttonRole: 2
-                        onClicked: Nearby.respondOffer(false)
-                    }
-                    Button {
-                        text: "接受"
-                        buttonRole: 1
-                        onClicked: Nearby.respondOffer(true)
-                    }
-                }
-            }
-        }
-    }
 }

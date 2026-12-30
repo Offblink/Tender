@@ -101,6 +101,24 @@ bool ensureInboundFirewallRule()
     return firewallRulePresent();
 }
 
+bool parseBleAddress(const QString &text, quint64 *out)
+{
+    const QStringList parts = text.trimmed().split(QLatin1Char(':'));
+    if (parts.size() != 6)
+        return false;
+    quint64 value = 0;
+    for (const QString &part : parts) {
+        bool ok = false;
+        const uint byte = part.toUInt(&ok, 16);
+        if (!ok || byte > 0xFF)
+            return false;
+        value = (value << 8) | byte;
+    }
+    if (out)
+        *out = value;
+    return true;
+}
+
 bool writeJsonFile(const QString &path, const QJsonObject &object)
 {
     if (path.isEmpty())
@@ -357,22 +375,27 @@ void NearbyTransferService::startSendQueue()
     startSend(files);
 }
 
-void NearbyTransferService::setSendTarget(const QString &deviceId, const QString &name)
+void NearbyTransferService::setSendTarget(const QString &deviceId, const QString &name,
+                                          const QString &address)
 {
     const QString trimmed = deviceId.trimmed();
-    if (m_sendTargetId == trimmed && m_sendTargetName == name)
+    if (m_sendTargetId == trimmed && m_sendTargetName == name
+        && m_sendTargetAddress == address)
         return;
     m_sendTargetId = trimmed;
     m_sendTargetName = name;
+    m_sendTargetAddress = address;
     emit targetChanged();
 }
 
 void NearbyTransferService::clearSendTarget()
 {
-    if (m_sendTargetId.isEmpty() && m_sendTargetName.isEmpty())
+    if (m_sendTargetId.isEmpty() && m_sendTargetName.isEmpty()
+        && m_sendTargetAddress.isEmpty())
         return;
     m_sendTargetId.clear();
     m_sendTargetName.clear();
+    m_sendTargetAddress.clear();
     emit targetChanged();
 }
 
@@ -779,6 +802,7 @@ void NearbyTransferService::startSend(const QStringList &files)
     const bool bleEnabled = m_settings->nearbyBleRendezvous();
     const bool autoTrust = m_settings->nearbyAutoAcceptTrusted();
     const QString targetDeviceId = m_sendTargetId;
+    const QString targetAddress = m_sendTargetAddress;
     resetSessionUi();
     m_role = QStringLiteral("send");
     m_state = QStringLiteral("discovering");
@@ -800,8 +824,8 @@ void NearbyTransferService::startSend(const QStringList &files)
     m_cancel.store(false);
     m_active.store(true);
     emit activeChanged();
-    m_worker = std::thread([this, files, bleEnabled, autoTrust, targetDeviceId]() {
-        sendWorker(files, bleEnabled, autoTrust, targetDeviceId);
+    m_worker = std::thread([this, files, bleEnabled, autoTrust, targetDeviceId, targetAddress]() {
+        sendWorker(files, bleEnabled, autoTrust, targetDeviceId, targetAddress);
     });
 }
 
@@ -879,10 +903,8 @@ void NearbyTransferService::stopPresence()
     if (m_presenceThread.joinable())
         m_presenceThread.join();
     if (m_presenceActive.exchange(false)) {
-        if (m_bleActive) {
-            m_bleActive = false;
-            emit stateChanged();
-        }
+        m_bleActive = false;
+        emit stateChanged();
     }
 }
 
@@ -906,6 +928,7 @@ void NearbyTransferService::syncPresence()
     const QString localDeviceId = m_store.deviceId();
     m_presenceCancel.store(false);
     m_presenceActive.store(true);
+    emit stateChanged();
     m_presenceThread = std::thread([this, localName, localDeviceId]() {
         presenceWorker(localName, localDeviceId);
     });
@@ -925,6 +948,7 @@ void NearbyTransferService::presenceWorker(QString localName, QString deviceId)
 
     bool bleOk = false;
     bool scanOk = false;
+    bool autoReceiveRequested = false;
     struct MetaEntry {
         qint64 at = 0;
         QJsonObject object;
@@ -982,6 +1006,13 @@ void NearbyTransferService::presenceWorker(QString localName, QString deviceId)
             list.append(map);
         }
         postDevices(list);
+        // 对端发送端在开始传输前会向本机 BLE 特征写入 "SEND"：无需用户点接收，
+        // 直接切到接收模式（起热点+监听），实现「选目标即发送」。
+        const QByteArray written = ble.lastWritten();
+        if (!written.isEmpty() && written.contains("SEND")) {
+            autoReceiveRequested = true;
+            break;
+        }
         for (int waited = 0; waited < 1500 && !m_presenceCancel.load(); waited += 100)
             Sleep(100);
     }
@@ -989,11 +1020,16 @@ void NearbyTransferService::presenceWorker(QString localName, QString deviceId)
         ble.stop();
     if (scanOk)
         scanner.stop();
-    QMetaObject::invokeMethod(this, [this]() {
+    QMetaObject::invokeMethod(this, [this, autoReceiveRequested]() {
         m_presenceActive.store(false);
         if (m_bleActive) {
             m_bleActive = false;
             emit stateChanged();
+        }
+        if (autoReceiveRequested && m_settings && m_settings->nearbyEnabled() && !isLocked()
+            && !m_active.load() && !m_hotspotInUse.load()
+            && !(m_hotspotBusyChecker && m_hotspotBusyChecker())) {
+            startReceive(QString());
         }
     }, Qt::QueuedConnection);
 }
@@ -1001,6 +1037,8 @@ void NearbyTransferService::presenceWorker(QString localName, QString deviceId)
 void NearbyTransferService::receiveWorker(QString dir, const QString &localName, bool autoAccept,
                                          int listenSeconds, bool bleEnabled, bool autoAcceptTrusted)
 {
+    Q_UNUSED(autoAccept);
+    Q_UNUSED(autoAcceptTrusted);
     ApartmentScope apartment;
     const bool firewallReady = ensureInboundFirewallRule();
     m_hotspotInUse.store(true);
@@ -1156,9 +1194,8 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
                 m_peerName = name;
                 emit stateChanged();
             }, Qt::QueuedConnection);
+            // 无配对码/无确认：检测到设备即可发送，接收端直接放行并静默记住对端。
             bool ok = true;
-            if (!autoAccept && !(trusted && autoAcceptTrusted))
-                ok = waitForDecision(1, sas, NearbyOffer());
             if (ok && !deviceId.isEmpty() && !identityPub.isEmpty()) {
                 bool changed = false;
                 {
@@ -1193,11 +1230,8 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
                 emit transfersChanged();
                 emit stateChanged();
             }, Qt::QueuedConnection);
-            if (autoAccept)
-                return true;
-            if (offer.peerTrusted && autoAcceptTrusted)
-                return true;
-            return waitForDecision(2, QString(), offer);
+            // 无接受弹层：发送端选中目标后直接发送，接收端自动接收。
+            return true;
         };
         callbacks.onProgress = [&](quint32 fileId, const QString &name, quint64 done,
                                    quint64 total, int, int) {
@@ -1245,10 +1279,11 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
 }
 
 void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool autoAcceptTrusted,
-                                       const QString &targetDeviceId)
+                                       const QString &targetDeviceId, const QString &targetAddress)
 {
     Q_UNUSED(autoAcceptTrusted);
     const QString targetId = targetDeviceId.trimmed();
+    QString targetAddr = targetAddress.trimmed();
     ApartmentScope apartment;
     const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
     bool wifiSwitched = false;
@@ -1299,11 +1334,45 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
     }
     postState(QStringLiteral("discovering"), QStringLiteral("正在扫描附近接收端…"));
 
+    // 选目标直接发送：先向目标设备的 BLE 特征写入 "SEND"，对端 presence 会
+    // 自动切到接收模式（起热点+监听），无需对端手动点「接收文件」。
+    if (!targetId.isEmpty()) {
+        if (targetAddr.isEmpty() && bleRunning) {
+            QElapsedTimer findTimer;
+            findTimer.start();
+            while (!m_cancel.load() && targetAddr.isEmpty() && findTimer.elapsed() < 5000) {
+                const QVector<NearbyBleDevice> bleDevs = bleScanner.devices();
+                for (const NearbyBleDevice &device : bleDevs) {
+                    QByteArray info;
+                    if (!nearbyBleReadInfo(device.address, &info, nullptr))
+                        continue;
+                    const QJsonDocument doc = QJsonDocument::fromJson(info);
+                    if (doc.isObject()
+                        && doc.object().value(QStringLiteral("deviceId")).toString() == targetId) {
+                        targetAddr = device.addressString;
+                        break;
+                    }
+                }
+                if (targetAddr.isEmpty())
+                    Sleep(200);
+            }
+        }
+        quint64 addrValue = 0;
+        if (parseBleAddress(targetAddr, &addrValue)) {
+            postState(QStringLiteral("discovering"), QStringLiteral("正在通知目标设备自动接收…"));
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                if (nearbyBleWrite(addrValue, QByteArrayLiteral("SEND"), nullptr))
+                    break;
+                Sleep(400);
+            }
+        }
+    }
+
     NearbyWifiNetwork chosen;
     bool found = false;
     QElapsedTimer scanTimer;
     scanTimer.start();
-    const int scanLimitMs = 30000;
+    const int scanLimitMs = targetId.isEmpty() ? 30000 : 45000;
     while (!m_cancel.load() && scanTimer.elapsed() < scanLimitMs) {
         const QVector<NearbyWifiNetwork> networks = NearbyDiscovery::scanTenderNetworks(1800);
         const QVector<NearbyBleDevice> bleDevs =
@@ -1412,11 +1481,11 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
         if (m_cancel.load())
             postState(QStringLiteral("idle"), QStringLiteral("已停止"));
         else if (!targetId.isEmpty())
-            postState(QStringLiteral("error"), QStringLiteral("目标设备未在接收"),
-                      QStringLiteral("所选设备当前未点击「接收文件」，或不在附近"));
+            postState(QStringLiteral("error"), QStringLiteral("目标设备未响应"),
+                      QStringLiteral("请确认对方 Tender 正在运行并已启用附近传输"));
         else
-            postState(QStringLiteral("error"), QStringLiteral("未发现附近接收端"),
-                      QStringLiteral("请确认对方已点击「接收文件」，且两台电脑相距不远"));
+            postState(QStringLiteral("error"), QStringLiteral("未发现附近设备"),
+                      QStringLiteral("请先在「信任设备」列表中选中附近设备作为发送目标"));
         return;
     }
 
@@ -1452,9 +1521,8 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
             m_peerName = name;
             emit stateChanged();
         }, Qt::QueuedConnection);
+        // 无配对码/无确认：直接放行，静默记住对端。
         bool ok = true;
-        if (!trusted)
-            ok = waitForDecision(1, sas, NearbyOffer());
         if (ok && !deviceId.isEmpty() && !identityPub.isEmpty()) {
             bool changed = false;
             {
@@ -1791,11 +1859,89 @@ NearbyTransferService::CliResult NearbyTransferService::runSendCli(const QString
     bool found = false;
     const QString want = device.trimmed();
     const bool wantAuto = want.isEmpty() || want.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0;
+    // --nearby-device 传设备 ID 时：先 BLE 找到目标设备、写 "SEND" 唤醒其自动进入接收，
+    // 再用它 BLE 信息里的 token 匹配热点（与 GUI 发送端同一套一条龙逻辑）。
+    // 注意：CLI 主线程被 main.cpp 初始化为 STA（CoInitializeEx 单线程套间），WinRT
+    // GATT 的阻塞 .get() 在 STA 上会死等；BLE 流程必须放独立 MTA 线程执行。
+    QString wantToken;
+    if (!wantAuto && want.size() == 12 && !want.startsWith(QStringLiteral("Tender-"))) {
+        std::thread bleThread([&wantToken, want]() {
+            ApartmentScope apartment;
+            NearbyBleScanner bleScanner;
+            if (!bleScanner.start(nullptr)) {
+                qWarning("nearby-send: BLE scanner start failed");
+                return;
+            }
+            QElapsedTimer bleTimer;
+            bleTimer.start();
+            QString matchedAddr;
+            while (bleTimer.elapsed() < 20000 && matchedAddr.isEmpty()) {
+                const QVector<NearbyBleDevice> devs = bleScanner.devices();
+                for (const NearbyBleDevice &d : devs) {
+                    QByteArray info;
+                    if (!nearbyBleReadInfo(d.address, &info, nullptr))
+                        continue;
+                    const QJsonDocument doc = QJsonDocument::fromJson(info);
+                    if (!doc.isObject())
+                        continue;
+                    if (doc.object().value(QStringLiteral("deviceId")).toString() == want) {
+                        matchedAddr = d.addressString;
+                        break;
+                    }
+                }
+                if (matchedAddr.isEmpty())
+                    Sleep(200);
+            }
+            if (matchedAddr.isEmpty()) {
+                qWarning("nearby-send: BLE device not found for id=%s", qPrintable(want));
+                bleScanner.stop();
+                return;
+            }
+            quint64 addrValue = 0;
+            if (parseBleAddress(matchedAddr, &addrValue)) {
+                for (int attempt = 0; attempt < 3; ++attempt) {
+                    const bool written =
+                        nearbyBleWrite(addrValue, QByteArrayLiteral("SEND"), nullptr);
+                    qWarning("nearby-send: write SEND attempt=%d ok=%d", attempt, int(written));
+                    if (written)
+                        break;
+                    Sleep(400);
+                }
+            }
+            // 对端收到 SEND 后会起热点并用 listening 载荷（含 token）重新广播。
+            QElapsedTimer listenTimer;
+            listenTimer.start();
+            while (listenTimer.elapsed() < 25000 && wantToken.isEmpty()) {
+                const QVector<NearbyBleDevice> devs = bleScanner.devices();
+                for (const NearbyBleDevice &d : devs) {
+                    QByteArray info;
+                    if (!nearbyBleReadInfo(d.address, &info, nullptr))
+                        continue;
+                    const QJsonDocument doc = QJsonDocument::fromJson(info);
+                    if (!doc.isObject())
+                        continue;
+                    const QJsonObject obj = doc.object();
+                    if (obj.value(QStringLiteral("deviceId")).toString() == want) {
+                        const QString token = obj.value(QStringLiteral("token")).toString();
+                        if (!token.isEmpty()) {
+                            wantToken = token;
+                            break;
+                        }
+                    }
+                }
+                if (wantToken.isEmpty())
+                    Sleep(250);
+            }
+            bleScanner.stop();
+        });
+        bleThread.join();
+    }
     while (scanTimer.elapsed() < scanLimitMs) {
         const QVector<NearbyWifiNetwork> networks = NearbyDiscovery::scanTenderNetworks(1800);
         for (const NearbyWifiNetwork &network : networks) {
             const QString token = NearbyProtocol::tokenFromSsid(network.ssid);
             if (wantAuto || network.ssid == want || token == want
+                || (!wantToken.isEmpty() && token == wantToken)
                 || network.ssid.endsWith(want, Qt::CaseInsensitive)) {
                 chosen = network;
                 found = true;

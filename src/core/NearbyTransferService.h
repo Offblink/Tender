@@ -121,7 +121,8 @@ public:
     Q_INVOKABLE void removeSendFile(const QString &path);
     Q_INVOKABLE void clearSendFiles();
     Q_INVOKABLE void startSendQueue();
-    Q_INVOKABLE void setSendTarget(const QString &deviceId, const QString &name = QString());
+    Q_INVOKABLE void setSendTarget(const QString &deviceId, const QString &name = QString(),
+                                   const QString &address = QString());
     Q_INVOKABLE void clearSendTarget();
     Q_INVOKABLE void forgetPeer(const QString &deviceId);
     Q_INVOKABLE void clearError();
@@ -158,7 +159,7 @@ private:
     void receiveWorker(QString dir, const QString &localName, bool autoAccept, int listenSeconds,
                        bool bleEnabled, bool autoAcceptTrusted);
     void sendWorker(QStringList files, bool bleEnabled, bool autoAcceptTrusted,
-                    const QString &targetDeviceId);
+                    const QString &targetDeviceId, const QString &targetAddress);
     void presenceWorker(QString localName, QString deviceId);
     void syncPresence();
     void stopPresence();
@@ -209,6 +210,7 @@ private:
     QVariantList m_pendingSendFiles;
     QString m_sendTargetId;
     QString m_sendTargetName;
+    QString m_sendTargetAddress;
     bool m_wifiRestored = true;
     bool m_bleActive = false;
 };
