@@ -26,7 +26,7 @@ Rectangle {
         { id: "files", title: "文件与媒体", subtitle: "文件管理器接管与 Feel 媒体关联", group: "设置", icon: "folder" },
         { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子、铜雀与附近传输", group: "扩展", icon: "\uE71B" },
         { id: "away", title: "离开一下", subtitle: "Away 模型 API、接收目录与安全选项", group: "扩展", icon: "\uE724" },
-        { id: "about", title: "关于", subtitle: "版本与许可信息", group: "其他", icon: "\uE946" }
+        { id: "about", title: "关于", subtitle: "版本、更新与许可信息", group: "其他", icon: "\uE946" }
     ]
 
     readonly property var searchEntries: [
@@ -106,6 +106,8 @@ Rectangle {
         { section: "away", key: "awayPeers", title: "Away 已信任设备管理", detail: "配对或忘记已信任设备", keywords: "离开一下 Away 已信任 设备 配对 peers" },
         { section: "away", key: "awayClear", title: "清空 Away 对话记录", detail: "清空所有离开一下对话记录", keywords: "离开一下 Away 清空 对话 记录 clear history" },
 
+        { section: "about", key: "updateAutoCheck", title: "自动检查更新", detail: "启动后每天自动检查一次 GitHub 发布", keywords: "更新 自动检查 升级 update auto check github" },
+        { section: "about", key: "updateCheck", title: "检查更新", detail: "手动检查并一键下载安装新版本", keywords: "更新 升级 新版本 update upgrade release" },
         { section: "about", key: "about", title: "关于 Tender", detail: "版本与许可信息", keywords: "关于 版本 许可 license version about" }
     ]
 

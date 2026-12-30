@@ -21,6 +21,7 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 - **媒体查看器 · Feel**：内置图片 / 音频 / 视频查看与播放（Media Foundation），支持媒体库卡片网格、文件夹与面包屑、筛选 / 搜索 / 收藏 / 重命名 / 选择模式 / 移动 / 回收站删除、视频首帧缩略图缓存、悬停进度预览、长按变速、图片旋转持久化与 OCR；设置 → 媒体查看器可接管常见图片 / 视频 / 音频默认打开（写 Win11 UserChoiceLatest 哈希并备份，关闭或退出恢复原关联）。
 - **附近传输**：设置 → 附近传输开启后，从开始屏卡片通过临时热点 + BLE / 局域网发现收发文件，支持断点续传，结束后自动恢复原热点与 Wi-Fi；设置页只放开关，配对 / 信任设备 / 进度在页内管理。
 - **离开一下（Away）**：开始屏卡片启用后，已信任设备可在你离开时发送请求，由本地 OpenAI 兼容 LLM Agent 调用文件工具（移动 / 复制 / 重命名 / 删除 / 搜索等）；默认写前备份、删除进回收站并记录审计日志，返回一句话摘要；API 可填本地端点完全离线。
+- **应用内更新**：设置 → 关于 → 更新 支持自动检查（启动后每天一次，`update.autoCheck`）与手动「检查更新」；发现新版本后可一键下载 GitHub 发布包的 Windows 压缩包、解压并原地替换当前程序目录后自动重启，配置与数据保留在 `%APPDATA%\Tender`。
 - **自定义光标 / 放大镜**：设置 → 鼠标可启用 16 状态 Glass/Neon 自绘光标（SetSystemCursor，崩溃标记与一键恢复 Windows 光标）；按住 Ctrl 约 220 ms 临时放大光标附近（30fps，可调倍率 / 尺寸 / 偏移）。
 - **待机（屏保）**：闲置达到设定时间（默认 180 秒）或按 Win+Shift+L / 托盘菜单进入纯黑待机画面，只显示时间、日期与唤醒提示；移动鼠标、点击或按任意键立即唤醒。待机中达到闲置锁屏时间时不会自行退出或亮屏：锁屏在黑屏背后待命，唤醒后直接显示锁屏。全屏应用、录屏 / 截屏遮罩、铜雀锁定与离开一下活动期间自动跳过；启动时关闭旧式 Windows 黑屏屏保，退出时恢复。
 - **闲置锁屏**：设置主 PIN 后，无操作默认 10 分钟（可在铜雀页面调整或关闭），或按 Win+Shift+P / 托盘「锁定屏幕」立即进入全屏锁屏：先显示安静的封面页（清晰固定插画背景 + 大时钟日期 + 头像与名字；上滑时背景随进度渐进变模糊），点击、上滑、滚轮上滚、方向上键或按其他任意键（含空格、回车）才展开解锁面板（头像 + 玻璃卡片）；展开后立即像应用锁一样自动开始可用的人脸 / 指纹识别（封面页本身不会开启摄像头或指纹传感器，直接键入 PIN 也不启动；点击识别图标或按空格键可重新开始；输 PIN 自动取消生物识别），按 Esc、下滑、滚轮下滚或方向下键回到封面页并停止识别；支持主 PIN、主人脸与 Windows Hello 指纹解锁；待机中继续无操作会在黑屏背后进入锁屏待命（待机不退出、屏幕不亮），唤醒时直接显示锁屏；锁屏界面无操作达到待机时间后同样进入待机，唤醒回到锁屏。锁屏期间隐藏 Tender 自身窗口并拦截 Win 组合键、Alt+Tab、Alt+Esc、Alt+F4、Ctrl+Esc。自绘锁屏不是 Windows 安全锁屏：Ctrl+Alt+Del 可打开系统安全界面。
@@ -87,6 +88,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `--voice-transcribe <wav> [--voice-probe-out <file>]` / `--voice-start` | 离线语音转写 / 启动 Win+H 语音输入（需已下载语音模型） |
 | `--battery-probe <file>` / `--battery-simulate <percent>` / `--restore-battery-notification` | 低电量状态探针 / 模拟电量 / 恢复系统电池通知 |
 | `--nearby-probe <file>` / `--away-probe <file>` | 输出附近传输 / 离开一下状态 JSON 后退出 |
+| `--update-probe <file>` | 检查 GitHub 最新发布并写出更新状态 JSON 后退出（0 成功，1 失败） |
 | `--show-notification-center` | 启动时显示 Win+N 通知历史面板 |
 | `--show-clipboard` / `--clipboard-capture` / `--clipboard-probe <file>` | 显示剪贴板历史面板 / 把当前系统剪贴板收进历史（探针）/ 输出剪贴板历史 JSON（探针） |
 | `--notification-probe <file>` / `--status-probe <file>` / `--weather-probe <file>` / `--usage-probe <file>` | 写出通知 / 系统状态 / 天气 / 使用时长 JSON 后退出 |
@@ -130,6 +132,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `weather.city` | 自动定位 | 手动指定城市名或 9 位城市代码 |
 | `run.history` / `run.last` | 自动记录 | 运行框历史（最多 20 条）/ 上次输入 |
 | `motion.reduced` | `false` | 减少动效 |
+| `update.autoCheck` | `true` | 启动后每天自动检查 GitHub 发布更新 |
 
 ## 截图
 

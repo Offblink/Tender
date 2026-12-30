@@ -20,6 +20,7 @@
 #include "core/MagnifierService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
+#include "core/UpdateService.h"
 #include "core/FeelService.h"
 #include "core/ClipboardService.h"
 #include "core/FileManagerService.h"
@@ -250,6 +251,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    m_update = new UpdateService(m_settings, this);
+    connect(m_update, &UpdateService::restartRequested, this, &ShellController::requestQuit);
     m_feel = new FeelService(m_settings, this);
     connect(m_feel, &FeelService::pickerRequested, this,
             [this](const QString &mode, const QString &filter, const QString &startDir,
@@ -399,7 +402,9 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_picker, &FilePickerService::cancelled, this,
             [this]() { handlePickerResult(false, QString()); });
     connect(m_transfer, &FileTransferService::unlockRequested, this,
-            [this](const QString &path, const QString &hint) { openUnlockForPath(path, hint); });
+            [this](const QString &path, const QString &hint, const QString &dest) {
+                openUnlockForPath(path, hint, dest);
+            });
     connect(m_transfer, &FileTransferService::windowRequested, this, [this]() {
         // Minimized means "keep working in the background": never steal focus
         // or restore the window; the taskbar title updates via tasksChanged.
@@ -1531,8 +1536,11 @@ void ShellController::handleSecondInstance(const QString &command)
     if (command.startsWith(QStringLiteral("unlock:"))) {
         const int nl = command.indexOf(QLatin1Char('\n'));
         const QString hint = nl >= 0 ? command.mid(7, nl - 7).trimmed() : QString();
-        const QString path = nl >= 0 ? command.mid(nl + 1).trimmed() : QString();
-        openUnlockForPath(path, hint);
+        const QString rest = nl >= 0 ? command.mid(nl + 1) : QString();
+        const int nl2 = rest.indexOf(QLatin1Char('\n'));
+        const QString path = (nl2 >= 0 ? rest.left(nl2) : rest).trimmed();
+        const QString dest = nl2 >= 0 ? rest.mid(nl2 + 1).trimmed() : QString();
+        openUnlockForPath(path, hint, dest);
         return;
     }
     if (command.contains(QStringLiteral("settings")))

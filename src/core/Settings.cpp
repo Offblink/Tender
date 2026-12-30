@@ -1597,6 +1597,19 @@ void Settings::setAwayLastPeerId(const QString &value)
     emit awayChanged();
 }
 
+bool Settings::updateAutoCheck() const
+{
+    return m_settings.value(QStringLiteral("update.autoCheck"), true).toBool();
+}
+
+void Settings::setUpdateAutoCheck(bool value)
+{
+    if (updateAutoCheck() == value)
+        return;
+    m_settings.setValue(QStringLiteral("update.autoCheck"), value);
+    m_settings.sync();
+}
+
 void Settings::writeAutostartRegistry(bool enabled)
 {
     if (!QCoreApplication::instance())

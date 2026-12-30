@@ -32,6 +32,7 @@
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
 #include "core/UnlockService.h"
+#include "core/UpdateService.h"
 #include "core/UsageService.h"
 #include "core/VoiceService.h"
 #include "core/WallpaperService.h"
@@ -421,7 +422,7 @@ int main(int argc, char **argv)
                                      QStringLiteral("Path for --unlock-action"),
                                      QStringLiteral("path"));
     QCommandLineOption unlockDestOpt(QStringLiteral("unlock-dest"),
-                                     QStringLiteral("Destination directory or new name for --unlock-action"),
+                                     QStringLiteral("Destination directory or new name for --unlock-action; move destination for --unlock-context"),
                                      QStringLiteral("dest"));
     QCommandLineOption unlockAllowSystemOpt(QStringLiteral("unlock-allow-system"),
                                             QStringLiteral("Allow deleting under system directories"));
@@ -437,6 +438,17 @@ int main(int argc, char **argv)
     QCommandLineOption unlockLogOpt(QStringLiteral("unlock-log"),
                                     QStringLiteral("Log path for --unlock-schedule"),
                                     QStringLiteral("file"));
+    QCommandLineOption updateApplyOpt(QStringLiteral("update-apply"),
+                                      QStringLiteral("Internal: apply update from this exe's folder to <dir> and restart"),
+                                      QStringLiteral("dir"));
+    QCommandLineOption updateOldPidOpt(QStringLiteral("update-old-pid"),
+                                       QStringLiteral("Internal: wait for this pid to exit before applying"),
+                                       QStringLiteral("pid"));
+    QCommandLineOption updateNoRestartOpt(QStringLiteral("update-no-restart"),
+                                          QStringLiteral("Internal: do not restart Tender after --update-apply"));
+    QCommandLineOption updateProbeOpt(QStringLiteral("update-probe"),
+                                      QStringLiteral("Check GitHub releases and write update status JSON"),
+                                      QStringLiteral("file"));
     QCommandLineOption dynApplyOpt(QStringLiteral("dyn-apply"),
                                    QStringLiteral("Apply a GIF wallpaper, wait, report, and stop"),
                                    QStringLiteral("gif"));
@@ -655,6 +667,7 @@ int main(int argc, char **argv)
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        unlockContextOpt, unlockContextActionOpt,
+                       updateApplyOpt, updateOldPidOpt, updateNoRestartOpt, updateProbeOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
                        dragOverlayProbeOpt, launchProbeOpt,
                        captureWindowListOpt, capturePreviewOpt, capturePreviewFileOpt,
@@ -678,6 +691,21 @@ int main(int argc, char **argv)
                        awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt,
                        awayHotspotOpt});
     parser.process(app);
+
+    if (parser.isSet(updateApplyOpt)) {
+        QString error;
+        const qint64 oldPid = parser.isSet(updateOldPidOpt)
+            ? parser.value(updateOldPidOpt).toLongLong() : 0;
+        const int rc = UpdateService::applyUpdate(QCoreApplication::applicationDirPath(),
+                                                  parser.value(updateApplyOpt), oldPid,
+                                                  parser.isSet(updateNoRestartOpt), &error);
+        if (!error.isEmpty())
+            qWarning("Tender update-apply: %s", qPrintable(error));
+        return rc;
+    }
+
+    if (parser.isSet(updateProbeOpt))
+        return UpdateService::probeToFile(parser.value(updateProbeOpt)) ? 0 : 1;
 
     if (parser.isSet(fingerprintProbeOpt) || parser.isSet(fingerprintVerifyOpt)) {
         const int secs = parser.isSet(fingerprintVerifyOpt)
@@ -1723,8 +1751,10 @@ int main(int argc, char **argv)
                 const QString msg = QStringLiteral("feel-open:") + feelOpenPath + QLatin1Char('\n');
                 probe.write(msg.toUtf8());
             } else if (parser.isSet(unlockContextOpt)) {
-                const QString msg = QStringLiteral("unlock:") + parser.value(unlockContextActionOpt)
+                QString msg = QStringLiteral("unlock:") + parser.value(unlockContextActionOpt)
                     + QLatin1Char('\n') + parser.value(unlockContextOpt) + QLatin1Char('\n');
+                if (parser.isSet(unlockDestOpt))
+                    msg += parser.value(unlockDestOpt) + QLatin1Char('\n');
                 probe.write(msg.toUtf8());
             } else {
                 probe.write("show\n");
@@ -1805,6 +1835,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Voice"), &voice);
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Update"), controller.updateService());
     engine.rootContext()->setContextProperty(QStringLiteral("Feel"), controller.feelService());
     engine.rootContext()->setContextProperty(QStringLiteral("Clipboard"), controller.clipboardService());
     if (NearbyTransferService *nearby = controller.nearbyService()) {
@@ -2075,7 +2106,10 @@ int main(int argc, char **argv)
         }
         if (parser.isSet(unlockContextOpt))
             controller.openUnlockForPath(parser.value(unlockContextOpt),
-                                         parser.value(unlockContextActionOpt));
+                                         parser.value(unlockContextActionOpt),
+                                         parser.isSet(unlockDestOpt)
+                                             ? parser.value(unlockDestOpt)
+                                             : QString());
 
         if (parser.isSet(captureCountdownMsOpt) && controller.captureService())
             controller.captureService()->setCountdownMs(parser.value(captureCountdownMsOpt).toInt());

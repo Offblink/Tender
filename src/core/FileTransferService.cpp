@@ -2326,7 +2326,7 @@ void FileTransferService::onWorkerPrompt(int taskId)
             m_tasks[idx] = t;
         }
         notifyTasksChanged();
-        emit unlockRequested(path, hint);
+        emit unlockRequested(path, hint, target);
     }
 }
 
@@ -2441,11 +2441,11 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
     };
 
     auto askUnlockMaybe = [&](const QString &src, const QString &hint, int code,
-                              int &tries) -> QString {
+                              int &tries, const QString &target) -> QString {
         if (tries >= 2)
             return QStringLiteral("limit");
         ++tries;
-        return ask(QStringLiteral("unlock"), src, QString(), win32Message(code), code, hint);
+        return ask(QStringLiteral("unlock"), src, target, win32Message(code), code, hint);
     };
 
     auto progressProc = [](const COPYFILE2_MESSAGE *msg, PVOID rawCtx) -> COPYFILE2_MESSAGE_ACTION {
@@ -2573,6 +2573,17 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
         }
         bool copied = false;
         int unlockTries = 0;
+        auto finishUnlockedMove = [&]() -> int {
+            exec->bytesDone.store(bytesBase + srcSize);
+            exec->itemsDone.fetch_add(1);
+            if (producedName)
+                *producedName = QFileInfo(target).fileName();
+            return 0;
+        };
+        auto unlockedMoveFinished = [&]() {
+            return attrsOf(src) == INVALID_FILE_ATTRIBUTES
+                && attrsOf(target) != INVALID_FILE_ATTRIBUTES;
+        };
         for (int guard = 0; guard < 24; ++guard) {
             if (exec->cancel.load())
                 return 2;
@@ -2598,14 +2609,14 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                         if (removeExisting(target, &rmErr)) {
                             targetResolved = true;
                         } else if (isBusyError(rmErr) && kind == QStringLiteral("move")) {
-                            const QString u = askUnlockMaybe(src, QStringLiteral("move"), rmErr,
-                                                             unlockTries);
+                            const QString u = askUnlockMaybe(target, QStringLiteral("delete"),
+                                                             rmErr, unlockTries, QString());
                             if (exec->cancel.load())
                                 return 2;
                             if (u == QStringLiteral("retry"))
                                 continue;
                             failItem(src,
-                                     QStringLiteral("文件被占用，需要 Unlock（move）"), rmErr);
+                                     QStringLiteral("文件被占用，需要 Unlock（delete）"), rmErr);
                             return 1;
                         } else {
                             const QString e = ask(
@@ -2682,11 +2693,14 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                     }
                     if (isBusyError(err)) {
                         const QString u = askUnlockMaybe(src, QStringLiteral("move"), err,
-                                                         unlockTries);
+                                                         unlockTries, target);
                         if (exec->cancel.load())
                             return 2;
-                        if (u == QStringLiteral("retry"))
+                        if (u == QStringLiteral("retry")) {
+                            if (unlockedMoveFinished())
+                                return finishUnlockedMove();
                             continue;
+                        }
                         failItem(src, QStringLiteral("文件被占用，需要 Unlock（move）"), err);
                         return 1;
                     }
@@ -2715,10 +2729,12 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                     }
                     if (isBusyError(err)) {
                         const QString u = askUnlockMaybe(src, QStringLiteral("move"), err,
-                                                         unlockTries);
+                                                         unlockTries, target);
                         if (exec->cancel.load())
                             return 2;
                         if (u == QStringLiteral("retry")) {
+                            if (unlockedMoveFinished())
+                                return finishUnlockedMove();
                             targetResolved = false;
                             continue;
                         }
@@ -2753,12 +2769,16 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             if (exec->cancel.load() || derr == ERROR_REQUEST_ABORTED)
                 return 2;
             if (isBusyError(derr)) {
-                const QString u = askUnlockMaybe(src, QStringLiteral("move"), derr, unlockTries);
+                const QString u = askUnlockMaybe(src, QStringLiteral("delete"), derr, unlockTries,
+                                                 QString());
                 if (exec->cancel.load())
                     return 2;
-                if (u == QStringLiteral("retry"))
+                if (u == QStringLiteral("retry")) {
+                    if (unlockedMoveFinished())
+                        return finishUnlockedMove();
                     continue;
-                failItem(src, QStringLiteral("文件被占用，需要 Unlock（move）"), derr);
+                }
+                failItem(src, QStringLiteral("文件被占用，需要 Unlock（delete）"), derr);
                 return 1;
             }
             const QString e = ask(
@@ -2857,7 +2877,8 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
             if (exec->cancel.load() || err == ERROR_REQUEST_ABORTED)
                 return 2;
             if (isBusyError(err)) {
-                const QString u = askUnlockMaybe(src, QStringLiteral("delete"), err, unlockTries);
+                const QString u = askUnlockMaybe(src, QStringLiteral("delete"), err, unlockTries,
+                                                 QString());
                 if (exec->cancel.load())
                     return 2;
                 if (u == QStringLiteral("retry"))
@@ -2920,7 +2941,7 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                         targetResolved = true;
                     } else if (isBusyError(rmErr)) {
                         const QString u = askUnlockMaybe(src, QStringLiteral("rename"), rmErr,
-                                                         unlockTries);
+                                                         unlockTries, QString());
                         if (exec->cancel.load())
                             return 2;
                         if (u == QStringLiteral("retry"))
@@ -2968,11 +2989,20 @@ void FileTransferService::runTaskWorker(int taskId, QVariantMap task,
                     Sleep(80);
                     continue;
                 }
-                const QString u = askUnlockMaybe(src, QStringLiteral("rename"), err, unlockTries);
+                const QString u = askUnlockMaybe(src, QStringLiteral("rename"), err, unlockTries,
+                                                 target);
                 if (exec->cancel.load())
                     return 2;
-                if (u == QStringLiteral("retry"))
+                if (u == QStringLiteral("retry")) {
+                    if (attrsOf(src) == INVALID_FILE_ATTRIBUTES
+                            && attrsOf(target) != INVALID_FILE_ATTRIBUTES) {
+                        exec->itemsDone.fetch_add(1);
+                        exec->bytesDone.store(exec->bytesTotal.load());
+                        produced.append(newName);
+                        return 0;
+                    }
                     continue;
+                }
                 failItem(src, QStringLiteral("文件被占用，需要 Unlock（rename）"), err);
                 return 1;
             }

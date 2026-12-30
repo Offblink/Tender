@@ -23,6 +23,8 @@ class UnlockService : public QObject
     Q_PROPERTY(bool scannedIsDir READ scannedIsDir NOTIFY changed)
     Q_PROPERTY(QString contextPath READ contextPath NOTIFY changed)
     Q_PROPERTY(QString contextActionHint READ contextActionHint NOTIFY changed)
+    Q_PROPERTY(QString contextDest READ contextDest NOTIFY changed)
+    Q_PROPERTY(bool contextDestIsTarget READ contextDestIsTarget NOTIFY changed)
 
 public:
     explicit UnlockService(QObject *parent = nullptr);
@@ -39,20 +41,24 @@ public:
     bool scannedIsDir() const { return m_scannedIsDir; }
     QString contextPath() const { return m_contextPath; }
     QString contextActionHint() const { return m_contextActionHint; }
+    QString contextDest() const { return m_contextDest; }
+    bool contextDestIsTarget() const { return m_contextDestIsTarget; }
 
     Q_INVOKABLE void pickFile();
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void scan(const QString &path);
     Q_INVOKABLE void execute(const QString &action, const QString &path,
-                             const QString &dest, bool allowSystem = false);
+                             const QString &dest, bool allowSystem = false,
+                             bool destIsTarget = false);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearResult();
-    void setContextPath(const QString &path, const QString &actionHint = QString());
+    void setContextPath(const QString &path, const QString &actionHint = QString(),
+                        const QString &dest = QString());
 
     static bool validateName(const QString &name, QString *error = nullptr);
     static QVariantMap scanSync(const QString &path, int timeoutMs = 6000);
     static int runSync(const QString &action, const QString &path, const QString &dest,
-                       bool allowSystem, QString *message);
+                       bool allowSystem, QString *message, bool destIsTarget = false);
     static int runScheduleSync(const QString &manifestPath, const QString &logPath,
                                QString *error);
 
@@ -64,6 +70,8 @@ signals:
 private:
     QString m_contextPath;
     QString m_contextActionHint;
+    QString m_contextDest;
+    bool m_contextDestIsTarget = false;
     bool m_busy = false;
     QString m_status;
     QString m_error;

@@ -46,6 +46,7 @@
 #include "core/AwayAgent.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
+#include "core/UpdateService.h"
 #include "core/UsageService.h"
 #include "core/VoicePunctuation.h"
 #include "core/CaptureModel.h"
@@ -306,6 +307,8 @@ private slots:
     void unlockValidationAndSyncOps();
     void unlockScanFindsChildHandleHolder();
     void unlockScanFindsWorkingDirHolder();
+    void updateVersionAndReleaseParsing();
+    void updateApplyCopiesTreeAndVerifies();
     void transferProgressTotals();
     void transferKeepFinishedRetainsResults();
     void transferLaneClassificationAndReordering();
@@ -3436,6 +3439,32 @@ void TestCore::unlockValidationAndSyncOps()
     QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), renamed, QString(), false, &message), 0);
     QVERIFY(!QFileInfo::exists(renamed));
 
+    const QString movable = QDir::toNativeSeparators(dir.filePath(QStringLiteral("unlock-move.txt")));
+    {
+        QFile f(movable);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("m");
+    }
+    const QString destSub = QDir::toNativeSeparators(dir.filePath(QStringLiteral("unlock-dest")));
+    QVERIFY(QDir().mkpath(destSub));
+    // Explicit target path (the destination the user tried to move to) keeps
+    // the destination file name even when it differs from the source name.
+    const QString explicitTarget =
+        QDir::toNativeSeparators(QDir(destSub).filePath(QStringLiteral("kept name.txt")));
+    QCOMPARE(UnlockService::runSync(QStringLiteral("move"), movable, explicitTarget, false,
+                                    &message, true), 0);
+    QVERIFY(QFileInfo::exists(explicitTarget));
+    QVERIFY(!QFileInfo::exists(movable));
+    // Directory semantics unchanged: destination dir appends the source name.
+    {
+        QFile f(movable);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("m2");
+    }
+    QCOMPARE(UnlockService::runSync(QStringLiteral("move"), movable, destSub, false, &message), 0);
+    QVERIFY(QFileInfo::exists(
+        QDir::toNativeSeparators(QDir(destSub).filePath(QStringLiteral("unlock-move.txt")))));
+
     QCOMPARE(UnlockService::runSync(QStringLiteral("delete"), dir.filePath(QStringLiteral("missing.txt")),
                                     QString(), false, &message), 2);
 }
@@ -5231,6 +5260,8 @@ void TestCore::transferServiceQueueConflictAndUnlock()
         QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == 1, 5000);
         QCOMPARE(unlockSpy.at(0).at(0).toString(), locked);
         QCOMPARE(unlockSpy.at(0).at(1).toString(), QStringLiteral("move"));
+        QCOMPARE(unlockSpy.at(0).at(2).toString(),
+                 QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt"))));
         QVERIFY(svc.conflictInfo().isEmpty());
         // Waiting for Unlock must not pop the transfer window after 1.2s.
         QTest::qWait(1350);
@@ -5267,6 +5298,31 @@ void TestCore::transferServiceQueueConflictAndUnlock()
         QVERIFY(!QFileInfo::exists(locked));
         QVERIFY(QFileInfo::exists(QDir::toNativeSeparators(QDir(destDir).filePath(QStringLiteral("locked.txt")))));
         QTRY_VERIFY_WITH_TIMEOUT(closeSpy.count() >= 3, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
+
+        // Simulate Unlock completing the pending move (the file is already at
+        // the task target): the retried item must finish successfully instead
+        // of failing with "source missing".
+        const QString lockedAgain =
+            QDir::toNativeSeparators(QDir(srcDir).filePath(QStringLiteral("locked-again.txt")));
+        QVERIFY(writeText(lockedAgain, "again"));
+        HANDLE h2 = CreateFileW(lockedAgain.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(h2 != INVALID_HANDLE_VALUE);
+        const int unlockBefore2 = unlockSpy.count();
+        const int finishedBefore = finished.count();
+        svc.enqueueMove({lockedAgain}, destDir);
+        QTRY_VERIFY_WITH_TIMEOUT(unlockSpy.count() == unlockBefore2 + 1, 5000);
+        const QString lockedAgainTarget = QDir::toNativeSeparators(
+            QDir(destDir).filePath(QStringLiteral("locked-again.txt")));
+        QCOMPARE(unlockSpy.at(unlockBefore2).at(2).toString(), lockedAgainTarget);
+        CloseHandle(h2);
+        QVERIFY(MoveFileExW(lockedAgain.toStdWString().c_str(),
+                            lockedAgainTarget.toStdWString().c_str(), 0));
+        svc.handleUnlockResult(lockedAgain, true);
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() == finishedBefore + 1, 5000);
+        QCOMPARE(finished.at(finishedBefore).at(1).toBool(), true);
+        QVERIFY(QFileInfo::exists(lockedAgainTarget));
         QTRY_VERIFY_WITH_TIMEOUT(svc.tasks().isEmpty(), 3000);
         Q_UNUSED(id1);
         Q_UNUSED(id3b);
@@ -14157,6 +14213,102 @@ void TestCore::usageServiceIdlePauseState()
         QVERIFY(!usage.paused());
     }
     qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::updateVersionAndReleaseParsing()
+{
+    auto cmp = [](const QString &a, const QString &b) {
+        return UpdateService::compareVersions(a, b);
+    };
+    QCOMPARE(cmp(QStringLiteral("v0.2.0"), QStringLiteral("0.2.0")), 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.1"), QStringLiteral("0.2.0")) > 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.0"), QStringLiteral("0.2.1")) < 0);
+    QVERIFY(cmp(QStringLiteral("v1.0.0"), QStringLiteral("v0.9.9")) > 0);
+    QVERIFY(cmp(QStringLiteral("0.10.0"), QStringLiteral("0.9.0")) > 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.0-test.1"), QStringLiteral("0.2.0")) < 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.1-test.1"), QStringLiteral("0.2.0")) > 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.0-test.2"), QStringLiteral("v0.2.0-test.1")) > 0);
+    QVERIFY(cmp(QStringLiteral("v0.2.0"), QStringLiteral("v0.2.0-test.1")) > 0);
+
+    const QByteArray json = R"JSON([
+      {"tag_name":"v0.2.0-test.1","name":"t1","draft":false,"prerelease":true,
+       "html_url":"https://example/r/t1","body":"notes t1",
+       "assets":[{"name":"Tender-0.2.0-test.1-win64.zip","browser_download_url":"https://example/a/t1.zip","size":100}]},
+      {"tag_name":"v0.3.0","name":"draft","draft":true,
+       "assets":[{"name":"Tender-v0.3.0-win64.zip","browser_download_url":"https://example/a/draft.zip","size":1}]},
+      {"tag_name":"v0.2.1","name":"stable","draft":false,
+       "html_url":"https://example/r/021","body":"notes 021",
+       "assets":[{"name":"checksums.txt","browser_download_url":"https://example/a/sums.txt","size":10},
+                 {"name":"Tender-0.2.1-win64.zip","browser_download_url":"https://example/a/021.zip","size":200}]}
+    ])JSON";
+    UpdateService::ReleaseInfo info;
+    bool available = false;
+    QString error;
+    QVERIFY(UpdateService::pickRelease(json, QStringLiteral("0.2.0"), &info, &available, &error));
+    QVERIFY(available);
+    QCOMPARE(info.tag, QStringLiteral("v0.2.1"));
+    QCOMPARE(info.assetName, QStringLiteral("Tender-0.2.1-win64.zip"));
+    QCOMPARE(info.assetUrl, QStringLiteral("https://example/a/021.zip"));
+    QCOMPARE(info.assetSize, qint64(200));
+    QCOMPARE(info.notes, QStringLiteral("notes 021"));
+
+    // Current newer than every release: not available, still picks the newest.
+    QVERIFY(UpdateService::pickRelease(json, QStringLiteral("1.0.0"), &info, &available, &error));
+    QVERIFY(!available);
+    QCOMPARE(info.tag, QStringLiteral("v0.2.1"));
+
+    // Prerelease is not offered to a release of the same base version.
+    const QByteArray preOnly = R"JSON([{"tag_name":"v0.2.0-test.2","name":"t2","draft":false,"assets":[{"name":"Tender-0.2.0-test.2-win64.zip","browser_download_url":"https://example/a/t2.zip","size":5}]}])JSON";
+    QVERIFY(UpdateService::pickRelease(preOnly, QStringLiteral("0.2.0"), &info, &available,
+                                       &error));
+    QVERIFY(!available);
+
+    QVERIFY(!UpdateService::pickRelease("not json", QStringLiteral("0.2.0"), &info, &available,
+                                        &error));
+    QVERIFY(!error.isEmpty());
+}
+
+void TestCore::updateApplyCopiesTreeAndVerifies()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkpath(QStringLiteral("src/sub")));
+    QVERIFY(r.mkpath(QStringLiteral("dst")));
+    auto write = [](const QString &path, const QByteArray &data) {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(data);
+        return true;
+    };
+    auto read = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const QString src = QDir::toNativeSeparators(r.filePath(QStringLiteral("src")));
+    const QString dst = QDir::toNativeSeparators(r.filePath(QStringLiteral("dst")));
+    QVERIFY(write(QDir(src).filePath(QStringLiteral("Tender.exe")), "fake-exe-v2"));
+    QVERIFY(write(QDir(src).filePath(QStringLiteral("Qt6Core.dll")), "fake-dll-v2"));
+    QVERIFY(write(QDir(src).filePath(QStringLiteral("sub/data.txt")), "nested"));
+    QVERIFY(write(QDir(dst).filePath(QStringLiteral("Tender.exe")), "fake-exe-v1"));
+    QVERIFY(write(QDir(dst).filePath(QStringLiteral("keep.txt")), "keep"));
+    QString error;
+    QCOMPARE(UpdateService::applyUpdate(src, dst, 0, true, &error), 0);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("Tender.exe"))), QByteArray("fake-exe-v2"));
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("Qt6Core.dll"))), QByteArray("fake-dll-v2"));
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("sub/data.txt"))), QByteArray("nested"));
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
+
+    QVERIFY(r.mkdir(QStringLiteral("empty")));
+    error.clear();
+    QVERIFY(UpdateService::applyUpdate(QDir::toNativeSeparators(r.filePath(QStringLiteral("empty"))),
+                                       dst, 0, true, &error) != 0);
+    QVERIFY(!error.isEmpty());
+    // Source == target is rejected without touching files.
+    QVERIFY(UpdateService::applyUpdate(src, src, 0, true, &error) != 0);
+    QVERIFY(!error.isEmpty());
 }
 
 QTEST_MAIN(TestCore)

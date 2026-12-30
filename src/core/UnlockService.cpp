@@ -1010,12 +1010,12 @@ public:
     Engine(const std::atomic_bool *cancel) : m_cancel(cancel) {}
 
     OpResult run(const Target &target, const QString &action, const QString &argument,
-                 bool allowSystem)
+                 bool allowSystem, bool destIsTarget = false)
     {
         if (action == QStringLiteral("delete"))
             return deleteTarget(target);
         if (action == QStringLiteral("move"))
-            return moveTarget(target, argument);
+            return moveTarget(target, argument, destIsTarget);
         if (action == QStringLiteral("rename"))
             return renameTarget(target, argument);
         return {kBadArguments, QStringLiteral("未知动作")};
@@ -1233,20 +1233,34 @@ private:
         return false;
     }
 
-    OpResult moveTarget(const Target &target, const QString &destDir)
+    OpResult moveTarget(const Target &target, const QString &destArg, bool destIsTarget = false)
     {
-        if (destDir.trimmed().isEmpty())
+        if (destArg.trimmed().isEmpty())
             return {kBadArguments, QStringLiteral("缺少目标目录")};
-        const QFileInfo di(QDir::fromNativeSeparators(destDir.trimmed()));
-        const QString root = QDir::toNativeSeparators(QDir::cleanPath(di.absoluteFilePath()));
-        if (!QFileInfo(root).isDir())
-            return {kBadArguments, QStringLiteral("目标目录不存在: %1").arg(root)};
-        const QString destination = root + QStringLiteral("\\") + target.name;
+        const QString cleaned =
+            QDir::cleanPath(QDir::fromNativeSeparators(destArg.trimmed()));
+        QString destination;
+        if (destIsTarget) {
+            const QFileInfo fi(cleaned);
+            if (fi.fileName().isEmpty())
+                return {kBadArguments, QStringLiteral("缺少目标文件名")};
+            const QString parent = QDir::toNativeSeparators(QDir::cleanPath(fi.absolutePath()));
+            if (!QFileInfo(parent).isDir())
+                return {kBadArguments, QStringLiteral("目标目录不存在: %1").arg(parent)};
+            destination = QDir::toNativeSeparators(QDir::cleanPath(fi.absoluteFilePath()));
+        } else {
+            const QFileInfo di(cleaned);
+            const QString root = QDir::toNativeSeparators(QDir::cleanPath(di.absoluteFilePath()));
+            if (!QFileInfo(root).isDir())
+                return {kBadArguments, QStringLiteral("目标目录不存在: %1").arg(root)};
+            destination = root + QStringLiteral("\\") + target.name;
+        }
         if (samePath(destination, target.fullPath))
             return {kOk, QStringLiteral("源与目标相同，未移动")};
         if (QFileInfo::exists(destination))
             return {kBadArguments, QStringLiteral("目标已存在同名对象: %1").arg(destination)};
-        const bool sameVolume = target.root.compare(root.left(target.root.size()), Qt::CaseInsensitive) == 0;
+        const bool sameVolume =
+            target.root.compare(destination.left(target.root.size()), Qt::CaseInsensitive) == 0;
         if (!sameVolume) {
             return target.isDir ? crossVolumeMoveDir(target, destination)
                                 : crossVolumeMoveFile(target, destination);
@@ -1562,7 +1576,7 @@ QVariantMap UnlockService::scanSync(const QString &path, int timeoutMs)
 }
 
 int UnlockService::runSync(const QString &action, const QString &path, const QString &dest,
-                           bool allowSystem, QString *message)
+                           bool allowSystem, QString *message, bool destIsTarget)
 {
     Target target;
     QString error;
@@ -1578,7 +1592,7 @@ int UnlockService::runSync(const QString &action, const QString &path, const QSt
         return kBadArguments;
     }
     Engine engine(nullptr);
-    const OpResult result = engine.run(target, action, dest, allowSystem);
+    const OpResult result = engine.run(target, action, dest, allowSystem, destIsTarget);
     if (message) *message = result.message;
     return result.code;
 }
@@ -1640,10 +1654,17 @@ UnlockService::UnlockService(QObject *parent)
     removeLegacyUnlockContextMenu();
 }
 
-void UnlockService::setContextPath(const QString &path, const QString &actionHint)
+void UnlockService::setContextPath(const QString &path, const QString &actionHint,
+                                   const QString &dest)
 {
     m_contextPath = path;
     m_contextActionHint = actionHint;
+    m_contextDest = dest.trimmed();
+    const QString normalized = QDir::fromNativeSeparators(m_contextDest);
+    m_contextDestIsTarget = actionHint == QStringLiteral("move") && !m_contextDest.isEmpty()
+        && !QFileInfo(normalized).isDir()
+        && !m_contextDest.endsWith(QLatin1Char('\\'))
+        && !m_contextDest.endsWith(QLatin1Char('/'));
     emit changed();
 }
 
@@ -1709,7 +1730,7 @@ void UnlockService::scan(const QString &path)
 }
 
 void UnlockService::execute(const QString &action, const QString &path, const QString &dest,
-                            bool allowSystem)
+                            bool allowSystem, bool destIsTarget)
 {
     if (m_busy)
         return;
@@ -1720,9 +1741,9 @@ void UnlockService::execute(const QString &action, const QString &path, const QS
     m_lastOk = false;
     m_status = QStringLiteral("正在处理…");
     emit changed();
-    QThread *thread = QThread::create([this, action, path, dest, allowSystem]() {
+    QThread *thread = QThread::create([this, action, path, dest, allowSystem, destIsTarget]() {
         QString message;
-        const int code = runSync(action, path, dest, allowSystem, &message);
+        const int code = runSync(action, path, dest, allowSystem, &message, destIsTarget);
         QMetaObject::invokeMethod(this, [this, code, message, action]() {
             m_busy = false;
             m_lastMessage = message;

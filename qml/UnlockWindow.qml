@@ -14,6 +14,7 @@ Window {
     property string path: ""
     property string hint: ""
     property string dest: ""
+    property bool destIsTarget: false
     property string localError: ""
     property bool allowSystem: false
     property bool scanPending: false
@@ -34,7 +35,8 @@ Window {
     readonly property string actionTitle: hint === "move" ? "强制移动"
         : (hint === "rename" ? "强制重命名"
         : (hint === "delete" ? "强制删除" : "文件解锁"))
-    readonly property string confirmHint: hint === "move" ? "点「移动」选择目标文件夹"
+    readonly property string confirmHint: hint === "move"
+        ? (dest.length > 0 ? ("移动到 " + dest) : "点「移动」选择目标文件夹")
         : (hint === "rename" ? "输入新名称，回车确认" : "点「删除」执行，操作不可恢复")
     readonly property string actionLabel: hint === "move" ? "移动"
         : (hint === "rename" ? "确定" : "删除")
@@ -60,9 +62,11 @@ Window {
         if (Unlock.contextPath.length === 0)
             return
         handledContext = Unlock.contextPath + "|" + Unlock.contextActionHint
+                + "|" + Unlock.contextDest
         path = Unlock.contextPath
         hint = Unlock.contextActionHint
         dest = ""
+        destIsTarget = false
         renameField.text = ""
         localError = ""
         allowSystem = false
@@ -71,6 +75,10 @@ Window {
         resultText = ""
         resultOk = false
         pendingRetry = false
+        if (hint === "move" && Unlock.contextDest.length > 0) {
+            dest = Unlock.contextDest
+            destIsTarget = Unlock.contextDestIsTarget
+        }
         Unlock.clearResult()
         scanPending = true
         Unlock.scan(path)
@@ -101,12 +109,14 @@ Window {
             }
             dest = name
         } else if (hint === "move") {
-            Unlock.pickFolder()
-            return
+            if (dest.length === 0) {
+                Unlock.pickFolder()
+                return
+            }
         }
         Unlock.clearResult()
         executing = true
-        Unlock.execute(hint, path, dest, allowSystem)
+        Unlock.execute(hint, path, dest, allowSystem, destIsTarget)
     }
 
     function closeWindow() {
@@ -179,9 +189,11 @@ Window {
             if (!accepted || path.length === 0)
                 return
             win.dest = path
+            win.destIsTarget = false
             Unlock.clearResult()
             win.executing = true
-            Unlock.execute(win.hint, win.path, win.dest, win.allowSystem)
+            Unlock.execute(win.hint, win.path, win.dest, win.allowSystem,
+                           win.destIsTarget)
         }
     }
 
@@ -191,6 +203,7 @@ Window {
             if (!win.visible)
                 return
             var key = Unlock.contextPath + "|" + Unlock.contextActionHint
+                    + "|" + Unlock.contextDest
             if (Unlock.contextPath.length > 0 && key !== win.handledContext
                     && !win.executing && !win.scanPending) {
                 win.startFromContext()
@@ -202,7 +215,8 @@ Window {
                     win.pendingRetry = false
                     if (win.visible && !win.executing) {
                         win.executing = true
-                        Unlock.execute(win.hint, win.path, win.dest, win.allowSystem)
+                        Unlock.execute(win.hint, win.path, win.dest, win.allowSystem,
+                                       win.destIsTarget)
                     }
                 } else if (win.hint === "rename" && !win.finished && !win.executing) {
                     renameField.forceFocus()

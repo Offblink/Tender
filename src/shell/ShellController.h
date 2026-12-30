@@ -31,6 +31,7 @@ class QPropertyAnimation;
 class QVariantAnimation;
 class QSystemTrayIcon;
 class Settings;
+class UpdateService;
 class AppRegistry;
 class WindowTracker;
 class ClipboardService;
@@ -203,6 +204,7 @@ public:
     MagnifierService *magnifierService() const { return m_magnifier; }
     NearbyTransferService *nearbyService() const { return m_nearby; }
     AwayService *awayService() const { return m_away; }
+    UpdateService *updateService() const { return m_update; }
     FeelService *feelService() const { return m_feel; }
     void requestCapture(bool windowMode);
     void requestCaptureMode(const QString &mode);
@@ -577,7 +579,8 @@ public:
     Q_INVOKABLE void finishPageCoverOut();
     void presentPage();
     void resetPageCover();
-    void openUnlockForPath(const QString &path, const QString &actionHint = QString());
+    void openUnlockForPath(const QString &path, const QString &actionHint = QString(),
+                           const QString &dest = QString());
     Q_INVOKABLE void closeUnlockWindow(bool ok);
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
@@ -775,6 +778,7 @@ private:
     bool m_forceCursorApplyTest = false;
     NearbyTransferService *m_nearby = nullptr;
     AwayService *m_away = nullptr;
+    UpdateService *m_update = nullptr;
     FeelService *m_feel = nullptr;
     ClipboardService *m_clipboard = nullptr;
     QQuickWindow *m_feelWindow = nullptr;

@@ -95,7 +95,7 @@ signals:
     void promptChanged();
     void windowRequested();
     void closeWindowRequested();
-    void unlockRequested(const QString &path, const QString &hint);
+    void unlockRequested(const QString &path, const QString &hint, const QString &dest);
     void transferFinished(const QStringList &selectNames, bool clearCut, bool wasDelete);
     void taskFinished(int id, bool ok, const QStringList &producedNames);
     void taskCompleted(int taskId, bool ok, const QString &kind, const QStringList &sources,

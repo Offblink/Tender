@@ -244,6 +244,10 @@ public:
     QString awayLastPeerId() const;
     void setAwayLastPeerId(const QString &value);
 
+    // Updater
+    bool updateAutoCheck() const;
+    void setUpdateAutoCheck(bool value);
+
     // Media viewer (Feel)
     int feelSeekStepSec() const;
     void setFeelSeekStepSec(int value);

@@ -107,7 +107,8 @@ bool ShellController::lockApp(const QString &appId)
     return true;
 }
 
-void ShellController::openUnlockForPath(const QString &path, const QString &actionHint)
+void ShellController::openUnlockForPath(const QString &path, const QString &actionHint,
+                                        const QString &dest)
 {
     if (!m_unlock || !m_unlockWindow || lockActive())
         return;
@@ -121,7 +122,7 @@ void ShellController::openUnlockForPath(const QString &path, const QString &acti
         hideStart();
     if (m_pageWindow && m_pageWindow->isVisible())
         closePage();
-    m_unlock->setContextPath(path, actionHint);
+    m_unlock->setContextPath(path, actionHint, dest);
     rememberForeground();
     const int w = 520;
     const int h = 472;

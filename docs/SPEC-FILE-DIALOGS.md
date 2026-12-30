@@ -33,7 +33,7 @@
 |---|---|---|---|
 | `openExecutable` | `LockService::pickExecutable()`（当前 QML 未挂）；**打开方式 exe 选择器**（§5） | 仅 `.exe`/`.lnk`（可执行目标） | 单文件路径 |
 | `openFile` | `UnlockService::pickFile()`（当前 QML 未挂） | 全部文件 | 单文件路径 |
-| `pickFolder` | `UnlockService::pickFolder()` ← `UnlockWindow.qml:102`（强制移动目标目录） | 仅目录；导航可进入目录；底部按钮「选择此文件夹」选中**当前目录**（也可点选卡片目录再确认） | 目录路径 |
+| `pickFolder` | `UnlockService::pickFolder()` ← `UnlockWindow.qml`（强制移动目标目录；由移动冲突触发时已自动带入目标路径，仅手动入口/无目标路径时兜底） | 仅目录；导航可进入目录；底部按钮「选择此文件夹」选中**当前目录**（也可点选卡片目录再确认） | 目录路径 |
 | `pickImage` | `WallpaperService::pickGif()` ← `DynSettingsPage.qml:358` | `*.gif *.png *.jpg *.jpeg *.bmp *.tif *.tiff` | 单文件路径 |
 | `pickIcon` | `FileManagerService::chooseCustomIcon()` ← 文件/文件夹右键「更改图标」 | `*.ico` | 单文件路径 |
 | `saveFile`（预留） | 暂无调用点 | 文件名输入框 + 覆盖冲突（复用 §4 冲突 Dialog） | 保存路径 |
@@ -107,7 +107,7 @@
 
 | 冲突类别 | 判定 | 行为 |
 |---|---|---|
-| **占用/权限冲突（move / delete / rename）** | 移动、删除（回收站/永久）、重命名失败且错误为 `ERROR_SHARING_VIOLATION`(32) / `ERROR_LOCK_VIOLATION`(33) / `ERROR_ACCESS_DENIED`(5) / 需管理员且识别为占用/权限（沿用 `UnlockService` 的占用分类） | **不弹通用冲突/错误框**；暂停当前任务并直接打开 `UnlockWindow`，hint 对应操作：`move`（强制移动到…）/ `delete`（强制删除）/ `rename`（强制重命名…）；Unlock 成功执行并关闭后自动重试该任务项；Unlock 取消/失败则该任务标记 failed/skipped，可重试，不影响队列中其它项（由用户决定继续/跳过）。 |
+| **占用/权限冲突（move / delete / rename）** | 移动、删除（回收站/永久）、重命名失败且错误为 `ERROR_SHARING_VIOLATION`(32) / `ERROR_LOCK_VIOLATION`(33) / `ERROR_ACCESS_DENIED`(5) / 需管理员且识别为占用/权限（沿用 `UnlockService` 的占用分类） | **不弹通用冲突/错误框**；暂停当前任务并直接打开 `UnlockWindow`，hint 对应操作：`move`（强制移动；自动带入原操作的目标路径，无需再选文件夹）/ `delete`（强制删除）/ `rename`（强制重命名…）；Unlock 成功执行并关闭后自动重试该任务项；Unlock 取消/失败则该任务标记 failed/skipped，可重试，不影响队列中其它项（由用户决定继续/跳过）。 |
 | **占用/权限冲突（copy）** | 复制失败 | Unlock 不处理复制；Tender 错误 Dialog：重试 / 跳过 / 全部跳过 / 取消 |
 | **名称冲突（目标已存在）** | copy / move 目标同名（`ERROR_FILE_EXISTS`(80) / `ERROR_ALREADY_EXISTS`(183) 或预检查） | Tender **冲突 Dialog**（自绘 `Dialog` 外观）：源名与目标 | 替换（覆盖目标）/ 保留两者（自动 `name (2)` 规则，扩展名保留）/ 跳过 / 全部应用（对本次剩余同名冲突生效）；键盘：Enter 默认「保留两者」？——默认聚焦「跳过」安全项，按钮可 Tab/方向切换；Esc = 取消整个任务（或跳过，实现时定并在 spec 更新） |
 | **删除到回收站/永久删除冲突** | 删除失败为占用/权限 | 直接打开 `UnlockWindow`（hint=`delete`）；成功后自动重试删除并刷新 |
@@ -118,7 +118,8 @@
 
 ### 4.2 流程细节
 
-- Unlock 联动复用现有信号：`FileManagerService::unlockRequested(path, hint)` / `ShellController::openUnlockForPath(path, hint)` / `qml/UnlockWindow.qml`；现有 `UnlockWindow` 的 hint 语义（`move` → 选目标目录 + 强制移动；`delete` → 强制删除/重启删除；`rename` → 新名字 + 强制重命名）保持不变，不另造窗口。
+- Unlock 联动复用现有信号：`FileTransferService::unlockRequested(path, hint, dest)` / `ShellController::openUnlockForPath(path, hint, dest)` / `qml/UnlockWindow.qml`；现有 `UnlockWindow` 的 hint 语义（`move` → 强制移动，冲突触发时自动带入任务目标路径 `dest`（完整目标路径，保留 keep-both 等已解析目标名），手动入口或无目标路径时仍选目标目录；`delete` → 强制删除/重启删除；`rename` → 新名字 + 强制重命名）保持不变，不另造窗口。
+- Unlock 成功后的自动重试：移动/重命名在重试时若源已不存在且目标已存在，即视为 Unlock 已完成该操作并按成功收尾；删除沿用「尝试后源不存在即成功」判定。
 - 自动重试：`UnlockWindow` 执行成功（`Unlock.lastOk` / `closeUnlockWindow`）后，传输队列收到该 path 的解锁完成通知并重试对应项（重新走冲突检测）；若仍失败按矩阵再次处理（避免死循环：同一项连续 Unlock 失败则停下报错）。
 - 批量任务中单个项冲突：队列暂停在该项，其余保持 queued；用户处理/跳过/取消后继续。
 - 冲突/错误 Dialog 样式与文案：中文、简洁、显示源/目标路径（超长中间省略 + 可复制）；不显示英文系统错误码正文（可在详情折叠里显示 code 便于排查）。
