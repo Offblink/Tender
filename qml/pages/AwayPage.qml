@@ -197,6 +197,50 @@ Rectangle {
                 }
             }
 
+            // ---------- Local notice (requester replied without contacting peer) ----------
+            Rectangle {
+                visible: Away.notice.length > 0
+                width: col.width
+                height: noticeRow.implicitHeight + 24
+                radius: Expressive.shapeLg
+                color: Expressive.surfaceContainerHighLight
+                border.width: 1
+                border.color: Expressive.withAlpha(App.accentColor, 0.45)
+
+                Row {
+                    id: noticeRow
+                    x: 16
+                    y: 12
+                    width: parent.width - 32
+                    spacing: 12
+
+                    Column {
+                        width: parent.width - noticeCloseButton.width - 12
+                        spacing: 4
+                        TenderText {
+                            role: "caption"
+                            text: "本地回复（未发送到对端）"
+                            color: Expressive.contentVariantLight
+                            font.weight: 600
+                        }
+                        TenderText {
+                            role: "bodyMedium"
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            text: Away.notice
+                            color: Expressive.contentLight
+                        }
+                    }
+
+                    Button {
+                        id: noticeCloseButton
+                        text: "知道了"
+                        buttonRole: 3
+                        onClicked: Away.clearNotice()
+                    }
+                }
+            }
+
             // ---------- Status ----------
             Rectangle {
                 width: col.width
@@ -298,13 +342,6 @@ Rectangle {
 
                     Row {
                         spacing: 8
-                        Button {
-                            text: "断开 / 急停"
-                            buttonRole: 2
-                            visible: Away.enabled || Away.busy || Away.listening
-                            enabled: Away.enabled || Away.busy || Away.listening
-                            onClicked: Away.stopAndCancel()
-                        }
                         Button {
                             text: "配置 API…"
                             buttonRole: 1

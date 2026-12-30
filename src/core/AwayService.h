@@ -25,6 +25,7 @@ class AwayService : public QObject
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(QString notice READ notice NOTIFY stateChanged)
     Q_PROPERTY(QString apiUrl READ apiUrl WRITE setApiUrl NOTIFY configChanged)
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY configChanged)
     Q_PROPERTY(bool apiConfigured READ apiConfigured NOTIFY configChanged)
@@ -63,6 +64,7 @@ public:
     QString state() const { return m_state; }
     QString statusText() const { return m_status; }
     QString error() const { return m_error; }
+    QString notice() const { return m_notice; }
     QString apiUrl() const;
     void setApiUrl(const QString &value);
     QString model() const;
@@ -94,6 +96,7 @@ public:
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void clearNotice();
     Q_INVOKABLE void testConnection();
     Q_INVOKABLE void markRead();
     Q_INVOKABLE void stopAndCancel();
@@ -152,6 +155,7 @@ private:
     QString m_state = QStringLiteral("idle");
     QString m_status;
     QString m_error;
+    QString m_notice;
     QString m_testStatus;
     QString m_activePeer;
     bool m_hotspotActive = false;

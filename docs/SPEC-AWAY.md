@@ -306,8 +306,8 @@
 - 路由：`PageWindow.qml` 的 `pageSource` 增加 `"away"` → `"pages/AwayPage.qml"`；`main.cpp` `--show-page` 合法性列表加入 `away`；`CMakeLists.txt` 的 `QML_FILES` 加入 `qml/pages/AwayPage.qml`。
 - 页面内容：
   - `PageHeader`：标题「离开一下」，副标题说明本地直连/不跨互联网；
-  - 状态区：开关（与卡片一致，可在此关闭；开启时显示醒目警告条「已信任设备可读写删除本机文件」；断开/急停按钮：关闭开关并取消所有活跃 exchange）；
-  - 请求方区（B 视角）：已信任设备选择（来自 `Nearby.trustedPeers` 或共享 store）、消息输入框（多行；Ctrl+Enter 发送，按钮同语义）、发送后显示 exchange 进度；不可达/未配置 API/对端未开启时给明确中文错误；
+  - 状态区：开关（与卡片一致，可在此关闭；开启时显示醒目警告条「已信任设备可读写删除本机文件」；关闭开关即取消所有活跃 exchange 并断开，不再单独提供「断开 / 急停」按钮）；
+  - 请求方区（B 视角）：已信任设备选择（来自 `Nearby.trustedPeers` 或共享 store）、消息输入框（多行；Ctrl+Enter 发送，按钮同语义）、发送后显示 exchange 进度；不可达/未配置 API/对端未开启时给明确中文错误；请求方助手判断无需联系对端（未调用 `ask_peer`）而直接给出的本地回复，以「本地回复（未发送到对端）」提示卡显示（不写 exchange、不算错误，可点「知道了」关闭）；
   - 会话列表：历史 exchange（peer、时间、状态、summary），点击查看详情；
   - 会话详情/时间线：用户请求 → Agent 进度/工具操作（路径+结果）→ 最终答复；文件传输（方向、文件名、进度、完成/失败、SHA-256 略）；关闭后的 summary 置顶/置底清晰可见；显示「本轮已关闭 · 总结」；
   - 空态/错误态；「清空对话记录」按钮（二次确认；只清 exchange 记录）。

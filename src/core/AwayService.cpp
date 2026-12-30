@@ -890,12 +890,22 @@ void AwayService::clearHistory()
     m_store.clearExchanges();
     m_store.save();
     m_unread = 0;
+    m_notice.clear();
     emit exchangesChanged();
+    emit stateChanged();
 }
 
 void AwayService::clearError()
 {
     m_error.clear();
+    emit stateChanged();
+}
+
+void AwayService::clearNotice()
+{
+    if (m_notice.isEmpty())
+        return;
+    m_notice.clear();
     emit stateChanged();
 }
 
@@ -1356,6 +1366,7 @@ void AwayService::sendRequest(const QString &peerIdOrName, const QString &text)
         m_requestThread.join();
     m_requestCancel.store(false);
     m_error.clear();
+    m_notice.clear();
     m_activePeer = peerIdOrName;
     m_status = QStringLiteral("请求中 · %1").arg(peerIdOrName);
     emit stateChanged();
@@ -1379,6 +1390,10 @@ void AwayService::requestWorker(QString peer, QString text)
                 m_status = ok
                     ? summary
                     : (error.isEmpty() ? QStringLiteral("请求失败") : error);
+                if (ok && !recorded && !summary.trimmed().isEmpty())
+                    m_notice = summary.trimmed();
+                else
+                    m_notice.clear();
                 QString w;
                 m_store.load(&w);
                 if (recorded)
