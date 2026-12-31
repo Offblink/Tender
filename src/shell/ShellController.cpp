@@ -260,7 +260,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
                 openPicker(mode, filter, startDir, requester);
             });
     m_nearby->setHotspotBusyChecker([this]() {
-        return m_away && (m_away->enabled() || m_away->listening() || m_away->hotspotActive());
+        return m_away && (m_away->enabled() || m_away->hotspotActive());
     });
     m_away->setNearbyHotspotBusyChecker(
         [this]() { return m_nearby && m_nearby->hotspotInUse(); });

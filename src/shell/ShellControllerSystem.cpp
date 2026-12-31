@@ -444,7 +444,10 @@ bool ShellController::idleLockSkip()
         return true;
     if (m_capture && m_capture->hasActiveOverlay())
         return true;
-    if (m_away && (m_away->enabled() || m_away->listening()))
+    // The Away receive channel is always on now (messenger mode); only the
+    // courier (away.enabled) or an active hotspot fallback counts as Away
+    // holding the machine, not mere TCP listening.
+    if (m_away && (m_away->enabled() || m_away->hotspotActive()))
         return true;
     if (!inputDesktopIsDefault())
         return true;

@@ -1866,7 +1866,7 @@ int main(int argc, char **argv)
             const bool nearbyBusy =
                 nearby && nearby->busy() && nearby->role() == QStringLiteral("receive");
             const bool awayBusy =
-                away && (away->enabled() || away->listening() || away->hotspotActive());
+                away && (away->enabled() || away->hotspotActive());
             systemStatus.setHotspotExternalBusy(nearbyBusy || awayBusy);
         };
         QObject::connect(nearby, &NearbyTransferService::activeChanged, &systemStatus,
