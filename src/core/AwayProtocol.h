@@ -48,6 +48,7 @@ enum class MessageKind {
     Progress,
     Result,
     Error,
+    Chat,
     Offer,
     Accept,
     Reject,
@@ -290,6 +291,30 @@ struct AwayExchange {
     QVector<AwayMessage> messages;
     QVector<AwayAction> actions;
     QVector<AwayTransfer> transfers;
+    QJsonObject extra;
+};
+
+// ---- Chat sessions (Away as a messenger; courier is optional) -----------
+struct AwayChatMessage {
+    QString id;      // 16-hex; also used as the wire envelope msgId (dedupe key)
+    QString sender;  // "me" | "peer" (local perspective)
+    QString via;     // "human" | "courier"
+    QString text;
+    QString at;
+    QString status;  // "delivered" | "sending" | "failed" (outgoing messages)
+    bool unread = false;
+    QVector<AwayAction> actions;
+    QVector<AwayTransfer> transfers;
+    QJsonObject extra;
+};
+
+struct AwayChatSession {
+    QString id; // 16-hex; shared by both peers
+    QString peerDeviceId;
+    QString peerName;
+    QString createdAt;
+    QString updatedAt;
+    QVector<AwayChatMessage> messages;
     QJsonObject extra;
 };
 

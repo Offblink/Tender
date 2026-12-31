@@ -471,3 +471,21 @@ ctest --preset windows-msvc-release --output-on-failure
 - 开始页卡片接线点多：`Settings.cpp` 两个 normalize 白名单 + `StartScreen.qml` `defaults`/`cardWidth`/卡片块 + `tests/test_core.cpp` 默认顺序断言（Nearby 当时 3 处）；卡片内开关点击区与拖拽/打开页面的 `MouseArea` 冲突要隔离。
 - `QSettings` INI 点字面量；DPAPI 用独立描述串；探针/日志/测试绝不输出 API Key；测试隔离 `TENDER_CONFIG_DIR`。
 - 防乒乓一定要有「双方都故意不停回」的自动化测试；`summary` 生成是关闭 exchange 的一步，不是新一轮对话。
+
+---
+
+## 12. 增补（2026-12-31 晚）：离开一下 = 聊天工具 + 可选信使（2026-12-31 拍板）
+
+- **定位**：离开一下是已信任设备之间的聊天工具（类似 Fungi 好友留言）；`away.enabled` 不再是整块功能的开关，而是**信使（courier）开关**（可选）。无论对方是否开启信使，消息都能收发并被存储。
+- **消息通道常开**：Tender 运行期间自动监听 TCP 47656 / UDP 47657（仅接受已信任设备），不需要 API 配置、不需要用户打开任何开关；`setEnabled` 只切换信使并做校验（锁定/信任设备/API）。
+- **发送 = 人类消息直投**：页 2 底部输入框发送（Ctrl+Enter）；不走 LLM、不需要 API。发送后本地立即写入会话（status `sending`），由后台 chat worker 通过 UDP 发现 + TCP 47656 `chat` 信封（可带文件 offer）投递，收到对端 `ack` 后置 `delivered`；失败置 `failed` 并进入 outbox，每约 8 秒自动重试，不引入中继/服务器（跨网/对方离线时保持未送达）。
+- **数据模型**：`away.json` 新增 `sessions` 数组（`AwayChatSession`: id/peerDeviceId/peerName/createdAt/updatedAt/messages[]；`AwayChatMessage`: id(16-hex，同时是信封 msgId，用于幂等去重)/sender(`me`|`peer`，本地视角)/via(`human`|`courier`)/text/at/status/unread/actions/transfers/extra）。旧 `exchanges` 保留兼容。
+- **协议**：`AwayProtocol::MessageKind::Chat`（"chat"，replyExpected=false、final=false；body: sessionId/sessionCreatedAt/via/text）；`AwaySession::runChatSend` 握手→可选 `sendFiles`→chat→等待 `ack`；`AwaySession::runExecutor` 识别首个 `chat` 信封：暂存 `outcome.chatReceived/chat`、回 `ack`、不调用 request handler。发送端以 msgId 去重（重试同一 msgId），接收端按会话+消息 id 幂等落盘。
+- **信使（可选）**：接收端监听线程落盘一条新的 `via=human` 对端消息后，若 `away.enabled=true` 且 API 配置完整，把任务放入聊天 worker 的 courier 队列；worker 取该会话截至该消息的历史（新会话只有这一条，形成零上下文；已有会话带本会话上文，`AwayAgent::handleChat` 限制最近 20 条/单条 2000 字/总计 12000 字；本地消息=assistant，对端=user），跑同一个工具循环（8 轮/16 次/防重复/墙钟预算不变），回复作为 `via=courier` 的 `sender=me` 消息写回同一会话并经反向 chat 连接投递给对端；文件发送工具在 courier 模式下由 `AwayToolContext::queueSendFiles` 收集，随 courier 回复以 offer/DATA 附带。`via=courier` 消息永不触发对方信使（防乒乓）。打开信使时不补跑旧的未读消息。
+- **未读**：对端消息落盘 `unread=true`；会话详情页打开/停留在该会话时调用 `markSessionRead(sessionId)`（`onSessionsChanged` 也会补标），页 1/主页按会话 `unreadCount` 亮红点；`Away.unread` 为未读消息总数。
+- **UI（三级）**：
+  - 主页：状态卡（右上是「信使」开关，关闭时仍显示「仅聊天 · 可接收消息」）+ 信任设备列表（未读红点/N 条新消息/会话数/最近消息预览）。
+  - 页 1（某设备）：顶部工具栏左侧「会话」、右侧**「新建会话」**（主按钮，非底部）+「清空该设备会话」（只清该设备 sessions + 旧 exchanges）；会话列表按 updatedAt 倒序；页 1 没有输入框。
+  - 页 2（会话）：消息气泡流（我/我的信使在右，对方/对方信使在左；显示时间、我方的发送中/已送达/未送达将自动重试；信使消息附操作与文件传输）；**唯一输入框在页 2 底部**。点击「新建会话」进入空草稿页（selectedSessionId 为空），首条消息发送时由 `Away.sendMessage(peerId, "", text)` 创建会话并返回新 id；已有会话继续发送传当前 sessionId；发送后留在页 2。Esc/返回逐级后退，切页沿用双 Loader 160ms bellEase 滑动转场。
+- **服务接口**：`sessions` QVariantList 属性 + `sessionsChanged` 信号；`sendMessage(peerDeviceId, sessionId, text) -> QString`、`markSessionRead(sessionId)`、`clearSessionsForPeer(peerId)`；`clearHistory()` 同时清 exchanges 与 sessions；`away.json` 跨线程读改写统一经 `awayFileMutex()`；`AwayService` 私有的 chat worker 线程负责 courier 队列与 outbox 重试。
+- **测试**：`tests/test_core.cpp::awayChatLoopback`（握手 + chat 信封 + 附件 offer/DATA + ack + handler 不被调用）。

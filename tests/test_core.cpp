@@ -352,6 +352,7 @@ private slots:
     void awaySessionLoopbackTransfer();
     void awaySessionUntrustedAndResume();
     void awaySessionExpectedPeerRateLimitAndReject();
+    void awayChatLoopback();
     void awayToolsPathAndReadWrite();
     void awayToolsMoveCopyRenameDelete();
     void awayToolsSearchAndErrors();
@@ -10245,6 +10246,114 @@ QStringList awayTenderPartFiles(const QString &dir)
 }
 
 } // namespace
+
+void TestCore::awayChatLoopback()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = dir.path();
+    const QString cfgExecutor = QDir(base).filePath(QStringLiteral("cfg-executor"));
+    const QString cfgRequester = QDir(base).filePath(QStringLiteral("cfg-requester"));
+    NearbyStore storeExecutor(cfgExecutor);
+    NearbyStore storeRequester(cfgRequester);
+    QVERIFY(storeExecutor.load());
+    QVERIFY(storeRequester.load());
+    QVERIFY(storeExecutor.trustPeer(storeRequester.deviceId(), QStringLiteral("PC-B"),
+                                    storeRequester.publicKeyBlob()));
+    QVERIFY(storeRequester.trustPeer(storeExecutor.deviceId(), QStringLiteral("PC-A"),
+                                     storeExecutor.publicKeyBlob()));
+    const QString executorDir = QDir(base).filePath(QStringLiteral("recv-executor"));
+    const QString requesterDir = QDir(base).filePath(QStringLiteral("recv-requester"));
+    QVERIFY(QDir().mkpath(executorDir));
+    QVERIFY(QDir().mkpath(requesterDir));
+    const QString attachSrc = QDir(base).filePath(QStringLiteral("hello.txt"));
+    QVERIFY(writeTestFile(attachSrc, "chat-attach"));
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool ready = false;
+    quint16 port = 0;
+    bool executorRan = false;
+    int handlerCalls = 0;
+    AwayListenOutcome listenOutcome;
+    std::thread server([&]() {
+        QTcpServer srv;
+        if (!srv.listen(QHostAddress::LocalHost, 0)) {
+            std::lock_guard<std::mutex> lock(mutex);
+            ready = true;
+            cv.notify_all();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            port = srv.serverPort();
+            ready = true;
+        }
+        cv.notify_all();
+        if (!srv.waitForNewConnection(10000))
+            return;
+        QTcpSocket *sock = srv.nextPendingConnection();
+        if (!sock)
+            return;
+        AwaySessionOptions options;
+        options.receiveDir = executorDir;
+        options.autoAcceptFiles = true;
+        options.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+        AwaySession session(storeExecutor, options);
+        AwayRequestHandler handler = [&](const AwayProtocol::Envelope &,
+                                         AwaySession &) -> AwayHandlerReply {
+            ++handlerCalls;
+            AwayHandlerReply reply;
+            reply.reply = QStringLiteral("unexpected");
+            return reply;
+        };
+        executorRan = session.runExecutor(sock, handler, &listenOutcome);
+        delete sock;
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&]() { return ready; });
+    }
+    QVERIFY(port != 0);
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    QVERIFY(socket.waitForConnected(5000));
+
+    AwayChatPacket packet;
+    packet.sessionId = AwayProtocol::generateId();
+    packet.messageId = AwayProtocol::generateId();
+    packet.sessionCreatedAt = QStringLiteral("2026-12-31T00:00:00Z");
+    packet.via = QStringLiteral("human");
+    packet.text = QStringLiteral("请把 hello.txt 发给我");
+    AwaySessionOptions requesterOptions;
+    requesterOptions.receiveDir = requesterDir;
+    requesterOptions.autoAcceptFiles = true;
+    requesterOptions.overallDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+    AwaySession requester(storeRequester, requesterOptions);
+    AwayChatPacket sent;
+    QString sendError;
+    QVERIFY2(requester.runChatSend(&socket, packet, QStringList{attachSrc}, &sent, &sendError),
+             qPrintable(sendError));
+    QCOMPARE(sent.messageId, packet.messageId);
+    QCOMPARE(sent.transfers.size(), 1);
+    socket.disconnectFromHost();
+    server.join();
+
+    QVERIFY2(executorRan, qPrintable(listenOutcome.error));
+    QCOMPARE(handlerCalls, 0);
+    QVERIFY(listenOutcome.chatReceived);
+    QCOMPARE(listenOutcome.chat.sessionId, packet.sessionId);
+    QCOMPARE(listenOutcome.chat.messageId, packet.messageId);
+    QCOMPARE(listenOutcome.chat.sessionCreatedAt, packet.sessionCreatedAt);
+    QCOMPARE(listenOutcome.chat.via, QStringLiteral("human"));
+    QCOMPARE(listenOutcome.chat.text, packet.text);
+    QCOMPARE(listenOutcome.chat.peerDeviceId, storeRequester.deviceId());
+    QCOMPARE(listenOutcome.chat.transfers.size(), 1);
+    const QString receivedPath = QDir(executorDir).filePath(QStringLiteral("hello.txt"));
+    QFile received(receivedPath);
+    QVERIFY(received.open(QIODevice::ReadOnly));
+    QCOMPARE(received.readAll(), QByteArray("chat-attach"));
+}
 
 void TestCore::awaySessionLoopbackTransfer()
 {

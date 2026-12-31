@@ -74,6 +74,13 @@ public:
                                           const AwayAgentConfig &config,
                                           AwaySession *session = nullptr);
 
+    /// Courier chat turn: `history` is the whole session up to and including
+    /// the incoming human message to answer (local perspective: sender "me"
+    /// maps to assistant, "peer" to user). New sessions simply pass one item.
+    static AwayHandlerReply handleChat(const QVector<AwayProtocol::AwayChatMessage> &history,
+                                       const AwayToolContext &context,
+                                       const AwayAgentConfig &config);
+
     static QString summarize(const AwayProtocol::AwayExchange &exchange,
                              const AwayAgentConfig &config, bool *usedLlm = nullptr);
 

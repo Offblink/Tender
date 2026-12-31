@@ -28,7 +28,7 @@ Column {
             role: "caption"
             width: parent.width
             wrapMode: Text.Wrap
-            text: "设备链路只走局域网 / 热点直连，不跨互联网；模型请求会发往下面填写的 API 端点（可填本地端点完全离线）。开启后已信任设备可读写、删除本机文件；默认写前备份、删除进回收站并记录审计。开关、请求与完整对话在开始页「离开一下」卡片和「离开一下」页面中。"
+            text: "设备链路只走局域网 / 热点直连，不跨互联网。消息接收在 Tender 运行期间始终开启（仅限已信任设备），聊天不需要 API。下面的 API 只供「信使」使用：开启信使后，收到的消息由模型自动处理并回复，可读写、删除本机文件（默认写前备份、删除进回收站并记录审计）；模型请求会发往这里填写的 API 端点（可填本地端点完全离线）。开关、对话在开始页「离开一下」卡片和「离开一下」页面中。"
             color: Expressive.contentVariantLight
         }
 
@@ -202,13 +202,13 @@ Column {
                 objectName: "awayClear"
                 text: "清空对话记录"
                 buttonRole: 2
-                enabled: Away.exchanges.length > 0
+                enabled: (Away.sessions || []).length > 0
                 onClicked: root.awayClearRequested()
             }
             TenderText {
                 role: "caption"
                 anchors.verticalCenter: parent.verticalCenter
-                text: "共 " + Away.exchanges.length + " 条 · 不影响审计与备份"
+                text: "共 " + (Away.sessions || []).length + " 个会话 · 不影响审计与备份"
                 color: Expressive.contentVariantLight
             }
         }

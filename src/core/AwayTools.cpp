@@ -1621,9 +1621,30 @@ ToolOutcome toolSendFiles(const QJsonObject &args, const AwayToolContext &ctx)
         resolved.push_back(path);
         totalSize += fileSizeOf(path);
     }
+    if (!ctx.session && ctx.queueSendFiles) {
+        const QString queueError = ctx.queueSendFiles(resolved);
+        if (!queueError.isEmpty())
+            return errorOutcome(QStringLiteral("send_failed"), queueError);
+        ToolOutcome out;
+        out.path = resolved.join(QStringLiteral("; "));
+        out.bytes = qint64(qMin<quint64>(totalSize, quint64(std::numeric_limits<qint64>::max())));
+        out.json = makeOk();
+        out.json.insert(QStringLiteral("queued"), true);
+        out.json.insert(QStringLiteral("count"), resolved.size());
+        QJsonArray files;
+        for (const QString &path : resolved) {
+            QJsonObject item;
+            item.insert(QStringLiteral("name"), QFileInfo(path).fileName());
+            item.insert(QStringLiteral("path"), path);
+            item.insert(QStringLiteral("size"), double(fileSizeOf(path)));
+            files.append(item);
+        }
+        out.json.insert(QStringLiteral("files"), files);
+        return out;
+    }
     if (!ctx.session)
         return errorOutcome(QStringLiteral("no_session"),
-                            QStringLiteral("当前不在 exchange 会话中，无法发送文件"));
+                            QStringLiteral("当前不在会话连接中，无法发送文件"));
 
     QVector<AwayFileTransferResult> results;
     QString error;

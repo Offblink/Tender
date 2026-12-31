@@ -62,6 +62,19 @@ struct AwayFileTransferResult {
     QString error;
 };
 
+/// One chat message carried by a `chat` envelope (Away messenger).
+struct AwayChatPacket {
+    QString sessionId;
+    QString messageId;
+    QString sessionCreatedAt;
+    QString via; // "human" | "courier"
+    QString text;
+    QString peerDeviceId;
+    QString peerName;
+    QVector<AwayProtocol::AwayTransfer> transfers;
+    QVector<AwayFileTransferResult> fileResults;
+};
+
 struct AwayHandlerReply {
     bool ok = true;
     QString reply;
@@ -117,6 +130,8 @@ struct AwayListenOutcome {
     QString errorCode;
     AwayRequestOutcome request;
     int handledCount = 0;
+    bool chatReceived = false;
+    AwayChatPacket chat;
 };
 
 /// One authenticated Away TCP session (one connection, one exchange).
@@ -142,9 +157,16 @@ public:
 
     /// Executor (A) side: handshake (trusted auto-confirm), receive optional
     /// pre-request offers, one request, run `handler`, send one terminal
-    /// result/error.
+    /// result/error. Also accepts one `chat` envelope: stores it in
+    /// `outcome->chat`, ACKs it and returns without invoking `handler`.
     bool runExecutor(QTcpSocket *socket, const AwayRequestHandler &handler,
                      AwayListenOutcome *outcome);
+
+    /// Messenger send: handshake, optional attached files, one `chat`
+    /// envelope (msgId = packet.messageId) and wait for the peer's `ack`.
+    bool runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
+                     const QStringList &attachFiles, AwayChatPacket *sentOut,
+                     QString *error = nullptr);
 
     /// Available while handling a request (executor/requester tools).
     bool sendProgress(const QString &text, QString *error = nullptr);

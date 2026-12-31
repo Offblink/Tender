@@ -36,19 +36,19 @@ Window {
     function awayStatusText() {
         if (Away.error.length > 0 && !Away.busy)
             return Away.error
-        if (!Away.apiConfigured)
-            return "未配置 API · 去设置"
         if ((Away.trustedPeers || []).length === 0)
             return "需要先配对信任设备"
         if (Away.busy || Away.activePeer.length > 0)
             return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
         if (!Away.enabled)
-            return "已关闭 · 点击查看对话"
+            return "仅聊天（信使关闭）· 点击查看对话"
+        if (!Away.apiConfigured)
+            return "信使未配置 API · 去设置"
         if (Away.listening)
             return (Away.hotspotActive && Away.hotspotSsid.length > 0)
-                    ? "已开启 · 热点 " + Away.hotspotSsid
-                    : "已开启 · 等待已信任设备"
-        return Away.statusText.length > 0 ? Away.statusText : "已开启"
+                    ? "信使已开启 · 热点 " + Away.hotspotSsid
+                    : "信使已开启 · 等待消息"
+        return Away.statusText.length > 0 ? Away.statusText : "正在启动消息接收…"
     }
 
     function requestAwayToggle(enable) {
@@ -65,8 +65,8 @@ Window {
             App.openPage("nearby")
             return
         }
-        awayEnableDialog.show("开启离开一下？",
-            "开启后，已信任设备可以通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。可随时在卡片或「离开一下」页面中关闭。",
+        awayEnableDialog.show("开启信使？",
+            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时在卡片或「离开一下」页面中关闭。",
             "开启", "取消")
     }
 

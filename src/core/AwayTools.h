@@ -17,6 +17,10 @@ struct AwayToolContext {
     QString peer;
     bool backupBeforeWrite = true;
     AwaySession *session = nullptr; // required for send_files
+    /// Courier chat mode: send_files resolves paths now and queues them to be
+    /// attached to the courier reply message. Returns an error string (empty
+    /// = success). Used only when `session` is null.
+    std::function<QString(const QStringList &resolvedPaths)> queueSendFiles;
     /// Requester-only ask_peer bridge: sends one request to a trusted peer and
     /// returns the result JSON (empty on executor where ask_peer is forbidden).
     std::function<QJsonObject(const QString &peer, const QString &text)> askPeer;

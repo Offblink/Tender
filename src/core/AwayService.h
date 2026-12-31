@@ -13,7 +13,10 @@
 #include <QVariantList>
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 /// GUI-thread facade for Tender "Away" mode plus headless CLI entry points
@@ -40,6 +43,7 @@ class AwayService : public QObject
     Q_PROPERTY(QString receiveDir READ receiveDir WRITE setReceiveDir NOTIFY configChanged)
     Q_PROPERTY(QString lastPeerId READ lastPeerId WRITE setLastPeerId NOTIFY configChanged)
     Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
+    Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY exchangesChanged)
     Q_PROPERTY(int unread READ unread NOTIFY exchangesChanged)
@@ -85,6 +89,7 @@ public:
     QString lastPeerId() const;
     void setLastPeerId(const QString &value);
     QVariantList trustedPeers() const;
+    QVariantList sessions() const;
     QVariantList exchanges() const;
     QString lastSummary() const;
     int unread() const { return m_unread; }
@@ -97,6 +102,12 @@ public:
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void clearHistoryForPeer(const QString &peerDeviceId);
     Q_INVOKABLE void markExchangeRead(const QString &exchangeId);
+    /// Messenger send. `sessionId` empty starts a new session (returns its
+    /// new id); an existing id appends to that session. Delivery is async.
+    Q_INVOKABLE QString sendMessage(const QString &peerDeviceId, const QString &sessionId,
+                                    const QString &text);
+    Q_INVOKABLE void markSessionRead(const QString &sessionId);
+    Q_INVOKABLE void clearSessionsForPeer(const QString &peerDeviceId);
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
@@ -131,13 +142,31 @@ signals:
     void stateChanged();
     void configChanged();
     void peersChanged();
+    void sessionsChanged();
     void exchangesChanged();
 
 private:
+    struct CourierTask {
+        QString sessionId;
+        QString messageId;
+        QString peerDeviceId;
+        QString peerName;
+        QString text;
+    };
+
     void persistEnabled(bool value);
     void startListening();
     void stopListening();
     void listenWorker();
+    void startChatWorker();
+    void stopChatWorker();
+    void chatWorker();
+    void notifyChatWorker();
+    void enqueueCourier(const CourierTask &task);
+    void runCourierTask(const CourierTask &task);
+    bool processPendingOutbox();
+    bool deliverOutgoingMessage(const QString &sessionId, const QString &messageId);
+    void emitChatUpdated();
     void requestWorker(QString peer, QString text);
     void postState(const QString &state, const QString &status, const QString &error = QString());
     void reloadStores();
@@ -150,6 +179,12 @@ private:
     std::thread m_listenThread;
     std::thread m_requestThread;
     std::thread m_testThread;
+    std::thread m_chatThread;
+    std::mutex m_chatMutex;
+    std::condition_variable m_chatCv;
+    std::deque<CourierTask> m_courierQueue;
+    bool m_chatWake = false;
+    std::atomic<bool> m_chatStop{false};
     std::atomic<bool> m_listenStop{false};
     std::atomic<bool> m_listenActive{false};
     std::atomic<bool> m_requestBusy{false};

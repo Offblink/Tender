@@ -25,6 +25,8 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkProxy>
 #include <QSettings>
 #include <QStandardPaths>
@@ -33,6 +35,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <mutex>
 
@@ -80,6 +83,46 @@ QString isoNowUtc()
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 }
 
+/// Serializes read-modify-write of away.json across GUI, listener, courier
+/// and outbox threads (sessions + legacy exchanges live in the same file).
+QMutex &awayFileMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+int chatUnreadCount(const AwayStore &store)
+{
+    int count = 0;
+    for (const AwayChatSession &session : store.sessions()) {
+        for (const AwayChatMessage &message : session.messages) {
+            if (message.unread)
+                ++count;
+        }
+    }
+    return count;
+}
+
+const AwayChatMessage *findMessage(const AwayChatSession &session, const QString &id)
+{
+    for (const AwayChatMessage &message : session.messages) {
+        if (message.id == id)
+            return &message;
+    }
+    return nullptr;
+}
+
+AwayChatMessage *findMutableMessage(AwayChatSession *session, const QString &id)
+{
+    if (!session)
+        return nullptr;
+    for (AwayChatMessage &message : session->messages) {
+        if (message.id == id)
+            return &message;
+    }
+    return nullptr;
+}
+
 /// Scans for `Tender-*` networks until one is found or the deadline passes.
 QVector<NearbyWifiNetwork> scanAwayHotspotNetworks(qint64 deadlineMs,
                                                    const std::atomic<bool> *cancel,
@@ -108,6 +151,134 @@ QVector<NearbyWifiNetwork> scanAwayHotspotNetworks(qint64 deadlineMs,
                   return a.signal > b.signal;
               });
     return out;
+}
+
+/// Delivers one chat message (optionally with attached files) to a trusted
+/// peer: LAN UDP discovery first, then Tender-* hotspot fallback. Blocking;
+/// run from the chat worker thread. Returns true once the peer ACKed.
+bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
+                       const QString &sessionId, const QString &sessionCreatedAt,
+                       const QString &messageId, const QString &via, const QString &text,
+                       const QStringList &attachFiles, const std::atomic<bool> *cancel,
+                       QVector<AwayProtocol::AwayTransfer> *transfersOut, QString *error)
+{
+    NearbyStore nearby(configDir);
+    QString warning;
+    nearby.load(&warning);
+    bool trusted = false;
+    for (const NearbyPeer &peer : nearby.trustedPeers()) {
+        if (peer.deviceId == peerDeviceId) {
+            trusted = true;
+            break;
+        }
+    }
+    if (!trusted) {
+        if (error)
+            *error = QStringLiteral("目标设备不在信任列表中");
+        return false;
+    }
+    const QString configuredRecv =
+        QSettings(Settings::configFile(), QSettings::IniFormat)
+            .value(QStringLiteral("away.receiveDir"))
+            .toString()
+            .trimmed();
+    const QString recvDir =
+        configuredRecv.isEmpty() ? AwayService::defaultReceiveDir() : configuredRecv;
+    QDir().mkpath(recvDir);
+
+    AwayChatPacket packet;
+    packet.sessionId = sessionId;
+    packet.messageId = messageId;
+    packet.sessionCreatedAt = sessionCreatedAt;
+    packet.via = via;
+    packet.text = text;
+
+    QString lastError;
+    auto attempt = [&](const QString &host, quint16 port, AwayChatPacket *sent) -> bool {
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        socket.connectToHost(host, port);
+        if (!socket.waitForConnected(8000)) {
+            lastError = QStringLiteral("连接对端失败：%1").arg(socket.errorString());
+            return false;
+        }
+        AwaySessionOptions options;
+        options.receiveDir = recvDir;
+        options.autoAcceptFiles = true;
+        options.connectTimeoutMs = 8000;
+        options.idleTimeoutMs = 30000;
+        options.cancel = const_cast<std::atomic<bool> *>(cancel);
+        options.expectedPeerDeviceId = peerDeviceId;
+        AwaySession session(nearby, options);
+        QString err;
+        const bool ok = session.runChatSend(&socket, packet, attachFiles, sent, &err);
+        if (!ok)
+            lastError = err.isEmpty() ? QStringLiteral("发送失败") : err;
+        return ok;
+    };
+
+    const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
+        nearby.deviceId(), 1500, 2, cancel, AwayProtocol::kUdpPort, true);
+    for (const AwayDiscoveredPeer &candidate : peers) {
+        if (candidate.deviceId != peerDeviceId)
+            continue;
+        AwayChatPacket sent;
+        if (attempt(candidate.host, candidate.tcpPort, &sent)) {
+            if (transfersOut)
+                *transfersOut = sent.transfers;
+            return true;
+        }
+        if (error)
+            *error = lastError;
+        return false;
+    }
+
+    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 8000;
+    const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
+    bool wifiSwitched = false;
+    ScopeExit wifiGuard{[&]() {
+        if (wifiSwitched && savedWifi.valid) {
+            QString restoreError;
+            NearbyDiscovery::reconnectSavedWifi(savedWifi, 6000, &restoreError);
+        }
+    }};
+    QStringList tried;
+    while (!(cancel && cancel->load()) && QDateTime::currentMSecsSinceEpoch() < deadline) {
+        const QVector<NearbyWifiNetwork> networks =
+            scanAwayHotspotNetworks(deadline, cancel, tried);
+        if (networks.isEmpty())
+            break;
+        const NearbyWifiNetwork chosen = networks.first();
+        tried.push_back(chosen.ssid);
+        const QString token = NearbyProtocol::tokenFromSsid(chosen.ssid);
+        if (token.isEmpty())
+            continue;
+        const QString passphrase = NearbyProtocol::deriveHotspotPassphrase(token);
+        const qint64 remaining =
+            qMax<qint64>(3000, deadline - QDateTime::currentMSecsSinceEpoch());
+        const NearbyJoinResult join =
+            NearbyDiscovery::joinWifi(chosen.ssid, passphrase, int(qMin<qint64>(remaining, 15000)));
+        if (!join.ok) {
+            lastError = join.error;
+            continue;
+        }
+        wifiSwitched = true;
+        const QString host =
+            join.gateway.isEmpty() ? QStringLiteral("192.168.137.1") : join.gateway;
+        AwayChatPacket sent;
+        if (attempt(host, AwayProtocol::kTcpPort, &sent)) {
+            if (transfersOut)
+                *transfersOut = sent.transfers;
+            return true;
+        }
+        break;
+    }
+    if (error) {
+        *error = lastError.isEmpty()
+                     ? QStringLiteral("未在局域网或 Tender 热点发现目标设备（对方可能未在线）")
+                     : lastError;
+    }
+    return false;
 }
 
 bool writeJsonOut(const QString &path, const QJsonObject &object, QString *error)
@@ -260,6 +431,9 @@ bool saveExchangeRecord(AwayStore &store, const AwayExchange &exchange)
 {
     if (exchange.id.isEmpty())
         return false;
+    QMutexLocker lock(&awayFileMutex());
+    QString warning;
+    store.load(&warning);
     if (!store.upsertExchange(exchange))
         return false;
     return store.save();
@@ -525,38 +699,33 @@ AwayService::AwayService(Settings *settings, QObject *parent)
     , m_store(Settings::configDir())
 {
     QString warning;
-    m_nearbyStore.load(&warning);
-    m_store.load(&warning);
-    if (m_store.markOpenExchangesInterrupted() > 0)
-        m_store.save();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        m_nearbyStore.load(&warning);
+        m_store.load(&warning);
+        if (m_store.markOpenExchangesInterrupted() > 0)
+            m_store.save();
+    }
     // Crash recovery order: restore any leftover hotspot snapshot before the
     // Away listener (and any hotspot fallback) starts.
     if (m_nearbyStore.hasActiveHotspotBackup())
         recoverHotspotBackup(m_nearbyStore, nullptr);
-    if (enabled()) {
-        QMetaObject::invokeMethod(
-            this,
-            [this]() {
-                if (!enabled())
-                    return;
-                QString reason;
-                if (trustedPeers().isEmpty())
-                    reason = QStringLiteral("没有已信任设备，离开一下未恢复");
-                else if (!apiConfigured())
-                    reason = QStringLiteral("API 配置不完整，离开一下未恢复");
-                if (!reason.isEmpty()) {
-                    persistEnabled(false);
-                    m_error = reason;
-                    m_state = QStringLiteral("stopped");
-                    m_status = QStringLiteral("已关闭");
-                    m_listening = false;
-                    emit stateChanged();
-                    return;
-                }
-                startListening();
-            },
-            Qt::QueuedConnection);
-    }
+    m_unread = chatUnreadCount(m_store);
+    // The receive channel is always on while Tender runs; `away.enabled` is
+    // only the optional courier (auto-handling agent) switch.
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            if (enabled() && (trustedPeers().isEmpty() || !apiConfigured())) {
+                persistEnabled(false);
+                m_error = trustedPeers().isEmpty()
+                              ? QStringLiteral("没有已信任设备，信使未恢复")
+                              : QStringLiteral("API 配置不完整，信使未恢复");
+            }
+            startListening();
+            emit stateChanged();
+        },
+        Qt::QueuedConnection);
 }
 
 AwayService::~AwayService()
@@ -597,13 +766,12 @@ void AwayService::persistEnabled(bool value)
 void AwayService::setEnabled(bool value)
 {
     if (value == enabled()) {
-        if (value && !m_listening && !isLocked() && !m_listenActive.load())
-            startListening();
+        emit stateChanged();
         return;
     }
     if (value) {
         if (isLocked()) {
-            m_error = QStringLiteral("锁定时不能开启离开一下");
+            m_error = QStringLiteral("锁定时不能开启信使");
             emit stateChanged();
             return;
         }
@@ -619,28 +787,11 @@ void AwayService::setEnabled(bool value)
         }
         persistEnabled(true);
         m_error.clear();
-        startListening();
+        emit stateChanged();
     } else {
-        m_requestCancel.store(true);
         persistEnabled(false);
-        m_listenStop.store(true);
-        if (m_listenThread.joinable() && m_listenActive.load()) {
-            m_state = QStringLiteral("stopping");
-            m_status = QStringLiteral("正在关闭…");
-            m_activePeer.clear();
-            emit stateChanged();
-        } else {
-            if (m_listenThread.joinable())
-                m_listenThread.join();
-            m_listenActive.store(false);
-            m_state = QStringLiteral("stopped");
-            m_status = QStringLiteral("已关闭");
-            m_listening = false;
-            m_activePeer.clear();
-            m_hotspotActive = false;
-            m_hotspotSsid.clear();
-            emit stateChanged();
-        }
+        m_error.clear();
+        emit stateChanged();
     }
 }
 
@@ -847,6 +998,76 @@ QVariantList AwayService::exchanges() const
     return list;
 }
 
+QVariantList AwayService::sessions() const
+{
+    QVariantList list;
+    const auto &items = m_store.sessions();
+    for (int i = items.size() - 1; i >= 0; --i) {
+        const AwayChatSession &session = items.at(i);
+        QVariantMap map;
+        map.insert(QStringLiteral("id"), session.id);
+        map.insert(QStringLiteral("peerDeviceId"), session.peerDeviceId);
+        map.insert(QStringLiteral("peerName"), session.peerName);
+        map.insert(QStringLiteral("createdAt"), session.createdAt);
+        map.insert(QStringLiteral("updatedAt"), session.updatedAt);
+        QVariantList messages;
+        int unreadCount = 0;
+        QString lastText;
+        QString lastAt;
+        QString lastSender;
+        QString lastVia;
+        for (const AwayChatMessage &message : session.messages) {
+            QVariantMap mm;
+            mm.insert(QStringLiteral("id"), message.id);
+            mm.insert(QStringLiteral("sender"), message.sender);
+            mm.insert(QStringLiteral("via"), message.via);
+            mm.insert(QStringLiteral("text"), message.text);
+            mm.insert(QStringLiteral("at"), message.at);
+            mm.insert(QStringLiteral("status"), message.status);
+            mm.insert(QStringLiteral("unread"), message.unread);
+            QVariantList actions;
+            for (const AwayProtocol::AwayAction &action : message.actions) {
+                QVariantMap am;
+                am.insert(QStringLiteral("op"), action.op);
+                am.insert(QStringLiteral("path"), action.path);
+                am.insert(QStringLiteral("backupPath"), action.backupPath);
+                am.insert(QStringLiteral("ok"), action.ok);
+                am.insert(QStringLiteral("error"), action.error);
+                actions.push_back(am);
+            }
+            mm.insert(QStringLiteral("actions"), actions);
+            QVariantList transfers;
+            for (const AwayProtocol::AwayTransfer &transfer : message.transfers) {
+                QVariantMap tm;
+                tm.insert(QStringLiteral("direction"), transfer.direction);
+                tm.insert(QStringLiteral("name"), transfer.name);
+                tm.insert(QStringLiteral("size"), double(transfer.size));
+                tm.insert(QStringLiteral("sha256"), transfer.sha256);
+                tm.insert(QStringLiteral("path"), transfer.path);
+                tm.insert(QStringLiteral("status"), transfer.status);
+                transfers.push_back(tm);
+            }
+            mm.insert(QStringLiteral("transfers"), transfers);
+            messages.push_back(mm);
+            if (message.unread)
+                ++unreadCount;
+            lastText = message.text;
+            lastAt = message.at;
+            lastSender = message.sender;
+            lastVia = message.via;
+        }
+        map.insert(QStringLiteral("messages"), messages);
+        map.insert(QStringLiteral("unreadCount"), unreadCount);
+        map.insert(QStringLiteral("lastText"), lastText);
+        map.insert(QStringLiteral("lastAt"), lastAt);
+        map.insert(QStringLiteral("lastSender"), lastSender);
+        map.insert(QStringLiteral("lastVia"), lastVia);
+        map.insert(QStringLiteral("messageCount"), messages.size());
+        list.push_back(map);
+    }
+    return list;
+}
+
 QString AwayService::lastSummary() const
 {
     const auto &items = m_store.exchanges();
@@ -860,6 +1081,9 @@ QString AwayService::lastSummary() const
 bool AwayService::saveApiKey(const QString &key)
 {
     QString error;
+    QMutexLocker lock(&awayFileMutex());
+    QString warning;
+    m_store.load(&warning);
     if (!m_store.setApiKey(key, &error)) {
         m_error = error.isEmpty() ? QStringLiteral("保存 API Key 失败") : error;
         emit stateChanged();
@@ -880,20 +1104,32 @@ bool AwayService::saveApiKey(const QString &key)
 
 void AwayService::clearApiKey()
 {
-    m_store.clearApiKey();
-    m_store.save();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        m_store.clearApiKey();
+        m_store.save();
+    }
     emit configChanged();
     emit stateChanged();
 }
 
 void AwayService::clearHistory()
 {
-    m_store.clearExchanges();
-    m_store.save();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        m_store.clearExchanges();
+        m_store.clearSessions();
+        m_store.save();
+    }
     m_unreadExchangeIds.clear();
     m_unread = 0;
     m_notice.clear();
     emit exchangesChanged();
+    emit sessionsChanged();
     emit stateChanged();
 }
 
@@ -902,20 +1138,168 @@ void AwayService::clearHistoryForPeer(const QString &peerDeviceId)
     const QString target = peerDeviceId.trimmed();
     if (target.isEmpty())
         return;
-    QVector<QString> removedIds;
-    const auto &items = m_store.exchanges();
-    for (const AwayExchange &exchange : items) {
-        if (exchange.peerDeviceId == target)
-            removedIds.push_back(exchange.id);
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        QVector<QString> removedIds;
+        for (const AwayExchange &exchange : m_store.exchanges()) {
+            if (exchange.peerDeviceId == target)
+                removedIds.push_back(exchange.id);
+        }
+        for (const QString &id : removedIds) {
+            m_store.removeExchange(id);
+            m_unreadExchangeIds.remove(id);
+            changed = true;
+        }
+        if (m_store.removeSessionsForPeer(target) > 0)
+            changed = true;
+        if (changed) {
+            m_store.save();
+            m_unread = chatUnreadCount(m_store);
+        }
     }
-    if (removedIds.isEmpty())
+    if (!changed)
         return;
-    for (const QString &id : removedIds) {
-        m_store.removeExchange(id);
-        m_unreadExchangeIds.remove(id);
+    emit exchangesChanged();
+    emit sessionsChanged();
+    emit stateChanged();
+}
+
+QString AwayService::sendMessage(const QString &peerDeviceId, const QString &sessionId,
+                                 const QString &text)
+{
+    const QString targetPeer = peerDeviceId.trimmed();
+    const QString body = text.trimmed();
+    if (targetPeer.isEmpty() || body.isEmpty())
+        return QString();
+
+    QString peerName;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        m_nearbyStore.load(nullptr);
+        bool trusted = false;
+        for (const NearbyPeer &peer : m_nearbyStore.trustedPeers()) {
+            if (peer.deviceId == targetPeer) {
+                trusted = true;
+                peerName = peer.name;
+                break;
+            }
+        }
+        if (!trusted) {
+            m_error = QStringLiteral("目标设备不在信任列表中，无法发送消息");
+            emit stateChanged();
+            return QString();
+        }
     }
-    m_store.save();
-    m_unread = m_unreadExchangeIds.size();
+
+    const QString now = isoNowUtc();
+    const QString messageId = AwayProtocol::generateId();
+    QString resolvedSessionId = sessionId.trimmed();
+    if (!AwayProtocol::isValidId(resolvedSessionId))
+        resolvedSessionId = AwayProtocol::generateId();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(resolvedSessionId);
+        if (!session) {
+            AwayChatSession created;
+            created.id = resolvedSessionId;
+            created.peerDeviceId = targetPeer;
+            created.peerName = peerName;
+            created.createdAt = now;
+            created.updatedAt = now;
+            m_store.upsertSession(created);
+            session = m_store.findSessionMutable(resolvedSessionId);
+        }
+        if (session) {
+            if (session->peerName.isEmpty())
+                session->peerName = peerName;
+            AwayChatMessage message;
+            message.id = messageId;
+            message.sender = QStringLiteral("me");
+            message.via = QStringLiteral("human");
+            message.text = body;
+            message.at = now;
+            message.status = QStringLiteral("sending");
+            message.unread = false;
+            session->messages.push_back(message);
+            session->updatedAt = now;
+        }
+        m_store.save();
+        m_unread = chatUnreadCount(m_store);
+    }
+    m_error.clear();
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    notifyChatWorker();
+    return resolvedSessionId;
+}
+
+void AwayService::markSessionRead(const QString &sessionId)
+{
+    if (sessionId.isEmpty())
+        return;
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(sessionId);
+        if (!session)
+            return;
+        for (AwayChatMessage &message : session->messages) {
+            if (message.unread) {
+                message.unread = false;
+                changed = true;
+            }
+        }
+        if (changed) {
+            m_store.save();
+            m_unread = chatUnreadCount(m_store);
+        }
+    }
+    if (!changed)
+        return;
+    emit sessionsChanged();
+    emit exchangesChanged();
+}
+
+void AwayService::clearSessionsForPeer(const QString &peerDeviceId)
+{
+    const QString target = peerDeviceId.trimmed();
+    if (target.isEmpty())
+        return;
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        if (m_store.removeSessionsForPeer(target) > 0) {
+            changed = true;
+        }
+        // Legacy request/result records for the same device are cleared too.
+        QVector<QString> removedIds;
+        for (const AwayExchange &exchange : m_store.exchanges()) {
+            if (exchange.peerDeviceId == target)
+                removedIds.push_back(exchange.id);
+        }
+        for (const QString &id : removedIds) {
+            m_store.removeExchange(id);
+            m_unreadExchangeIds.remove(id);
+            changed = true;
+        }
+        if (changed) {
+            m_store.save();
+            m_unread = chatUnreadCount(m_store);
+        }
+    }
+    if (!changed)
+        return;
+    emit sessionsChanged();
     emit exchangesChanged();
     emit stateChanged();
 }
@@ -946,16 +1330,42 @@ void AwayService::markRead()
 {
     if (m_unread == 0 && m_unreadExchangeIds.isEmpty())
         return;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        bool changed = false;
+        QVector<QString> sessionIds;
+        for (const AwayChatSession &session : m_store.sessions())
+            sessionIds.push_back(session.id);
+        for (const QString &id : sessionIds) {
+            AwayChatSession *session = m_store.findSessionMutable(id);
+            if (!session)
+                continue;
+            for (AwayChatMessage &message : session->messages) {
+                if (message.unread) {
+                    message.unread = false;
+                    changed = true;
+                }
+            }
+        }
+        if (changed)
+            m_store.save();
+        m_unread = chatUnreadCount(m_store);
+    }
     m_unreadExchangeIds.clear();
-    m_unread = 0;
     emit exchangesChanged();
+    emit sessionsChanged();
 }
 
 void AwayService::refresh()
 {
     QString warning;
-    m_nearbyStore.load(&warning);
-    m_store.load(&warning);
+    {
+        QMutexLocker lock(&awayFileMutex());
+        m_nearbyStore.load(&warning);
+        m_store.load(&warning);
+    }
     QSet<QString> alive;
     for (const AwayExchange &exchange : m_store.exchanges())
         alive.insert(exchange.id);
@@ -965,8 +1375,9 @@ void AwayService::refresh()
         else
             it = m_unreadExchangeIds.erase(it);
     }
-    m_unread = m_unreadExchangeIds.size();
+    m_unread = chatUnreadCount(m_store) + m_unreadExchangeIds.size();
     emit peersChanged();
+    emit sessionsChanged();
     emit exchangesChanged();
 }
 
@@ -1023,26 +1434,6 @@ void AwayService::stopAndCancel()
     m_requestCancel.store(true);
     if (enabled())
         setEnabled(false);
-    else {
-        m_listenStop.store(true);
-        if (m_listenThread.joinable() && m_listenActive.load()) {
-            m_state = QStringLiteral("stopping");
-            m_status = QStringLiteral("正在关闭…");
-            m_activePeer.clear();
-            emit stateChanged();
-        } else {
-            if (m_listenThread.joinable())
-                m_listenThread.join();
-            m_listenActive.store(false);
-            m_state = QStringLiteral("stopped");
-            m_status = QStringLiteral("已关闭");
-            m_listening = false;
-            m_activePeer.clear();
-            m_hotspotActive = false;
-            m_hotspotSsid.clear();
-            emit stateChanged();
-        }
-    }
 }
 
 void AwayService::shutdown()
@@ -1051,6 +1442,7 @@ void AwayService::shutdown()
     m_listenStop.store(true);
     if (m_listenThread.joinable())
         m_listenThread.join();
+    stopChatWorker();
     m_listenActive.store(false);
     m_listening = false;
     if (m_requestThread.joinable())
@@ -1087,9 +1479,10 @@ void AwayService::startListening()
             return;
         m_listenThread.join();
     }
+    startChatWorker();
     m_listenStop.store(false);
     m_state = QStringLiteral("starting");
-    m_status = QStringLiteral("正在开启…");
+    m_status = QStringLiteral("正在开启消息接收…");
     m_error.clear();
     m_listening = false;
     m_hotspotActive = false;
@@ -1103,10 +1496,288 @@ void AwayService::stopListening()
     m_listenStop.store(true);
     if (m_listenThread.joinable())
         m_listenThread.join();
+    stopChatWorker();
     m_listenActive.store(false);
     m_listening = false;
     m_hotspotActive = false;
     m_hotspotSsid.clear();
+}
+
+void AwayService::startChatWorker()
+{
+    if (m_chatThread.joinable())
+        return;
+    m_chatStop.store(false);
+    m_chatThread = std::thread([this]() { chatWorker(); });
+}
+
+void AwayService::stopChatWorker()
+{
+    m_chatStop.store(true);
+    {
+        std::lock_guard<std::mutex> lock(m_chatMutex);
+        m_chatWake = true;
+    }
+    m_chatCv.notify_all();
+    if (m_chatThread.joinable())
+        m_chatThread.join();
+}
+
+void AwayService::notifyChatWorker()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chatMutex);
+        m_chatWake = true;
+    }
+    m_chatCv.notify_all();
+}
+
+void AwayService::enqueueCourier(const CourierTask &task)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chatMutex);
+        m_courierQueue.push_back(task);
+        m_chatWake = true;
+    }
+    m_chatCv.notify_all();
+}
+
+void AwayService::emitChatUpdated()
+{
+    QMetaObject::invokeMethod(
+        this,
+        [this]() {
+            {
+                QMutexLocker lock(&awayFileMutex());
+                QString warning;
+                m_store.load(&warning);
+            }
+            m_unread = chatUnreadCount(m_store);
+            emit sessionsChanged();
+            emit exchangesChanged();
+            emit stateChanged();
+        },
+        Qt::QueuedConnection);
+}
+
+void AwayService::chatWorker()
+{
+    ApartmentScope apartment;
+    ExecutionStateGuard powerGuard;
+    while (!m_chatStop.load()) {
+        CourierTask task;
+        bool hasTask = false;
+        {
+            std::unique_lock<std::mutex> lock(m_chatMutex);
+            if (!m_courierQueue.empty()) {
+                task = m_courierQueue.front();
+                m_courierQueue.pop_front();
+                hasTask = true;
+            } else {
+                m_chatCv.wait_for(lock, std::chrono::seconds(8), [this]() {
+                    return m_chatStop.load() || m_chatWake || !m_courierQueue.empty();
+                });
+                m_chatWake = false;
+                if (m_chatStop.load())
+                    break;
+                if (!m_courierQueue.empty()) {
+                    task = m_courierQueue.front();
+                    m_courierQueue.pop_front();
+                    hasTask = true;
+                }
+            }
+        }
+        if (hasTask) {
+            runCourierTask(task);
+            continue;
+        }
+        processPendingOutbox();
+    }
+}
+
+bool AwayService::processPendingOutbox()
+{
+    const QString configDir = Settings::configDir();
+    struct Pending {
+        QString sessionId;
+        QString messageId;
+    };
+    QVector<Pending> pending;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(configDir);
+        QString warning;
+        store.load(&warning);
+        for (const AwayChatSession &session : store.sessions()) {
+            for (const AwayChatMessage &message : session.messages) {
+                if (message.sender == QLatin1String("me")
+                    && message.status != QLatin1String("delivered")) {
+                    pending.push_back(Pending{session.id, message.id});
+                }
+            }
+        }
+    }
+    bool attempted = false;
+    for (const Pending &item : pending) {
+        if (m_chatStop.load())
+            break;
+        deliverOutgoingMessage(item.sessionId, item.messageId);
+        attempted = true;
+    }
+    return attempted;
+}
+
+bool AwayService::deliverOutgoingMessage(const QString &sessionId, const QString &messageId)
+{
+    const QString configDir = Settings::configDir();
+    AwayChatSession session;
+    AwayChatMessage message;
+    bool found = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(configDir);
+        QString warning;
+        store.load(&warning);
+        const AwayChatSession *s = store.findSession(sessionId);
+        if (!s)
+            return false;
+        const AwayChatMessage *m = findMessage(*s, messageId);
+        if (!m || m->sender != QLatin1String("me") || m->status == QLatin1String("delivered"))
+            return false;
+        session = *s;
+        message = *m;
+        found = true;
+    }
+    if (!found)
+        return false;
+    QStringList attachFiles;
+    for (const QJsonValue &value : message.extra.value(QStringLiteral("pendingFiles")).toArray()) {
+        if (value.isString() && !value.toString().trimmed().isEmpty())
+            attachFiles.push_back(value.toString());
+    }
+    QVector<AwayProtocol::AwayTransfer> transfers;
+    QString error;
+    const bool ok = deliverChatPacket(configDir, session.peerDeviceId, session.id,
+                                      session.createdAt, message.id, message.via, message.text,
+                                      attachFiles, &m_chatStop, &transfers, &error);
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(configDir);
+        QString warning;
+        store.load(&warning);
+        AwayChatSession *s = store.findSessionMutable(sessionId);
+        AwayChatMessage *m = findMutableMessage(s, messageId);
+        if (m) {
+            m->status = ok ? QStringLiteral("delivered") : QStringLiteral("failed");
+            if (ok) {
+                m->transfers = transfers;
+                m->extra.remove(QStringLiteral("pendingFiles"));
+            }
+            if (s)
+                s->updatedAt = isoNowUtc();
+            store.save();
+        }
+    }
+    emitChatUpdated();
+    return ok;
+}
+
+void AwayService::runCourierTask(const CourierTask &task)
+{
+    const QString configDir = Settings::configDir();
+    const bool courierOn =
+        QSettings(Settings::configFile(), QSettings::IniFormat)
+            .value(QStringLiteral("away.enabled"), false)
+            .toBool();
+    if (!courierOn)
+        return;
+    AwayAgentConfig config = AwayAgent::loadConfig(configDir);
+    if (!config.transport && !AwayAgent::isConfigured(config, nullptr))
+        return;
+
+    AwayChatSession snapshot;
+    bool found = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(configDir);
+        QString warning;
+        store.load(&warning);
+        const AwayChatSession *s = store.findSession(task.sessionId);
+        if (s) {
+            snapshot = *s;
+            found = true;
+        }
+    }
+    if (!found)
+        return;
+    QVector<AwayChatMessage> history;
+    bool included = false;
+    for (const AwayChatMessage &message : snapshot.messages) {
+        history.push_back(message);
+        if (message.id == task.messageId) {
+            included = true;
+            break;
+        }
+    }
+    if (!included || history.isEmpty())
+        return;
+    const AwayChatMessage &last = history.last();
+    if (last.sender != QLatin1String("peer") || last.via != QLatin1String("human"))
+        return;
+
+    QStringList queuedFiles;
+    AwayToolContext context;
+    context.configDir = configDir;
+    context.exchangeId = task.sessionId;
+    context.peer = snapshot.peerName.isEmpty() ? snapshot.peerDeviceId : snapshot.peerName;
+    context.backupBeforeWrite = config.backupBeforeWrite;
+    context.queueSendFiles = [&queuedFiles](const QStringList &paths) -> QString {
+        queuedFiles.append(paths);
+        return QString();
+    };
+
+    const AwayHandlerReply reply = AwayAgent::handleChat(history, context, config);
+    QString replyText = reply.reply.trimmed();
+    if (replyText.isEmpty()) {
+        if (!reply.ok)
+            replyText = reply.errorMessage.trimmed();
+        if (replyText.isEmpty())
+            replyText = QStringLiteral("信使处理失败");
+    }
+    if (replyText.size() > 8000)
+        replyText = replyText.left(7999) + QChar(0x2026);
+
+    const QString now = isoNowUtc();
+    const QString replyId = AwayProtocol::generateId();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(configDir);
+        QString warning;
+        store.load(&warning);
+        AwayChatSession *s = store.findSessionMutable(task.sessionId);
+        if (!s)
+            return;
+        AwayChatMessage message;
+        message.id = replyId;
+        message.sender = QStringLiteral("me");
+        message.via = QStringLiteral("courier");
+        message.text = replyText;
+        message.at = now;
+        message.status = QStringLiteral("sending");
+        message.unread = false;
+        message.actions = reply.actions;
+        if (!queuedFiles.isEmpty()) {
+            QJsonArray files;
+            for (const QString &path : queuedFiles)
+                files.append(path);
+            message.extra.insert(QStringLiteral("pendingFiles"), files);
+        }
+        s->messages.push_back(message);
+        s->updatedAt = now;
+        store.save();
+    }
+    emitChatUpdated();
+    deliverOutgoingMessage(task.sessionId, replyId);
 }
 
 void AwayService::listenWorker()
@@ -1284,11 +1955,11 @@ void AwayService::listenWorker()
     responder.start(nearby.deviceId(), nearby.name(), server.serverPort(), &discoveryError);
     const QString listeningStatus =
         hotspotStarted
-            ? QStringLiteral("已开启 · 热点 %1 · 等待已信任设备").arg(hotspotSsid)
-            : QStringLiteral("已开启 · 等待已信任设备");
+            ? QStringLiteral("可接收消息 · 热点 %1 · 等待已信任设备").arg(hotspotSsid)
+            : QStringLiteral("可接收消息 · 等待已信任设备");
     postState(QStringLiteral("listening"), listeningStatus, hotspotError);
 
-    AwayProtocol::PeerRateLimiter rateLimiter;
+    AwayProtocol::PeerRateLimiter rateLimiter(60, 600, 4);
     while (!m_listenStop.load()) {
         if (!server.waitForNewConnection(300))
             continue;
@@ -1360,6 +2031,88 @@ void AwayService::listenWorker()
             socket, makeAgentHandler(agentConfig, configDir), &outcome);
         sessionPtr = nullptr;
         delete socket;
+        if (outcome.chatReceived) {
+            const AwayChatPacket packet = outcome.chat;
+            bool isNew = false;
+            {
+                QMutexLocker lock(&awayFileMutex());
+                AwayStore chatStore(configDir);
+                QString w;
+                chatStore.load(&w);
+                AwayChatSession *sess = chatStore.findSessionMutable(packet.sessionId);
+                if (!sess) {
+                    AwayChatSession created;
+                    created.id = packet.sessionId;
+                    created.peerDeviceId = packet.peerDeviceId;
+                    created.peerName = packet.peerName;
+                    created.createdAt = packet.sessionCreatedAt.isEmpty()
+                                            ? isoNowUtc()
+                                            : packet.sessionCreatedAt;
+                    created.updatedAt = isoNowUtc();
+                    chatStore.upsertSession(created);
+                    sess = chatStore.findSessionMutable(packet.sessionId);
+                }
+                if (sess) {
+                    bool exists = false;
+                    for (const AwayChatMessage &message : sess->messages) {
+                        if (message.id == packet.messageId) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists) {
+                        AwayChatMessage message;
+                        message.id = packet.messageId;
+                        message.sender = QStringLiteral("peer");
+                        message.via = packet.via;
+                        message.text = packet.text;
+                        message.at = isoNowUtc();
+                        message.status = QStringLiteral("delivered");
+                        message.unread = true;
+                        message.transfers = packet.transfers;
+                        sess->messages.push_back(message);
+                        isNew = true;
+                    }
+                    if (!packet.peerName.isEmpty())
+                        sess->peerName = packet.peerName;
+                    sess->updatedAt = isoNowUtc();
+                    chatStore.enforceSessionLimit();
+                    chatStore.save();
+                }
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this]() {
+                    m_activePeer.clear();
+                    if (m_state == QLatin1String("listening") && !m_listenStop.load()) {
+                        m_status = (m_hotspotActive && !m_hotspotSsid.isEmpty())
+                                       ? QStringLiteral("可接收消息 · 热点 %1").arg(m_hotspotSsid)
+                                       : QStringLiteral("可接收消息 · 等待已信任设备");
+                    }
+                    emit stateChanged();
+                },
+                Qt::QueuedConnection);
+            if (isNew) {
+                emitChatUpdated();
+                const bool courierOn =
+                    QSettings(Settings::configFile(), QSettings::IniFormat)
+                        .value(QStringLiteral("away.enabled"), false)
+                        .toBool();
+                const AwayAgentConfig courierConfig = AwayAgent::loadConfig(configDir);
+                const bool apiOk = courierConfig.transport
+                                   || AwayAgent::isConfigured(courierConfig, nullptr);
+                if (courierOn && apiOk && packet.via == QLatin1String("human")) {
+                    CourierTask task;
+                    task.sessionId = packet.sessionId;
+                    task.messageId = packet.messageId;
+                    task.peerDeviceId = packet.peerDeviceId;
+                    task.peerName = packet.peerName;
+                    task.text = packet.text;
+                    enqueueCourier(task);
+                }
+            }
+            continue;
+        }
         const bool recorded = ok && outcome.handledCount > 0;
         QString summary;
         QString peer;
@@ -1377,21 +2130,25 @@ void AwayService::listenWorker()
             this,
             [this, recorded, stopped, summary, peer, exchangeId, hotspotStarted, hotspotSsid]() {
                 m_activePeer.clear();
-                QString w;
-                m_store.load(&w);
+                {
+                    QMutexLocker lock(&awayFileMutex());
+                    QString w;
+                    m_store.load(&w);
+                }
                 if (recorded) {
                     if (!exchangeId.isEmpty())
                         m_unreadExchangeIds.insert(exchangeId);
                     m_unread = m_unreadExchangeIds.size();
                     if (!stopped)
-                        m_status = QStringLiteral("已开启 · 最后：%1 · %2").arg(peer, summary);
+                        m_status = QStringLiteral("可接收消息 · 最后：%1 · %2").arg(peer, summary);
                 } else if (!stopped && m_state == QLatin1String("listening")) {
                     m_status = hotspotStarted
-                                   ? QStringLiteral("已开启 · 热点 %1 · 等待已信任设备")
+                                   ? QStringLiteral("可接收消息 · 热点 %1 · 等待已信任设备")
                                          .arg(hotspotSsid)
-                                   : QStringLiteral("已开启 · 等待已信任设备");
+                                   : QStringLiteral("可接收消息 · 等待已信任设备");
                 }
                 emit exchangesChanged();
+                emit sessionsChanged();
                 emit stateChanged();
             },
             Qt::QueuedConnection);

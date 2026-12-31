@@ -73,6 +73,7 @@ QString messageKindName(MessageKind kind)
     case MessageKind::Progress: return QStringLiteral("progress");
     case MessageKind::Result: return QStringLiteral("result");
     case MessageKind::Error: return QStringLiteral("error");
+    case MessageKind::Chat: return QStringLiteral("chat");
     case MessageKind::Offer: return QStringLiteral("offer");
     case MessageKind::Accept: return QStringLiteral("accept");
     case MessageKind::Reject: return QStringLiteral("reject");
@@ -97,6 +98,8 @@ MessageKind parseMessageKind(const QString &name)
         return MessageKind::Result;
     if (name == QLatin1String("error"))
         return MessageKind::Error;
+    if (name == QLatin1String("chat"))
+        return MessageKind::Chat;
     if (name == QLatin1String("offer"))
         return MessageKind::Offer;
     if (name == QLatin1String("accept"))
@@ -305,6 +308,38 @@ bool validateEnvelope(const QJsonObject &object, Envelope *out, QString *error)
                     *error = QStringLiteral("result.body.ok 必填且必须是布尔值");
                 return false;
             }
+        }
+    } else if (kind == MessageKind::Chat) {
+        if (env.replyExpected || env.final) {
+            if (error)
+                *error = QStringLiteral("chat 必须 replyExpected=false, final=false");
+            return false;
+        }
+        const QJsonValue sessionId = env.body.value(QStringLiteral("sessionId"));
+        if (!sessionId.isString() || !isValidId(sessionId.toString())) {
+            if (error)
+                *error = QStringLiteral("chat.body.sessionId 必须是 16 位十六进制");
+            return false;
+        }
+        const QJsonValue via = env.body.value(QStringLiteral("via"));
+        if (!via.isString()
+            || (via.toString() != QLatin1String("human")
+                && via.toString() != QLatin1String("courier"))) {
+            if (error)
+                *error = QStringLiteral("chat.body.via 必须是 human 或 courier");
+            return false;
+        }
+        const QJsonValue text = env.body.value(QStringLiteral("text"));
+        if (!text.isString() || text.toString().trimmed().isEmpty()) {
+            if (error)
+                *error = QStringLiteral("chat.body.text 必填且不能为空");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("sessionCreatedAt"))
+            && !env.body.value(QStringLiteral("sessionCreatedAt")).isString()) {
+            if (error)
+                *error = QStringLiteral("chat.body.sessionCreatedAt 必须是字符串");
+            return false;
         }
     } else if (env.final) {
         if (error)

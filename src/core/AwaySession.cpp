@@ -1622,6 +1622,95 @@ bool AwaySession::runRequester(QTcpSocket *socket, const QString &text, const QJ
     }
 }
 
+bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
+                              const QStringList &attachFiles, AwayChatPacket *sentOut,
+                              QString *error)
+{
+    if (sentOut)
+        *sentOut = AwayChatPacket();
+    QString err;
+    if (!establish(socket, true, &err)) {
+        if (error)
+            *error = err;
+        disconnectGracefully();
+        return false;
+    }
+    const QString exchangeId = AwayProtocol::generateId();
+    beginExchange(exchangeId, nowMs(), true);
+    const QString msgId = packet.messageId.isEmpty() ? AwayProtocol::generateId() : packet.messageId;
+    if (sentOut) {
+        *sentOut = packet;
+        sentOut->messageId = msgId;
+        sentOut->peerDeviceId = m_peerDeviceId;
+        sentOut->peerName = m_peerName;
+    }
+    if (!attachFiles.isEmpty()) {
+        QString filesError;
+        if (!sendFiles(attachFiles, nullptr, &filesError)) {
+            if (error)
+                *error = filesError.isEmpty() ? QStringLiteral("发送文件失败") : filesError;
+            if (sentOut) {
+                sentOut->transfers = m_transfers;
+                sentOut->fileResults = m_fileResults;
+            }
+            disconnectGracefully();
+            return false;
+        }
+        if (sentOut) {
+            sentOut->transfers = m_transfers;
+            sentOut->fileResults = m_fileResults;
+        }
+    }
+    QJsonObject body;
+    body.insert(QStringLiteral("sessionId"), packet.sessionId);
+    if (!packet.sessionCreatedAt.isEmpty())
+        body.insert(QStringLiteral("sessionCreatedAt"), packet.sessionCreatedAt);
+    body.insert(QStringLiteral("via"),
+                packet.via.isEmpty() ? QStringLiteral("human") : packet.via);
+    body.insert(QStringLiteral("text"), packet.text);
+    const AwayProtocol::Envelope chatEnvelope = AwayProtocol::makeMessage(
+        AwayProtocol::MessageKind::Chat, m_exchangeId, ++m_seq, 1, body, m_deadlineMs, msgId);
+    if (!sendEnvelopeChecked(chatEnvelope, 30000, &err)) {
+        if (error)
+            *error = err;
+        disconnectGracefully();
+        return false;
+    }
+    emitState(QStringLiteral("waiting_result"));
+    while (true) {
+        AwayProtocol::Envelope reply;
+        QString recvError;
+        bool timedOut = false;
+        if (!receiveNextEnvelope(&reply, m_options.idleTimeoutMs, &recvError, &timedOut)) {
+            if (error)
+                *error = recvError.isEmpty() ? QStringLiteral("等待对方确认超时") : recvError;
+            disconnectGracefully();
+            return false;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Ack) {
+            disconnectGracefully();
+            return true;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Error) {
+            if (error) {
+                const QString message = reply.body.value(QStringLiteral("message")).toString();
+                *error = message.isEmpty() ? QStringLiteral("对端拒绝消息") : message;
+            }
+            m_lastErrorCode = reply.body.value(QStringLiteral("code")).toString();
+            disconnectGracefully();
+            return false;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Progress)
+            continue;
+        if (reply.kind() == AwayProtocol::MessageKind::Cancel) {
+            if (error)
+                *error = QStringLiteral("对方取消");
+            disconnectGracefully();
+            return false;
+        }
+    }
+}
+
 bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &handler,
                               AwayListenOutcome *outcome)
 {
@@ -1659,6 +1748,31 @@ bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &hand
             request = env;
             gotRequest = true;
             break;
+        case AwayProtocol::MessageKind::Chat: {
+            AwayChatPacket packet;
+            packet.sessionId = env.body.value(QStringLiteral("sessionId")).toString();
+            packet.messageId = env.msgId;
+            packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
+            packet.via = env.body.value(QStringLiteral("via")).toString();
+            packet.text = env.body.value(QStringLiteral("text")).toString();
+            packet.peerDeviceId = m_peerDeviceId;
+            packet.peerName = m_peerName;
+            packet.transfers = m_transfers;
+            packet.fileResults = m_fileResults;
+            QJsonObject ackBody;
+            ackBody.insert(QStringLiteral("ok"), true);
+            ackBody.insert(QStringLiteral("msgId"), env.msgId);
+            QString ackError;
+            sendEnvelopeChecked(makeEnvelope(AwayProtocol::MessageKind::Ack, ackBody, 1),
+                                10000, &ackError);
+            if (outcome) {
+                outcome->ok = true;
+                outcome->chatReceived = true;
+                outcome->chat = packet;
+            }
+            disconnectGracefully();
+            return true;
+        }
         case AwayProtocol::MessageKind::Offer: {
             QString offerError;
             if (!receiveOffer(env, &offerError)) {

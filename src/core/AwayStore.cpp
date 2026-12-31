@@ -128,6 +128,7 @@ bool AwayStore::load(QString *warning)
         m_rawRoot = QJsonObject();
         m_apiKeyProtected.clear();
         m_exchanges.clear();
+        m_sessions.clear();
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -156,6 +157,7 @@ bool AwayStore::load(QString *warning)
         m_rawRoot = QJsonObject();
         m_apiKeyProtected.clear();
         m_exchanges.clear();
+        m_sessions.clear();
         if (warning) {
             *warning = QStringLiteral("away.json 已损坏或版本不支持，旧文件备份为 %1 并重建")
                            .arg(QFileInfo(backup).fileName());
@@ -174,6 +176,15 @@ bool AwayStore::load(QString *warning)
         AwayExchange exchange = exchangeFromJson(value.toObject());
         if (!exchange.id.isEmpty())
             m_exchanges.push_back(exchange);
+    }
+    m_sessions.clear();
+    const QJsonArray sessions = root.value(QStringLiteral("sessions")).toArray();
+    for (const QJsonValue &value : sessions) {
+        if (!value.isObject())
+            continue;
+        AwayChatSession session = chatSessionFromJson(value.toObject());
+        if (!session.id.isEmpty())
+            m_sessions.push_back(session);
     }
     return true;
 }
@@ -197,6 +208,10 @@ bool AwayStore::save(QString *error)
     for (const AwayExchange &exchange : m_exchanges)
         exchanges.append(exchangeToJson(exchange));
     root.insert(QStringLiteral("exchanges"), exchanges);
+    QJsonArray sessions;
+    for (const AwayChatSession &session : m_sessions)
+        sessions.append(chatSessionToJson(session));
+    root.insert(QStringLiteral("sessions"), sessions);
     m_rawRoot = root;
 
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
@@ -516,4 +531,205 @@ AwayExchange AwayStore::exchangeFromJson(const QJsonObject &object)
         exchange.transfers.push_back(transfer);
     }
     return exchange;
+}
+
+const AwayChatSession *AwayStore::findSession(const QString &id) const
+{
+    for (const AwayChatSession &session : m_sessions) {
+        if (session.id == id)
+            return &session;
+    }
+    return nullptr;
+}
+
+AwayChatSession *AwayStore::findSessionMutable(const QString &id)
+{
+    for (AwayChatSession &session : m_sessions) {
+        if (session.id == id)
+            return &session;
+    }
+    return nullptr;
+}
+
+bool AwayStore::upsertSession(const AwayChatSession &session)
+{
+    if (session.id.isEmpty())
+        return false;
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions.at(i).id == session.id) {
+            m_sessions[i] = session;
+            enforceSessionLimit();
+            return true;
+        }
+    }
+    m_sessions.push_back(session);
+    enforceSessionLimit();
+    return true;
+}
+
+bool AwayStore::removeSession(const QString &id)
+{
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions.at(i).id == id) {
+            m_sessions.removeAt(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+int AwayStore::removeSessionsForPeer(const QString &peerDeviceId)
+{
+    int removed = 0;
+    for (int i = m_sessions.size() - 1; i >= 0; --i) {
+        if (m_sessions.at(i).peerDeviceId == peerDeviceId) {
+            m_sessions.removeAt(i);
+            ++removed;
+        }
+    }
+    return removed;
+}
+
+void AwayStore::clearSessions()
+{
+    m_sessions.clear();
+}
+
+void AwayStore::enforceSessionLimit(int limit)
+{
+    const int maxCount = qMax(0, limit);
+    while (m_sessions.size() > maxCount) {
+        int oldestIndex = 0;
+        QDateTime oldestTime = QDateTime::fromString(m_sessions.at(0).updatedAt, Qt::ISODate);
+        if (!oldestTime.isValid())
+            oldestTime = QDateTime::fromMSecsSinceEpoch(0, Qt::UTC);
+        for (int i = 1; i < m_sessions.size(); ++i) {
+            QDateTime updated = QDateTime::fromString(m_sessions.at(i).updatedAt, Qt::ISODate);
+            if (!updated.isValid())
+                updated = QDateTime::fromMSecsSinceEpoch(0, Qt::UTC);
+            if (updated < oldestTime) {
+                oldestTime = updated;
+                oldestIndex = i;
+            }
+        }
+        m_sessions.removeAt(oldestIndex);
+    }
+}
+
+QJsonObject AwayStore::chatMessageToJson(const AwayChatMessage &message)
+{
+    QJsonObject object = message.extra;
+    object.insert(QStringLiteral("id"), message.id);
+    object.insert(QStringLiteral("sender"), message.sender);
+    object.insert(QStringLiteral("via"), message.via);
+    object.insert(QStringLiteral("text"), message.text);
+    object.insert(QStringLiteral("at"), message.at);
+    object.insert(QStringLiteral("status"), message.status);
+    object.insert(QStringLiteral("unread"), message.unread);
+    QJsonArray actions;
+    for (const AwayAction &action : message.actions) {
+        QJsonObject item = action.extra;
+        item.insert(QStringLiteral("op"), action.op);
+        item.insert(QStringLiteral("path"), action.path);
+        item.insert(QStringLiteral("backupPath"), action.backupPath);
+        item.insert(QStringLiteral("ok"), action.ok);
+        item.insert(QStringLiteral("error"), action.error);
+        actions.append(item);
+    }
+    object.insert(QStringLiteral("actions"), actions);
+    QJsonArray transfers;
+    for (const AwayTransfer &transfer : message.transfers) {
+        QJsonObject item = transfer.extra;
+        item.insert(QStringLiteral("direction"), transfer.direction);
+        item.insert(QStringLiteral("name"), transfer.name);
+        item.insert(QStringLiteral("size"), double(transfer.size));
+        item.insert(QStringLiteral("sha256"), transfer.sha256);
+        item.insert(QStringLiteral("path"), transfer.path);
+        item.insert(QStringLiteral("status"), transfer.status);
+        transfers.append(item);
+    }
+    object.insert(QStringLiteral("transfers"), transfers);
+    return object;
+}
+
+AwayChatMessage AwayStore::chatMessageFromJson(const QJsonObject &object)
+{
+    AwayChatMessage message;
+    message.id = object.value(QStringLiteral("id")).toString();
+    message.sender = object.value(QStringLiteral("sender")).toString();
+    message.via = object.value(QStringLiteral("via")).toString();
+    message.text = object.value(QStringLiteral("text")).toString();
+    message.at = object.value(QStringLiteral("at")).toString();
+    message.status = object.value(QStringLiteral("status")).toString();
+    message.unread = object.value(QStringLiteral("unread")).toBool(false);
+    message.extra = takeExtra(
+        object, {QStringLiteral("id"), QStringLiteral("sender"), QStringLiteral("via"),
+                 QStringLiteral("text"), QStringLiteral("at"), QStringLiteral("status"),
+                 QStringLiteral("unread"), QStringLiteral("actions"),
+                 QStringLiteral("transfers")});
+    for (const QJsonValue &value : object.value(QStringLiteral("actions")).toArray()) {
+        const QJsonObject item = value.toObject();
+        AwayAction action;
+        action.op = item.value(QStringLiteral("op")).toString();
+        action.path = item.value(QStringLiteral("path")).toString();
+        action.backupPath = item.value(QStringLiteral("backupPath")).toString();
+        action.ok = item.value(QStringLiteral("ok")).toBool(true);
+        action.error = item.value(QStringLiteral("error")).toString();
+        action.extra = takeExtra(item, {QStringLiteral("op"), QStringLiteral("path"),
+                                        QStringLiteral("backupPath"), QStringLiteral("ok"),
+                                        QStringLiteral("error")});
+        message.actions.push_back(action);
+    }
+    for (const QJsonValue &value : object.value(QStringLiteral("transfers")).toArray()) {
+        const QJsonObject item = value.toObject();
+        AwayTransfer transfer;
+        transfer.direction = item.value(QStringLiteral("direction")).toString();
+        transfer.name = item.value(QStringLiteral("name")).toString();
+        transfer.size = quint64(item.value(QStringLiteral("size")).toDouble(0));
+        transfer.sha256 = item.value(QStringLiteral("sha256")).toString();
+        transfer.path = item.value(QStringLiteral("path")).toString();
+        transfer.status = item.value(QStringLiteral("status")).toString();
+        transfer.extra = takeExtra(item, {QStringLiteral("direction"), QStringLiteral("name"),
+                                          QStringLiteral("size"), QStringLiteral("sha256"),
+                                          QStringLiteral("path"), QStringLiteral("status")});
+        message.transfers.push_back(transfer);
+    }
+    return message;
+}
+
+QJsonObject AwayStore::chatSessionToJson(const AwayChatSession &session)
+{
+    QJsonObject object = session.extra;
+    object.insert(QStringLiteral("id"), session.id);
+    object.insert(QStringLiteral("peerDeviceId"), session.peerDeviceId);
+    object.insert(QStringLiteral("peerName"), session.peerName);
+    object.insert(QStringLiteral("createdAt"), session.createdAt);
+    object.insert(QStringLiteral("updatedAt"), session.updatedAt);
+    QJsonArray messages;
+    for (const AwayChatMessage &message : session.messages)
+        messages.append(chatMessageToJson(message));
+    object.insert(QStringLiteral("messages"), messages);
+    return object;
+}
+
+AwayChatSession AwayStore::chatSessionFromJson(const QJsonObject &object)
+{
+    AwayChatSession session;
+    session.id = object.value(QStringLiteral("id")).toString();
+    session.peerDeviceId = object.value(QStringLiteral("peerDeviceId")).toString();
+    session.peerName = object.value(QStringLiteral("peerName")).toString();
+    session.createdAt = object.value(QStringLiteral("createdAt")).toString();
+    session.updatedAt = object.value(QStringLiteral("updatedAt")).toString();
+    session.extra = takeExtra(
+        object, {QStringLiteral("id"), QStringLiteral("peerDeviceId"),
+                 QStringLiteral("peerName"), QStringLiteral("createdAt"),
+                 QStringLiteral("updatedAt"), QStringLiteral("messages")});
+    for (const QJsonValue &value : object.value(QStringLiteral("messages")).toArray()) {
+        if (!value.isObject())
+            continue;
+        AwayChatMessage message = chatMessageFromJson(value.toObject());
+        if (!message.id.isEmpty())
+            session.messages.push_back(message);
+    }
+    return session;
 }

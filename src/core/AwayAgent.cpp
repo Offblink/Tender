@@ -772,51 +772,14 @@ AwayLlmResponse AwayAgent::callLlm(const AwayAgentConfig &config, const QJsonObj
     return last;
 }
 
-AwayHandlerReply AwayAgent::handleRequest(const QString &requestText, const QJsonArray &ops,
-                                          const AwayToolContext &context,
-                                          const AwayAgentConfig &config,
-                                          AwaySession *session)
+namespace {
+
+AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
+                                     const AwayAgentConfig &config, AwaySession *session)
 {
     AwayHandlerReply reply;
     reply.ok = true;
-    QString configError;
-    if (!config.transport && !isConfigured(config, &configError)) {
-        reply.ok = false;
-        reply.errorCode = QStringLiteral("not_configured");
-        reply.errorMessage = configError;
-        reply.reply = configError;
-        return reply;
-    }
-    if (requestText.trimmed().isEmpty()) {
-        reply.ok = false;
-        reply.errorCode = QStringLiteral("invalid_request");
-        reply.errorMessage = QStringLiteral("请求文本为空");
-        reply.reply = reply.errorMessage;
-        return reply;
-    }
-
-    AwayToolContext ctx = context;
-    if (!ctx.session && session)
-        ctx.session = session;
-
-    QJsonArray messages;
-    {
-        QJsonObject system;
-        system.insert(QStringLiteral("role"), QStringLiteral("system"));
-        system.insert(QStringLiteral("content"), executorSystemPrompt());
-        messages.append(system);
-        QString userText = requestText;
-        if (!ops.isEmpty()) {
-            userText += QStringLiteral("\n\n附加上下文（ops，仅供参考）：");
-            userText += QString::fromUtf8(QJsonDocument(ops).toJson(QJsonDocument::Compact));
-        }
-        QJsonObject user;
-        user.insert(QStringLiteral("role"), QStringLiteral("user"));
-        user.insert(QStringLiteral("content"), userText);
-        messages.append(user);
-    }
-
-    const QJsonArray tools = executorToolDefinitions();
+    const QJsonArray tools = AwayAgent::executorToolDefinitions();
     AwayProtocol::ToolLoopGuard guard;
     QElapsedTimer wallClock;
     wallClock.start();
@@ -844,7 +807,7 @@ AwayHandlerReply AwayAgent::handleRequest(const QString &requestText, const QJso
         body.insert(QStringLiteral("messages"), messages);
         body.insert(QStringLiteral("tools"), tools);
         body.insert(QStringLiteral("stream"), false);
-        lastResponse = callLlm(config, body);
+        lastResponse = AwayAgent::callLlm(config, body);
         if (!lastResponse.ok) {
             reply.ok = false;
             if (lastResponse.errorCode == QLatin1String("not_configured")) {
@@ -930,6 +893,130 @@ AwayHandlerReply AwayAgent::handleRequest(const QString &requestText, const QJso
         if (session && session->exchangeOpen() && !executedNames.isEmpty())
             session->sendProgress(QStringLiteral("已执行工具：%1").arg(executedNames.join(QStringLiteral("、"))));
     }
+}
+
+} // namespace
+
+AwayHandlerReply AwayAgent::handleRequest(const QString &requestText, const QJsonArray &ops,
+                                          const AwayToolContext &context,
+                                          const AwayAgentConfig &config,
+                                          AwaySession *session)
+{
+    AwayHandlerReply reply;
+    reply.ok = true;
+    QString configError;
+    if (!config.transport && !isConfigured(config, &configError)) {
+        reply.ok = false;
+        reply.errorCode = QStringLiteral("not_configured");
+        reply.errorMessage = configError;
+        reply.reply = configError;
+        return reply;
+    }
+    if (requestText.trimmed().isEmpty()) {
+        reply.ok = false;
+        reply.errorCode = QStringLiteral("invalid_request");
+        reply.errorMessage = QStringLiteral("请求文本为空");
+        reply.reply = reply.errorMessage;
+        return reply;
+    }
+
+    AwayToolContext ctx = context;
+    if (!ctx.session && session)
+        ctx.session = session;
+
+    QJsonArray messages;
+    {
+        QJsonObject system;
+        system.insert(QStringLiteral("role"), QStringLiteral("system"));
+        system.insert(QStringLiteral("content"), executorSystemPrompt());
+        messages.append(system);
+        QString userText = requestText;
+        if (!ops.isEmpty()) {
+            userText += QStringLiteral("\n\n附加上下文（ops，仅供参考）：");
+            userText += QString::fromUtf8(QJsonDocument(ops).toJson(QJsonDocument::Compact));
+        }
+        QJsonObject user;
+        user.insert(QStringLiteral("role"), QStringLiteral("user"));
+        user.insert(QStringLiteral("content"), userText);
+        messages.append(user);
+    }
+
+    return runExecutorMessages(messages, ctx, config, session);
+}
+
+AwayHandlerReply AwayAgent::handleChat(const QVector<AwayChatMessage> &history,
+                                       const AwayToolContext &context,
+                                       const AwayAgentConfig &config)
+{
+    AwayHandlerReply reply;
+    reply.ok = true;
+    QString configError;
+    if (!config.transport && !isConfigured(config, &configError)) {
+        reply.ok = false;
+        reply.errorCode = QStringLiteral("not_configured");
+        reply.errorMessage = configError;
+        reply.reply = configError;
+        return reply;
+    }
+    if (history.isEmpty()) {
+        reply.ok = false;
+        reply.errorCode = QStringLiteral("invalid_request");
+        reply.errorMessage = QStringLiteral("会话为空");
+        reply.reply = reply.errorMessage;
+        return reply;
+    }
+
+    QJsonArray messages;
+    {
+        QJsonObject system;
+        system.insert(QStringLiteral("role"), QStringLiteral("system"));
+        system.insert(QStringLiteral("content"),
+                      executorSystemPrompt()
+                          + QStringLiteral(
+                              "\n你正在一段持续会话中回复对方。下面包含本会话此前的消息记录："
+                              "对方的消息是 user，你（信使）此前的回复是 assistant。"
+                              "只处理最后一条对方消息；更早的消息只作为上下文，不要重复执行已经完成的操作。"));
+        messages.append(system);
+    }
+
+    const int maxMessages = 20;
+    const int maxCharsPerMessage = 2000;
+    const int maxTotalChars = 12000;
+    const int start = qMax(0, history.size() - maxMessages);
+    QJsonArray contextMessages;
+    int totalChars = 0;
+    for (int i = history.size() - 1; i >= start; --i) {
+        const AwayChatMessage &message = history.at(i);
+        QString text = message.text.trimmed();
+        if (text.isEmpty())
+            continue;
+        if (text.size() > maxCharsPerMessage)
+            text = text.left(maxCharsPerMessage - 1) + QChar(0x2026);
+        if (totalChars + text.size() > maxTotalChars) {
+            if (!contextMessages.isEmpty())
+                break;
+            text = text.left(qMax(200, maxTotalChars - 1)) + QChar(0x2026);
+        }
+        totalChars += text.size();
+        QJsonObject item;
+        item.insert(QStringLiteral("role"),
+                    message.sender == QLatin1String("me") ? QStringLiteral("assistant")
+                                                          : QStringLiteral("user"));
+        item.insert(QStringLiteral("content"), text);
+        contextMessages.prepend(item);
+    }
+    for (const QJsonValue &value : contextMessages)
+        messages.append(value);
+    if (messages.size() < 2) {
+        reply.ok = false;
+        reply.errorCode = QStringLiteral("invalid_request");
+        reply.errorMessage = QStringLiteral("会话没有可回复的消息");
+        reply.reply = reply.errorMessage;
+        return reply;
+    }
+
+    AwayToolContext ctx = context;
+    return runExecutorMessages(messages, ctx, config, nullptr);
 }
 
 QString AwayAgent::summarize(const AwayProtocol::AwayExchange &exchange,

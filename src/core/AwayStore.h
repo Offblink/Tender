@@ -8,6 +8,8 @@
 #include <QVector>
 
 using AwayExchange = AwayProtocol::AwayExchange;
+using AwayChatMessage = AwayProtocol::AwayChatMessage;
+using AwayChatSession = AwayProtocol::AwayChatSession;
 
 /// Persistence around <configDir>/away.json (exchanges + DPAPI-protected API
 /// key) and the append-only <configDir>/away-audit.jsonl log.
@@ -56,6 +58,21 @@ public:
     /// a closedAt + fallback summary. Returns the number of exchanges changed.
     int markOpenExchangesInterrupted(const QString &closedAt = QString());
 
+    // ---- Chat sessions (messenger) ----
+    const QVector<AwayChatSession> &sessions() const { return m_sessions; }
+    int sessionCount() const { return m_sessions.size(); }
+    const AwayChatSession *findSession(const QString &id) const;
+    AwayChatSession *findSessionMutable(const QString &id);
+    bool upsertSession(const AwayChatSession &session);
+    bool removeSession(const QString &id);
+    int removeSessionsForPeer(const QString &peerDeviceId);
+    void clearSessions();
+    void enforceSessionLimit(int limit = 200);
+    static QJsonObject chatSessionToJson(const AwayChatSession &session);
+    static AwayChatSession chatSessionFromJson(const QJsonObject &object);
+    static QJsonObject chatMessageToJson(const AwayChatMessage &message);
+    static AwayChatMessage chatMessageFromJson(const QJsonObject &object);
+
     // ---- Audit log (JSON Lines) ----
     bool appendAudit(const QJsonObject &entry, QString *error = nullptr);
     bool appendAudit(const QString &peer, const QString &exchangeId, const QString &op,
@@ -73,4 +90,5 @@ private:
     QJsonObject m_rawRoot;
     QByteArray m_apiKeyProtected;
     QVector<AwayExchange> m_exchanges;
+    QVector<AwayChatSession> m_sessions;
 };
