@@ -703,7 +703,22 @@ AwayService::AwayService(Settings *settings, QObject *parent)
         QMutexLocker lock(&awayFileMutex());
         m_nearbyStore.load(&warning);
         m_store.load(&warning);
-        if (m_store.markOpenExchangesInterrupted() > 0)
+        bool storeChanged = m_store.markOpenExchangesInterrupted() > 0;
+        // Messages left "sending" by a previous run are not retried
+        // automatically; surface them as failed so the user can retry.
+        for (const AwayChatSession &session : m_store.sessions()) {
+            AwayChatSession *mutableSession = m_store.findSessionMutable(session.id);
+            if (!mutableSession)
+                continue;
+            for (AwayChatMessage &message : mutableSession->messages) {
+                if (message.sender == QLatin1String("me")
+                    && message.status == QLatin1String("sending")) {
+                    message.status = QStringLiteral("failed");
+                    storeChanged = true;
+                }
+            }
+        }
+        if (storeChanged)
             m_store.save();
     }
     // Crash recovery order: restore any leftover hotspot snapshot before the
@@ -1235,8 +1250,37 @@ QString AwayService::sendMessage(const QString &peerDeviceId, const QString &ses
     emit sessionsChanged();
     emit exchangesChanged();
     emit stateChanged();
-    notifyChatWorker();
+    enqueueSend(resolvedSessionId, messageId);
     return resolvedSessionId;
+}
+
+void AwayService::retryMessage(const QString &sessionId, const QString &messageId)
+{
+    if (sessionId.isEmpty() || messageId.isEmpty())
+        return;
+    bool found = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(sessionId);
+        AwayChatMessage *message = findMutableMessage(session, messageId);
+        if (!message || message->sender != QLatin1String("me"))
+            return;
+        if (message->status == QLatin1String("sending"))
+            return;
+        message->status = QStringLiteral("sending");
+        if (session)
+            session->updatedAt = isoNowUtc();
+        m_store.save();
+        found = true;
+    }
+    if (!found)
+        return;
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    enqueueSend(sessionId, messageId);
 }
 
 void AwayService::markSessionRead(const QString &sessionId)
@@ -1560,71 +1604,51 @@ void AwayService::emitChatUpdated()
         Qt::QueuedConnection);
 }
 
+void AwayService::enqueueSend(const QString &sessionId, const QString &messageId)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_chatMutex);
+        m_sendQueue.emplace_back(sessionId, messageId);
+        m_chatWake = true;
+    }
+    m_chatCv.notify_all();
+}
+
 void AwayService::chatWorker()
 {
     ApartmentScope apartment;
     ExecutionStateGuard powerGuard;
     while (!m_chatStop.load()) {
-        CourierTask task;
-        bool hasTask = false;
+        CourierTask courierTask;
+        bool hasCourier = false;
+        std::pair<QString, QString> sendTask;
+        bool hasSend = false;
         {
             std::unique_lock<std::mutex> lock(m_chatMutex);
-            if (!m_courierQueue.empty()) {
-                task = m_courierQueue.front();
-                m_courierQueue.pop_front();
-                hasTask = true;
-            } else {
-                m_chatCv.wait_for(lock, std::chrono::seconds(8), [this]() {
-                    return m_chatStop.load() || m_chatWake || !m_courierQueue.empty();
+            if (m_courierQueue.empty() && m_sendQueue.empty()) {
+                m_chatCv.wait(lock, [this]() {
+                    return m_chatStop.load() || m_chatWake || !m_courierQueue.empty()
+                           || !m_sendQueue.empty();
                 });
                 m_chatWake = false;
-                if (m_chatStop.load())
-                    break;
-                if (!m_courierQueue.empty()) {
-                    task = m_courierQueue.front();
-                    m_courierQueue.pop_front();
-                    hasTask = true;
-                }
+            }
+            if (m_chatStop.load())
+                break;
+            if (!m_courierQueue.empty()) {
+                courierTask = m_courierQueue.front();
+                m_courierQueue.pop_front();
+                hasCourier = true;
+            } else if (!m_sendQueue.empty()) {
+                sendTask = m_sendQueue.front();
+                m_sendQueue.pop_front();
+                hasSend = true;
             }
         }
-        if (hasTask) {
-            runCourierTask(task);
-            continue;
-        }
-        processPendingOutbox();
+        if (hasCourier)
+            runCourierTask(courierTask);
+        else if (hasSend)
+            deliverOutgoingMessage(sendTask.first, sendTask.second);
     }
-}
-
-bool AwayService::processPendingOutbox()
-{
-    const QString configDir = Settings::configDir();
-    struct Pending {
-        QString sessionId;
-        QString messageId;
-    };
-    QVector<Pending> pending;
-    {
-        QMutexLocker lock(&awayFileMutex());
-        AwayStore store(configDir);
-        QString warning;
-        store.load(&warning);
-        for (const AwayChatSession &session : store.sessions()) {
-            for (const AwayChatMessage &message : session.messages) {
-                if (message.sender == QLatin1String("me")
-                    && message.status != QLatin1String("delivered")) {
-                    pending.push_back(Pending{session.id, message.id});
-                }
-            }
-        }
-    }
-    bool attempted = false;
-    for (const Pending &item : pending) {
-        if (m_chatStop.load())
-            break;
-        deliverOutgoingMessage(item.sessionId, item.messageId);
-        attempted = true;
-    }
-    return attempted;
 }
 
 bool AwayService::deliverOutgoingMessage(const QString &sessionId, const QString &messageId)

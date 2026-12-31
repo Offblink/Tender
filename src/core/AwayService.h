@@ -18,6 +18,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 /// GUI-thread facade for Tender "Away" mode plus headless CLI entry points
 /// (--away-listen / --away-request / --away-probe). Worker threads own all
@@ -108,6 +109,7 @@ public:
                                     const QString &text);
     Q_INVOKABLE void markSessionRead(const QString &sessionId);
     Q_INVOKABLE void clearSessionsForPeer(const QString &peerDeviceId);
+    Q_INVOKABLE void retryMessage(const QString &sessionId, const QString &messageId);
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
@@ -164,7 +166,7 @@ private:
     void notifyChatWorker();
     void enqueueCourier(const CourierTask &task);
     void runCourierTask(const CourierTask &task);
-    bool processPendingOutbox();
+    void enqueueSend(const QString &sessionId, const QString &messageId);
     bool deliverOutgoingMessage(const QString &sessionId, const QString &messageId);
     void emitChatUpdated();
     void requestWorker(QString peer, QString text);
@@ -183,6 +185,7 @@ private:
     std::mutex m_chatMutex;
     std::condition_variable m_chatCv;
     std::deque<CourierTask> m_courierQueue;
+    std::deque<std::pair<QString, QString>> m_sendQueue;
     bool m_chatWake = false;
     std::atomic<bool> m_chatStop{false};
     std::atomic<bool> m_listenStop{false};
