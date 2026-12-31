@@ -32,6 +32,8 @@ public:
         QString lastTriggeredAt;    // ISO datetime of last fired occurrence/snooze
         QString snoozedUntil;       // ISO datetime, Get It style snooze
         bool skipNext = false;      // "下次别叫我": skip only the next occurrence
+        QString missedAt;           // ISO datetime of the most recent occurrence
+                                    // missed while Tender was not running (shutdown/sleep)
     };
 
     explicit RoutineService(const QString &filePath = QString(), QObject *parent = nullptr);
@@ -53,6 +55,7 @@ public:
     bool completeReminder(const QString &id);
     bool snoozeReminder(const QString &id, int minutes);
     bool skipNextReminder(const QString &id);
+    bool dismissMissed(const QString &id);
     void tick(const QDateTime &now);
 
     static bool isValidTime(const QString &time);
@@ -72,19 +75,32 @@ private:
     static void sortRoutines(QVector<Routine> &list);
     static QString validate(const QString &title, const QString &time, const QString &repeat,
                             QString &date, QVector<int> &days, const QDateTime &now,
-                            bool completed);
+                            bool completed, bool allowPast);
     static QVector<int> parseDays(const QVariantList &days);
     static bool matchesDay(const Routine &r, const QDate &date);
     static QDateTime occurrenceOn(const Routine &r, const QDate &date);
     static bool alreadyTriggered(const Routine &r, const QDateTime &candidate);
+    static QVector<QDateTime> occurrencesInWindow(const Routine &r, const QDateTime &from,
+                                                  const QDateTime &now);
     void fire(Routine &r, const QDateTime &now);
     void clearActive(const QString &id);
     void setError(const QString &message);
+
+    // A gap larger than this between ticks is treated as the app having been
+    // suspended or shut down; the normal 60s firing window cannot cover it.
+    static constexpr qint64 kShortCatchupSeconds = 60;
+    // Gaps longer than this are "offline" misses: surfaced as a missed entry
+    // instead of a live firing (no toast/sound storm at boot).
+    static constexpr qint64 kOfflineGapSeconds = 600;
+    // Never look further back than a week when catching up.
+    static constexpr qint64 kMaxLookbackSeconds = 7 * 24 * 3600;
 
     QString m_filePath;
     QVector<Routine> m_routines;
     QStringList m_activeIds;
     QDateTime m_lastTick;
+    QDateTime m_restoredLastSeen;
+    QDateTime m_lastSeenWritten;
     QTimer m_timer;
     QString m_lastError;
 };

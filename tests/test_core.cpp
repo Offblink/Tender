@@ -2932,6 +2932,184 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         QCOMPARE(service.activeReminders().size(), 1);
     }
 
+    // Shutdown catch-up: the persisted watermark lets the next launch mark the
+    // missed occurrence instead of dropping it silently, and stays silent.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-offline.json"));
+        const QDate day = QDate::currentDate().addDays(-2);
+        QString id;
+        {
+            RoutineService service(path);
+            service.tick(QDateTime(day, QTime(7, 0)));
+            QVERIFY(service.addRoutine(QStringLiteral("关机错过"), QStringLiteral("08:00"),
+                                       QStringLiteral("daily"), QString(), {}));
+            id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+            service.tick(QDateTime(day, QTime(7, 30)));
+            service.stop();
+        }
+        bool triggered = false;
+        RoutineService relaunched(path);
+        QObject::connect(&relaunched, &RoutineService::reminderTriggered,
+                         [&triggered]() { triggered = true; });
+        QVERIFY(relaunched.activeReminders().isEmpty());
+        relaunched.tick(QDateTime(day, QTime(9, 30)));
+        QVERIFY(!triggered);
+        const QVariantList active = relaunched.activeReminders();
+        QCOMPARE(active.size(), 1);
+        const QVariantMap row = active.at(0).toMap();
+        QVERIFY(row.value(QStringLiteral("missed")).toBool());
+        QCOMPARE(row.value(QStringLiteral("missedAt")).toString(),
+                 day.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T08:00:00"));
+        QVERIFY(row.value(QStringLiteral("body")).toString().contains(QStringLiteral("错过")));
+        // A second tick must not duplicate or re-ring the missed entry.
+        relaunched.tick(QDateTime(day, QTime(9, 31)));
+        QCOMPARE(relaunched.activeReminders().size(), 1);
+        // Dismissing clears the missed entry and it never comes back on reboot.
+        QVERIFY(relaunched.dismissMissed(id));
+        QVERIFY(relaunched.activeReminders().isEmpty());
+        QVERIFY(!relaunched.dismissMissed(id));
+        RoutineService third(path);
+        third.tick(QDateTime(day, QTime(10, 0)));
+        QVERIFY(third.activeReminders().isEmpty());
+    }
+
+    // Sleep shorter than 10 minutes still fires normally (90s gap across 08:00).
+    {
+        RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-boundary.json")));
+        const QDate day = QDate::currentDate().addDays(-2);
+        bool triggered = false;
+        service.tick(QDateTime(day, QTime(7, 0)));
+        QVERIFY(service.addRoutine(QStringLiteral("边界"), QStringLiteral("08:00"),
+                                   QStringLiteral("daily"), QString(), {}));
+        QObject::connect(&service, &RoutineService::reminderTriggered,
+                         [&triggered]() { triggered = true; });
+        service.tick(QDateTime(day, QTime(7, 59, 30)));
+        service.tick(QDateTime(day, QTime(8, 1, 0))); // 90-second gap
+        QVERIFY(triggered);
+        const QVariantList active = service.activeReminders();
+        QCOMPARE(active.size(), 1);
+        QVERIFY(!active.at(0).toMap().value(QStringLiteral("missed")).toBool());
+    }
+
+    // Several shutdown days collapse to one missed entry per routine (latest).
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-multi-missed.json"));
+        const QDate day = QDate::currentDate().addDays(-4);
+        {
+            RoutineService service(path);
+            service.tick(QDateTime(day, QTime(7, 0)));
+            QVERIFY(service.addRoutine(QStringLiteral("每日A"), QStringLiteral("08:00"),
+                                       QStringLiteral("daily"), QString(), {}));
+            QVERIFY(service.addRoutine(QStringLiteral("每日B"), QStringLiteral("09:00"),
+                                       QStringLiteral("daily"), QString(), {}));
+        }
+        bool triggered = false;
+        RoutineService relaunched(path);
+        QObject::connect(&relaunched, &RoutineService::reminderTriggered,
+                         [&triggered]() { triggered = true; });
+        relaunched.tick(QDateTime(day.addDays(2), QTime(12, 0)));
+        QVERIFY(!triggered);
+        const QVariantList active = relaunched.activeReminders();
+        QCOMPARE(active.size(), 2);
+        for (const QVariant &v : active) {
+            const QVariantMap m = v.toMap();
+            QVERIFY(m.value(QStringLiteral("missed")).toBool());
+            const QDateTime when = QDateTime::fromString(
+                m.value(QStringLiteral("missedAt")).toString(), Qt::ISODate);
+            QCOMPARE(when.date(), day.addDays(2));
+        }
+    }
+
+    // A once reminder whose date passed while Tender was off is flagged missed,
+    // can be renamed in place, and must be rescheduled to the future.
+    {
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("routines-once-missed.json"));
+        const QDate today = QDate::currentDate();
+        const QDate dueDay = today.addDays(1);
+        const QString dueText = dueDay.toString(QStringLiteral("yyyy-MM-dd"));
+        const QDate missedDay = today.addDays(-1);
+        const QString missedText = missedDay.toString(QStringLiteral("yyyy-MM-dd"));
+        QString id;
+        {
+            RoutineService service(path);
+            service.tick(QDateTime(today.addDays(-2), QTime(0, 0, 5)));
+            QVERIFY(service.addRoutine(QStringLiteral("单次错过"), QStringLiteral("09:00"),
+                                       QStringLiteral("once"), dueText, {}));
+            id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+            service.stop();
+        }
+        // Simulate the date passing while Tender was off: addRoutine refuses
+        // past dates against the wall clock, so rewrite the saved date.
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QByteArray raw = file.readAll();
+            file.close();
+            raw.replace(dueText.toUtf8(), missedText.toUtf8());
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            file.write(raw);
+            file.close();
+        }
+        RoutineService relaunched(path);
+        relaunched.tick(QDateTime(today, QTime(11, 0)));
+        QVariantMap row = relaunched.routines().at(0).toMap();
+        QCOMPARE(row.value(QStringLiteral("missedAt")).toString(),
+                 missedDay.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral("T09:00:00"));
+        QCOMPARE(relaunched.activeReminders().size(), 1);
+        // Renaming keeps the past schedule and the missed flag...
+        QVERIFY(relaunched.updateRoutine(id, QStringLiteral("改名"), QStringLiteral("09:00"),
+                                        QStringLiteral("once"), missedText, {}));
+        QVERIFY(!relaunched.routines().at(0).toMap()
+                     .value(QStringLiteral("missedAt")).toString().isEmpty());
+        // ...rescheduling to another past date is still rejected...
+        const QString olderText = today.addDays(-3).toString(QStringLiteral("yyyy-MM-dd"));
+        QVERIFY(!relaunched.updateRoutine(id, QStringLiteral("改名"), QStringLiteral("09:00"),
+                                         QStringLiteral("once"), olderText, {}));
+        // ...and rescheduling to the future clears the missed flag.
+        const QString futureText = today.addDays(2).toString(QStringLiteral("yyyy-MM-dd"));
+        QVERIFY(relaunched.updateRoutine(id, QStringLiteral("改名"), QStringLiteral("09:00"),
+                                        QStringLiteral("once"), futureText, {}));
+        row = relaunched.routines().at(0).toMap();
+        QVERIFY(row.value(QStringLiteral("missedAt")).toString().isEmpty());
+        QVERIFY(relaunched.activeReminders().isEmpty());
+    }
+
+    // A snooze that expires while Tender is off surfaces as missed too.
+    {
+        const QString path =
+            QDir(dir.path()).filePath(QStringLiteral("routines-snooze-offline.json"));
+        const QDateTime now = QDateTime::currentDateTime();
+        const QDateTime target = now.addSecs(65);
+        const QString time = target.time().toString(QStringLiteral("HH:mm"));
+        QString id;
+        {
+            RoutineService service(path);
+            QVERIFY(service.addRoutine(QStringLiteral("延后错过"), time,
+                                       QStringLiteral("daily"), QString(), {}));
+            id = service.routines().at(0).toMap().value(QStringLiteral("id")).toString();
+            service.tick(target);
+            QCOMPARE(service.activeReminders().size(), 1);
+            QVERIFY(service.snoozeReminder(id, 10));
+            QVERIFY(service.activeReminders().isEmpty());
+            service.stop();
+        }
+        RoutineService relaunched(path);
+        const QDateTime snoozed = QDateTime::fromString(
+            relaunched.routines().at(0).toMap().value(QStringLiteral("snoozedUntil")).toString(),
+            Qt::ISODate);
+        QVERIFY(snoozed.isValid());
+        bool triggered = false;
+        QObject::connect(&relaunched, &RoutineService::reminderTriggered,
+                         [&triggered]() { triggered = true; });
+        relaunched.tick(snoozed.addSecs(30));
+        QVERIFY(!triggered);
+        const QVariantList active = relaunched.activeReminders();
+        QCOMPARE(active.size(), 1);
+        QVERIFY(active.at(0).toMap().value(QStringLiteral("missed")).toBool());
+        QCOMPARE(active.at(0).toMap().value(QStringLiteral("missedAt")).toString(),
+                 snoozed.toString(Qt::ISODate));
+    }
+
     // Same-time one-shot routines sort by date ascending (earlier date first).
     {
         RoutineService service(QDir(dir.path()).filePath(QStringLiteral("routines-sort.json")));
@@ -3100,7 +3278,7 @@ void TestCore::routineServiceRecurrenceCompletionAndSnooze()
         bool triggered = false;
         QObject::connect(&service, &RoutineService::reminderTriggered,
                          [&triggered]() { triggered = true; });
-        service.tick(QDateTime(QDate(2026, 12, 21), QTime(7, 0)));
+        service.tick(QDateTime(QDate(2026, 12, 21), QTime(7, 59, 50)));
         service.tick(QDateTime(QDate(2026, 12, 21), QTime(8, 0, 10)));
         QCOMPARE(service.activeReminders().size(), 1);
         QCOMPARE(service.activeReminders().at(0).toMap().value(QStringLiteral("title")).toString(),

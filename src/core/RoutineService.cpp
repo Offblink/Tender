@@ -58,7 +58,17 @@ RoutineService::RoutineService(const QString &filePath, QObject *parent)
         tick(QDateTime::currentDateTime());
     });
     load();
-    m_lastTick = QDateTime::currentDateTime();
+    const QDateTime now = QDateTime::currentDateTime();
+    m_lastTick = now;
+    // Restore the persisted "last seen" watermark so a shutdown/sleep gap is
+    // caught up on the first tick after launch. Ignore timestamps in the future
+    // (clock rollback) and clamp the lookback window to a week.
+    if (m_restoredLastSeen.isValid() && m_restoredLastSeen <= now) {
+        const QDateTime earliest = now.addSecs(-kMaxLookbackSeconds);
+        m_lastTick = m_restoredLastSeen < earliest ? earliest : m_restoredLastSeen;
+    }
+    m_restoredLastSeen = QDateTime();
+    m_lastSeenWritten = m_lastTick;
 }
 
 void RoutineService::start()
@@ -70,6 +80,10 @@ void RoutineService::start()
 void RoutineService::stop()
 {
     m_timer.stop();
+    if (!m_lastTick.isValid())
+        return;
+    if (writeRoutines(m_routines))
+        m_lastSeenWritten = m_lastTick;
 }
 
 bool RoutineService::isValidTime(const QString &time)
@@ -128,7 +142,7 @@ QVector<int> RoutineService::parseDays(const QVariantList &days)
 
 QString RoutineService::validate(const QString &title, const QString &time, const QString &repeat,
                                  QString &date, QVector<int> &days, const QDateTime &now,
-                                 bool completed)
+                                 bool completed, bool allowPast)
 {
     if (title.trimmed().isEmpty())
         return QStringLiteral("请填写标题");
@@ -156,7 +170,7 @@ QString RoutineService::validate(const QString &title, const QString &time, cons
         parseMinutes(time, minutes);
         const QDateTime candidate(QDate::fromString(date, QStringLiteral("yyyy-MM-dd")),
                                   QTime(minutes / 60, minutes % 60));
-        if (!completed && candidate <= now)
+        if (!completed && !allowPast && candidate <= now)
             return QStringLiteral("时间已过");
         return {};
     }
@@ -216,6 +230,7 @@ QVariantList RoutineService::routines() const
         map.insert(QStringLiteral("lastTriggeredAt"), r.lastTriggeredAt);
         map.insert(QStringLiteral("snoozedUntil"), r.snoozedUntil);
         map.insert(QStringLiteral("skipNext"), r.skipNext);
+        map.insert(QStringLiteral("missedAt"), r.missedAt);
         map.insert(QStringLiteral("doneToday"),
                    (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo"))
                        ? r.completed
@@ -230,12 +245,21 @@ QVariantList RoutineService::activeReminders() const
     QVariantList out;
     const QString today = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
     for (const Routine &r : m_routines) {
-        if (r.repeat == QStringLiteral("memo") || !m_activeIds.contains(r.id))
+        const bool missed = !r.missedAt.isEmpty();
+        if (r.repeat == QStringLiteral("memo") || (!missed && !m_activeIds.contains(r.id)))
             continue;
         const QString label = repeatLabel(r.repeat, r.days);
-        QString body = label + QStringLiteral(" · ") + r.time;
-        if (r.repeat == QStringLiteral("once") && !r.date.isEmpty())
-            body = label + QStringLiteral(" · ") + r.date + QStringLiteral(" ") + r.time;
+        QString body;
+        if (missed) {
+            const QDateTime missedTime = QDateTime::fromString(r.missedAt, Qt::ISODate);
+            body = QStringLiteral("错过 · ")
+                + (missedTime.isValid() ? missedTime.toString(QStringLiteral("MM-dd HH:mm"))
+                                        : r.missedAt);
+        } else {
+            body = label + QStringLiteral(" · ") + r.time;
+            if (r.repeat == QStringLiteral("once") && !r.date.isEmpty())
+                body = label + QStringLiteral(" · ") + r.date + QStringLiteral(" ") + r.time;
+        }
         QVariantMap map;
         map.insert(QStringLiteral("id"), r.id);
         map.insert(QStringLiteral("title"), r.title.isEmpty() ? QStringLiteral("提醒") : r.title);
@@ -244,6 +268,8 @@ QVariantList RoutineService::activeReminders() const
         map.insert(QStringLiteral("repeatLabel"), label);
         map.insert(QStringLiteral("body"), body);
         map.insert(QStringLiteral("snoozedUntil"), r.snoozedUntil);
+        map.insert(QStringLiteral("missed"), missed);
+        map.insert(QStringLiteral("missedAt"), r.missedAt);
         map.insert(QStringLiteral("doneToday"),
                    r.repeat == QStringLiteral("once") ? r.completed : (r.lastDoneDate == today));
         out.push_back(map);
@@ -265,6 +291,8 @@ bool RoutineService::load()
     if (error.error != QJsonParseError::NoError || !doc.isObject())
         return true;
     const QJsonArray array = doc.object().value(QStringLiteral("routines")).toArray();
+    m_restoredLastSeen = QDateTime::fromString(
+        doc.object().value(QStringLiteral("lastSeenAt")).toString(), Qt::ISODate);
     QVector<Routine> loaded;
     loaded.reserve(array.size());
     for (const QJsonValue &value : array) {
@@ -290,6 +318,9 @@ bool RoutineService::load()
         r.lastTriggeredAt = obj.value(QStringLiteral("lastTriggeredAt")).toString();
         r.snoozedUntil = obj.value(QStringLiteral("snoozedUntil")).toString();
         r.skipNext = obj.value(QStringLiteral("skipNext")).toBool();
+        r.missedAt = obj.value(QStringLiteral("missedAt")).toString();
+        if (!r.missedAt.isEmpty() && !QDateTime::fromString(r.missedAt, Qt::ISODate).isValid())
+            r.missedAt.clear();
         if (r.repeat == QStringLiteral("once") || r.repeat == QStringLiteral("memo"))
             r.skipNext = false;
         if (r.id.isEmpty() || !isValidRepeat(r.repeat))
@@ -301,6 +332,7 @@ bool RoutineService::load()
             r.date.clear();
             r.days.clear();
             r.snoozedUntil.clear();
+            r.missedAt.clear();
         }
         loaded.push_back(r);
     }
@@ -336,10 +368,13 @@ bool RoutineService::writeRoutines(const QVector<Routine> &list)
         obj.insert(QStringLiteral("lastTriggeredAt"), r.lastTriggeredAt);
         obj.insert(QStringLiteral("snoozedUntil"), r.snoozedUntil);
         obj.insert(QStringLiteral("skipNext"), r.skipNext);
+        obj.insert(QStringLiteral("missedAt"), r.missedAt);
         array.append(obj);
     }
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
+    if (m_lastTick.isValid())
+        root.insert(QStringLiteral("lastSeenAt"), m_lastTick.toString(Qt::ISODate));
     root.insert(QStringLiteral("routines"), array);
 
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
@@ -373,7 +408,8 @@ bool RoutineService::addRoutine(const QString &title, const QString &time, const
     QString resolvedDate = date.trimmed();
     QVector<int> parsedDays = parseDays(days);
     const QDateTime now = QDateTime::currentDateTime();
-    const QString error = validate(title, time, repeat, resolvedDate, parsedDays, now, false);
+    const QString error = validate(title, time, repeat, resolvedDate, parsedDays, now, false,
+                                   false);
     if (!error.isEmpty()) {
         setError(error);
         return false;
@@ -412,14 +448,17 @@ bool RoutineService::updateRoutine(const QString &id, const QString &title, cons
     QString resolvedDate = date.trimmed();
     QVector<int> parsedDays = parseDays(days);
     const QDateTime now = QDateTime::currentDateTime();
+    const bool scheduleChanged = r.time != time || r.repeat != repeat || r.date != resolvedDate
+        || r.days != parsedDays;
+    // A missed once reminder keeps its past schedule when renamed; any actual
+    // reschedule still has to point at a future time.
+    const bool allowPast = !r.missedAt.isEmpty() && !scheduleChanged;
     const QString error = validate(title, time, repeat, resolvedDate, parsedDays, now,
-                                   r.completed);
+                                   r.completed, allowPast);
     if (!error.isEmpty()) {
         setError(error);
         return false;
     }
-    const bool scheduleChanged = r.time != time || r.repeat != repeat || r.date != resolvedDate
-        || r.days != parsedDays;
     const bool wasMemo = r.repeat == QStringLiteral("memo");
     const bool isMemo = repeat == QStringLiteral("memo");
     r.title = title.trimmed();
@@ -436,6 +475,7 @@ bool RoutineService::updateRoutine(const QString &id, const QString &title, cons
     if (scheduleChanged) {
         r.snoozedUntil.clear();
         r.lastTriggeredAt.clear();
+        r.missedAt.clear();
     }
     return commit(next);
 }
@@ -493,6 +533,7 @@ bool RoutineService::setRoutineDone(const QString &id, bool done)
     }
     if (done) {
         r.snoozedUntil.clear();
+        r.missedAt.clear();
     }
     const bool ok = commit(next);
     if (ok) {
@@ -525,6 +566,7 @@ bool RoutineService::snoozeReminder(const QString &id, int minutes)
     }
     Routine &r = next[index];
     r.snoozedUntil = QDateTime::currentDateTime().addSecs(clamped * 60).toString(Qt::ISODate);
+    r.missedAt.clear();
     const bool ok = commit(next);
     if (ok) {
         clearActive(id);
@@ -553,6 +595,37 @@ bool RoutineService::skipNextReminder(const QString &id)
         return false;
     }
     r.skipNext = true;
+    r.missedAt.clear();
+    const bool ok = commit(next);
+    if (ok) {
+        clearActive(id);
+        emit remindersChanged();
+    }
+    return ok;
+}
+
+bool RoutineService::dismissMissed(const QString &id)
+{
+    QVector<Routine> next = m_routines;
+    int index = -1;
+    for (int i = 0; i < next.size(); ++i) {
+        if (next.at(i).id == id) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        setError(QStringLiteral("提醒不存在"));
+        return false;
+    }
+    Routine &r = next[index];
+    if (r.missedAt.isEmpty()) {
+        setError(QStringLiteral("没有错过的提醒"));
+        return false;
+    }
+    r.missedAt.clear();
+    const QDateTime now = m_lastTick.isValid() ? m_lastTick : QDateTime::currentDateTime();
+    r.lastTriggeredAt = now.toString(Qt::ISODate);
     const bool ok = commit(next);
     if (ok) {
         clearActive(id);
@@ -604,10 +677,31 @@ bool RoutineService::alreadyTriggered(const Routine &r, const QDateTime &candida
         && last.time().minute() == candidate.time().minute();
 }
 
+QVector<QDateTime> RoutineService::occurrencesInWindow(const Routine &r, const QDateTime &from,
+                                                      const QDateTime &now)
+{
+    QVector<QDateTime> out;
+    if (r.repeat == QStringLiteral("memo") || !isValidTime(r.time))
+        return out;
+    if (r.repeat == QStringLiteral("once") && r.completed)
+        return out;
+    QDate day = from.date();
+    const QDate endDay = now.date();
+    int guard = 0;
+    while (day <= endDay && guard++ < 14) {
+        const QDateTime c = occurrenceOn(r, day);
+        if (c.isValid() && c > from && c <= now && !alreadyTriggered(r, c))
+            out.push_back(c);
+        day = day.addDays(1);
+    }
+    return out;
+}
+
 void RoutineService::fire(Routine &r, const QDateTime &now)
 {
     if (!m_activeIds.contains(r.id))
         m_activeIds.append(r.id);
+    r.missedAt.clear();
     r.lastTriggeredAt = now.toString(Qt::ISODate);
 }
 
@@ -620,7 +714,14 @@ void RoutineService::tick(const QDateTime &now)
         return;
     }
     const qint64 gapSeconds = m_lastTick.secsTo(now);
-    const bool catchUp = gapSeconds > 120;
+    // Any gap past the 60s firing window needs catch-up; gaps past 10 minutes
+    // mean Tender was shut down or suspended, so missed occurrences are marked
+    // as "missed" (surfaced in the notification center) instead of firing.
+    const bool catchUp = gapSeconds > kShortCatchupSeconds;
+    const bool offlineGap = gapSeconds > kOfflineGapSeconds;
+    const QDateTime catchFrom = gapSeconds > kMaxLookbackSeconds
+        ? now.addSecs(-kMaxLookbackSeconds)
+        : m_lastTick;
     QVector<Routine> next = m_routines;
     bool dataChanged = false;
     bool activeChanged = false;
@@ -644,13 +745,17 @@ void RoutineService::tick(const QDateTime &now)
                 dataChanged = true;
             } else if (now >= snoozed) {
                 r.snoozedUntil.clear();
+                dataChanged = true;
                 if (r.skipNext && r.repeat != QStringLiteral("once")) {
                     r.skipNext = false;
+                    r.missedAt.clear();
                     r.lastTriggeredAt = now.toString(Qt::ISODate);
-                    dataChanged = true;
+                } else if (offlineGap) {
+                    r.missedAt = snoozed.toString(Qt::ISODate);
+                    r.lastTriggeredAt = now.toString(Qt::ISODate);
+                    activeChanged = true;
                 } else {
                     fire(r, now);
-                    dataChanged = true;
                     activeChanged = true;
                     fired = true;
                 }
@@ -665,27 +770,39 @@ void RoutineService::tick(const QDateTime &now)
             && !alreadyTriggered(r, candidate)) {
             due = true;
         }
-        // Wake/resume catch-up: fire once if an occurrence fell inside the gap.
+        // Wake/resume catch-up: occurrences that fell inside the tick gap.
+        bool missed = false;
+        QDateTime missedOccurrence;
         if (!due && catchUp) {
-            QDate day = m_lastTick.date();
-            const QDate endDay = now.date();
-            if (day > endDay)
-                day = endDay;
-            int guard = 0;
-            while (day <= endDay && guard++ < 14) {
-                const QDateTime c = occurrenceOn(r, day);
-                if (c.isValid() && c > m_lastTick && c <= now && !alreadyTriggered(r, c)) {
+            QVector<QDateTime> occurrences = occurrencesInWindow(r, catchFrom, now);
+            if (r.skipNext && r.repeat != QStringLiteral("once") && !occurrences.isEmpty()) {
+                // "下次别叫我": consume the skip on the earliest missed occurrence.
+                occurrences.removeFirst();
+                r.skipNext = false;
+                r.missedAt.clear();
+                r.lastTriggeredAt = now.toString(Qt::ISODate);
+                dataChanged = true;
+            }
+            if (!occurrences.isEmpty()) {
+                if (offlineGap) {
+                    missed = true;
+                    missedOccurrence = occurrences.last();
+                } else {
                     due = true;
-                    break;
                 }
-                day = day.addDays(1);
             }
         }
-        if (due) {
+        if (missed) {
+            r.missedAt = missedOccurrence.toString(Qt::ISODate);
+            r.lastTriggeredAt = now.toString(Qt::ISODate);
+            dataChanged = true;
+            activeChanged = true;
+        } else if (due) {
             if (r.skipNext && r.repeat != QStringLiteral("once")) {
                 // "下次别叫我": consume the skip on this occurrence, stay silent,
                 // and let the following occurrence resume normally.
                 r.skipNext = false;
+                r.missedAt.clear();
                 r.lastTriggeredAt = now.toString(Qt::ISODate);
                 dataChanged = true;
             } else {
@@ -697,12 +814,28 @@ void RoutineService::tick(const QDateTime &now)
         }
     }
 
+    const QDateTime previousTick = m_lastTick;
     m_lastTick = now;
     if (dataChanged) {
-        if (writeRoutines(next)) {
-            m_routines = next;
+        if (!writeRoutines(next)) {
+            // Keep the old watermark so the next tick retries the catch-up.
+            m_lastTick = previousTick;
+            return;
+        }
+        m_routines = next;
+        m_lastError.clear();
+        m_lastSeenWritten = now;
+        emit routinesChanged();
+    } else {
+        // Heartbeat at minute granularity so a crash/power loss still leaves a
+        // usable watermark for the next launch.
+        const bool minuteChanged = !m_lastSeenWritten.isValid()
+            || m_lastSeenWritten.date() != now.date()
+            || m_lastSeenWritten.time().hour() != now.time().hour()
+            || m_lastSeenWritten.time().minute() != now.time().minute();
+        if (minuteChanged && writeRoutines(m_routines)) {
             m_lastError.clear();
-            emit routinesChanged();
+            m_lastSeenWritten = now;
         }
     }
     if (activeChanged)

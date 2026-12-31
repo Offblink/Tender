@@ -360,6 +360,11 @@ bool ShellController::skipNextReminder(const QString &routineId)
     return m_routines && m_routines->skipNextReminder(routineId);
 }
 
+bool ShellController::dismissMissedReminder(const QString &routineId)
+{
+    return m_routines && m_routines->dismissMissed(routineId);
+}
+
 bool ShellController::endTask(int pid)
 {
     return m_taskManager && m_taskManager->endTask(pid);
@@ -494,6 +499,10 @@ QVariantList ShellController::notifications() const
         const QVariantList reminders = m_routines->activeReminders();
         for (const QVariant &value : reminders) {
             const QVariantMap r = value.toMap();
+            // Offline-missed reminders never pop as live toasts; they live in
+            // the notification center history until the user handles them.
+            if (r.value(QStringLiteral("missed")).toBool())
+                continue;
             QVariantMap map;
             map.insert(QStringLiteral("kind"), QStringLiteral("routine"));
             map.insert(QStringLiteral("routineId"), r.value(QStringLiteral("id")));
@@ -504,6 +513,8 @@ QVariantList ShellController::notifications() const
             map.insert(QStringLiteral("body"), r.value(QStringLiteral("body")));
             map.insert(QStringLiteral("repeat"), r.value(QStringLiteral("repeat")));
             map.insert(QStringLiteral("timeText"), r.value(QStringLiteral("time")));
+            map.insert(QStringLiteral("missed"), false);
+            map.insert(QStringLiteral("missedAt"), QString());
             map.insert(QStringLiteral("iconKey"), QString());
             out.push_back(map);
         }
@@ -558,6 +569,8 @@ QVariantList ShellController::notificationHistory() const
             map.insert(QStringLiteral("body"), r.value(QStringLiteral("body")));
             map.insert(QStringLiteral("repeat"), r.value(QStringLiteral("repeat")));
             map.insert(QStringLiteral("timeText"), r.value(QStringLiteral("time")));
+            map.insert(QStringLiteral("missed"), r.value(QStringLiteral("missed")));
+            map.insert(QStringLiteral("missedAt"), r.value(QStringLiteral("missedAt")));
             map.insert(QStringLiteral("iconKey"), QString());
             map.insert(QStringLiteral("timestamp"), 0);
             out.push_back(map);

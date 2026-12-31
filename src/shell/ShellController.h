@@ -450,6 +450,7 @@ public:
     Q_INVOKABLE bool completeReminder(const QString &routineId);
     Q_INVOKABLE bool snoozeReminder(const QString &routineId, int minutes);
     Q_INVOKABLE bool skipNextReminder(const QString &routineId);
+    Q_INVOKABLE bool dismissMissedReminder(const QString &routineId);
     QVariantList runCandidates() const;
     QString runHintMode() const;
     QString runHintText() const;

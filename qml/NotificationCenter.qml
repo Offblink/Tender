@@ -34,6 +34,8 @@ Window {
             title: src.title || "",
             body: src.body || "",
             timeText: src.timeText || "",
+            missed: src.missed === true,
+            missedAt: src.missedAt || "",
             iconKey: src.iconKey || "",
             timestamp: Number(src.timestamp || 0),
             batteryPercent: src.batteryPercent !== undefined ? Number(src.batteryPercent) : 0,
@@ -218,6 +220,7 @@ Window {
                     delegate: Rectangle {
                         id: card
                         readonly property bool isRoutine: (kind || "") === "routine"
+                        readonly property bool routineMissed: isRoutine && missed === true
                         readonly property bool isTransfer: (kind || "") === "transfer"
                         readonly property bool isBattery: (kind || "") === "battery"
                         readonly property real batteryLevel: batteryPercent !== undefined ? Number(batteryPercent) : 0
@@ -325,7 +328,7 @@ Window {
                             role: "titleMedium"
                             x: 68
                             y: 30
-                            width: parent.width - x - 14
+                            width: parent.width - x - (card.routineMissed ? 82 : 14)
                             visible: (title || "").length > 0
                             text: title || ""
                             elide: Text.ElideRight
@@ -337,7 +340,7 @@ Window {
                             role: "bodyMedium"
                             x: 68
                             y: 54
-                            width: parent.width - x - 14
+                            width: parent.width - x - (card.routineMissed ? 82 : 14)
                             visible: (body || "").length > 0
                             text: body || ""
                             maximumLineCount: 2
@@ -378,7 +381,7 @@ Window {
 
                         // Active reminder: Get It completes the reminder.
                         Rectangle {
-                            visible: card.isRoutine
+                            visible: card.isRoutine && !card.routineMissed
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             y: 10
@@ -408,6 +411,90 @@ Window {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: App.completeReminder(routineId || "")
+                            }
+                        }
+
+                        // Offline-missed reminder: complete, snooze 10 minutes,
+                        // or dismiss this missed occurrence.
+                        Column {
+                            visible: card.routineMissed
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            y: 8
+                            spacing: 4
+
+                            Rectangle {
+                                width: 58
+                                height: 24
+                                radius: Expressive.shapeFull
+                                color: missedDoneMouse.containsMouse
+                                    ? Qt.darker(App.accentColor, 1.12)
+                                    : App.accentColor
+
+                                TenderText {
+                                    role: "caption"
+                                    anchors.centerIn: parent
+                                    text: "完成"
+                                    color: App.onAccentColor
+                                }
+
+                                MouseArea {
+                                    id: missedDoneMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: App.completeReminder(routineId || "")
+                                }
+                            }
+
+                            Rectangle {
+                                width: 58
+                                height: 24
+                                radius: Expressive.shapeFull
+                                color: missedSnoozeMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.content, 0.18)
+                                    : Expressive.withAlpha(Expressive.content, 0.08)
+                                border.width: 1
+                                border.color: Expressive.glassBorder
+
+                                TenderText {
+                                    role: "caption"
+                                    anchors.centerIn: parent
+                                    text: "稍后"
+                                    color: Expressive.content
+                                }
+
+                                MouseArea {
+                                    id: missedSnoozeMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: App.snoozeReminder(routineId || "", 10)
+                                }
+                            }
+
+                            Rectangle {
+                                width: 58
+                                height: 24
+                                radius: Expressive.shapeFull
+                                color: missedDismissMouse.containsMouse
+                                    ? Expressive.withAlpha(Expressive.content, 0.14)
+                                    : "transparent"
+
+                                TenderText {
+                                    role: "caption"
+                                    anchors.centerIn: parent
+                                    text: "忽略"
+                                    color: Expressive.contentVariant
+                                }
+
+                                MouseArea {
+                                    id: missedDismissMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: App.dismissMissedReminder(routineId || "")
+                                }
                             }
                         }
                     }

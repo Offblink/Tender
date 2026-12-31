@@ -311,6 +311,8 @@ Window {
         var base = r.repeat === "once" && r.date && r.date.length >= 10
             ? "单次 · " + r.date.substring(5)
             : (r.repeatLabel || "")
+        if (r.missedAt && r.missedAt.length > 0)
+            return base + " · 错过"
         return r.skipNext ? base + " · 下次跳过" : base
     }
 
