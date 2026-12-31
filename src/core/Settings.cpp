@@ -1865,6 +1865,15 @@ bool Settings::standbyEnabled() const
     return m_settings.value(QStringLiteral("standby.enabled"), true).toBool();
 }
 
+void Settings::setStandbyEnabled(bool value)
+{
+    if (standbyEnabled() == value)
+        return;
+    m_settings.setValue(QStringLiteral("standby.enabled"), value);
+    m_settings.sync();
+    emit standbyEnabledChanged();
+}
+
 int Settings::standbyTimeoutSec() const
 {
     const int v = m_settings.value(QStringLiteral("standby.timeoutSec"), 180).toInt();

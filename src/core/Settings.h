@@ -39,6 +39,8 @@ class Settings : public QObject
     Q_PROPERTY(bool usageEnabled READ usageEnabled WRITE setUsageEnabled NOTIFY usageEnabledChanged)
     Q_PROPERTY(bool replaceWindowsAutoLock READ replaceWindowsAutoLock WRITE setReplaceWindowsAutoLock
                NOTIFY replaceWindowsAutoLockChanged)
+    Q_PROPERTY(bool standbyEnabled READ standbyEnabled WRITE setStandbyEnabled
+               NOTIFY standbyEnabledChanged)
 
 public:
     explicit Settings(QObject *parent = nullptr);
@@ -298,6 +300,7 @@ public:
 
     // Tender standby (screen saver replacement)
     bool standbyEnabled() const;
+    void setStandbyEnabled(bool value);
     int standbyTimeoutSec() const;
 
 signals:
@@ -336,6 +339,7 @@ signals:
     void batteryLowThresholdChanged();
     void usageEnabledChanged();
     void replaceWindowsAutoLockChanged();
+    void standbyEnabledChanged();
     void cursorChanged();
     void magnifierChanged();
     void feelTakeoverChanged();

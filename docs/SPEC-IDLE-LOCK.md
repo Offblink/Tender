@@ -160,11 +160,11 @@
 | FR-02 | 应用锁遮罩同时支持人脸 + 指纹 | 现有 `overlayFaceUsable` 行为不变；新增指纹图标；任一因子成功即解锁；输入 PIN 时两者都停；错误抖动/check 状态清晰 |
 | FR-03 | 铜雀模块指纹设置 | `LockPage` 新增「指纹解锁」区：状态徽标、说明、全局开关、打开 Windows 登录选项按钮；不提供 Tender 自建指纹录入；不存任何指纹数据 |
 | FR-04 | 敏感操作弹窗支持指纹 | `askPin()` 的 PIN 弹窗显示人脸 + 指纹；指纹匹配后走一次性 grant → 执行 pendingAction 一次；关闭取消释放；不能跨 grant 复用 |
-| FR-05 | 闲置锁屏触发 | 已设主 PIN 且 `idleLock.enabled` 时，无输入达到 `idleLock.timeoutSec` 进入锁屏；待机中到达阈值则 Standby → IdleLock；跳过全屏应用、录屏/截屏遮罩、Away、应用锁遮罩、Windows 安全桌面/已锁；不误锁未配置 PIN 的配置 |
+| FR-05 | 闲置锁屏触发 | 已设主 PIN 且 `idleLock.enabled` 时，无输入达到 `idleLock.timeoutSec` 进入锁屏；待机中到达阈值则 Standby → IdleLock；跳过全屏应用、录屏/截屏遮罩、应用锁遮罩、Windows 安全桌面/已锁（与离开一下/信使开关解耦）；不误锁未配置 PIN 的配置 |
 | FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；内置固定插画背景（封面清晰；上滑拖动过程中按进度渐进模糊，揭示后完全模糊）+ 时钟日期；**初始为安静封面页**（头像 + 名字 + 「已锁定」 + 底部「点击、上滑或按任意键解锁」提示，无玻璃卡片 / PIN 圆点 / 生物识别图标），点击、上滑、滚轮上滚、方向上键或任意键（空格 / 回车 / 数字字母 / 修饰键等，`LockService::revealLockScreen()` / `lockScreenRevealed`）才淡入解锁面板（头像 + 半透明玻璃卡片）；面板揭示后自动开始可用的人脸 / 指纹识别（与铜雀应用锁一致）；Esc、下滑（位移 > 48px）、滚轮下滚或方向下键（`LockService::collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 重置状态、stage 回 pin）；滚轮上/下与方向键上/下分别只对应上滑/下滑，反方向在对应状态为无操作（不可上下混用），封面态 Esc / 下滑保持封面不揭示不启动识别；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
 | FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏的封面页**不自动启动**生物识别（不碰摄像头/指纹传感器）；揭示解锁面板后**自动**开始可用因子——与铜雀应用锁一致（`revealLockScreen()` 内部调 `beginLockScreenVerify()`；直接键入 PIN 字符 / 退格揭示时不启动）；点击生物识别图标或按空格键可重新开始；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
-| FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
+| FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：锁屏开关、待机开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
 | FR-10 | 立即锁定入口 | 托盘菜单「锁定屏幕」与全局热键 `Win+Shift+P`（`HotkeyState` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`）立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；`Win+L` 为 Windows 保留无法接管；便于用户与验收 |
 | FR-11 | 锁屏/应用锁输入隔离 | 锁屏期间：隐藏 Tender 自己的窗口/任务栏/待机窗；低层钩子吞掉会绕过锁屏的系统组合键（Win 及 Win 组合、Alt+Tab/Alt+Esc/Alt+F4、Ctrl+Esc、Win+L、Win+Shift+L），**普通字符/退格/回车必须送达锁屏窗口**；`Ctrl+Alt+Del` 不可拦（文档说明） |
 | FR-12 | 应用锁与锁屏互斥 | 锁屏显示期间不弹应用锁遮罩；锁屏关闭后重新评估当前前台（若命中规则应及时上锁）；锁屏解锁不改变应用锁解锁会话 |

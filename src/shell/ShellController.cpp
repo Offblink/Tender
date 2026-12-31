@@ -150,6 +150,7 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     connect(m_settings, &Settings::switcherThumbnailsChanged, this, &ShellController::onSettingsChanged);
     connect(m_settings, &Settings::notifyTakeoverChanged, this, &ShellController::notifyStateChanged);
     connect(m_settings, &Settings::soundEnabledChanged, this, &ShellController::settingsChanged);
+    connect(m_settings, &Settings::standbyEnabledChanged, this, &ShellController::settingsChanged);
     connect(m_settings, &Settings::pinnedAppsChanged, this, &ShellController::pinnedAppsChanged);
     connect(m_settings, &Settings::startPinnedAppsChanged, this,
             &ShellController::startPinnedAppsChanged);

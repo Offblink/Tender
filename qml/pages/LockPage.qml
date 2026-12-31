@@ -787,7 +787,7 @@ Rectangle {
                         role: "caption"
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "无操作达到设定时间后进入 Tender 锁屏：先是安静的封面页（清晰固定插画背景、大时钟、头像与名字；上滑时背景渐进变模糊），点击、上滑、滚轮上滚、方向上键或按其他任意键才展开解锁面板（头像与玻璃卡片），展开后自动开始可用的人脸 / 指纹识别，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。封面页不会自动开启摄像头或指纹识别，直接输入 PIN 不启动识别；点击卡片上的识别图标或按空格键可重新开始；按 Esc、下滑、滚轮下滚或方向下键回到封面页并停止识别。直接输入 PIN 即可解锁。待机（默认 3 分钟）中继续无操作时锁屏会在黑屏背后待命，待机不会自行退出或亮屏，移动鼠标或按键唤醒后直接显示锁屏；锁屏界面无操作达到待机时间后同样进入待机，唤醒回到锁屏。全屏应用、录屏 / 截屏遮罩、离开一下与铜雀应用锁激活时自动跳过。"
+                        text: "无操作达到设定时间后进入 Tender 锁屏：先是安静的封面页（清晰固定插画背景、大时钟、头像与名字；上滑时背景渐进变模糊），点击、上滑、滚轮上滚、方向上键或按其他任意键才展开解锁面板（头像与玻璃卡片），展开后自动开始可用的人脸 / 指纹识别，支持 PIN、人脸与指纹解锁，界面与铜雀应用锁区分。封面页不会自动开启摄像头或指纹识别，直接输入 PIN 不启动识别；点击卡片上的识别图标或按空格键可重新开始；按 Esc、下滑、滚轮下滚或方向下键回到封面页并停止识别。直接输入 PIN 即可解锁。待机（默认 3 分钟）中继续无操作时锁屏会在黑屏背后待命，待机不会自行退出或亮屏，移动鼠标或按键唤醒后直接显示锁屏；锁屏界面无操作达到待机时间后同样进入待机，唤醒回到锁屏。全屏应用、录屏 / 截屏遮罩与铜雀应用锁激活时自动跳过；待机与离开一下无关，无论信使是否开启，都按这里的开关与时间生效。"
                         color: Expressive.contentVariantLight
                     }
 
@@ -867,6 +867,34 @@ Rectangle {
                         visible: page.idleCustomError.length > 0
                         text: page.idleCustomError
                         color: Expressive.error
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: 32
+                        Toggle {
+                            id: standbyEnabledToggle
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: App.standbyEnabled
+                            onToggled: (c) => App.setStandbyEnabled(c)
+                        }
+                        TenderText {
+                            role: "bodyMedium"
+                            anchors.left: standbyEnabledToggle.right
+                            anchors.leftMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "无操作后进入待机（黑屏，移动鼠标或按任意键唤醒）"
+                            color: Expressive.contentLight
+                        }
+                    }
+
+                    TenderText {
+                        role: "caption"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "待机默认 3 分钟无操作触发；锁屏界面无操作达到待机时间后也会进入待机黑幕，唤醒回到锁屏。"
+                        color: Expressive.contentVariantLight
                     }
 
                     Button {

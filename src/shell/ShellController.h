@@ -102,6 +102,7 @@ class ShellController : public QObject
     Q_PROPERTY(bool hotkeyNotificationsEnabled READ hotkeyNotificationsEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool mediaKeysEnabled READ mediaKeysEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool replaceWindowsAutoLock READ replaceWindowsAutoLock NOTIFY windowsAutoLockChanged)
+    Q_PROPERTY(bool standbyEnabled READ standbyEnabled NOTIFY settingsChanged)
     Q_PROPERTY(QString windowsAutoLockStatus READ windowsAutoLockStatus NOTIFY windowsAutoLockChanged)
     Q_PROPERTY(bool startClosing READ startClosing NOTIFY startClosingChanged)
     Q_PROPERTY(bool startVisible READ startVisible NOTIFY startVisibleChanged)
@@ -386,6 +387,7 @@ public:
     bool hotkeyNotificationsEnabled() const;
     bool mediaKeysEnabled() const;
     bool replaceWindowsAutoLock() const;
+    bool standbyEnabled() const;
     QString windowsAutoLockStatus() const { return m_windowsAutoLockStatus; }
     bool startClosing() const { return m_startClosing; }
     bool charmsClosing() const { return m_charmsClosing; }
@@ -496,6 +498,7 @@ public:
     Q_INVOKABLE void setHotkeyNotificationsEnabled(bool value);
     Q_INVOKABLE void setMediaKeysEnabled(bool value);
     Q_INVOKABLE void setReplaceWindowsAutoLock(bool enabled);
+    Q_INVOKABLE void setStandbyEnabled(bool enabled);
     Q_INVOKABLE void setSwitcherAltTab(bool value);
     Q_INVOKABLE void setSwitcherWinTab(bool value);
     Q_INVOKABLE void setSwitcherThumbnails(bool value);

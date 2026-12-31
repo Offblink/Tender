@@ -306,6 +306,17 @@ bool ShellController::replaceWindowsAutoLock() const
     return m_settings && m_settings->replaceWindowsAutoLock();
 }
 
+bool ShellController::standbyEnabled() const
+{
+    return m_settings && m_settings->standbyEnabled();
+}
+
+void ShellController::setStandbyEnabled(bool enabled)
+{
+    if (m_settings)
+        m_settings->setStandbyEnabled(enabled);
+}
+
 void ShellController::refreshWindowsAutoLockStatus(const QString &extra)
 {
     const WindowsAutoLock::State st = WindowsAutoLock::read();
@@ -444,11 +455,8 @@ bool ShellController::idleLockSkip()
         return true;
     if (m_capture && m_capture->hasActiveOverlay())
         return true;
-    // The Away receive channel is always on now (messenger mode); only the
-    // courier (away.enabled) or an active hotspot fallback counts as Away
-    // holding the machine, not mere TCP listening.
-    if (m_away && (m_away->enabled() || m_away->hotspotActive()))
-        return true;
+    // Idle lock / standby are independent of Away: courier on/off (and the
+    // always-on receive channel) must not change whether they trigger.
     if (!inputDesktopIsDefault())
         return true;
     const HWND fg = GetForegroundWindow();
