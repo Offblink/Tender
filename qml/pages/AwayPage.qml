@@ -176,7 +176,7 @@ Rectangle {
         if (status === "sending")
             return "发送中…"
         if (status === "failed")
-            return "未送达 · 将自动重试"
+            return "未送达"
         if (status === "delivered")
             return "已送达"
         return ""
@@ -1100,6 +1100,14 @@ Rectangle {
                                             text: page.messageStatusLabel(modelData.status)
                                             color: modelData.status === "failed"
                                                    ? Expressive.error : Expressive.contentVariantLight
+                                        }
+                                        Button {
+                                            visible: mine && modelData.status === "failed"
+                                            text: "重试"
+                                            buttonRole: 2
+                                            height: 28
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            onClicked: Away.retryMessage(page.selectedSessionId, modelData.id)
                                         }
                                     }
 
