@@ -7,6 +7,7 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -94,6 +95,8 @@ public:
     Q_INVOKABLE bool saveApiKey(const QString &key);
     Q_INVOKABLE void clearApiKey();
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void clearHistoryForPeer(const QString &peerDeviceId);
+    Q_INVOKABLE void markExchangeRead(const QString &exchangeId);
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
@@ -161,5 +164,6 @@ private:
     bool m_hotspotActive = false;
     QString m_hotspotSsid;
     int m_unread = 0;
+    QSet<QString> m_unreadExchangeIds;
     bool m_listening = false;
 };

@@ -807,6 +807,7 @@ QVariantList AwayService::exchanges() const
         map.insert(QStringLiteral("summary"), exchange.summary);
         map.insert(QStringLiteral("requestText"), exchange.requestText);
         map.insert(QStringLiteral("replyText"), exchange.replyText);
+        map.insert(QStringLiteral("unread"), m_unreadExchangeIds.contains(exchange.id));
         QVariantList actions;
         for (const AwayProtocol::AwayAction &action : exchange.actions) {
             QVariantMap am;
@@ -889,10 +890,42 @@ void AwayService::clearHistory()
 {
     m_store.clearExchanges();
     m_store.save();
+    m_unreadExchangeIds.clear();
     m_unread = 0;
     m_notice.clear();
     emit exchangesChanged();
     emit stateChanged();
+}
+
+void AwayService::clearHistoryForPeer(const QString &peerDeviceId)
+{
+    const QString target = peerDeviceId.trimmed();
+    if (target.isEmpty())
+        return;
+    QVector<QString> removedIds;
+    const auto &items = m_store.exchanges();
+    for (const AwayExchange &exchange : items) {
+        if (exchange.peerDeviceId == target)
+            removedIds.push_back(exchange.id);
+    }
+    if (removedIds.isEmpty())
+        return;
+    for (const QString &id : removedIds) {
+        m_store.removeExchange(id);
+        m_unreadExchangeIds.remove(id);
+    }
+    m_store.save();
+    m_unread = m_unreadExchangeIds.size();
+    emit exchangesChanged();
+    emit stateChanged();
+}
+
+void AwayService::markExchangeRead(const QString &exchangeId)
+{
+    if (exchangeId.isEmpty() || !m_unreadExchangeIds.remove(exchangeId))
+        return;
+    m_unread = m_unreadExchangeIds.size();
+    emit exchangesChanged();
 }
 
 void AwayService::clearError()
@@ -911,8 +944,9 @@ void AwayService::clearNotice()
 
 void AwayService::markRead()
 {
-    if (m_unread == 0)
+    if (m_unread == 0 && m_unreadExchangeIds.isEmpty())
         return;
+    m_unreadExchangeIds.clear();
     m_unread = 0;
     emit exchangesChanged();
 }
@@ -922,6 +956,16 @@ void AwayService::refresh()
     QString warning;
     m_nearbyStore.load(&warning);
     m_store.load(&warning);
+    QSet<QString> alive;
+    for (const AwayExchange &exchange : m_store.exchanges())
+        alive.insert(exchange.id);
+    for (auto it = m_unreadExchangeIds.begin(); it != m_unreadExchangeIds.end();) {
+        if (alive.contains(*it))
+            ++it;
+        else
+            it = m_unreadExchangeIds.erase(it);
+    }
+    m_unread = m_unreadExchangeIds.size();
     emit peersChanged();
     emit exchangesChanged();
 }
@@ -1319,22 +1363,26 @@ void AwayService::listenWorker()
         const bool recorded = ok && outcome.handledCount > 0;
         QString summary;
         QString peer;
+        QString exchangeId;
         if (recorded) {
             const AwayExchange exchange =
                 makeExchangeRecord(outcome.request, QStringLiteral("executor"), agentConfig);
             saveExchangeRecord(store, exchange);
+            exchangeId = exchange.id;
             summary = exchange.summary;
             peer = exchange.peerName.isEmpty() ? exchange.peerDeviceId : exchange.peerName;
         }
         const bool stopped = m_listenStop.load();
         QMetaObject::invokeMethod(
             this,
-            [this, recorded, stopped, summary, peer, hotspotStarted, hotspotSsid]() {
+            [this, recorded, stopped, summary, peer, exchangeId, hotspotStarted, hotspotSsid]() {
                 m_activePeer.clear();
                 QString w;
                 m_store.load(&w);
                 if (recorded) {
-                    ++m_unread;
+                    if (!exchangeId.isEmpty())
+                        m_unreadExchangeIds.insert(exchangeId);
+                    m_unread = m_unreadExchangeIds.size();
                     if (!stopped)
                         m_status = QStringLiteral("已开启 · 最后：%1 · %2").arg(peer, summary);
                 } else if (!stopped && m_state == QLatin1String("listening")) {
@@ -1380,10 +1428,10 @@ void AwayService::requestWorker(QString peer, QString text)
     ApartmentScope apartment;
     ExecutionStateGuard powerGuard;
     auto finish = [this](bool ok, const QString &error, const QString &summary,
-                         bool recorded) {
+                         bool recorded, const QString &exchangeId) {
         QMetaObject::invokeMethod(
             this,
-            [this, ok, error, summary, recorded]() {
+            [this, ok, error, summary, recorded, exchangeId]() {
                 m_requestBusy.store(false);
                 m_activePeer.clear();
                 m_error = error;
@@ -1396,8 +1444,9 @@ void AwayService::requestWorker(QString peer, QString text)
                     m_notice.clear();
                 QString w;
                 m_store.load(&w);
-                if (recorded)
-                    ++m_unread;
+                if (recorded && !exchangeId.isEmpty())
+                    m_unreadExchangeIds.insert(exchangeId);
+                m_unread = m_unreadExchangeIds.size();
                 emit exchangesChanged();
                 emit stateChanged();
             },
@@ -1645,9 +1694,9 @@ void AwayService::requestWorker(QString peer, QString text)
             if (!turn.ok)
                 finish(false,
                        turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error,
-                       QString(), false);
+                       QString(), false, QString());
             else
-                finish(true, QString(), turn.reply, false);
+                finish(true, QString(), turn.reply, false, QString());
             return;
         }
         const bool ok = turn.ok && turn.outcome.ok;
@@ -1661,7 +1710,7 @@ void AwayService::requestWorker(QString peer, QString text)
                 error = turn.error.isEmpty() ? QStringLiteral("请求失败") : turn.error;
             }
         }
-        finish(ok, error, turn.outcome.summary, recordedAny);
+        finish(ok, error, turn.outcome.summary, recordedAny, turn.outcome.exchangeId);
         return;
     }
 
@@ -1671,12 +1720,13 @@ void AwayService::requestWorker(QString peer, QString text)
     QString code;
     performRequest(peer, text, &outcome, &ran, &error, &code);
     if (!ran) {
-        finish(false, error.isEmpty() ? QStringLiteral("请求失败") : error, QString(), false);
+        finish(false, error.isEmpty() ? QStringLiteral("请求失败") : error, QString(), false,
+               QString());
         return;
     }
     const bool ok = outcome.ok;
     finish(ok, ok ? QString() : (outcome.error.isEmpty() ? QStringLiteral("请求失败") : outcome.error),
-           outcome.summary, true);
+           outcome.summary, true, outcome.exchangeId);
 }
 
 QJsonObject AwayService::probeJson(Settings &settings)

@@ -451,7 +451,9 @@ Window {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
         // FeelPage owns Esc (fullscreen / drawer / rebindable action).
-        enabled: win.visible && App.page !== "" && App.page !== "feel" && !win.animating
+        // AwayPage owns Esc too (walk back through its sub-pages first).
+        enabled: win.visible && App.page !== "" && App.page !== "feel"
+                 && App.page !== "away" && !win.animating
         onActivated: App.pageBack()
     }
 
