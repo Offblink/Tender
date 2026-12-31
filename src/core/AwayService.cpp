@@ -1969,10 +1969,41 @@ void AwayService::listenWorker()
     }
 
     QTcpServer server;
-    if (!server.listen(QHostAddress::AnyIPv4, AwayProtocol::kTcpPort)) {
-        postState(QStringLiteral("error"), QStringLiteral("监听失败"),
-                  QStringLiteral("端口 %1 被占用或无法监听").arg(AwayProtocol::kTcpPort));
+    // The receive channel is always on while Tender runs, so a transient bind
+    // failure (previous instance lingering, TIME_WAIT) must not kill it until
+    // the next restart. Keep retrying with capped backoff until stopped.
+    bool listenFailureReported = false;
+    int listenAttempts = 0;
+    while (!m_listenStop.load()) {
+        if (server.listen(QHostAddress::AnyIPv4, AwayProtocol::kTcpPort))
+            break;
+        ++listenAttempts;
+        if (!listenFailureReported) {
+            listenFailureReported = true;
+            postState(QStringLiteral("error"), QStringLiteral("监听失败"),
+                      QStringLiteral("端口 %1 被占用或无法监听，正在重试…")
+                          .arg(AwayProtocol::kTcpPort));
+        }
+        const int delayMs = std::min(2000, 250 << std::min(listenAttempts - 1, 3));
+        QElapsedTimer backoff;
+        backoff.start();
+        while (!m_listenStop.load() && backoff.elapsed() < delayMs)
+            QThread::msleep(50);
+    }
+    if (!server.isListening()) {
+        if (m_listenStop.load())
+            postState(QStringLiteral("stopped"), QStringLiteral("已关闭"));
         return;
+    }
+    if (hotspotStarted) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, ssid = hotspotSsid]() {
+                m_hotspotActive = true;
+                m_hotspotSsid = ssid;
+                emit stateChanged();
+            },
+            Qt::QueuedConnection);
     }
     AwayDiscovery::Responder responder;
     QString discoveryError;
