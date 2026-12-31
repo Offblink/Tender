@@ -6,27 +6,32 @@ Rectangle {
     color: Expressive.paper
 
     // Sub-page stack: "peers" (trusted devices) → "sessions" → "detail".
+    // detail with empty selectedSessionId is a brand-new session draft.
     property string view: "peers"
     property bool animating: false
     property bool frontIsA: true
     property string selectedPeerId: ""
-    property string selectedExchangeId: ""
+    property string selectedSessionId: ""
     property string requestDraft: ""
 
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
 
     readonly property var peers: Away.trustedPeers || []
-    readonly property var exchangeList: Away.exchanges || []
+    readonly property var sessionList: Away.sessions || []
     readonly property var deviceRows: buildDeviceRows()
-    readonly property var selectedSessions: sessionsFor(selectedPeerId)
-    readonly property var currentExchange: {
-        var list = Away.exchanges || []
+    readonly property var selectedSessions: sessionsForPeer(selectedPeerId)
+    readonly property var currentSession: {
+        var list = Away.sessions || []
         for (var i = 0; i < list.length; ++i) {
-            if (list[i].id === page.selectedExchangeId)
+            if (list[i].id === page.selectedSessionId)
                 return list[i]
         }
         return null
+    }
+
+    function pad2(n) {
+        return n < 10 ? "0" + n : "" + n
     }
 
     function formatTime(iso) {
@@ -38,10 +43,6 @@ Rectangle {
         var hh = d.getHours() < 10 ? "0" + d.getHours() : "" + d.getHours()
         var mm = d.getMinutes() < 10 ? "0" + d.getMinutes() : "" + d.getMinutes()
         return hh + ":" + mm
-    }
-
-    function pad2(n) {
-        return n < 10 ? "0" + n : "" + n
     }
 
     function formatDateTime(iso) {
@@ -78,11 +79,17 @@ Rectangle {
             if (list[i].deviceId === id)
                 return list[i].name && list[i].name.length > 0 ? list[i].name : id
         }
+        var sessions = Away.sessions || []
+        for (var j = 0; j < sessions.length; ++j) {
+            if (sessions[j].peerDeviceId === id
+                    && sessions[j].peerName && sessions[j].peerName.length > 0)
+                return sessions[j].peerName
+        }
         var exchanges = Away.exchanges || []
-        for (var j = 0; j < exchanges.length; ++j) {
-            if (exchanges[j].peerDeviceId === id
-                    && exchanges[j].peerName && exchanges[j].peerName.length > 0)
-                return exchanges[j].peerName
+        for (var k = 0; k < exchanges.length; ++k) {
+            if (exchanges[k].peerDeviceId === id
+                    && exchanges[k].peerName && exchanges[k].peerName.length > 0)
+                return exchanges[k].peerName
         }
         return id
     }
@@ -96,18 +103,18 @@ Rectangle {
         return false
     }
 
-    function sessionsFor(peerId) {
+    function sessionsForPeer(peerId) {
         var out = []
         if (!peerId)
             return out
-        var list = Away.exchanges || []
+        var list = Away.sessions || []
         for (var i = 0; i < list.length; ++i) {
             if (list[i].peerDeviceId === peerId)
                 out.push(list[i])
         }
         out.sort(function(a, b) {
-            var ta = String(a.closedAt || a.createdAt || "")
-            var tb = String(b.closedAt || b.createdAt || "")
+            var ta = String(a.updatedAt || a.createdAt || "")
+            var tb = String(b.updatedAt || b.createdAt || "")
             if (ta < tb)
                 return 1
             if (ta > tb)
@@ -117,13 +124,11 @@ Rectangle {
         return out
     }
 
-    function unreadCountFor(peerId) {
+    function unreadCountForPeer(peerId) {
         var count = 0
-        var list = sessionsFor(peerId)
-        for (var i = 0; i < list.length; ++i) {
-            if (list[i].unread === true)
-                ++count
-        }
+        var list = sessionsForPeer(peerId)
+        for (var i = 0; i < list.length; ++i)
+            count += Number(list[i].unreadCount || 0)
         return count
     }
 
@@ -139,80 +144,68 @@ Rectangle {
             })
             seen[trusted[i].deviceId] = true
         }
-        var exchanges = Away.exchanges || []
-        for (var j = 0; j < exchanges.length; ++j) {
-            var id = exchanges[j].peerDeviceId
+        var sessions = Away.sessions || []
+        for (var j = 0; j < sessions.length; ++j) {
+            var id = sessions[j].peerDeviceId
             if (!id || seen[id])
                 continue
             seen[id] = true
             out.push({
                 deviceId: id,
-                name: exchanges[j].peerName && exchanges[j].peerName.length > 0
-                      ? exchanges[j].peerName : id,
+                name: sessions[j].peerName && sessions[j].peerName.length > 0
+                      ? sessions[j].peerName : id,
                 trusted: false
             })
         }
         return out
     }
 
-    function statusLabel(s) {
-        if (s === "closed" || s === "done")
+    function senderLabel(msg) {
+        if (msg.sender === "me")
+            return msg.via === "courier" ? "我的信使" : "我"
+        return msg.via === "courier" ? "对方信使" : "对方"
+    }
+
+    function senderLabelFrom(sender, via) {
+        if (sender === "me")
+            return via === "courier" ? "我的信使" : "我"
+        return via === "courier" ? "对方信使" : "对方"
+    }
+
+    function messageStatusLabel(status) {
+        if (status === "sending")
+            return "发送中…"
+        if (status === "failed")
+            return "未送达 · 将自动重试"
+        if (status === "delivered")
+            return "已送达"
+        return ""
+    }
+
+    function transferStatusLabel(status) {
+        if (status === "done")
             return "已完成"
-        if (s === "failed" || s === "error")
+        if (status === "error" || status === "failed")
             return "失败"
-        if (s === "interrupted")
-            return "已中断"
-        if (s === "aborted")
-            return "已取消"
-        if (s === "open")
-            return "进行中"
-        return s || ""
-    }
-
-    function statusColor(s) {
-        if (s === "closed")
-            return Expressive.primaryLight
-        if (s === "open")
-            return Expressive.primaryLight
-        return Expressive.error
-    }
-
-    function messageLabel(t) {
-        if (t === "request")
-            return "请求"
-        if (t === "progress")
-            return "进度"
-        if (t === "result")
-            return "结果"
-        if (t === "error")
-            return "错误"
-        return t || ""
-    }
-
-    function exchangeSubtitle(ex) {
-        if (!ex)
-            return ""
-        var dir = ex.role === "requester" ? "我请求" : "请求我"
-        return dir + " · " + formatDateTime(ex.closedAt || ex.createdAt)
-                + " · " + statusLabel(ex.status)
+        return status || ""
     }
 
     function canSend() {
-        return Away.apiConfigured
-                && isTrustedPeer(selectedPeerId)
+        return isTrustedPeer(selectedPeerId)
                 && requestDraft.trim().length > 0
-                && !Away.busy
     }
 
-    function sendRequestFrom(edit) {
+    function sendFrom(edit) {
         if (!canSend())
             return
-        var peerId = page.selectedPeerId
-        Away.lastPeerId = peerId
-        Away.sendRequest(peerId, page.requestDraft.trim())
-        page.requestDraft = ""
-        if (edit)
-            edit.text = ""
+        var sid = Away.sendMessage(page.selectedPeerId, page.selectedSessionId,
+                                   page.requestDraft.trim())
+        if (sid && sid.length > 0) {
+            page.selectedSessionId = sid
+            page.requestDraft = ""
+            if (edit)
+                edit.text = ""
+        }
     }
 
     // ---- In-page navigation (mirrors PageWindow's slide + fade) ----
@@ -315,15 +308,23 @@ Rectangle {
         if (page.animating)
             return
         page.selectedPeerId = peerId
-        page.selectedExchangeId = ""
+        page.selectedSessionId = ""
         page.navigateTo("sessions", 1)
     }
 
-    function openSession(exchangeId) {
+    function openSession(sessionId) {
         if (page.animating)
             return
-        page.selectedExchangeId = exchangeId
-        Away.markExchangeRead(exchangeId)
+        page.selectedSessionId = sessionId
+        Away.markSessionRead(sessionId)
+        page.navigateTo("detail", 1)
+    }
+
+    function openNewSession() {
+        if (page.animating)
+            return
+        page.selectedSessionId = ""
+        page.requestDraft = ""
         page.navigateTo("detail", 1)
     }
 
@@ -353,14 +354,22 @@ Rectangle {
             App.openPage("nearby")
             return
         }
-        awayEnableDialog.show("开启离开一下？",
-            "开启后，已信任设备可以通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。可随时关闭。",
+        awayEnableDialog.show("开启信使？",
+            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时关闭。",
             "开启", "取消")
     }
 
     Component.onCompleted: {
         Away.refresh()
         page.resetLoaders("peers")
+    }
+
+    Connections {
+        target: Away
+        function onSessionsChanged() {
+            if (page.visible && page.view === "detail" && page.selectedSessionId.length > 0)
+                Away.markSessionRead(page.selectedSessionId)
+        }
     }
 
     ParallelAnimation {
@@ -468,7 +477,7 @@ Rectangle {
                     PageHeader {
                         width: parent.width
                         title: "离开一下"
-                        subtitle: "本地局域网 / 热点直连 · 不跨互联网 · 已信任设备可请求本机文件操作"
+                        subtitle: "已信任设备之间聊天 · 信使可选（自动处理文件请求并回复）· 不跨互联网"
                         showBack: true
                         onBackClicked: page.handleBack()
                     }
@@ -505,51 +514,7 @@ Rectangle {
                         }
                     }
 
-                    // ---------- Local notice (requester replied without contacting peer) ----------
-                    Rectangle {
-                        visible: Away.notice.length > 0
-                        width: peersCol.width
-                        height: peersNoticeRow.implicitHeight + 24
-                        radius: Expressive.shapeLg
-                        color: Expressive.surfaceContainerHighLight
-                        border.width: 1
-                        border.color: Expressive.withAlpha(App.accentColor, 0.45)
-
-                        Row {
-                            id: peersNoticeRow
-                            x: 16
-                            y: 12
-                            width: parent.width - 32
-                            spacing: 12
-
-                            Column {
-                                width: parent.width - peersNoticeClose.width - 12
-                                spacing: 4
-                                TenderText {
-                                    role: "caption"
-                                    text: "本地回复（未发送到对端）"
-                                    color: Expressive.contentVariantLight
-                                    font.weight: 600
-                                }
-                                TenderText {
-                                    role: "bodyMedium"
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    text: Away.notice
-                                    color: Expressive.contentLight
-                                }
-                            }
-
-                            Button {
-                                id: peersNoticeClose
-                                text: "知道了"
-                                buttonRole: 3
-                                onClicked: Away.clearNotice()
-                            }
-                        }
-                    }
-
-                    // ---------- Status ----------
+                    // ---------- Status / courier switch ----------
                     Rectangle {
                         width: peersCol.width
                         height: statusCol.implicitHeight + 40
@@ -575,11 +540,20 @@ Rectangle {
                                     text: "离开一下"
                                     color: Expressive.contentLight
                                 }
-                                Toggle {
+                                Row {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    checked: Away.enabled
-                                    onToggled: (c) => page.handleToggle(c)
+                                    spacing: 8
+                                    TenderText {
+                                        role: "caption"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Away.enabled ? "信使已开" : "信使关闭"
+                                        color: Expressive.contentVariantLight
+                                    }
+                                    Toggle {
+                                        checked: Away.enabled
+                                        onToggled: (c) => page.handleToggle(c)
+                                    }
                                 }
                             }
 
@@ -590,28 +564,31 @@ Rectangle {
                                 text: {
                                     if (Away.busy || Away.activePeer.length > 0)
                                         return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
-                                    if (!Away.apiConfigured)
-                                        return "未配置 API：执行端和请求方助手都不可用。请先在设置中填写 API 地址、模型和 API Key。"
                                     if ((Away.trustedPeers || []).length === 0)
                                         return "需要先配对已信任设备：请到「附近传输」与另一台电脑完成配对。"
-                                    if (Away.enabled)
-                                        return Away.listening
-                                                ? (Away.hotspotActive && Away.hotspotSsid.length > 0
-                                                   ? "已开启 · 热点 " + Away.hotspotSsid + " · 等待已信任设备"
-                                                   : "已开启 · 等待已信任设备")
-                                                : (Away.statusText.length > 0 ? Away.statusText : "正在开启…")
-                                    return "已关闭 · 点击右侧开关开启（开启前会确认）"
+                                    if (Away.enabled) {
+                                        if (!Away.apiConfigured)
+                                            return "信使已开启但未配置 API：请到设置填写 API 地址、模型和 API Key。消息收发不受影响。"
+                                        if (Away.listening)
+                                            return (Away.hotspotActive && Away.hotspotSsid.length > 0)
+                                                    ? "信使已开启 · 热点 " + Away.hotspotSsid + " · 可接收消息"
+                                                    : "信使已开启 · 等待已信任设备消息"
+                                        return Away.statusText.length > 0 ? Away.statusText : "正在启动消息接收…"
+                                    }
+                                    if (Away.listening)
+                                        return (Away.hotspotActive && Away.hotspotSsid.length > 0)
+                                                ? "仅聊天（信使关闭）· 热点 " + Away.hotspotSsid + " · 可接收消息"
+                                                : "仅聊天（信使关闭）· 可接收消息，信使不会自动回复"
+                                    return Away.statusText.length > 0 ? Away.statusText : "正在启动消息接收…"
                                 }
                                 color: Expressive.contentLight
                             }
 
                             TenderText {
                                 role: "caption"
-                                visible: Away.statusText.length > 0 && Away.enabled
-                                         && (Away.busy || Away.activePeer.length > 0)
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: Away.statusText
+                                text: "消息接收在 Tender 运行期间始终开启，仅接受已信任设备，不需要配置 API。开启信使后，收到的消息会由本机信使自动处理并回复。"
                                 color: Expressive.contentVariantLight
                             }
 
@@ -634,7 +611,7 @@ Rectangle {
                                         role: "bodyMedium"
                                         width: parent.width
                                         wrapMode: Text.Wrap
-                                        text: "已信任设备可读写删除本机文件"
+                                        text: "信使可读写删除本机文件"
                                         color: Expressive.error
                                         font.weight: 500
                                     }
@@ -642,7 +619,7 @@ Rectangle {
                                         role: "caption"
                                         width: parent.width
                                         wrapMode: Text.Wrap
-                                        text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计。"
+                                        text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计。关闭信使后仍可正常收发消息。"
                                         color: Expressive.contentVariantLight
                                     }
                                 }
@@ -651,7 +628,7 @@ Rectangle {
                             Row {
                                 spacing: 8
                                 Button {
-                                    text: "配置 API…"
+                                    text: "配置信使 API…"
                                     buttonRole: 1
                                     visible: !Away.apiConfigured
                                     onClicked: {
@@ -718,16 +695,16 @@ Rectangle {
                                 role: "bodyMedium"
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "还没有已信任设备。请先到「附近传输」与对端配对并信任；离开一下只会接受已信任设备的请求。"
+                                text: "还没有已信任设备。请先到「附近传输」与对端配对并信任；离开一下只会接收已信任设备的消息。"
                                 color: Expressive.contentVariantLight
                             }
 
                             Repeater {
                                 model: page.deviceRows
                                 delegate: Rectangle {
-                                    readonly property var sessions: page.sessionsFor(modelData.deviceId)
+                                    readonly property var sessions: page.sessionsForPeer(modelData.deviceId)
                                     readonly property var latest: sessions.length > 0 ? sessions[0] : null
-                                    readonly property int unreadCount: page.unreadCountFor(modelData.deviceId)
+                                    readonly property int unreadCount: page.unreadCountForPeer(modelData.deviceId)
 
                                     width: devicesCol.width
                                     height: peerBody.implicitHeight + 24
@@ -779,19 +756,19 @@ Rectangle {
                                             TenderText {
                                                 visible: unreadCount > 0
                                                 role: "caption"
-                                                text: unreadCount + " 条新回复"
+                                                text: unreadCount + " 条新消息"
                                                 color: Expressive.error
                                                 anchors.verticalCenter: parent.verticalCenter
                                             }
                                             TenderText {
                                                 role: "caption"
-                                                text: sessions.length + " 条会话"
+                                                text: sessions.length + " 个会话"
                                                 color: Expressive.contentVariantLight
                                                 anchors.verticalCenter: parent.verticalCenter
                                             }
                                             TenderText {
                                                 role: "caption"
-                                                text: latest ? page.formatDateTime(latest.closedAt || latest.createdAt) : ""
+                                                text: latest ? page.formatDateTime(latest.updatedAt || latest.createdAt) : ""
                                                 color: Expressive.contentVariantLight
                                                 anchors.verticalCenter: parent.verticalCenter
                                             }
@@ -806,12 +783,10 @@ Rectangle {
                                             role: "caption"
                                             width: parent.width
                                             elide: Text.ElideRight
-                                            text: latest
-                                                  ? (latest.summary.length > 0
-                                                     ? latest.summary
-                                                     : (latest.requestText.length > 0
-                                                        ? latest.requestText : "（无总结）"))
-                                                  : "还没有会话，点击进入发送请求"
+                                            text: latest && latest.lastText && latest.lastText.length > 0
+                                                  ? page.senderLabelFrom(latest.lastSender, latest.lastVia)
+                                                    + "：" + latest.lastText
+                                                  : "还没有会话，点击查看并新建会话"
                                             color: Expressive.contentVariantLight
                                         }
                                     }
@@ -833,7 +808,7 @@ Rectangle {
                         role: "caption"
                         width: peersCol.width
                         wrapMode: Text.Wrap
-                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网；模型请求会发往设置中填写的 API 端点（可填本地端点完全离线）。离开一下只会接受已信任设备的请求，每次操作都会写入审计日志。"
+                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网。聊天不需要 API；打开信使后，收到的消息会由设置中配置的模型端点处理（可填本地端点完全离线），每次文件操作都会写入审计日志。"
                         color: Expressive.muted
                     }
                 }
@@ -862,11 +837,8 @@ Rectangle {
 
             Flickable {
                 id: sessionsFlick
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: composerPanel.top
-                contentHeight: Math.max(sessionsFlick.height, sessionsCol.height + 48)
+                anchors.fill: parent
+                contentHeight: Math.max(sessionsFlick.height, sessionsCol.height + 80)
                 clip: true
 
                 Column {
@@ -879,32 +851,43 @@ Rectangle {
                     PageHeader {
                         width: parent.width
                         title: page.peerLabel(page.selectedPeerId)
-                        subtitle: page.selectedPeerId + " · " + page.selectedSessions.length + " 条历史会话"
+                        subtitle: page.selectedPeerId + " · " + page.selectedSessions.length + " 个会话"
                         showBack: true
                         onBackClicked: page.handleBack()
                     }
 
                     Item {
                         width: parent.width
-                        height: 40
+                        height: 44
 
                         TenderText {
                             role: "titleMedium"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "历史会话"
+                            text: "会话"
                             color: Expressive.contentLight
                         }
-                        Button {
+                        Row {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "清空该设备会话"
-                            buttonRole: 2
-                            enabled: page.selectedSessions.length > 0
-                            onClicked: awayClearPeerDialog.show("清空该设备会话",
-                                "将清空与「" + page.peerLabel(page.selectedPeerId)
-                                + "」的全部会话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
-                                "清空", "取消")
+                            spacing: 8
+
+                            Button {
+                                objectName: "awayNewSession"
+                                text: "新建会话"
+                                buttonRole: 1
+                                enabled: page.isTrustedPeer(page.selectedPeerId)
+                                onClicked: page.openNewSession()
+                            }
+                            Button {
+                                text: "清空该设备会话"
+                                buttonRole: 2
+                                enabled: page.selectedSessions.length > 0
+                                onClicked: awayClearPeerDialog.show("清空该设备会话",
+                                    "将清空与「" + page.peerLabel(page.selectedPeerId)
+                                    + "」的全部会话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
+                                    "清空", "取消")
+                            }
                         }
                     }
 
@@ -913,14 +896,14 @@ Rectangle {
                         role: "bodyMedium"
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: "还没有和该设备的会话。在下方输入一条请求开始；每轮结束后会在这里留下总结与时间线。"
+                        text: "还没有会话。点击右上角「新建会话」开始；新建的会话对对方信使没有任何历史上下文。"
                         color: Expressive.contentVariantLight
                     }
 
                     Repeater {
                         model: page.selectedSessions
                         delegate: Rectangle {
-                            readonly property bool selected: modelData.id === page.selectedExchangeId
+                            readonly property int unreadCount: Number(modelData.unreadCount || 0)
                             width: sessionsCol.width
                             height: sesRowBody.implicitHeight + 20
                             radius: Expressive.shapeLg
@@ -928,7 +911,7 @@ Rectangle {
                                    ? Expressive.surfaceContainerHighLight
                                    : Expressive.surfaceContainerLowLight
                             border.width: 1
-                            border.color: modelData.unread === true
+                            border.color: unreadCount > 0
                                           ? Expressive.withAlpha(Expressive.error, 0.55)
                                           : Expressive.withAlpha(Expressive.outlineVariantLight, 0.35)
 
@@ -955,19 +938,8 @@ Rectangle {
 
                                 Row {
                                     spacing: 8
-                                    TenderText {
-                                        role: "caption"
-                                        text: modelData.role === "requester" ? "→" : "←"
-                                        color: page.statusColor(modelData.status)
-                                    }
-                                    TenderText {
-                                        role: "bodyMedium"
-                                        text: modelData.role === "requester" ? "我请求" : "请求我"
-                                        color: Expressive.contentLight
-                                        font.weight: 500
-                                    }
                                     Rectangle {
-                                        visible: modelData.unread === true
+                                        visible: unreadCount > 0
                                         width: 8
                                         height: 8
                                         radius: 4
@@ -975,37 +947,33 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     TenderText {
-                                        visible: modelData.unread === true
+                                        visible: unreadCount > 0
                                         role: "caption"
-                                        text: "新回复"
+                                        text: unreadCount + " 条未读"
                                         color: Expressive.error
                                         font.weight: 600
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     TenderText {
                                         role: "caption"
-                                        id: statusTag
-                                        text: page.statusLabel(modelData.status)
-                                        color: page.statusColor(modelData.status)
+                                        text: Number(modelData.messageCount || 0) + " 条消息"
+                                        color: Expressive.contentVariantLight
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     TenderText {
                                         role: "caption"
-                                        id: timeTag
-                                        text: page.formatDateTime(modelData.closedAt || modelData.createdAt)
+                                        text: page.formatDateTime(modelData.updatedAt || modelData.createdAt)
                                         color: Expressive.contentVariantLight
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                 }
                                 TenderText {
-                                    role: "caption"
+                                    role: "bodyMedium"
                                     width: parent.width
                                     elide: Text.ElideRight
-                                    text: modelData.summary.length > 0
-                                          ? modelData.summary
-                                          : (modelData.requestText.length > 0
-                                             ? modelData.requestText : "（无总结）")
-                                    color: Expressive.contentVariantLight
+                                    text: page.senderLabelFrom(modelData.lastSender, modelData.lastVia)
+                                          + "：" + (modelData.lastText || "（空）")
+                                    color: Expressive.contentLight
                                 }
                             }
                         }
@@ -1018,12 +986,237 @@ Rectangle {
                 anchors.top: sessionsFlick.top
                 anchors.bottom: sessionsFlick.bottom
                 anchors.topMargin: 32
+                anchors.bottomMargin: 32
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+            }
+        }
+    }
+
+    // ======================= View 2: chat session =======================
+    Component {
+        id: detailView
+
+        Rectangle {
+            width: stackHost.width
+            height: stackHost.height
+            color: Expressive.paper
+
+            Flickable {
+                id: detailFlick
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: composerPanel.top
+                contentHeight: Math.max(detailFlick.height, detailCol.height + 48)
+                clip: true
+
+                Column {
+                    id: detailCol
+                    x: 48
+                    y: 32
+                    width: detailFlick.width - 96
+                    spacing: 14
+
+                    PageHeader {
+                        width: parent.width
+                        title: page.peerLabel(page.selectedPeerId)
+                        subtitle: page.currentSession
+                                  ? (Number(page.currentSession.messageCount || 0) + " 条消息 · "
+                                     + page.formatDateTime(page.currentSession.updatedAt
+                                                           || page.currentSession.createdAt))
+                                  : "新会话 · 对方信使没有历史上下文"
+                        showBack: true
+                        onBackClicked: page.handleBack()
+                    }
+
+                    TenderText {
+                        visible: page.currentSession === null
+                              || !page.currentSession.messages
+                              || page.currentSession.messages.length === 0
+                        role: "bodyMedium"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: page.currentSession === null
+                              ? "发送第一条消息开始新会话。新会话对对方信使没有任何历史上下文；在已有会话里继续发送时，对方信使会带上本会话之前的消息。"
+                              : "该会话还没有消息。"
+                        color: Expressive.contentVariantLight
+                    }
+
+                    Repeater {
+                        model: page.currentSession && page.currentSession.messages
+                               ? page.currentSession.messages : []
+                        delegate: Item {
+                            readonly property bool mine: modelData.sender === "me"
+                            readonly property int actionCount: modelData.actions ? modelData.actions.length : 0
+                            readonly property int transferCount: modelData.transfers ? modelData.transfers.length : 0
+                            width: detailCol.width
+                            height: bubble.height
+
+                            Rectangle {
+                                id: bubble
+                                x: mine ? parent.width - width : 0
+                                width: Math.min(parent.width * 0.78, 760)
+                                height: bubbleCol.implicitHeight + 20
+                                radius: Expressive.shapeLg
+                                color: mine ? Expressive.primaryContainer
+                                            : Expressive.surfaceContainerHighLight
+                                border.width: 1
+                                border.color: mine
+                                              ? Expressive.withAlpha(App.accentColor, 0.35)
+                                              : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                                Column {
+                                    id: bubbleCol
+                                    x: 12
+                                    y: 10
+                                    width: parent.width - 24
+                                    spacing: 4
+
+                                    Row {
+                                        spacing: 6
+                                        Rectangle {
+                                            visible: !mine && modelData.unread === true
+                                            width: 7
+                                            height: 7
+                                            radius: 3.5
+                                            color: Expressive.error
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        TenderText {
+                                            role: "caption"
+                                            text: page.senderLabel(modelData)
+                                            color: mine ? Expressive.primaryLight : Expressive.contentLight
+                                            font.weight: 600
+                                        }
+                                        TenderText {
+                                            role: "caption"
+                                            text: page.formatDateTime(modelData.at)
+                                            color: Expressive.contentVariantLight
+                                        }
+                                        TenderText {
+                                            visible: mine && modelData.status && modelData.status.length > 0
+                                            role: "caption"
+                                            text: page.messageStatusLabel(modelData.status)
+                                            color: modelData.status === "failed"
+                                                   ? Expressive.error : Expressive.contentVariantLight
+                                        }
+                                    }
+
+                                    TenderText {
+                                        role: "bodyMedium"
+                                        width: parent.width
+                                        wrapMode: Text.Wrap
+                                        text: modelData.text
+                                        color: Expressive.contentLight
+                                    }
+
+                                    Repeater {
+                                        model: modelData.actions && modelData.actions.length > 0
+                                               ? modelData.actions : []
+                                        delegate: Column {
+                                            width: bubbleCol.width
+                                            spacing: 2
+
+                                            Row {
+                                                spacing: 6
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: modelData.ok ? "✓" : "✗"
+                                                    color: modelData.ok ? Expressive.primaryLight : Expressive.error
+                                                }
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: modelData.op
+                                                    color: Expressive.contentLight
+                                                    font.weight: 600
+                                                }
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: modelData.ok ? "成功" : "失败"
+                                                    color: modelData.ok ? Expressive.primaryLight : Expressive.error
+                                                }
+                                            }
+                                            Text {
+                                                width: parent.width
+                                                wrapMode: Text.WrapAnywhere
+                                                text: modelData.path
+                                                color: Expressive.contentVariantLight
+                                                font.family: "Cascadia Mono"
+                                                font.pixelSize: Expressive.type.caption.size
+                                            }
+                                            TenderText {
+                                                visible: modelData.error && modelData.error.length > 0
+                                                role: "caption"
+                                                width: parent.width
+                                                wrapMode: Text.Wrap
+                                                text: modelData.error
+                                                color: Expressive.error
+                                            }
+                                            Text {
+                                                visible: modelData.backupPath && modelData.backupPath.length > 0
+                                                width: parent.width
+                                                wrapMode: Text.WrapAnywhere
+                                                text: "写前备份：" + modelData.backupPath
+                                                color: Expressive.contentVariantLight
+                                                font.family: "Cascadia Mono"
+                                                font.pixelSize: Expressive.type.caption.size
+                                            }
+                                        }
+                                    }
+
+                                    Repeater {
+                                        model: modelData.transfers && modelData.transfers.length > 0
+                                               ? modelData.transfers : []
+                                        delegate: Column {
+                                            width: bubbleCol.width
+                                            spacing: 1
+                                            TenderText {
+                                                role: "caption"
+                                                width: parent.width
+                                                elide: Text.ElideMiddle
+                                                text: (modelData.direction === "in" ? "↓ 接收 " : "↑ 发送 ")
+                                                      + modelData.name + " · " + page.formatBytes(modelData.size)
+                                                      + " · " + page.transferStatusLabel(modelData.status)
+                                                color: Expressive.contentLight
+                                            }
+                                            TenderText {
+                                                visible: modelData.path && modelData.path.length > 0
+                                                role: "caption"
+                                                width: parent.width
+                                                elide: Text.ElideMiddle
+                                                text: modelData.path
+                                                color: Expressive.contentVariantLight
+                                            }
+                                            Text {
+                                                visible: modelData.sha256 && modelData.sha256.length > 0
+                                                width: parent.width
+                                                elide: Text.ElideMiddle
+                                                text: "SHA-256 " + modelData.sha256
+                                                color: Expressive.contentVariantLight
+                                                font.family: "Cascadia Mono"
+                                                font.pixelSize: Expressive.type.caption.size
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ScrollBar {
+                target: detailFlick
+                anchors.top: detailFlick.top
+                anchors.bottom: detailFlick.bottom
+                anchors.topMargin: 32
                 anchors.bottomMargin: 16
                 anchors.right: parent.right
                 anchors.rightMargin: 24
             }
 
-            // ---------- Bottom composer (fixed) ----------
+            // ---------- Bottom composer (fixed, only on the chat page) ----------
             Rectangle {
                 id: composerPanel
                 anchors.left: parent.left
@@ -1072,47 +1265,6 @@ Rectangle {
                         }
                     }
 
-                    Rectangle {
-                        visible: Away.notice.length > 0
-                        width: parent.width
-                        height: sesNoticeRow.implicitHeight + 20
-                        radius: Expressive.shapeLg
-                        color: Expressive.surfaceContainerHighLight
-                        border.width: 1
-                        border.color: Expressive.withAlpha(App.accentColor, 0.45)
-
-                        Row {
-                            id: sesNoticeRow
-                            x: 12
-                            y: 10
-                            width: parent.width - 24
-                            spacing: 10
-                            Column {
-                                width: parent.width - sesNoticeClose.width - 10
-                                spacing: 2
-                                TenderText {
-                                    role: "caption"
-                                    text: "本地回复（未发送到对端）"
-                                    color: Expressive.contentVariantLight
-                                    font.weight: 600
-                                }
-                                TenderText {
-                                    role: "bodyMedium"
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    text: Away.notice
-                                    color: Expressive.contentLight
-                                }
-                            }
-                            Button {
-                                id: sesNoticeClose
-                                text: "知道了"
-                                buttonRole: 3
-                                onClicked: Away.clearNotice()
-                            }
-                        }
-                    }
-
                     TenderText {
                         visible: Away.busy && Away.statusText.length > 0
                         role: "caption"
@@ -1149,7 +1301,7 @@ Rectangle {
                             Keys.onPressed: (event) => {
                                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                         && (event.modifiers & Qt.ControlModifier)) {
-                                    page.sendRequestFrom(sessionEdit)
+                                    page.sendFrom(sessionEdit)
                                     event.accepted = true
                                 }
                             }
@@ -1162,8 +1314,10 @@ Rectangle {
                             anchors.leftMargin: 16
                             anchors.top: parent.top
                             anchors.topMargin: 12
-                            text: "描述想让 " + page.peerLabel(page.selectedPeerId)
-                                  + " 执行的文件操作…（Ctrl+Enter 发送）"
+                            text: page.currentSession !== null
+                                  ? "在本次会话中继续…（Ctrl+Enter 发送）"
+                                  : "描述想让 " + page.peerLabel(page.selectedPeerId)
+                                    + " 执行的文件操作…（Ctrl+Enter 发送）"
                             color: Expressive.contentVariantLight
                         }
                     }
@@ -1173,15 +1327,15 @@ Rectangle {
                         spacing: 8
 
                         Button {
-                            text: Away.busy ? "请求中…" : "发送"
+                            text: "发送"
                             buttonRole: 1
                             enabled: page.canSend()
-                            onClicked: page.sendRequestFrom(sessionEdit)
+                            onClicked: page.sendFrom(sessionEdit)
                         }
                         Button {
                             text: "清空输入"
                             buttonRole: 3
-                            enabled: sessionEdit.text.length > 0 && !Away.busy
+                            enabled: sessionEdit.text.length > 0
                             onClicked: {
                                 sessionEdit.text = ""
                                 page.requestDraft = ""
@@ -1194,350 +1348,13 @@ Rectangle {
                             elide: Text.ElideRight
                             text: !page.isTrustedPeer(page.selectedPeerId)
                                   ? "该设备已不在信任列表，只能查看历史"
-                                  : (!Away.apiConfigured
-                                     ? "未配置 API：请先到设置填写 API 地址、模型和 Key"
-                                     : (Away.busy ? Away.statusText
-                                                   : "以 " + page.peerLabel(page.selectedPeerId) + " 为目标"))
+                                  : (page.currentSession !== null
+                                     ? "当前会话 · 对方信使可看到本会话上文"
+                                     : "新会话 · 对方信使看不到之前任何上下文")
                             color: Expressive.contentVariantLight
                         }
                     }
                 }
-            }
-        }
-    }
-
-    // ======================= View 2: one session's history =======================
-    Component {
-        id: detailView
-
-        Rectangle {
-            width: stackHost.width
-            height: stackHost.height
-            color: Expressive.paper
-
-            Flickable {
-                id: detailFlick
-                anchors.fill: parent
-                contentHeight: Math.max(detailFlick.height, detailCol.height + 80)
-                clip: true
-
-                Column {
-                    id: detailCol
-                    x: 48
-                    y: 32
-                    width: detailFlick.width - 96
-                    spacing: 16
-
-                    PageHeader {
-                        width: parent.width
-                        title: page.peerLabel(page.selectedPeerId)
-                        subtitle: page.exchangeSubtitle(page.currentExchange)
-                        showBack: true
-                        onBackClicked: page.handleBack()
-                    }
-
-                    Rectangle {
-                        visible: page.currentExchange !== null
-                        width: detailCol.width
-                        height: detailInner.implicitHeight + 40
-                        radius: Expressive.shapeXl
-                        color: Expressive.surfaceContainerLowLight
-                        border.width: 1
-                        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
-
-                        Column {
-                            id: detailInner
-                            x: 20
-                            y: 20
-                            width: parent.width - 40
-                            spacing: 10
-
-                            Rectangle {
-                                width: parent.width
-                                height: sumCol.implicitHeight + 24
-                                radius: Expressive.shapeLg
-                                color: Expressive.primaryContainer
-                                border.width: 1
-                                border.color: Expressive.withAlpha(App.accentColor, 0.35)
-
-                                Column {
-                                    id: sumCol
-                                    x: 14
-                                    y: 12
-                                    width: parent.width - 28
-                                    spacing: 4
-                                    TenderText {
-                                        role: "caption"
-                                        text: "本轮已关闭 · 总结"
-                                        color: Expressive.primaryLight
-                                        font.weight: 600
-                                    }
-                                    TenderText {
-                                        role: "bodyMedium"
-                                        width: parent.width
-                                        wrapMode: Text.Wrap
-                                        text: page.currentExchange
-                                              ? (page.currentExchange.summary.length > 0
-                                                 ? page.currentExchange.summary : "（无总结）")
-                                              : ""
-                                        color: Expressive.contentLight
-                                    }
-                                }
-                            }
-
-                            TenderText {
-                                role: "caption"
-                                text: "请求"
-                                color: Expressive.contentVariantLight
-                                font.weight: 600
-                            }
-                            TenderText {
-                                role: "bodyMedium"
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                text: page.currentExchange
-                                      ? (page.currentExchange.requestText.length > 0
-                                         ? page.currentExchange.requestText : "（空）")
-                                      : ""
-                                color: Expressive.contentLight
-                            }
-
-                            TenderText {
-                                role: "caption"
-                                visible: page.currentExchange !== null
-                                         && page.currentExchange.messages
-                                         && page.currentExchange.messages.length > 0
-                                text: "时间线"
-                                color: Expressive.contentVariantLight
-                                font.weight: 600
-                            }
-
-                            Repeater {
-                                model: page.currentExchange && page.currentExchange.messages
-                                       ? page.currentExchange.messages : []
-                                delegate: Rectangle {
-                                    width: detailInner.width
-                                    height: msgCol.implicitHeight + 16
-                                    radius: Expressive.shapeMd
-                                    color: Expressive.surfaceContainerHighLight
-
-                                    Column {
-                                        id: msgCol
-                                        x: 12
-                                        y: 8
-                                        width: parent.width - 24
-                                        spacing: 2
-
-                                        Row {
-                                            spacing: 8
-                                            TenderText {
-                                                role: "caption"
-                                                text: page.messageLabel(modelData.type)
-                                                color: modelData.type === "error" ? Expressive.error
-                                                                                  : Expressive.contentVariantLight
-                                                font.weight: 600
-                                            }
-                                            TenderText {
-                                                role: "caption"
-                                                text: page.formatTime(modelData.at)
-                                                color: Expressive.contentVariantLight
-                                            }
-                                        }
-                                        TenderText {
-                                            role: "bodyMedium"
-                                            width: parent.width
-                                            wrapMode: Text.Wrap
-                                            text: modelData.text
-                                            color: modelData.type === "error" ? Expressive.error
-                                                                              : Expressive.contentLight
-                                        }
-                                    }
-                                }
-                            }
-
-                            TenderText {
-                                role: "caption"
-                                visible: page.currentExchange !== null
-                                         && page.currentExchange.actions
-                                         && page.currentExchange.actions.length > 0
-                                text: "工具操作"
-                                color: Expressive.contentVariantLight
-                                font.weight: 600
-                            }
-
-                            Repeater {
-                                model: page.currentExchange && page.currentExchange.actions
-                                       ? page.currentExchange.actions : []
-                                delegate: Rectangle {
-                                    width: detailInner.width
-                                    height: actionCol.implicitHeight + 16
-                                    radius: Expressive.shapeMd
-                                    color: Expressive.surfaceContainerHighLight
-
-                                    Column {
-                                        id: actionCol
-                                        x: 12
-                                        y: 8
-                                        width: parent.width - 24
-                                        spacing: 3
-
-                                        Row {
-                                            spacing: 8
-                                            TenderText {
-                                                role: "caption"
-                                                text: modelData.ok ? "✓" : "✗"
-                                                color: modelData.ok ? Expressive.primaryLight : Expressive.error
-                                            }
-                                            TenderText {
-                                                role: "caption"
-                                                text: modelData.op
-                                                color: Expressive.contentLight
-                                                font.weight: 600
-                                            }
-                                            TenderText {
-                                                role: "caption"
-                                                text: modelData.ok ? "成功" : "失败"
-                                                color: modelData.ok ? Expressive.primaryLight : Expressive.error
-                                            }
-                                        }
-                                        Text {
-                                            width: parent.width
-                                            wrapMode: Text.WrapAnywhere
-                                            text: modelData.path
-                                            color: Expressive.contentVariantLight
-                                            font.family: "Cascadia Mono"
-                                            font.pixelSize: Expressive.type.caption.size
-                                        }
-                                        TenderText {
-                                            role: "caption"
-                                            visible: modelData.error && modelData.error.length > 0
-                                            width: parent.width
-                                            wrapMode: Text.Wrap
-                                            text: modelData.error
-                                            color: Expressive.error
-                                        }
-                                        Text {
-                                            visible: modelData.backupPath && modelData.backupPath.length > 0
-                                            width: parent.width
-                                            wrapMode: Text.WrapAnywhere
-                                            text: "写前备份：" + modelData.backupPath
-                                            color: Expressive.contentVariantLight
-                                            font.family: "Cascadia Mono"
-                                            font.pixelSize: Expressive.type.caption.size
-                                        }
-                                    }
-                                }
-                            }
-
-                            TenderText {
-                                role: "caption"
-                                visible: page.currentExchange !== null
-                                         && page.currentExchange.transfers
-                                         && page.currentExchange.transfers.length > 0
-                                text: "文件传输"
-                                color: Expressive.contentVariantLight
-                                font.weight: 600
-                            }
-
-                            Repeater {
-                                model: page.currentExchange && page.currentExchange.transfers
-                                       ? page.currentExchange.transfers : []
-                                delegate: Rectangle {
-                                    width: detailInner.width
-                                    height: transferCol.implicitHeight + 16
-                                    radius: Expressive.shapeMd
-                                    color: Expressive.surfaceContainerHighLight
-
-                                    Column {
-                                        id: transferCol
-                                        x: 12
-                                        y: 8
-                                        width: parent.width - 24
-                                        spacing: 3
-
-                                        Row {
-                                            width: parent.width
-                                            spacing: 8
-                                            TenderText {
-                                                role: "bodyMedium"
-                                                width: parent.width - transferStatus.width - 12
-                                                elide: Text.ElideMiddle
-                                                text: (modelData.direction === "in" ? "↓ 接收 " : "↑ 发送 ")
-                                                      + modelData.name
-                                                color: Expressive.contentLight
-                                            }
-                                            TenderText {
-                                                role: "caption"
-                                                id: transferStatus
-                                                text: page.statusLabel(modelData.status)
-                                                color: page.statusColor(modelData.status === "done" ? "closed"
-                                                                          : (modelData.status === "error" ? "failed" : modelData.status))
-                                            }
-                                        }
-                                        TenderText {
-                                            role: "caption"
-                                            width: parent.width
-                                            elide: Text.ElideMiddle
-                                            text: page.formatBytes(modelData.size)
-                                                  + (modelData.path && modelData.path.length > 0
-                                                     ? " · " + modelData.path : "")
-                                            color: Expressive.contentVariantLight
-                                        }
-                                        Text {
-                                            visible: modelData.sha256 && modelData.sha256.length > 0
-                                            width: parent.width
-                                            elide: Text.ElideMiddle
-                                            text: "SHA-256 " + modelData.sha256
-                                            color: Expressive.contentVariantLight
-                                            font.family: "Cascadia Mono"
-                                            font.pixelSize: Expressive.type.caption.size
-                                        }
-                                    }
-                                }
-                            }
-
-                            TenderText {
-                                role: "caption"
-                                visible: page.currentExchange !== null
-                                         && page.currentExchange.replyText
-                                         && page.currentExchange.replyText.length > 0
-                                text: "最终答复"
-                                color: Expressive.contentVariantLight
-                                font.weight: 600
-                            }
-
-                            TenderText {
-                                role: "bodyMedium"
-                                visible: page.currentExchange !== null
-                                         && page.currentExchange.replyText
-                                         && page.currentExchange.replyText.length > 0
-                                width: parent.width
-                                wrapMode: Text.Wrap
-                                text: page.currentExchange ? page.currentExchange.replyText : ""
-                                color: Expressive.contentLight
-                            }
-                        }
-                    }
-
-                    TenderText {
-                        visible: page.currentExchange === null
-                        role: "bodyMedium"
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        text: "该会话记录已不存在。"
-                        color: Expressive.contentVariantLight
-                    }
-                }
-            }
-
-            ScrollBar {
-                target: detailFlick
-                anchors.top: detailFlick.top
-                anchors.bottom: detailFlick.bottom
-                anchors.topMargin: 32
-                anchors.bottomMargin: 32
-                anchors.right: parent.right
-                anchors.rightMargin: 24
             }
         }
     }
@@ -1553,6 +1370,6 @@ Rectangle {
         id: awayClearPeerDialog
         anchors.fill: parent
         hasCancel: true
-        onAccepted: Away.clearHistoryForPeer(page.selectedPeerId)
+        onAccepted: Away.clearSessionsForPeer(page.selectedPeerId)
     }
 }
