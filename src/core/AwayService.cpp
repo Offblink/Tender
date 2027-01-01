@@ -400,10 +400,21 @@ ChatStreamResult deliverChatStream(const QString &configDir, const QString &peer
             options.expectedPeerDeviceId = peerDeviceId;
             AwaySession session(nearby, options);
             quint64 seenVersion = 0;
+            bool firstPull = true;
             const AwayChatStreamPuller puller =
-                [state, &seenVersion](int waitMs, AwayChatPacket *out,
-                                      QStringList *attachFilesOut) -> AwayChatStreamPull {
+                [state, &seenVersion, &firstPull](int waitMs, AwayChatPacket *out,
+                                                  QStringList *attachFilesOut) -> AwayChatStreamPull {
                 std::unique_lock<std::mutex> lock(state->mutex);
+                if (firstPull) {
+                    firstPull = false;
+                    if (!state->finished && state->version == seenVersion) {
+                        // Open the stream with an empty snapshot so the peer
+                        // shows "generating…" before the first token arrives.
+                        if (out)
+                            *out = state->latest;
+                        return AwayChatStreamPull::Delta;
+                    }
+                }
                 state->cv.wait_for(lock, std::chrono::milliseconds(waitMs), [&]() {
                     return state->finished || state->version != seenVersion;
                 });

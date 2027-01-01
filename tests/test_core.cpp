@@ -10570,13 +10570,16 @@ void TestCore::awayChatLoopback()
 
 void TestCore::awayChatStreamLoopback()
 {
-    // Envelope validation: chatDelta requires valid sessionId/messageId.
+    // Envelope validation: chatDelta requires valid sessionId/messageId and
+    // typed incremental fields (textDelta/reasoningDelta strings, reset bools).
     {
         QJsonObject body;
         body.insert(QStringLiteral("sessionId"), AwayProtocol::generateId());
         body.insert(QStringLiteral("messageId"), AwayProtocol::generateId());
         body.insert(QStringLiteral("via"), QStringLiteral("courier"));
-        body.insert(QStringLiteral("text"), QStringLiteral("部分"));
+        body.insert(QStringLiteral("textDelta"), QStringLiteral("部分"));
+        body.insert(QStringLiteral("textReset"), true);
+        body.insert(QStringLiteral("reasoningDelta"), QStringLiteral("想"));
         AwayProtocol::Envelope env = AwayProtocol::makeMessage(
             AwayProtocol::MessageKind::ChatDelta, AwayProtocol::generateId(), 1, 1, body,
             QDateTime::currentMSecsSinceEpoch() + 60000);
@@ -10589,6 +10592,12 @@ void TestCore::awayChatStreamLoopback()
         QJsonObject bad = AwayProtocol::envelopeToJson(env);
         QJsonObject badBody = bad.value(QStringLiteral("body")).toObject();
         badBody.insert(QStringLiteral("messageId"), QStringLiteral("not-hex"));
+        bad.insert(QStringLiteral("body"), badBody);
+        QVERIFY(!AwayProtocol::validateEnvelope(bad, &parsed, &err));
+
+        bad = AwayProtocol::envelopeToJson(env);
+        badBody = bad.value(QStringLiteral("body")).toObject();
+        badBody.insert(QStringLiteral("textReset"), QStringLiteral("yes"));
         bad.insert(QStringLiteral("body"), badBody);
         QVERIFY(!AwayProtocol::validateEnvelope(bad, &parsed, &err));
     }
@@ -10709,6 +10718,18 @@ void TestCore::awayChatStreamLoopback()
                 *out = d;
                 return AwayChatStreamPull::Delta;
             }
+            if (step == 2) {
+                ++step;
+                // A new tool round clears the round text (not a prefix
+                // extension) while reasoning keeps growing; the receiver must
+                // apply the text reset without resending unchanged actions.
+                AwayChatPacket d = meta;
+                d.text = QStringLiteral("最终答复");
+                d.reasoning = QStringLiteral("先回答\n完成\n再想");
+                d.actions.append(act);
+                *out = d;
+                return AwayChatStreamPull::Delta;
+            }
             if (timeouts++ == 0)
                 return AwayChatStreamPull::Timeout;
             *out = meta;
@@ -10733,8 +10754,9 @@ void TestCore::awayChatStreamLoopback()
         QCOMPARE(listenOutcome.chat.via, QStringLiteral("courier"));
         QCOMPARE(listenOutcome.chat.text, meta.text);
         QCOMPARE(listenOutcome.chat.peerDeviceId, storeRequester.deviceId());
-        QCOMPARE(deltas.size(), 2);
+        QCOMPARE(deltas.size(), 3);
         QCOMPARE(deltas.at(0).text, QStringLiteral("你好"));
+        QCOMPARE(deltas.at(0).reasoning, QStringLiteral("先回答"));
         QCOMPARE(deltas.at(0).messageId, messageId);
         QCOMPARE(deltas.at(0).sessionId, sessionId);
         QCOMPARE(deltas.at(1).text, QStringLiteral("你好，世界"));
@@ -10743,6 +10765,10 @@ void TestCore::awayChatStreamLoopback()
         QCOMPARE(deltas.at(1).actions.first().op, QStringLiteral("read_file"));
         QCOMPARE(deltas.at(1).actions.first().extra.value(QStringLiteral("argsText")).toString(),
                  QStringLiteral("C:/x.txt"));
+        QCOMPARE(deltas.at(2).text, QStringLiteral("最终答复"));
+        QCOMPARE(deltas.at(2).reasoning, QStringLiteral("先回答\n完成\n再想"));
+        QCOMPARE(deltas.at(2).actions.size(), 1);
+        QCOMPARE(deltas.at(2).actions.first().op, QStringLiteral("read_file"));
     }
 
     // Capability fallback: a peer that does not advertise chatStream is

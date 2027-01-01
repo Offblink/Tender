@@ -384,22 +384,34 @@ bool validateEnvelope(const QJsonObject &object, Envelope *out, QString *error)
                 return false;
             }
         }
-        if (env.body.contains(QStringLiteral("text"))
-            && !env.body.value(QStringLiteral("text")).isString()) {
+        if (env.body.contains(QStringLiteral("textDelta"))
+            && !env.body.value(QStringLiteral("textDelta")).isString()) {
             if (error)
-                *error = QStringLiteral("chatDelta.body.text 必须是字符串");
+                *error = QStringLiteral("chatDelta.body.textDelta 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("reasoningDelta"))
+            && !env.body.value(QStringLiteral("reasoningDelta")).isString()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.reasoningDelta 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("textReset"))
+            && !env.body.value(QStringLiteral("textReset")).isBool()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.textReset 必须是布尔值");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("reasoningReset"))
+            && !env.body.value(QStringLiteral("reasoningReset")).isBool()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.reasoningReset 必须是布尔值");
             return false;
         }
         if (env.body.contains(QStringLiteral("sessionCreatedAt"))
             && !env.body.value(QStringLiteral("sessionCreatedAt")).isString()) {
             if (error)
                 *error = QStringLiteral("chatDelta.body.sessionCreatedAt 必须是字符串");
-            return false;
-        }
-        if (env.body.contains(QStringLiteral("reasoning"))
-            && !env.body.value(QStringLiteral("reasoning")).isString()) {
-            if (error)
-                *error = QStringLiteral("chatDelta.body.reasoning 必须是字符串");
             return false;
         }
         if (env.body.contains(QStringLiteral("actions"))

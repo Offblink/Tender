@@ -1743,20 +1743,10 @@ bool buildFittedChatEnvelope(AwayProtocol::MessageKind kind, const AwayChatPacke
     return true;
 }
 
-AwayChatPacket chatPacketFromEnvelope(const AwayProtocol::Envelope &env, bool delta,
-                                      const QString &peerDeviceId, const QString &peerName)
+QVector<AwayProtocol::AwayAction> parseChatActions(const QJsonArray &array)
 {
-    AwayChatPacket packet;
-    packet.sessionId = env.body.value(QStringLiteral("sessionId")).toString();
-    packet.messageId = delta ? env.body.value(QStringLiteral("messageId")).toString()
-                             : env.msgId;
-    packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
-    packet.via = env.body.value(QStringLiteral("via")).toString();
-    if (delta && packet.via.isEmpty())
-        packet.via = QStringLiteral("courier");
-    packet.text = env.body.value(QStringLiteral("text")).toString();
-    packet.reasoning = env.body.value(QStringLiteral("reasoning")).toString();
-    for (const QJsonValue &value : env.body.value(QStringLiteral("actions")).toArray()) {
+    QVector<AwayProtocol::AwayAction> actions;
+    for (const QJsonValue &value : array) {
         const QJsonObject object = value.toObject();
         AwayProtocol::AwayAction action;
         action.op = object.value(QStringLiteral("op")).toString();
@@ -1772,11 +1762,160 @@ AwayChatPacket chatPacketFromEnvelope(const AwayProtocol::Envelope &env, bool de
                             object.value(QStringLiteral("resultText")).toString());
         action.extra.insert(QStringLiteral("elapsedMs"),
                             object.value(QStringLiteral("elapsedMs")).toDouble());
-        packet.actions.append(action);
+        actions.append(action);
     }
+    return actions;
+}
+
+AwayChatPacket chatPacketFromEnvelope(const AwayProtocol::Envelope &env,
+                                      const QString &peerDeviceId, const QString &peerName)
+{
+    AwayChatPacket packet;
+    packet.sessionId = env.body.value(QStringLiteral("sessionId")).toString();
+    packet.messageId = env.msgId;
+    packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
+    packet.via = env.body.value(QStringLiteral("via")).toString();
+    packet.text = env.body.value(QStringLiteral("text")).toString();
+    packet.reasoning = env.body.value(QStringLiteral("reasoning")).toString();
+    packet.actions = parseChatActions(env.body.value(QStringLiteral("actions")).toArray());
     packet.peerDeviceId = peerDeviceId;
     packet.peerName = peerName;
     return packet;
+}
+
+/// State of the last incremental chatDelta frame sent on this connection.
+struct ChatDeltaSenderState {
+    QString text;
+    QString reasoning;
+    int actionCount = 0;
+};
+
+/// Builds an incremental chatDelta body from a cumulative snapshot and the
+/// last state sent on this connection: text/reasoning are prefix-diffed
+/// (reset flag when the new value is not a prefix extension); actions are
+/// sent in full only when the action count changed.
+QJsonObject makeChatDeltaBody(const AwayChatPacket &snapshot,
+                              const ChatDeltaSenderState &last,
+                              ChatDeltaSenderState *next)
+{
+    *next = last;
+    QJsonObject body;
+    body.insert(QStringLiteral("sessionId"), snapshot.sessionId);
+    body.insert(QStringLiteral("messageId"), snapshot.messageId);
+    body.insert(QStringLiteral("via"),
+                snapshot.via.isEmpty() ? QStringLiteral("courier") : snapshot.via);
+    if (!snapshot.sessionCreatedAt.isEmpty())
+        body.insert(QStringLiteral("sessionCreatedAt"), snapshot.sessionCreatedAt);
+    if (!snapshot.text.startsWith(last.text)) {
+        body.insert(QStringLiteral("textReset"), true);
+        if (!snapshot.text.isEmpty())
+            body.insert(QStringLiteral("textDelta"), snapshot.text);
+        next->text = snapshot.text;
+    } else if (snapshot.text.size() > last.text.size()) {
+        body.insert(QStringLiteral("textDelta"), snapshot.text.mid(last.text.size()));
+        next->text = snapshot.text;
+    }
+    if (!snapshot.reasoning.startsWith(last.reasoning)) {
+        body.insert(QStringLiteral("reasoningReset"), true);
+        if (!snapshot.reasoning.isEmpty())
+            body.insert(QStringLiteral("reasoningDelta"), snapshot.reasoning);
+        next->reasoning = snapshot.reasoning;
+    } else if (snapshot.reasoning.size() > last.reasoning.size()) {
+        body.insert(QStringLiteral("reasoningDelta"),
+                    snapshot.reasoning.mid(last.reasoning.size()));
+        next->reasoning = snapshot.reasoning;
+    }
+    if (snapshot.actions.size() != last.actionCount) {
+        int firstAction = 0;
+        body.insert(QStringLiteral("actions"), encodeChatActions(snapshot.actions, firstAction));
+        next->actionCount = snapshot.actions.size();
+    }
+    return body;
+}
+
+/// Builds one incremental chatDelta envelope under the 64 KiB cap: drops the
+/// oldest tool cards first, then halves text/reasoning deltas as a last resort.
+bool buildFittedChatDeltaEnvelope(const AwayChatPacket &snapshot,
+                                  const ChatDeltaSenderState &last,
+                                  ChatDeltaSenderState *next, const QString &exchangeId,
+                                  qint64 seq, qint64 deadlineMs, AwayProtocol::Envelope *out)
+{
+    QJsonObject body = makeChatDeltaBody(snapshot, last, next);
+    auto make = [&]() {
+        return AwayProtocol::makeMessage(AwayProtocol::MessageKind::ChatDelta, exchangeId, seq,
+                                         1, body, deadlineMs, QString());
+    };
+    AwayProtocol::Envelope envelope = make();
+    while (AwayProtocol::encodeEnvelope(envelope).isEmpty()) {
+        if (body.contains(QStringLiteral("actions"))) {
+            QJsonArray actions = body.value(QStringLiteral("actions")).toArray();
+            if (actions.isEmpty()) {
+                body.remove(QStringLiteral("actions"));
+            } else {
+                actions.removeAt(0);
+                body.insert(QStringLiteral("actions"), actions);
+            }
+            envelope = make();
+            continue;
+        }
+        bool trimmed = false;
+        const QStringList deltaKeys = {QStringLiteral("textDelta"),
+                                       QStringLiteral("reasoningDelta")};
+        for (const QString &key : deltaKeys) {
+            if (!body.contains(key))
+                continue;
+            const QString value = body.value(key).toString();
+            if (value.size() > 256)
+                body.insert(key, value.left(value.size() / 2) + QChar(0x2026));
+            else
+                body.remove(key);
+            trimmed = true;
+        }
+        if (!trimmed)
+            break;
+        envelope = make();
+    }
+    if (AwayProtocol::encodeEnvelope(envelope).isEmpty())
+        return false;
+    if (out)
+        *out = envelope;
+    return true;
+}
+
+/// Applies one incremental chatDelta envelope onto the connection's
+/// accumulated snapshot (text/reasoning resets + appends, full actions).
+void applyChatDelta(const AwayProtocol::Envelope &env, AwayChatPacket *accumulated,
+                    const QString &peerDeviceId, const QString &peerName)
+{
+    const QJsonObject &body = env.body;
+    const QString sessionId = body.value(QStringLiteral("sessionId")).toString();
+    const QString messageId = body.value(QStringLiteral("messageId")).toString();
+    if (accumulated->messageId != messageId || accumulated->sessionId != sessionId) {
+        accumulated->sessionId = sessionId;
+        accumulated->messageId = messageId;
+        accumulated->text.clear();
+        accumulated->reasoning.clear();
+        accumulated->actions.clear();
+    }
+    const QString via = body.value(QStringLiteral("via")).toString();
+    if (!via.isEmpty())
+        accumulated->via = via;
+    if (accumulated->via.isEmpty())
+        accumulated->via = QStringLiteral("courier");
+    if (body.contains(QStringLiteral("sessionCreatedAt")))
+        accumulated->sessionCreatedAt = body.value(QStringLiteral("sessionCreatedAt")).toString();
+    if (body.value(QStringLiteral("textReset")).toBool())
+        accumulated->text.clear();
+    if (body.contains(QStringLiteral("textDelta")))
+        accumulated->text += body.value(QStringLiteral("textDelta")).toString();
+    if (body.value(QStringLiteral("reasoningReset")).toBool())
+        accumulated->reasoning.clear();
+    if (body.contains(QStringLiteral("reasoningDelta")))
+        accumulated->reasoning += body.value(QStringLiteral("reasoningDelta")).toString();
+    if (body.contains(QStringLiteral("actions")))
+        accumulated->actions = parseChatActions(body.value(QStringLiteral("actions")).toArray());
+    accumulated->peerDeviceId = peerDeviceId;
+    accumulated->peerName = peerName;
 }
 } // namespace
 
@@ -1892,6 +2031,7 @@ bool AwaySession::runChatStreamSend(QTcpSocket *socket, const AwayChatStreamPull
     }
     AwayChatPacket finalPacket;
     QStringList attachFiles;
+    ChatDeltaSenderState sentState;
     while (true) {
         AwayChatPacket snapshot;
         QStringList unusedFiles;
@@ -1915,12 +2055,12 @@ bool AwaySession::runChatStreamSend(QTcpSocket *socket, const AwayChatStreamPull
             snapshot.via = QStringLiteral("courier");
         if (snapshot.text.size() > 8000)
             snapshot.text = snapshot.text.left(7999) + QChar(0x2026);
-        if (snapshot.reasoning.size() > 6000)
-            snapshot.reasoning = snapshot.reasoning.left(5999) + QChar(0x2026);
+        if (snapshot.reasoning.size() > 8000)
+            snapshot.reasoning = snapshot.reasoning.left(7999) + QChar(0x2026);
+        ChatDeltaSenderState nextState;
         AwayProtocol::Envelope deltaEnvelope;
-        if (!buildFittedChatEnvelope(AwayProtocol::MessageKind::ChatDelta, snapshot, true,
-                                     m_exchangeId, ++m_seq, m_deadlineMs, QString(),
-                                     &deltaEnvelope)) {
+        if (!buildFittedChatDeltaEnvelope(snapshot, sentState, &nextState, m_exchangeId,
+                                          ++m_seq, m_deadlineMs, &deltaEnvelope)) {
             if (error)
                 *error = QStringLiteral("流式消息过大");
             m_lastErrorCode = QStringLiteral("message_too_large");
@@ -1933,6 +2073,7 @@ bool AwaySession::runChatStreamSend(QTcpSocket *socket, const AwayChatStreamPull
             disconnectGracefully();
             return false;
         }
+        sentState = nextState;
     }
     const QString msgId =
         finalPacket.messageId.isEmpty() ? AwayProtocol::generateId() : finalPacket.messageId;
@@ -2029,6 +2170,7 @@ bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &hand
 
     AwayProtocol::Envelope request;
     bool gotRequest = false;
+    AwayChatPacket streamAccumulated;
     while (!gotRequest) {
         AwayProtocol::Envelope env;
         QString receiveError;
@@ -2047,14 +2189,14 @@ bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &hand
             gotRequest = true;
             break;
         case AwayProtocol::MessageKind::ChatDelta: {
-            AwayChatPacket delta = chatPacketFromEnvelope(env, true, m_peerDeviceId, m_peerName);
+            applyChatDelta(env, &streamAccumulated, m_peerDeviceId, m_peerName);
             if (m_callbacks.onChatDelta)
-                m_callbacks.onChatDelta(delta);
+                m_callbacks.onChatDelta(streamAccumulated);
             break;
         }
         case AwayProtocol::MessageKind::Chat: {
             AwayChatPacket packet =
-                chatPacketFromEnvelope(env, false, m_peerDeviceId, m_peerName);
+                chatPacketFromEnvelope(env, m_peerDeviceId, m_peerName);
             packet.transfers = m_transfers;
             packet.fileResults = m_fileResults;
             QJsonObject ackBody;
