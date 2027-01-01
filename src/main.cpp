@@ -150,7 +150,7 @@ int main(int argc, char **argv)
     winutil::disableCurrentThreadPowerThrottling();
     QApplication::setQuitOnLastWindowClosed(false);
     QCoreApplication::setApplicationName(QStringLiteral("Tender"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.6"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.7"));
     QCoreApplication::setOrganizationName(QStringLiteral("Tender"));
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
