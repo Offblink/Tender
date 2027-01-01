@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -292,6 +293,222 @@ AwayLlmResponse parseChatResponse(const HttpOutcome &http, qint64 elapsedMs)
         out.toolCalls.append(normalized);
     }
     if (out.content.trimmed().isEmpty() && rawCalls.isEmpty()) {
+        out.errorCode = QStringLiteral("invalid_response");
+        out.errorMessage = QStringLiteral("模型响应既无内容也无工具调用");
+        return out;
+    }
+    out.ok = true;
+    return out;
+}
+
+struct StreamToolCallPart {
+    QString id;
+    QString name;
+    QString arguments;
+};
+
+/// POST with `stream:true` and parse SSE deltas incrementally. Falls back to
+/// the plain JSON response shape when the endpoint ignores streaming.
+AwayLlmResponse postStreamOnce(const QUrl &url, const QString &apiKey, const QByteArray &payload,
+                               qint64 timeoutMs, const AwayLlmDeltaCallback &onDelta)
+{
+    AwayLlmResponse out;
+    QNetworkAccessManager nam;
+    const QString host = url.host().toLower();
+    if (host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1")
+        || host == QLatin1String("::1")) {
+        nam.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    } else {
+        configureProxyFromRegistry(&nam);
+    }
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Tender-Away/1.0"));
+    request.setRawHeader("Accept", "text/event-stream");
+    if (!apiKey.isEmpty())
+        request.setRawHeader("Authorization", QByteArrayLiteral("Bearer ") + apiKey.toUtf8());
+
+    QElapsedTimer timer;
+    timer.start();
+    QNetworkReply *reply = nam.post(request, payload);
+    QEventLoop loop;
+    bool timedOut = false;
+    QTimer timeoutTimer;
+    timeoutTimer.setSingleShot(true);
+    QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, [&]() {
+        timedOut = true;
+        reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+
+    bool contentTypeChecked = false;
+    bool sse = false;
+    bool errorEvent = false;
+    QString errorEventMessage;
+    QByteArray rawBody;
+    QByteArray lineBuffer;
+    QMap<int, StreamToolCallPart> toolParts;
+
+    auto processLine = [&](QByteArray line) {
+        if (line.endsWith('\r'))
+            line.chop(1);
+        if (!line.startsWith("data:"))
+            return;
+        QByteArray data = line.mid(5);
+        if (data.startsWith(' '))
+            data.remove(0, 1);
+        if (data.trimmed() == "[DONE]")
+            return;
+        QJsonParseError parseError{};
+        const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+            return;
+        const QJsonObject root = doc.object();
+        if (root.contains(QStringLiteral("error")) && !root.value(QStringLiteral("error")).isNull()) {
+            errorEvent = true;
+            errorEventMessage = extractErrorDetail(data);
+            if (errorEventMessage.isEmpty())
+                errorEventMessage = QStringLiteral("模型返回了错误对象");
+            return;
+        }
+        const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
+        if (choices.isEmpty())
+            return;
+        const QJsonObject delta =
+            choices.first().toObject().value(QStringLiteral("delta")).toObject();
+        const QString content = contentFromMessageValue(delta.value(QStringLiteral("content")));
+        QString reasoning = contentFromMessageValue(delta.value(QStringLiteral("reasoning_content")));
+        if (reasoning.isEmpty())
+            reasoning = contentFromMessageValue(delta.value(QStringLiteral("reasoning")));
+        if (!content.isEmpty() || !reasoning.isEmpty()) {
+            out.content += content;
+            out.reasoning += reasoning;
+            if (onDelta)
+                onDelta(content, reasoning);
+        }
+        const QJsonArray toolCalls = delta.value(QStringLiteral("tool_calls")).toArray();
+        for (int i = 0; i < toolCalls.size(); ++i) {
+            const QJsonObject call = toolCalls.at(i).toObject();
+            const int index = call.contains(QStringLiteral("index"))
+                                  ? call.value(QStringLiteral("index")).toInt(i)
+                                  : i;
+            StreamToolCallPart &part = toolParts[index];
+            const QString id = call.value(QStringLiteral("id")).toString().trimmed();
+            if (!id.isEmpty() && part.id.isEmpty())
+                part.id = id;
+            const QJsonObject fn = call.value(QStringLiteral("function")).toObject();
+            const QString name = fn.value(QStringLiteral("name")).toString();
+            if (!name.isEmpty())
+                part.name += name;
+            const QJsonValue argsValue = fn.value(QStringLiteral("arguments"));
+            if (argsValue.isString()) {
+                part.arguments += argsValue.toString();
+            } else if (argsValue.isObject()) {
+                part.arguments +=
+                    QString::fromUtf8(QJsonDocument(argsValue.toObject())
+                                          .toJson(QJsonDocument::Compact));
+            }
+        }
+    };
+
+    auto consume = [&]() {
+        const QByteArray chunk = reply->readAll();
+        if (chunk.isEmpty())
+            return;
+        rawBody += chunk;
+        if (!contentTypeChecked) {
+            contentTypeChecked = true;
+            const QString contentType =
+                reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+            if (contentType.contains(QStringLiteral("event-stream")))
+                sse = true;
+            else if (contentType.contains(QStringLiteral("json")))
+                sse = false;
+            else
+                sse = chunk.trimmed().startsWith("data:")
+                      || chunk.left(200).contains("data:");
+        }
+        if (!sse)
+            return;
+        lineBuffer += chunk;
+        int newline = -1;
+        while ((newline = lineBuffer.indexOf('\n')) >= 0) {
+            const QByteArray line = lineBuffer.left(newline);
+            lineBuffer.remove(0, newline + 1);
+            processLine(line);
+        }
+    };
+    QObject::connect(reply, &QNetworkReply::readyRead, &loop, consume);
+
+    timeoutTimer.start(int(qMax<qint64>(1, timeoutMs)));
+    if (!reply->isFinished())
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    timeoutTimer.stop();
+    consume();
+    if (sse && !lineBuffer.trimmed().isEmpty())
+        processLine(lineBuffer);
+
+    HttpOutcome http;
+    http.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    http.errorString = reply->errorString();
+    http.netError = reply->error();
+    http.timedOut = timedOut;
+    http.elapsedMs = timer.elapsed();
+    http.body = rawBody;
+    reply->deleteLater();
+
+    if (!sse)
+        return parseChatResponse(http, http.elapsedMs);
+
+    out.httpStatus = http.status;
+    out.elapsedMs = http.elapsedMs;
+    if (http.status != 200)
+        return parseChatResponse(http, http.elapsedMs);
+    if (http.timedOut) {
+        out.ok = false;
+        out.errorCode = QStringLiteral("timeout");
+        out.errorMessage = QStringLiteral("模型请求超时");
+        out.retryable = true;
+        return out;
+    }
+    if (errorEvent) {
+        out.ok = false;
+        out.errorCode = QStringLiteral("invalid_response");
+        out.errorMessage = QStringLiteral("模型返回错误：%1").arg(errorEventMessage);
+        return out;
+    }
+    if (http.netError != QNetworkReply::NoError) {
+        out.ok = false;
+        out.errorCode = QStringLiteral("offline");
+        const QString reason =
+            http.errorString.isEmpty() ? QStringLiteral("连接中断") : http.errorString;
+        out.errorMessage = QStringLiteral("无法连接模型端点：%1").arg(reason);
+        out.retryable = true;
+        return out;
+    }
+    for (auto it = toolParts.cbegin(); it != toolParts.cend(); ++it) {
+        const StreamToolCallPart &part = it.value();
+        const QString name = part.name.trimmed();
+        if (name.isEmpty())
+            continue;
+        QString id = part.id;
+        if (id.isEmpty())
+            id = QStringLiteral("call_%1").arg(generateId().left(8));
+        QJsonObject normalizedFn;
+        normalizedFn.insert(QStringLiteral("name"), name);
+        normalizedFn.insert(QStringLiteral("arguments"),
+                            part.arguments.trimmed().isEmpty() ? QStringLiteral("{}")
+                                                               : part.arguments);
+        QJsonObject normalized;
+        normalized.insert(QStringLiteral("id"), id);
+        normalized.insert(QStringLiteral("type"), QStringLiteral("function"));
+        normalized.insert(QStringLiteral("function"), normalizedFn);
+        out.toolCalls.append(normalized);
+    }
+    out.reasoning = out.reasoning.trimmed();
+    if (out.content.trimmed().isEmpty() && out.toolCalls.isEmpty()) {
+        out.ok = false;
         out.errorCode = QStringLiteral("invalid_response");
         out.errorMessage = QStringLiteral("模型响应既无内容也无工具调用");
         return out;
@@ -714,12 +931,28 @@ AwayLlmResponse AwayAgent::callLlm(const AwayAgentConfig &config, const QJsonObj
     for (int attempt = 0; attempt < attempts; ++attempt) {
         QElapsedTimer timer;
         timer.start();
-        const HttpOutcome http =
-            postJsonOnce(url, config.apiKey, payload, qMax<qint64>(1, config.timeoutMs));
-        last = parseChatResponse(http, timer.elapsed());
+        AwayLlmResponse attemptResponse;
+        bool emittedDelta = false;
+        if (config.onDelta) {
+            AwayLlmDeltaCallback delta = config.onDelta;
+            attemptResponse = postStreamOnce(
+                url, config.apiKey, payload, qMax<qint64>(1, config.timeoutMs),
+                [&](const QString &contentDelta, const QString &reasoningDelta) {
+                    emittedDelta = true;
+                    delta(contentDelta, reasoningDelta);
+                });
+        } else {
+            const HttpOutcome http =
+                postJsonOnce(url, config.apiKey, payload, qMax<qint64>(1, config.timeoutMs));
+            attemptResponse = parseChatResponse(http, timer.elapsed());
+        }
+        last = attemptResponse;
         totalElapsed += timer.elapsed();
         if (last.ok)
             return last;
+        // Already streamed visible text; retrying would duplicate it.
+        if (emittedDelta)
+            break;
         if (!last.retryable || attempt + 1 >= attempts)
             break;
         const qint64 base =
@@ -965,17 +1198,49 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
         return reply;
     };
 
+    // Local streaming snapshots: current round's content, all reasoning so far
+    // and completed tool actions. Throttled to ~20 Hz unless forced.
+    QString liveContent;
+    QString liveRoundReasoning;
+    QElapsedTimer liveThrottle;
+    auto emitLive = [&](bool force) {
+        if (!config.onStream)
+            return;
+        if (!force && liveThrottle.isValid() && liveThrottle.elapsed() < 50)
+            return;
+        liveThrottle.restart();
+        AwayStreamSnapshot snapshot;
+        snapshot.content = liveContent;
+        QStringList reasoning = reasoningParts;
+        if (!liveRoundReasoning.trimmed().isEmpty())
+            reasoning.push_back(liveRoundReasoning.trimmed());
+        snapshot.reasoning = reasoning.join(QStringLiteral("\n\n")).trimmed();
+        snapshot.actions = reply.actions;
+        config.onStream(snapshot);
+    };
+    const bool streaming = bool(config.onStream) && !config.transport;
+    AwayAgentConfig callConfig = config;
+    if (streaming) {
+        callConfig.onDelta = [&](const QString &contentDelta, const QString &reasoningDelta) {
+            liveContent += contentDelta;
+            liveRoundReasoning += reasoningDelta;
+            emitLive(false);
+        };
+    }
+
     for (;;) {
         if (wallClock.elapsed() > AwayProtocol::kExchangeWallClockMs)
             return fail(QStringLiteral("budget_exhausted"),
                         QStringLiteral("单 exchange 墙钟时间超过上限"), false);
 
+        liveContent.clear();
+        liveRoundReasoning.clear();
         QJsonObject body;
         body.insert(QStringLiteral("model"), config.model);
         body.insert(QStringLiteral("messages"), messages);
         body.insert(QStringLiteral("tools"), tools);
-        body.insert(QStringLiteral("stream"), false);
-        lastResponse = AwayAgent::callLlm(config, body);
+        body.insert(QStringLiteral("stream"), streaming);
+        lastResponse = AwayAgent::callLlm(callConfig, body);
         if (!lastResponse.ok) {
             if (lastResponse.errorCode == QLatin1String("not_configured"))
                 return fail(QStringLiteral("not_configured"), lastResponse.errorMessage, false);
@@ -985,6 +1250,7 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
         }
         if (!lastResponse.reasoning.trimmed().isEmpty())
             reasoningParts.push_back(lastResponse.reasoning.trimmed());
+        liveRoundReasoning.clear();
 
         if (lastResponse.toolCalls.isEmpty()) {
             QString content = lastResponse.content.trimmed();
@@ -995,8 +1261,11 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
             reply.ok = true;
             reply.reply = content;
             reply.reasoning = joinedReasoning();
+            liveContent = content;
+            emitLive(true);
             return reply;
         }
+        liveContent.clear();
 
         QJsonObject assistant;
         assistant.insert(QStringLiteral("role"), QStringLiteral("assistant"));
@@ -1027,6 +1296,7 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
                                     summarizeToolResult(name, result).left(1200));
                 action.extra.insert(QStringLiteral("elapsedMs"), double(elapsedMs));
                 reply.actions.push_back(action);
+                emitLive(true);
             };
             QJsonObject args;
             QString argsError;

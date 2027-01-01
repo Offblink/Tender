@@ -26,6 +26,18 @@ struct AwayLlmResponse {
 /// Injecting a transport keeps the tool loop testable without a real model.
 using AwayLlmTransport = std::function<AwayLlmResponse(const QJsonObject &requestBody)>;
 
+/// Incremental tokens emitted while an SSE (stream:true) response arrives.
+using AwayLlmDeltaCallback =
+    std::function<void(const QString &contentDelta, const QString &reasoningDelta)>;
+
+/// Live snapshot of an in-progress chat reply for the local streaming bubble.
+struct AwayStreamSnapshot {
+    QString content;   // current round's streamed answer text
+    QString reasoning; // reasoning accumulated so far
+    QVector<AwayProtocol::AwayAction> actions; // tool actions completed so far
+};
+using AwayStreamCallback = std::function<void(const AwayStreamSnapshot &)>;
+
 struct AwayAgentConfig {
     QString configDir;
     QString apiUrl;
@@ -37,6 +49,12 @@ struct AwayAgentConfig {
     qint64 retryBackoffMs = 500;
     bool backupBeforeWrite = true;
     AwayLlmTransport transport;
+    /// Set by callers that want SSE streaming (e.g. handleChat with onStream);
+    /// callLlm then parses text/event-stream deltas and falls back to plain
+    /// JSON when the endpoint ignores stream:true.
+    AwayLlmDeltaCallback onDelta;
+    /// Live reply snapshots for the local chat UI (throttled + on tool/final).
+    AwayStreamCallback onStream;
 };
 
 /// Result of one requester (B) user turn: the minimal agent decides whether to

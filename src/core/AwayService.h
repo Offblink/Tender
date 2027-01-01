@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include <atomic>
 #include <condition_variable>
@@ -45,6 +46,8 @@ class AwayService : public QObject
     Q_PROPERTY(QString lastPeerId READ lastPeerId WRITE setLastPeerId NOTIFY configChanged)
     Q_PROPERTY(QVariantList trustedPeers READ trustedPeers NOTIFY peersChanged)
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
+    /// In-progress local streaming reply: sessionId/messageId/text/reasoning/actions/at.
+    Q_PROPERTY(QVariantMap liveReply READ liveReply NOTIFY liveReplyChanged)
     Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY exchangesChanged)
     Q_PROPERTY(int unread READ unread NOTIFY exchangesChanged)
@@ -91,6 +94,7 @@ public:
     void setLastPeerId(const QString &value);
     QVariantList trustedPeers() const;
     QVariantList sessions() const;
+    QVariantMap liveReply() const { return m_liveReply; }
     QVariantList exchanges() const;
     QString lastSummary() const;
     int unread() const { return m_unread; }
@@ -151,6 +155,7 @@ signals:
     void configChanged();
     void peersChanged();
     void sessionsChanged();
+    void liveReplyChanged();
     void exchangesChanged();
 
 private:
@@ -205,6 +210,7 @@ private:
     QString m_notice;
     QString m_testStatus;
     QString m_activePeer;
+    QVariantMap m_liveReply;
     bool m_hotspotActive = false;
     QString m_hotspotSsid;
     int m_unread = 0;

@@ -91,6 +91,27 @@ struct ScopeExit {
     }
 };
 
+QVariantMap actionToVariantMap(const AwayProtocol::AwayAction &action)
+{
+    QVariantMap map;
+    map.insert(QStringLiteral("op"), action.op);
+    map.insert(QStringLiteral("path"), action.path);
+    map.insert(QStringLiteral("backupPath"), action.backupPath);
+    map.insert(QStringLiteral("ok"), action.ok);
+    map.insert(QStringLiteral("error"), action.error);
+    map.insert(QStringLiteral("callId"), action.extra.value(QStringLiteral("callId")).toString());
+    map.insert(QStringLiteral("arguments"),
+               action.extra.value(QStringLiteral("arguments")).toString());
+    map.insert(QStringLiteral("result"), action.extra.value(QStringLiteral("result")).toString());
+    map.insert(QStringLiteral("argsText"),
+               action.extra.value(QStringLiteral("argsText")).toString());
+    map.insert(QStringLiteral("resultText"),
+               action.extra.value(QStringLiteral("resultText")).toString());
+    map.insert(QStringLiteral("elapsedMs"),
+               action.extra.value(QStringLiteral("elapsedMs")).toDouble());
+    return map;
+}
+
 QString isoNowUtc()
 {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
@@ -1060,27 +1081,8 @@ QVariantList AwayService::sessions() const
             mm.insert(QStringLiteral("reasoning"),
                       message.extra.value(QStringLiteral("reasoning")).toString());
             QVariantList actions;
-            for (const AwayProtocol::AwayAction &action : message.actions) {
-                QVariantMap am;
-                am.insert(QStringLiteral("op"), action.op);
-                am.insert(QStringLiteral("path"), action.path);
-                am.insert(QStringLiteral("backupPath"), action.backupPath);
-                am.insert(QStringLiteral("ok"), action.ok);
-                am.insert(QStringLiteral("error"), action.error);
-                am.insert(QStringLiteral("callId"),
-                          action.extra.value(QStringLiteral("callId")).toString());
-                am.insert(QStringLiteral("arguments"),
-                          action.extra.value(QStringLiteral("arguments")).toString());
-                am.insert(QStringLiteral("result"),
-                          action.extra.value(QStringLiteral("result")).toString());
-                am.insert(QStringLiteral("argsText"),
-                          action.extra.value(QStringLiteral("argsText")).toString());
-                am.insert(QStringLiteral("resultText"),
-                          action.extra.value(QStringLiteral("resultText")).toString());
-                am.insert(QStringLiteral("elapsedMs"),
-                          action.extra.value(QStringLiteral("elapsedMs")).toDouble());
-                actions.push_back(am);
-            }
+            for (const AwayProtocol::AwayAction &action : message.actions)
+                actions.push_back(actionToVariantMap(action));
             mm.insert(QStringLiteral("actions"), actions);
             QVariantList transfers;
             for (const AwayProtocol::AwayTransfer &transfer : message.transfers) {
@@ -1818,7 +1820,52 @@ void AwayService::runCourierTask(const CourierTask &task)
         return QString();
     };
 
+    const QString now = isoNowUtc();
+    const QString replyId = AwayProtocol::generateId();
+    // Local streaming: publish a live bubble while the model streams. This is
+    // UI-only (no wire change); the final message is stored and delivered as
+    // before once the tool loop finishes.
+    QMetaObject::invokeMethod(
+        this,
+        [this, sessionId = task.sessionId, replyId, now]() {
+            m_liveReply.clear();
+            m_liveReply.insert(QStringLiteral("sessionId"), sessionId);
+            m_liveReply.insert(QStringLiteral("messageId"), replyId);
+            m_liveReply.insert(QStringLiteral("text"), QString());
+            m_liveReply.insert(QStringLiteral("reasoning"), QString());
+            m_liveReply.insert(QStringLiteral("actions"), QVariantList());
+            m_liveReply.insert(QStringLiteral("at"), now);
+            emit liveReplyChanged();
+        },
+        Qt::QueuedConnection);
+    config.onStream = [this, replyId](const AwayStreamSnapshot &snapshot) {
+        QVariantList actionList;
+        actionList.reserve(snapshot.actions.size());
+        for (const AwayProtocol::AwayAction &action : snapshot.actions)
+            actionList.push_back(actionToVariantMap(action));
+        QMetaObject::invokeMethod(
+            this,
+            [this, replyId, text = snapshot.content, reasoning = snapshot.reasoning,
+             actionList]() {
+                if (m_liveReply.value(QStringLiteral("messageId")).toString() != replyId)
+                    return;
+                m_liveReply.insert(QStringLiteral("text"), text);
+                m_liveReply.insert(QStringLiteral("reasoning"), reasoning);
+                m_liveReply.insert(QStringLiteral("actions"), actionList);
+                emit liveReplyChanged();
+            },
+            Qt::QueuedConnection);
+    };
     const AwayHandlerReply reply = AwayAgent::handleChat(history, context, config);
+    QMetaObject::invokeMethod(
+        this,
+        [this, replyId]() {
+            if (m_liveReply.value(QStringLiteral("messageId")).toString() != replyId)
+                return;
+            m_liveReply.clear();
+            emit liveReplyChanged();
+        },
+        Qt::QueuedConnection);
     QString replyText = reply.reply.trimmed();
     if (replyText.isEmpty()) {
         if (!reply.ok)
@@ -1829,8 +1876,6 @@ void AwayService::runCourierTask(const CourierTask &task)
     if (replyText.size() > 8000)
         replyText = replyText.left(7999) + QChar(0x2026);
 
-    const QString now = isoNowUtc();
-    const QString replyId = AwayProtocol::generateId();
     {
         QMutexLocker lock(&awayFileMutex());
         AwayStore store(configDir);

@@ -383,6 +383,7 @@ private slots:
     void awayToolsSearchAndErrors();
     void awayAgentToolLoopAndLimits();
     void awayAgentHttpClientAndErrors();
+    void awayAgentStreamingSseAndSnapshots();
     void awayAgentSummaryAndRequester();
     void awayAgentBadAgentLoopback();
     void markdownRendererBasics();
@@ -12401,6 +12402,187 @@ void TestCore::awayAgentHttpClientAndErrors()
         QVERIFY(!response.ok);
         QCOMPARE(response.errorCode, QStringLiteral("invalid_response"));
     }
+}
+
+void TestCore::awayAgentStreamingSseAndSnapshots()
+{
+    auto runStreamingCall = [](const QByteArray &contentType, const QVector<QByteArray> &chunks,
+                               QByteArray *captured, QVector<QString> *contentDeltas,
+                               QVector<QString> *reasoningDeltas) -> AwayLlmResponse {
+        QTcpServer server;
+        if (!server.listen(QHostAddress::LocalHost, 0))
+            return AwayLlmResponse{};
+        AwayAgentConfig config;
+        config.model = QStringLiteral("test-model");
+        config.apiKey = QStringLiteral("sk-stream");
+        config.apiUrl = QStringLiteral("http://127.0.0.1:%1/v1/chat/completions")
+                            .arg(server.serverPort());
+        config.timeoutMs = 3000;
+        config.maxRetries = 0;
+        std::mutex deltaMutex;
+        config.onDelta = [&](const QString &content, const QString &reasoning) {
+            std::lock_guard<std::mutex> lock(deltaMutex);
+            if (contentDeltas)
+                contentDeltas->push_back(content);
+            if (reasoningDeltas)
+                reasoningDeltas->push_back(reasoning);
+        };
+        QJsonObject body{{QStringLiteral("model"), QStringLiteral("test-model")},
+                         {QStringLiteral("stream"), true},
+                         {QStringLiteral("messages"),
+                          QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                                 {QStringLiteral("content"), QStringLiteral("hi")}}}}};
+        AwayLlmResponse response;
+        std::thread client([&]() { response = AwayAgent::callLlm(config, body); });
+        if (server.waitForNewConnection(5000)) {
+            QTcpSocket *sock = server.nextPendingConnection();
+            if (sock) {
+                QByteArray request;
+                const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 3000;
+                while (!request.contains("\r\n\r\n")
+                       && QDateTime::currentMSecsSinceEpoch() < deadline) {
+                    if (sock->waitForReadyRead(100))
+                        request += sock->readAll();
+                }
+                int contentLength = 0;
+                const int headerEnd = request.indexOf("\r\n\r\n");
+                if (headerEnd >= 0) {
+                    for (const QByteArray &line : request.left(headerEnd).split('\n')) {
+                        if (line.toLower().startsWith("content-length:"))
+                            contentLength = line.mid(15).trimmed().toInt();
+                    }
+                }
+                while (contentLength > 0 && request.size() < headerEnd + 4 + contentLength
+                       && QDateTime::currentMSecsSinceEpoch() < deadline) {
+                    if (sock->waitForReadyRead(100))
+                        request += sock->readAll();
+                }
+                if (captured)
+                    *captured = request;
+                const QByteArray head = "HTTP/1.1 200 OK\r\nContent-Type: " + contentType
+                    + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+                sock->write(head);
+                sock->flush();
+                sock->waitForBytesWritten(500);
+                for (const QByteArray &chunk : chunks) {
+                    if (sock->state() != QAbstractSocket::ConnectedState)
+                        break;
+                    sock->write(chunk);
+                    sock->flush();
+                    sock->waitForBytesWritten(500);
+                    QThread::msleep(40);
+                }
+                sock->disconnectFromHost();
+                if (sock->state() != QAbstractSocket::UnconnectedState)
+                    sock->waitForDisconnected(500);
+                delete sock;
+            }
+        }
+        client.join();
+        server.close();
+        return response;
+    };
+
+    const QVector<QByteArray> sseChunks{
+        R"raw(data: {"choices":[{"delta":{"reasoning_content":"想想"}}]})raw" "\n\n",
+        R"raw(data: {"choices":[{"delta":{"content":"你"}}]})raw" "\n\n",
+        R"raw(data: {"choices":[{"delta":{"content":"好"}}]})raw" "\n\n",
+        R"raw(data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"pa"}}]}}]})raw"
+            "\n\n",
+        R"raw(data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"C:/x.txt\"}"}}]}}]})raw"
+            "\n\n",
+        "data: [DONE]\n\n"};
+    QByteArray captured;
+    QVector<QString> contentDeltas;
+    QVector<QString> reasoningDeltas;
+    const AwayLlmResponse sseResponse =
+        runStreamingCall("text/event-stream", sseChunks, &captured, &contentDeltas,
+                         &reasoningDeltas);
+    QVERIFY(sseResponse.ok);
+    QCOMPARE(sseResponse.content, QStringLiteral("你好"));
+    QCOMPARE(sseResponse.reasoning, QStringLiteral("想想"));
+    QCOMPARE(sseResponse.toolCalls.size(), 1);
+    const QJsonObject sseFn = sseResponse.toolCalls.first()
+                                  .toObject()
+                                  .value(QStringLiteral("function"))
+                                  .toObject();
+    QCOMPARE(sseFn.value(QStringLiteral("name")).toString(), QStringLiteral("read_file"));
+    const QJsonDocument sseArgs =
+        QJsonDocument::fromJson(sseFn.value(QStringLiteral("arguments")).toString().toUtf8());
+    QVERIFY(sseArgs.isObject());
+    QCOMPARE(sseArgs.object().value(QStringLiteral("path")).toString(),
+             QStringLiteral("C:/x.txt"));
+    QCOMPARE(contentDeltas.join(QString()), QStringLiteral("你好"));
+    QCOMPARE(reasoningDeltas.join(QString()), QStringLiteral("想想"));
+    QVERIFY(captured.contains("\"stream\":true"));
+    QVERIFY(captured.toLower().contains("accept: text/event-stream"));
+
+    // Endpoint ignores stream:true and returns plain JSON: parse like before.
+    const AwayLlmResponse jsonResponse = runStreamingCall(
+        "application/json",
+        {R"raw({"choices":[{"message":{"content":"回退"}}]})raw"}, nullptr, nullptr, nullptr);
+    QVERIFY(jsonResponse.ok);
+    QCOMPARE(jsonResponse.content, QStringLiteral("回退"));
+
+    // Tool loop emits live snapshots even with a transport (non-SSE).
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString probePath = QDir(dir.path()).filePath(QStringLiteral("probe.txt"));
+    {
+        QFile probe(probePath);
+        QVERIFY(probe.open(QIODevice::WriteOnly));
+        probe.write("hi");
+    }
+    AwayChatMessage incoming;
+    incoming.id = QStringLiteral("0123456789abcdef");
+    incoming.sender = QStringLiteral("peer");
+    incoming.via = QStringLiteral("human");
+    incoming.text = QStringLiteral("查看文件");
+    incoming.at = QStringLiteral("2027-01-01T00:00:00");
+    const QJsonObject argsObj{{QStringLiteral("path"), probePath}};
+    const QJsonObject fnObj{
+        {QStringLiteral("name"), QStringLiteral("stat_path")},
+        {QStringLiteral("arguments"),
+         QString::fromUtf8(QJsonDocument(argsObj).toJson(QJsonDocument::Compact))}};
+    const QJsonObject callObj{{QStringLiteral("id"), QStringLiteral("call1")},
+                              {QStringLiteral("type"), QStringLiteral("function")},
+                              {QStringLiteral("function"), fnObj}};
+    int round = 0;
+    AwayAgentConfig streamConfig;
+    streamConfig.configDir = dir.path();
+    streamConfig.transport = [&](const QJsonObject &) {
+        AwayLlmResponse r;
+        r.ok = true;
+        if (round++ == 0) {
+            r.reasoning = QStringLiteral("先看");
+            r.toolCalls.append(callObj);
+        } else {
+            r.reasoning = QStringLiteral("结束");
+            r.content = QStringLiteral("**完成**");
+        }
+        return r;
+    };
+    QVector<AwayStreamSnapshot> snapshots;
+    streamConfig.onStream = [&](const AwayStreamSnapshot &snapshot) {
+        snapshots.push_back(snapshot);
+    };
+    AwayToolContext ctx;
+    ctx.configDir = dir.path();
+    const AwayHandlerReply reply = AwayAgent::handleChat({incoming}, ctx, streamConfig);
+    QVERIFY(reply.ok);
+    QCOMPARE(reply.reply, QStringLiteral("**完成**"));
+    QVERIFY(reply.actions.size() >= 1);
+    QVERIFY(!snapshots.isEmpty());
+    QCOMPARE(snapshots.last().content, QStringLiteral("**完成**"));
+    QVERIFY(snapshots.last().reasoning.contains(QStringLiteral("先看")));
+    QVERIFY(snapshots.last().reasoning.contains(QStringLiteral("结束")));
+    QCOMPARE(snapshots.last().actions.size(), reply.actions.size());
+    bool sawAction = false;
+    for (const AwayStreamSnapshot &snapshot : snapshots) {
+        if (!snapshot.actions.isEmpty() && snapshot.actions.first().op == QLatin1String("stat_path"))
+            sawAction = true;
+    }
+    QVERIFY(sawAction);
 }
 
 void TestCore::awayAgentSummaryAndRequester()

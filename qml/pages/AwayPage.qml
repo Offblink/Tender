@@ -13,6 +13,7 @@ Rectangle {
     property string selectedPeerId: ""
     property string selectedSessionId: ""
     property string requestDraft: ""
+    readonly property var liveReply: Away.liveReply || ({})
 
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
@@ -1070,6 +1071,22 @@ Rectangle {
                 anchors.bottom: composerPanel.top
                 contentHeight: Math.max(detailFlick.height, detailCol.height + 48)
                 clip: true
+                // Follow new / streaming content while pinned to the bottom;
+                // leave the viewport alone once the user scrolls away.
+                property bool followBottom: true
+                function scrollToBottom() {
+                    contentY = Math.max(0, contentHeight - height)
+                }
+                function isAtBottom() {
+                    return contentY >= Math.max(0, contentHeight - height) - 24
+                }
+                onContentHeightChanged: {
+                    if (followBottom)
+                        scrollToBottom()
+                }
+                onContentYChanged: {
+                    followBottom = isAtBottom()
+                }
 
                 Column {
                     id: detailCol
@@ -1371,6 +1388,160 @@ Rectangle {
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Live streaming reply (local only; replaced by the stored bubble when done)
+                    Item {
+                        id: liveBubbleItem
+                        readonly property bool active: !!page.liveReply.sessionId
+                                                       && page.liveReply.sessionId === page.selectedSessionId
+                        visible: active
+                        width: detailCol.width
+                        height: active ? liveBubble.height : 0
+
+                        Rectangle {
+                            id: liveBubble
+                            x: parent.width - width
+                            width: Math.min(parent.width * 0.78, 760)
+                            height: liveCol.implicitHeight + 20
+                            radius: Expressive.shapeLg
+                            color: Expressive.primaryContainer
+                            border.width: 1
+                            border.color: Expressive.withAlpha(App.accentColor, 0.35)
+
+                            Column {
+                                id: liveCol
+                                x: 12
+                                y: 10
+                                width: parent.width - 24
+                                spacing: 4
+
+                                Row {
+                                    spacing: 6
+                                    TenderText {
+                                        role: "caption"
+                                        text: "我·信使"
+                                        color: Expressive.primaryLight
+                                        font.weight: 600
+                                    }
+                                    TenderText {
+                                        role: "caption"
+                                        text: page.formatDateTime(page.liveReply.at)
+                                        color: Expressive.contentVariantLight
+                                    }
+                                    TenderText {
+                                        role: "caption"
+                                        text: "生成中…"
+                                        color: Expressive.primaryLight
+                                    }
+                                }
+
+                                Text {
+                                    visible: !!page.liveReply.reasoning
+                                             && page.liveReply.reasoning.length > 0
+                                    width: parent.width
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 8
+                                    elide: Text.ElideRight
+                                    textFormat: Text.RichText
+                                    text: page.renderedMarkdown(page.liveReply.reasoning || "")
+                                    color: Expressive.contentVariantLight
+                                    font.pixelSize: Expressive.type.caption.size
+                                    onLinkActivated: (link) => page.openMarkdownLink(link)
+                                }
+
+                                Repeater {
+                                    model: page.liveReply.actions
+                                           && page.liveReply.actions.length > 0
+                                           ? page.liveReply.actions : []
+                                    delegate: Rectangle {
+                                        id: liveCard
+                                        readonly property string argsText: modelData.argsText
+                                            ? modelData.argsText : (modelData.path || "")
+                                        readonly property string resultText: modelData.resultText
+                                            ? modelData.resultText
+                                            : (modelData.ok ? "" : (modelData.error || "操作失败"))
+                                        width: liveCol.width
+                                        height: liveActionCol.implicitHeight + 12
+                                        radius: Expressive.shapeMd
+                                        color: Expressive.withAlpha(Expressive.content, 0.05)
+
+                                        Column {
+                                            id: liveActionCol
+                                            x: 8
+                                            y: 6
+                                            width: parent.width - 16
+                                            spacing: 2
+
+                                            Row {
+                                                spacing: 6
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: modelData.ok ? "✓" : "✗"
+                                                    color: modelData.ok ? Expressive.primaryLight
+                                                                        : Expressive.error
+                                                }
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: page.toolLabel(modelData.op)
+                                                    color: Expressive.contentLight
+                                                    font.weight: 600
+                                                }
+                                                TenderText {
+                                                    role: "caption"
+                                                    visible: modelData.op && modelData.op.length > 0
+                                                    text: modelData.op
+                                                    color: Expressive.withAlpha(Expressive.content, 0.45)
+                                                }
+                                            }
+                                            Text {
+                                                visible: liveCard.argsText.length > 0
+                                                width: parent.width
+                                                wrapMode: Text.WrapAnywhere
+                                                maximumLineCount: 1
+                                                elide: Text.ElideMiddle
+                                                text: liveCard.argsText
+                                                color: Expressive.contentVariantLight
+                                                font.pixelSize: Expressive.type.caption.size
+                                            }
+                                            Text {
+                                                visible: liveCard.resultText.length > 0
+                                                width: parent.width
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                                text: liveCard.resultText
+                                                color: modelData.ok ? Expressive.contentLight
+                                                                    : Expressive.error
+                                                font.pixelSize: Expressive.type.caption.size
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    visible: !page.liveReply.text
+                                             || page.liveReply.text.length === 0
+                                    text: "正在生成…"
+                                    color: Expressive.contentVariantLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                }
+
+                                Text {
+                                    visible: !!page.liveReply.text
+                                             && page.liveReply.text.length > 0
+                                    width: parent.width
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.RichText
+                                    text: page.renderedMarkdown(page.liveReply.text || "")
+                                    color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                    onLinkActivated: (link) => page.openMarkdownLink(link)
                                 }
                             }
                         }
