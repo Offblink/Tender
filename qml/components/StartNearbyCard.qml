@@ -106,21 +106,19 @@ Rectangle {
         TenderText {
             role: "titleMedium"
             id: nearbyTitle
+            width: parent.width - 60
+            elide: Text.ElideRight
             text: "附近传输"
             color: Expressive.content
         }
 
-        Text {
-            id: nearbyCardIcon
+        Toggle {
+            id: nearbyToggle
             anchors.right: parent.right
             anchors.top: parent.top
-            text: "\uE701"
-            color: Expressive.withAlpha(Expressive.content, nearbyCard.hovered ? 1.0 : 0.7)
-            font.family: "Segoe MDL2 Assets"
-            font.pixelSize: 14
-            Behavior on color {
-                ColorAnimation { duration: TenderTheme.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
-            }
+            anchors.topMargin: -4
+            checked: Nearby.enabled
+            onToggled: (c) => Nearby.enabled = c
         }
 
         TenderText {
@@ -128,7 +126,7 @@ Rectangle {
             id: nearbySubtitle
             anchors.top: nearbyTitle.bottom
             anchors.topMargin: 2
-            width: parent.width
+            width: parent.width - 56
             elide: Text.ElideRight
             text: !Nearby.enabled
                   ? "无需同一网络 · 未启用"

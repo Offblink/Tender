@@ -682,7 +682,8 @@ Window {
         add("ellipse", "圆框", { active: Capture.activeTool === "ellipse" })
         add("eraser", "橡皮", { active: Capture.activeTool === "eraser" })
         if (Capture.activeTool === "text" || Capture.activeTool === "pen"
-                || Capture.activeTool === "arrow") {
+                || Capture.activeTool === "arrow" || Capture.activeTool === "rect"
+                || Capture.activeTool === "ellipse") {
             add("color", "颜色", { color: Capture.activeColor, active: popover === "color" })
         }
         if (!compact) {
