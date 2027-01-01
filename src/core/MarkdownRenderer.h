@@ -28,4 +28,10 @@ struct Style {
 
 QString toHtml(const QString &markdown, const Style &style = Style());
 
+/// Compact single-line plain-text preview for list rows / cards: Markdown
+/// syntax is flattened away (headings/emphasis markers stripped, list items
+/// prefixed, code fences inlined, table rows joined with " | ", newlines
+/// become spaces). Plain text so QML `Text` can elide it reliably.
+QString toPreviewText(const QString &markdown);
+
 } // namespace MarkdownRenderer

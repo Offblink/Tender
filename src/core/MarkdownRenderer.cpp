@@ -727,4 +727,150 @@ QString toHtml(const QString &markdown, const Style &style)
     return html;
 }
 
+namespace {
+
+QString plainFromInlineHtml(const QString &html)
+{
+    QString plain;
+    plain.reserve(html.size());
+    for (int i = 0; i < html.size(); ++i) {
+        const QChar c = html.at(i);
+        if (c == QLatin1Char('<')) {
+            const int close = html.indexOf(QLatin1Char('>'), i + 1);
+            if (close > 0) {
+                i = close;
+                continue;
+            }
+        }
+        plain += c;
+    }
+    plain.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    plain.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    plain.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    plain.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    return plain;
+}
+
+QString plainInline(const QString &text)
+{
+    return plainFromInlineHtml(renderInline(text, Style(), 0));
+}
+
+} // namespace
+
+QString toPreviewText(const QString &markdown)
+{
+    QString text = markdown;
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (text.trimmed().isEmpty())
+        return QString();
+    if (text.size() > 1200)
+        text.truncate(1200);
+
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    const int n = lines.size();
+    QStringList chunks;
+    auto pushChunk = [&](const QString &chunk) {
+        if (!chunk.trimmed().isEmpty())
+            chunks.push_back(chunk);
+    };
+
+    int i = 0;
+    while (i < n) {
+        const QString line = lines.at(i);
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty()) {
+            ++i;
+            continue;
+        }
+
+        QChar fenceChar;
+        int fenceLen = 0;
+        if (isFenceStart(line, &fenceChar, &fenceLen)) {
+            ++i;
+            QStringList code;
+            while (i < n && !isFenceEnd(lines.at(i), fenceChar, fenceLen)) {
+                code.push_back(lines.at(i));
+                ++i;
+            }
+            if (i < n)
+                ++i;
+            pushChunk(code.join(QLatin1Char(' ')).trimmed());
+            continue;
+        }
+
+        int level = 0;
+        while (level < 6 && level < trimmed.size() && trimmed.at(level) == QLatin1Char('#'))
+            ++level;
+        if (level > 0
+            && (level == trimmed.size() || trimmed.at(level) == QLatin1Char(' ')
+                || trimmed.at(level) == QLatin1Char('\t'))) {
+            QString content = trimmed.mid(level).trimmed();
+            int hashCount = 0;
+            while (hashCount < content.size()
+                   && content.at(content.size() - 1 - hashCount) == QLatin1Char('#'))
+                ++hashCount;
+            if (hashCount > 0 && (hashCount == content.size()
+                                  || content.at(content.size() - 1 - hashCount) == QLatin1Char(' ')))
+                content.chop(hashCount);
+            pushChunk(plainInline(content.trimmed()));
+            ++i;
+            continue;
+        }
+
+        if (isHr(trimmed) || isTableSeparatorLine(trimmed)) {
+            ++i;
+            continue;
+        }
+
+        if (line.contains(QLatin1Char('|'))
+            && (trimmed.startsWith(QLatin1Char('|')) || trimmed.endsWith(QLatin1Char('|'))
+                || (i + 1 < n && isTableSeparatorLine(lines.at(i + 1)))
+                || (i > 0 && isTableSeparatorLine(lines.at(i - 1))))) {
+            const QStringList cells = splitTableRow(line);
+            QStringList rendered;
+            for (const QString &cell : cells)
+                rendered.push_back(plainInline(cell));
+            pushChunk(rendered.join(QStringLiteral(" | ")));
+            ++i;
+            continue;
+        }
+
+        if (trimmed.startsWith(QLatin1Char('>'))) {
+            QString q = trimmed.mid(1);
+            if (q.startsWith(QLatin1Char(' ')))
+                q.remove(0, 1);
+            pushChunk(plainInline(q));
+            ++i;
+            continue;
+        }
+
+        const ListMarker marker = parseListMarker(line);
+        if (marker.matched) {
+            QString content = marker.content;
+            QString prefix;
+            if (marker.ordered) {
+                prefix = QString::number(marker.number) + QStringLiteral(". ");
+            } else if (content.startsWith(QStringLiteral("[ ] "))) {
+                prefix = QStringLiteral("☐ ");
+                content = content.mid(4);
+            } else if (content.startsWith(QStringLiteral("[x] "))
+                       || content.startsWith(QStringLiteral("[X] "))) {
+                prefix = QStringLiteral("☑ ");
+                content = content.mid(4);
+            } else {
+                prefix = QStringLiteral("• ");
+            }
+            pushChunk(prefix + plainInline(content));
+            ++i;
+            continue;
+        }
+
+        pushChunk(plainInline(trimmed));
+        ++i;
+    }
+    return chunks.join(QLatin1Char(' '));
+}
+
 } // namespace MarkdownRenderer

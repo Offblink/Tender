@@ -121,6 +121,8 @@ public:
     Q_INVOKABLE QString renderMarkdown(const QString &markdown, const QString &codeColor,
                                        const QString &codeBackground, const QString &quoteColor,
                                        const QString &linkColor) const;
+    /// Single-line plain-text preview for chat list rows / start card.
+    Q_INVOKABLE QString renderMarkdownPreview(const QString &markdown) const;
     void shutdown();
 
     static QString defaultReceiveDir();

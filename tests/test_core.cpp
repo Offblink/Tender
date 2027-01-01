@@ -15112,6 +15112,7 @@ void TestCore::markdownRendererBasics()
 {
     using MarkdownRenderer::Style;
     using MarkdownRenderer::toHtml;
+    using MarkdownRenderer::toPreviewText;
 
     Style style;
     style.codeColor = QStringLiteral("#D0BCFF");
@@ -15197,6 +15198,28 @@ void TestCore::markdownRendererBasics()
 
     // Horizontal rule.
     QCOMPARE(toHtml(QStringLiteral("---"), style), QStringLiteral("<hr>"));
+
+    // Compact preview: must be plain text with Markdown syntax removed and no
+    // line breaks, so QML Text can elide it.
+    QVERIFY(toPreviewText(QStringLiteral("  \n\n  ")).isEmpty());
+    QString preview = toPreviewText(QStringLiteral(
+        "# Title\n\n- **a** `code`\n- [x] done\n\n```\nx < y\n```\n\n> quote\n\n"
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n---\n\n<script>alert(1)</script>"));
+    QVERIFY(!preview.contains(QLatin1Char('\n')));
+    QVERIFY(preview.contains(QStringLiteral("<script>alert(1)</script>")));
+    QVERIFY(!preview.contains(QStringLiteral("<b>")));
+    QVERIFY(!preview.contains(QStringLiteral("**")));
+    QVERIFY(!preview.contains(QStringLiteral("```")));
+    QVERIFY(preview.startsWith(QStringLiteral("Title ")));
+    QVERIFY(preview.contains(QStringLiteral("• a code")));
+    QVERIFY(preview.contains(QStringLiteral("☑ done")));
+    QVERIFY(preview.contains(QStringLiteral("x < y")));
+    QVERIFY(preview.contains(QStringLiteral(" quote ")));
+    QVERIFY(preview.contains(QStringLiteral("A | B 1 | 2")));
+
+    preview = toPreviewText(QStringLiteral("[bad](javascript:alert(1)) [ok](https://e.com) ![alt](https://e.com/a.png)"));
+    QVERIFY(!preview.contains(QStringLiteral("javascript:")));
+    QVERIFY(preview.contains(QStringLiteral("bad ok [图片] alt")));
 }
 
 QTEST_MAIN(TestCore)

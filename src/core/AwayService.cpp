@@ -1446,6 +1446,11 @@ QString AwayService::renderMarkdown(const QString &markdown, const QString &code
     return MarkdownRenderer::toHtml(markdown, style);
 }
 
+QString AwayService::renderMarkdownPreview(const QString &markdown) const
+{
+    return MarkdownRenderer::toPreviewText(markdown);
+}
+
 void AwayService::refresh()
 {
     QString warning;

@@ -226,6 +226,12 @@ Rectangle {
                                    colorHex(Expressive.primaryLight))
     }
 
+    function renderedPreview(md) {
+        if (!md || md.length === 0)
+            return ""
+        return Away.renderMarkdownPreview(String(md))
+    }
+
     function openMarkdownLink(link) {
         if (!link)
             return
@@ -824,15 +830,19 @@ Rectangle {
                                                    + (modelData.trusted ? "" : " · 仅历史（已不在信任设备）")
                                             color: Expressive.contentVariantLight
                                         }
-                                        TenderText {
-                                            role: "caption"
+                                        Text {
                                             width: parent.width
                                             elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                            maximumLineCount: 1
                                             text: latest && latest.lastText && latest.lastText.length > 0
                                                   ? page.senderLabelFrom(latest.lastSender, latest.lastVia)
-                                                    + "：" + latest.lastText
+                                                    + "：" + page.renderedPreview(latest.lastText)
                                                   : "还没有会话，点击查看并新建会话"
                                             color: Expressive.contentVariantLight
+                                            font.family: Expressive.fontFamily
+                                            font.pixelSize: Expressive.type.caption.size
+                                            font.weight: Expressive.type.caption.weight
                                         }
                                     }
 
@@ -1012,13 +1022,18 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                 }
-                                TenderText {
-                                    role: "bodyMedium"
+                                Text {
                                     width: parent.width
                                     elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                    maximumLineCount: 1
                                     text: page.senderLabelFrom(modelData.lastSender, modelData.lastVia)
-                                          + "：" + (modelData.lastText || "（空）")
+                                          + "：" + (modelData.lastText && modelData.lastText.length > 0
+                                             ? page.renderedPreview(modelData.lastText) : "（空）")
                                     color: Expressive.contentLight
+                                    font.family: Expressive.fontFamily
+                                    font.pixelSize: Expressive.type.bodyMedium.size
+                                    font.weight: Expressive.type.bodyMedium.weight
                                 }
                             }
                         }

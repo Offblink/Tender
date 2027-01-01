@@ -31,6 +31,12 @@ Rectangle {
     readonly property real naturalWidth: Math.max(272, Math.min(340,
         Math.max(awayTitle.implicitWidth, awaySubtitle.implicitWidth,
                  awayRecentLabel.implicitWidth, 180) + 40))
+
+    function previewText(md) {
+        if (!md || md.length === 0)
+            return ""
+        return Away.renderMarkdownPreview(String(md))
+    }
     x: dragRoot.dragId === "away"
         ? dragRoot.dragX("away")
         : dragRoot.visualSlotX("away")
@@ -259,8 +265,7 @@ Rectangle {
                         color: Expressive.withAlpha(Expressive.content, 0.55)
                     }
 
-                    TenderText {
-                        role: "caption"
+                    Text {
                         anchors.left: awayRoleIcon.right
                         anchors.leftMargin: 6
                         anchors.right: parent.right
@@ -268,8 +273,13 @@ Rectangle {
                         anchors.top: parent.top
                         anchors.topMargin: 20
                         elide: Text.ElideRight
-                        text: modelData.lastText
+                        wrapMode: Text.NoWrap
+                        maximumLineCount: 1
+                        text: awayCard.previewText(modelData.lastText)
                         color: Expressive.content
+                        font.family: Expressive.fontFamily
+                        font.pixelSize: Expressive.type.caption.size
+                        font.weight: Expressive.type.caption.weight
                     }
                 }
             }
