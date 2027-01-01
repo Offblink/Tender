@@ -7,6 +7,7 @@
 
 #include <QCryptographicHash>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -43,6 +44,20 @@ public:
 private:
     bool m_uninit = false;
 };
+
+void trayDebugLog(const QString &message)
+{
+    const QByteArray path = qgetenv("TENDER_TRAY_LOG");
+    if (path.isEmpty())
+        return;
+    QFile file(QString::fromLocal8Bit(path));
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    file.write(QByteArray::number(QDateTime::currentMSecsSinceEpoch()));
+    file.write(" ", 1);
+    file.write(message.toUtf8());
+    file.write("\n", 1);
+}
 
 QString bstrText(BSTR value)
 {
@@ -452,38 +467,88 @@ void toggleOverflowWithCache(IUIAutomation *uia, OverflowCacheState &cache, bool
     *okOut = false;
     error->clear();
     if (overflowVisible()) {
+        trayDebugLog(QStringLiteral("close start"));
         bool invoked = false;
         if (ensureCachedChevron(uia, cache, false)) {
+            const qint64 t0 = GetTickCount64();
             invoked = invokeElement(cache.chevron);
-            if (!invoked)
+            trayDebugLog(QStringLiteral("close cache invoke=%1 dur=%2ms")
+                             .arg(invoked).arg(GetTickCount64() - t0));
+            if (!invoked) {
                 invoked = ensureCachedChevron(uia, cache, true) && invokeElement(cache.chevron);
+                trayDebugLog(QStringLiteral("close refind invoke=%1").arg(invoked));
+            }
+        } else {
+            trayDebugLog(QStringLiteral("close no chevron"));
         }
-        if (invoked)
-            pollOverflowVisible(false, 12, 12);
+        if (invoked) {
+            const qint64 t0 = GetTickCount64();
+            pollOverflowVisible(false, 120, 12);
+            trayDebugLog(QStringLiteral("close poll %1ms visible=%2")
+                             .arg(GetTickCount64() - t0).arg(overflowVisible()));
+        }
         const HWND ov = overflowWindow();
-        if (ov && IsWindowVisible(ov))
+        if (ov && IsWindowVisible(ov)) {
             ShowWindow(ov, SW_HIDE);
+            trayDebugLog(QStringLiteral("close ShowWindow hide fallback"));
+        }
         *okOut = true;
         return;
     }
     bool invoked = false;
     if (ensureCachedChevron(uia, cache, false)) {
+        const qint64 t0 = GetTickCount64();
         invoked = invokeElement(cache.chevron);
-        if (!invoked)
+        trayDebugLog(QStringLiteral("open cache invoke=%1 dur=%2ms")
+                         .arg(invoked).arg(GetTickCount64() - t0));
+        if (!invoked) {
             invoked = ensureCachedChevron(uia, cache, true) && invokeElement(cache.chevron);
+            trayDebugLog(QStringLiteral("open refind invoke=%1").arg(invoked));
+        }
+    } else {
+        trayDebugLog(QStringLiteral("open no chevron"));
     }
     if (invoked) {
-        pollOverflowVisible(true, 60, 12);
-        if (overflowVisible()) {
+        qint64 t0 = GetTickCount64();
+        // Explorer's XAML overflow island can take well over a second to
+        // surface; an earlier 720ms poll made us fall through to
+        // ShowWindow(SW_SHOW), which shows an empty ghost island and races
+        // explorer's own open. Wait long enough before deciding.
+        pollOverflowVisible(true, 150, 12);
+        bool vis = overflowVisible();
+        trayDebugLog(QStringLiteral("open poll %1ms visible=%2")
+                         .arg(GetTickCount64() - t0).arg(vis));
+        if (!vis) {
+            // The cached UIA element can silently no-op after explorer
+            // rebuilds the tray tree: re-find the chevron fresh and retry.
+            if (ensureCachedChevron(uia, cache, true)) {
+                t0 = GetTickCount64();
+                const bool invoked2 = invokeElement(cache.chevron);
+                trayDebugLog(QStringLiteral("open retry invoke=%1 dur=%2ms")
+                                 .arg(invoked2).arg(GetTickCount64() - t0));
+                if (invoked2) {
+                    pollOverflowVisible(true, 180, 12);
+                    vis = overflowVisible();
+                    trayDebugLog(QStringLiteral("open retry poll %1ms visible=%2")
+                                     .arg(GetTickCount64() - t0).arg(vis));
+                }
+            }
+        }
+        if (vis) {
             if (settle)
                 QThread::msleep(140);
             *okOut = true;
             return;
         }
+        // Never ShowWindow here: explorer is mid-open or refused; forcing the
+        // window visible yields the blank zombie island users see as "点不开".
+        *error = QStringLiteral("native overflow did not become visible");
+        return;
     }
     const HWND ov = overflowWindow();
     if (ov) {
         ShowWindow(ov, SW_SHOW);
+        trayDebugLog(QStringLiteral("open ShowWindow fallback (no UIA invoke)"));
         *okOut = true;
         return;
     }
