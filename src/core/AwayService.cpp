@@ -5,6 +5,7 @@
 #include <winrt/base.h>
 
 #include "core/AwayService.h"
+#include "core/MarkdownRenderer.h"
 
 #include "core/AwayAgent.h"
 #include "core/AwayDiscovery.h"
@@ -1430,6 +1431,19 @@ void AwayService::markRead()
     m_unreadExchangeIds.clear();
     emit exchangesChanged();
     emit sessionsChanged();
+}
+
+QString AwayService::renderMarkdown(const QString &markdown, const QString &codeColor,
+                                    const QString &codeBackground, const QString &quoteColor,
+                                    const QString &linkColor) const
+{
+    MarkdownRenderer::Style style;
+    style.codeColor = codeColor;
+    style.codeBackground = codeBackground;
+    style.quoteColor = quoteColor;
+    style.linkColor = linkColor;
+    style.baseFontSize = 14;
+    return MarkdownRenderer::toHtml(markdown, style);
 }
 
 void AwayService::refresh()

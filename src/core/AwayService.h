@@ -117,6 +117,10 @@ public:
     Q_INVOKABLE void markRead();
     Q_INVOKABLE void stopAndCancel();
     Q_INVOKABLE void refresh();
+    /// Markdown → Qt rich-text HTML for chat bubbles (theme colours are CSS hex).
+    Q_INVOKABLE QString renderMarkdown(const QString &markdown, const QString &codeColor,
+                                       const QString &codeBackground, const QString &quoteColor,
+                                       const QString &linkColor) const;
     void shutdown();
 
     static QString defaultReceiveDir();

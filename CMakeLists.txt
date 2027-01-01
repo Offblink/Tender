@@ -197,6 +197,8 @@ set(APP_SOURCES
     src/core/AwayService.cpp
     src/core/UpdateService.h
     src/core/UpdateService.cpp
+    src/core/MarkdownRenderer.h
+    src/core/MarkdownRenderer.cpp
     src/core/WindowFilter.h
     src/core/WindowFilter.cpp
     src/core/AppRegistry.h
@@ -525,6 +527,7 @@ if(BUILD_TESTING)
         src/core/AwayTools.h src/core/AwayTools.cpp
         src/core/AwayAgent.h src/core/AwayAgent.cpp
         src/core/UpdateService.h src/core/UpdateService.cpp
+        src/core/MarkdownRenderer.h src/core/MarkdownRenderer.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
     )
     target_include_directories(TenderTests PRIVATE src third_party/UserChoiceLatestHash "${TENDER_OPENCV_ROOT}/include")

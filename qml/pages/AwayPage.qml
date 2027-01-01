@@ -208,6 +208,33 @@ Rectangle {
         return labels[op] || (op && op.length > 0 ? op : "工具")
     }
 
+    function colorHex(c) {
+        function h(v) {
+            var s = Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16)
+            return s.length < 2 ? "0" + s : s
+        }
+        return "#" + h(c.r) + h(c.g) + h(c.b)
+    }
+
+    function renderedMarkdown(md) {
+        if (!md || md.length === 0)
+            return ""
+        return Away.renderMarkdown(String(md),
+                                   colorHex(Expressive.primaryLight),
+                                   colorHex(Expressive.surfaceContainerLowest),
+                                   colorHex(Expressive.contentVariantLight),
+                                   colorHex(Expressive.primaryLight))
+    }
+
+    function openMarkdownLink(link) {
+        if (!link)
+            return
+        var s = String(link).trim()
+        if (s.indexOf("http://") === 0 || s.indexOf("https://") === 0
+                || s.indexOf("mailto:") === 0)
+            Qt.openUrlExternally(s)
+    }
+
     function canSend() {
         return isTrustedPeer(selectedPeerId)
                 && requestDraft.trim().length > 0
@@ -1171,9 +1198,11 @@ Rectangle {
                                             visible: bubbleItem.reasoningOpen
                                             width: parent.width
                                             wrapMode: Text.Wrap
-                                            text: modelData.reasoning
+                                            textFormat: Text.RichText
+                                            text: page.renderedMarkdown(modelData.reasoning)
                                             color: Expressive.contentVariantLight
                                             font.pixelSize: Expressive.type.caption.size
+                                            onLinkActivated: (link) => page.openMarkdownLink(link)
                                         }
                                     }
 
@@ -1282,12 +1311,15 @@ Rectangle {
                                         }
                                     }
 
-                                    TenderText {
-                                        role: "bodyMedium"
+                                    Text {
                                         width: parent.width
                                         wrapMode: Text.Wrap
-                                        text: modelData.text
+                                        textFormat: Text.RichText
+                                        text: page.renderedMarkdown(modelData.text)
                                         color: Expressive.contentLight
+                                        font.family: Expressive.fontFamily
+                                        font.pixelSize: Expressive.type.bodyMedium.size
+                                        onLinkActivated: (link) => page.openMarkdownLink(link)
                                     }
 
                                     Repeater {

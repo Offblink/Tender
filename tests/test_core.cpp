@@ -45,6 +45,7 @@
 #include "core/AwaySession.h"
 #include "core/AwayTools.h"
 #include "core/AwayAgent.h"
+#include "core/MarkdownRenderer.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
 #include "core/UpdateService.h"
@@ -384,6 +385,7 @@ private slots:
     void awayAgentHttpClientAndErrors();
     void awayAgentSummaryAndRequester();
     void awayAgentBadAgentLoopback();
+    void markdownRendererBasics();
     void hotkeyWinComboConsumedByWheel();
     void feelServiceMediaKindsAndSort();
     void feelServiceOpenQueueAndViewState();
@@ -15104,6 +15106,97 @@ void TestCore::windowsAutoLockSettingsAndRead()
         qunsetenv("TENDER_CONFIG_DIR");
     else
         qputenv("TENDER_CONFIG_DIR", prevConfig);
+}
+
+void TestCore::markdownRendererBasics()
+{
+    using MarkdownRenderer::Style;
+    using MarkdownRenderer::toHtml;
+
+    Style style;
+    style.codeColor = QStringLiteral("#D0BCFF");
+    style.codeBackground = QStringLiteral("#1C1B1F");
+    style.quoteColor = QStringLiteral("#CAC4D0");
+    style.linkColor = QStringLiteral("#D0BCFF");
+    style.baseFontSize = 14;
+
+    QVERIFY(toHtml(QString(), style).isEmpty());
+    QVERIFY(toHtml(QStringLiteral("  \n\n  "), style).isEmpty());
+
+    // Raw HTML is escaped everywhere.
+    QString html = toHtml(QStringLiteral("<script>alert(1)</script>"), style);
+    QVERIFY(!html.contains(QStringLiteral("<script")));
+    QVERIFY(html.contains(QStringLiteral("&lt;script&gt;alert(1)&lt;/script&gt;")));
+
+    // Heading (with closing hashes stripped), emphasis, inline code never parsed.
+    html = toHtml(QStringLiteral("# Title ##\n\n**bold** *it* ~~gone~~ `**raw**`"), style);
+    QVERIFY(html.contains(QStringLiteral("<h1 style=\"font-size:22px")));
+    QVERIFY(html.contains(QStringLiteral(">Title</h1>")));
+    QVERIFY(html.contains(QStringLiteral("<b>bold</b>")));
+    QVERIFY(html.contains(QStringLiteral("<i>it</i>")));
+    QVERIFY(html.contains(QStringLiteral("<s>gone</s>")));
+    QVERIFY(html.contains(QStringLiteral(
+        "<span style=\"font-family:'Cascadia Mono';font-size:12px;color:#D0BCFF\">**raw**</span>")));
+
+    // Single newline inside a paragraph → <br>.
+    html = toHtml(QStringLiteral("line1\nline2"), style);
+    QVERIFY(html.contains(QStringLiteral("line1<br>line2")));
+
+    // Fenced code keeps newlines, escapes HTML and never parses markdown.
+    html = toHtml(QStringLiteral("```cpp\nint a = 1 < 2;\n**not bold**\n```"), style);
+    QVERIFY(html.contains(QStringLiteral(
+        "<pre style=\"font-family:'Cascadia Mono';font-size:12px;margin:0;background-color:#1C1B1F\">")));
+    QVERIFY(html.contains(QStringLiteral("int a = 1 &lt; 2;\n**not bold**</pre>")));
+    QVERIFY(!html.contains(QStringLiteral("<b>")));
+
+    // Unordered list with task checkboxes.
+    html = toHtml(QStringLiteral("- one\n- two\n- [ ] todo\n- [x] done"), style);
+    QVERIFY(html.contains(QStringLiteral("<ul>")));
+    QVERIFY(html.contains(QStringLiteral("<li>one</li>")));
+    QVERIFY(html.contains(QStringLiteral("<li>two</li>")));
+    QVERIFY(html.contains(QStringLiteral("<li>☐ todo</li>")));
+    QVERIFY(html.contains(QStringLiteral("<li>☑ done</li>")));
+    QVERIFY(html.contains(QStringLiteral("</ul>")));
+
+    // Ordered list honours the start number.
+    html = toHtml(QStringLiteral("3. three\n4. four"), style);
+    QVERIFY(html.contains(QStringLiteral("<ol start=\"3\">")));
+    QVERIFY(html.contains(QStringLiteral("<li>three</li><li>four</li></ol>")));
+
+    // Blockquote with theme colour and inline markdown.
+    html = toHtml(QStringLiteral("> quoted **text**"), style);
+    QVERIFY(html.contains(QStringLiteral("<blockquote style=\"color:#CAC4D0;margin-left:12px\">")));
+    QVERIFY(html.contains(QStringLiteral("quoted <b>text</b></blockquote>")));
+
+    // Pipe table with alignment.
+    html = toHtml(QStringLiteral("| A | B |\n| --- | ---: |\n| 1 | 2 |"), style);
+    QVERIFY(html.contains(QStringLiteral("<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\">")));
+    QVERIFY(html.contains(QStringLiteral("<th>A</th><th align=\"right\">B</th>")));
+    QVERIFY(html.contains(QStringLiteral("<td>1</td><td align=\"right\">2</td>")));
+
+    // Links: safe schemes become <a>, unsafe schemes collapse to plain label;
+    // link labels are escaped, autolinks work, images become links.
+    html = toHtml(QStringLiteral(
+        "[ok](https://example.com/a_(b)) [bad](javascript:alert(1)) [<b>](https://e.com) "
+        "<mailto:a@b.c> ![alt](https://example.com/a.png)"), style);
+    QVERIFY(html.contains(QStringLiteral(
+        "<a href=\"https://example.com/a_(b)\" style=\"color:#D0BCFF\">ok</a>")));
+    QVERIFY(!html.contains(QStringLiteral("javascript:")));
+    QVERIFY(html.contains(QStringLiteral(">bad</a>")) == false);
+    QVERIFY(html.contains(QStringLiteral(" bad ")));
+    QVERIFY(html.contains(QStringLiteral("href=\"https://e.com\" style=\"color:#D0BCFF\">&lt;b&gt;</a>")));
+    QVERIFY(html.contains(QStringLiteral(
+        "<a href=\"mailto:a@b.c\" style=\"color:#D0BCFF\">mailto:a@b.c</a>")));
+    QVERIFY(html.contains(QStringLiteral(
+        "<a href=\"https://example.com/a.png\" style=\"color:#D0BCFF\">[图片] alt</a>")));
+
+    // Unsafe image destination never produces a link.
+    html = toHtml(QStringLiteral("![x](javascript:alert(1))"), style);
+    QVERIFY(!html.contains(QStringLiteral("<a ")));
+    QVERIFY(!html.contains(QStringLiteral("javascript:")));
+
+    // Horizontal rule.
+    QCOMPARE(toHtml(QStringLiteral("---"), style), QStringLiteral("<hr>"));
 }
 
 QTEST_MAIN(TestCore)
