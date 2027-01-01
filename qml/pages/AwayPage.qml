@@ -1591,6 +1591,15 @@ Rectangle {
                                                 text: modelData.path
                                                 color: Expressive.contentVariantLight
                                             }
+                                            Button {
+                                                visible: modelData.direction === "in"
+                                                         && modelData.status === "done"
+                                                         && modelData.path && modelData.path.length > 0
+                                                height: 28
+                                                text: "打开文件夹"
+                                                buttonRole: 2
+                                                onClicked: App.openFileLocation(modelData.path)
+                                            }
                                             Text {
                                                 visible: modelData.sha256 && modelData.sha256.length > 0
                                                 width: parent.width

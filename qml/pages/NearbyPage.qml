@@ -783,13 +783,33 @@ Rectangle {
                                     }
                                 }
 
-                                TenderText {
-                                    role: "caption"
-                                    visible: modelData.status === "done" && modelData.path && modelData.path.length > 0
+                                Item {
                                     width: parent.width
-                                    elide: Text.ElideMiddle
-                                    text: modelData.path
-                                    color: Expressive.contentVariantLight
+                                    height: openFolderBtn.visible ? openFolderBtn.height : pathText.implicitHeight
+                                    visible: modelData.status === "done" && modelData.path && modelData.path.length > 0
+
+                                    TenderText {
+                                        id: pathText
+                                        anchors.left: parent.left
+                                        anchors.right: openFolderBtn.visible ? openFolderBtn.left : parent.right
+                                        anchors.rightMargin: openFolderBtn.visible ? 8 : 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        role: "caption"
+                                        elide: Text.ElideMiddle
+                                        text: modelData.path
+                                        color: Expressive.contentVariantLight
+                                    }
+
+                                    Button {
+                                        id: openFolderBtn
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: Nearby.role === "receive"
+                                        height: 30
+                                        text: "打开文件夹"
+                                        buttonRole: 2
+                                        onClicked: App.openFileLocation(modelData.path)
+                                    }
                                 }
 
                                 Text {
