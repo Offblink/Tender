@@ -190,6 +190,24 @@ Rectangle {
         return status || ""
     }
 
+    function toolLabel(op) {
+        var labels = {
+            search_files: "搜索文件",
+            list_directory: "查看目录",
+            stat_path: "查看文件信息",
+            read_file: "读取文件",
+            write_file: "写入文件",
+            create_directory: "创建目录",
+            move_path: "移动",
+            copy_path: "复制",
+            rename_path: "重命名",
+            delete_path: "删除",
+            send_files: "发送文件",
+            ask_peer: "询问对端"
+        }
+        return labels[op] || (op && op.length > 0 ? op : "工具")
+    }
+
     function canSend() {
         return isTrustedPeer(selectedPeerId)
                 && requestDraft.trim().length > 0
@@ -1047,9 +1065,11 @@ Rectangle {
                         model: page.currentSession && page.currentSession.messages
                                ? page.currentSession.messages : []
                         delegate: Item {
+                            id: bubbleItem
                             readonly property bool mine: modelData.sender === "me"
                             readonly property int actionCount: modelData.actions ? modelData.actions.length : 0
                             readonly property int transferCount: modelData.transfers ? modelData.transfers.length : 0
+                            property bool reasoningOpen: false
                             width: detailCol.width
                             height: bubble.height
 
@@ -1111,66 +1131,163 @@ Rectangle {
                                         }
                                     }
 
+                                    // 思维链（模型返回 reasoning_content / reasoning 时展示，默认折叠）
+                                    Column {
+                                        visible: modelData.reasoning && modelData.reasoning.length > 0
+                                        width: parent.width
+                                        spacing: 4
+
+                                        Rectangle {
+                                            width: parent.width
+                                            height: 28
+                                            radius: Expressive.shapeMd
+                                            color: Expressive.withAlpha(Expressive.content, 0.06)
+
+                                            Row {
+                                                x: 10
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                spacing: 6
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: "思维链"
+                                                    color: Expressive.contentVariantLight
+                                                    font.weight: 600
+                                                }
+                                                TenderText {
+                                                    role: "caption"
+                                                    text: bubbleItem.reasoningOpen ? "收起" : "展开"
+                                                    color: Expressive.contentVariantLight
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: bubbleItem.reasoningOpen = !bubbleItem.reasoningOpen
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: bubbleItem.reasoningOpen
+                                            width: parent.width
+                                            wrapMode: Text.Wrap
+                                            text: modelData.reasoning
+                                            color: Expressive.contentVariantLight
+                                            font.pixelSize: Expressive.type.caption.size
+                                        }
+                                    }
+
+                                    // 工具调用卡片（每个调用一张卡：中文动作名 / 状态 / 耗时 / 人类可读参数与结果）
+                                    Repeater {
+                                        model: modelData.actions && modelData.actions.length > 0
+                                               ? modelData.actions : []
+                                        delegate: Rectangle {
+                                            id: toolCard
+                                            readonly property string displayArgs: modelData.argsText
+                                                ? modelData.argsText
+                                                : (modelData.path && modelData.path.length > 0
+                                                   ? modelData.path : "")
+                                            readonly property string displayResult: modelData.resultText
+                                                ? modelData.resultText
+                                                : (modelData.ok ? "" : (modelData.error || "操作失败"))
+                                            readonly property bool expandable: displayResult.length > 120
+                                            property bool toolOpen: false
+                                            width: bubbleCol.width
+                                            height: toolCardCol.implicitHeight + 16
+                                            radius: Expressive.shapeMd
+                                            color: Expressive.withAlpha(Expressive.content, 0.05)
+                                            border.width: 1
+                                            border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                enabled: toolCard.expandable
+                                                cursorShape: toolCard.expandable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                onClicked: toolCard.toolOpen = !toolCard.toolOpen
+                                            }
+
+                                            Column {
+                                                id: toolCardCol
+                                                x: 10
+                                                y: 8
+                                                width: parent.width - 20
+                                                spacing: 3
+
+                                                Row {
+                                                    spacing: 6
+                                                    TenderText {
+                                                        role: "caption"
+                                                        text: modelData.ok ? "✓" : "✗"
+                                                        color: modelData.ok ? Expressive.primaryLight : Expressive.error
+                                                    }
+                                                    TenderText {
+                                                        role: "caption"
+                                                        text: page.toolLabel(modelData.op)
+                                                        color: Expressive.contentLight
+                                                        font.weight: 600
+                                                    }
+                                                    TenderText {
+                                                        visible: modelData.op && modelData.op.length > 0
+                                                        role: "caption"
+                                                        text: modelData.op
+                                                        color: Expressive.withAlpha(Expressive.content, 0.45)
+                                                    }
+                                                    TenderText {
+                                                        visible: Number(modelData.elapsedMs || 0) > 0
+                                                        role: "caption"
+                                                        text: Number(modelData.elapsedMs || 0) + " ms"
+                                                        color: Expressive.contentVariantLight
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: toolCard.displayArgs.length > 0
+                                                    width: parent.width
+                                                    wrapMode: Text.WrapAnywhere
+                                                    maximumLineCount: 2
+                                                    elide: Text.ElideMiddle
+                                                    text: toolCard.displayArgs
+                                                    color: Expressive.contentVariantLight
+                                                    font.pixelSize: Expressive.type.caption.size
+                                                }
+
+                                                Text {
+                                                    visible: toolCard.displayResult.length > 0
+                                                    width: parent.width
+                                                    wrapMode: Text.Wrap
+                                                    maximumLineCount: toolCard.expandable && !toolCard.toolOpen ? 4 : 1000
+                                                    elide: Text.ElideRight
+                                                    text: toolCard.displayResult
+                                                    color: modelData.ok ? Expressive.contentLight : Expressive.error
+                                                    font.pixelSize: Expressive.type.caption.size
+                                                }
+
+                                                TenderText {
+                                                    visible: toolCard.expandable
+                                                    role: "caption"
+                                                    text: toolCard.toolOpen ? "收起" : "展开"
+                                                    color: Expressive.withAlpha(Expressive.content, 0.55)
+                                                }
+
+                                                Text {
+                                                    visible: modelData.backupPath && modelData.backupPath.length > 0
+                                                    width: parent.width
+                                                    wrapMode: Text.WrapAnywhere
+                                                    text: "写前备份：" + modelData.backupPath
+                                                    color: Expressive.contentVariantLight
+                                                    font.family: "Cascadia Mono"
+                                                    font.pixelSize: Expressive.type.caption.size
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     TenderText {
                                         role: "bodyMedium"
                                         width: parent.width
                                         wrapMode: Text.Wrap
                                         text: modelData.text
                                         color: Expressive.contentLight
-                                    }
-
-                                    Repeater {
-                                        model: modelData.actions && modelData.actions.length > 0
-                                               ? modelData.actions : []
-                                        delegate: Column {
-                                            width: bubbleCol.width
-                                            spacing: 2
-
-                                            Row {
-                                                spacing: 6
-                                                TenderText {
-                                                    role: "caption"
-                                                    text: modelData.ok ? "✓" : "✗"
-                                                    color: modelData.ok ? Expressive.primaryLight : Expressive.error
-                                                }
-                                                TenderText {
-                                                    role: "caption"
-                                                    text: modelData.op
-                                                    color: Expressive.contentLight
-                                                    font.weight: 600
-                                                }
-                                                TenderText {
-                                                    role: "caption"
-                                                    text: modelData.ok ? "成功" : "失败"
-                                                    color: modelData.ok ? Expressive.primaryLight : Expressive.error
-                                                }
-                                            }
-                                            Text {
-                                                width: parent.width
-                                                wrapMode: Text.WrapAnywhere
-                                                text: modelData.path
-                                                color: Expressive.contentVariantLight
-                                                font.family: "Cascadia Mono"
-                                                font.pixelSize: Expressive.type.caption.size
-                                            }
-                                            TenderText {
-                                                visible: modelData.error && modelData.error.length > 0
-                                                role: "caption"
-                                                width: parent.width
-                                                wrapMode: Text.Wrap
-                                                text: modelData.error
-                                                color: Expressive.error
-                                            }
-                                            Text {
-                                                visible: modelData.backupPath && modelData.backupPath.length > 0
-                                                width: parent.width
-                                                wrapMode: Text.WrapAnywhere
-                                                text: "写前备份：" + modelData.backupPath
-                                                color: Expressive.contentVariantLight
-                                                font.family: "Cascadia Mono"
-                                                font.pixelSize: Expressive.type.caption.size
-                                            }
-                                        }
                                     }
 
                                     Repeater {

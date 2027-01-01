@@ -1622,6 +1622,37 @@ bool AwaySession::runRequester(QTcpSocket *socket, const QString &text, const QJ
     }
 }
 
+namespace {
+QJsonArray encodeChatActions(const QVector<AwayProtocol::AwayAction> &actions, int first)
+{
+    QJsonArray array;
+    for (int i = first; i < actions.size(); ++i) {
+        const AwayProtocol::AwayAction &action = actions.at(i);
+        QJsonObject item;
+        item.insert(QStringLiteral("op"), action.op.left(64));
+        item.insert(QStringLiteral("path"), action.path.left(300));
+        if (!action.backupPath.isEmpty())
+            item.insert(QStringLiteral("backupPath"), action.backupPath.left(300));
+        item.insert(QStringLiteral("ok"), action.ok);
+        if (!action.error.isEmpty())
+            item.insert(QStringLiteral("error"), action.error.left(300));
+        const QString callId = action.extra.value(QStringLiteral("callId")).toString();
+        if (!callId.isEmpty())
+            item.insert(QStringLiteral("callId"), callId.left(64));
+        const QString argsText = action.extra.value(QStringLiteral("argsText")).toString();
+        if (!argsText.isEmpty())
+            item.insert(QStringLiteral("argsText"), argsText.left(400));
+        const QString resultText = action.extra.value(QStringLiteral("resultText")).toString();
+        if (!resultText.isEmpty())
+            item.insert(QStringLiteral("resultText"), resultText.left(900));
+        item.insert(QStringLiteral("elapsedMs"),
+                    action.extra.value(QStringLiteral("elapsedMs")).toDouble());
+        array.append(item);
+    }
+    return array;
+}
+} // namespace
+
 bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
                               const QStringList &attachFiles, AwayChatPacket *sentOut,
                               QString *error)
@@ -1668,8 +1699,48 @@ bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
     body.insert(QStringLiteral("via"),
                 packet.via.isEmpty() ? QStringLiteral("human") : packet.via);
     body.insert(QStringLiteral("text"), packet.text);
-    const AwayProtocol::Envelope chatEnvelope = AwayProtocol::makeMessage(
-        AwayProtocol::MessageKind::Chat, m_exchangeId, ++m_seq, 1, body, m_deadlineMs, msgId);
+    if (!packet.reasoning.isEmpty())
+        body.insert(QStringLiteral("reasoning"), packet.reasoning.left(6000));
+    int firstAction = 0;
+    if (!packet.actions.isEmpty())
+        body.insert(QStringLiteral("actions"), encodeChatActions(packet.actions, firstAction));
+    const qint64 seq = ++m_seq;
+    AwayProtocol::Envelope chatEnvelope = AwayProtocol::makeMessage(
+        AwayProtocol::MessageKind::Chat, m_exchangeId, seq, 1, body, m_deadlineMs, msgId);
+    // Envelopes are capped at 64 KiB: drop the oldest tool cards, then shrink
+    // or drop the chain-of-thought, until the encoded envelope fits.
+    while (AwayProtocol::encodeEnvelope(chatEnvelope).isEmpty()) {
+        if (body.contains(QStringLiteral("actions"))) {
+            const int count = packet.actions.size();
+            firstAction = count - body.value(QStringLiteral("actions")).toArray().size() + 1;
+            if (firstAction < count)
+                body.insert(QStringLiteral("actions"),
+                            encodeChatActions(packet.actions, firstAction));
+            else
+                body.remove(QStringLiteral("actions"));
+            chatEnvelope = AwayProtocol::makeMessage(AwayProtocol::MessageKind::Chat, m_exchangeId,
+                                                     seq, 1, body, m_deadlineMs, msgId);
+            continue;
+        }
+        if (body.contains(QStringLiteral("reasoning"))) {
+            const QString reasoning = body.value(QStringLiteral("reasoning")).toString();
+            if (reasoning.size() > 256)
+                body.insert(QStringLiteral("reasoning"),
+                            reasoning.left(reasoning.size() / 2) + QChar(0x2026));
+            else
+                body.remove(QStringLiteral("reasoning"));
+            chatEnvelope = AwayProtocol::makeMessage(AwayProtocol::MessageKind::Chat, m_exchangeId,
+                                                     seq, 1, body, m_deadlineMs, msgId);
+            continue;
+        }
+        break;
+    }
+    if (AwayProtocol::encodeEnvelope(chatEnvelope).isEmpty()) {
+        if (error)
+            *error = QStringLiteral("消息过大");
+        disconnectGracefully();
+        return false;
+    }
     if (!sendEnvelopeChecked(chatEnvelope, 30000, &err)) {
         if (error)
             *error = err;
@@ -1755,6 +1826,25 @@ bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &hand
             packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
             packet.via = env.body.value(QStringLiteral("via")).toString();
             packet.text = env.body.value(QStringLiteral("text")).toString();
+            packet.reasoning = env.body.value(QStringLiteral("reasoning")).toString();
+            for (const QJsonValue &value : env.body.value(QStringLiteral("actions")).toArray()) {
+                const QJsonObject object = value.toObject();
+                AwayProtocol::AwayAction action;
+                action.op = object.value(QStringLiteral("op")).toString();
+                action.path = object.value(QStringLiteral("path")).toString();
+                action.backupPath = object.value(QStringLiteral("backupPath")).toString();
+                action.ok = object.value(QStringLiteral("ok")).toBool(true);
+                action.error = object.value(QStringLiteral("error")).toString();
+                action.extra.insert(QStringLiteral("callId"),
+                                    object.value(QStringLiteral("callId")).toString());
+                action.extra.insert(QStringLiteral("argsText"),
+                                    object.value(QStringLiteral("argsText")).toString());
+                action.extra.insert(QStringLiteral("resultText"),
+                                    object.value(QStringLiteral("resultText")).toString());
+                action.extra.insert(QStringLiteral("elapsedMs"),
+                                    object.value(QStringLiteral("elapsedMs")).toDouble());
+                packet.actions.append(action);
+            }
             packet.peerDeviceId = m_peerDeviceId;
             packet.peerName = m_peerName;
             packet.transfers = m_transfers;

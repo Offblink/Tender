@@ -24,9 +24,6 @@ inline constexpr int kMaxProgressMessages = 50;
 inline constexpr qint64 kExchangeWallClockMs = 10 * 60 * 1000;
 inline constexpr qint64 kLlmTimeoutMs = 60 * 1000;
 inline constexpr qint64 kSummaryTimeoutMs = 20 * 1000;
-inline constexpr int kMaxToolRounds = 8;
-inline constexpr int kMaxToolCalls = 16;
-inline constexpr int kMaxDuplicateToolCalls = 2;
 inline constexpr int kMaxRequestsPerExchange = 1;
 inline constexpr int kMaxFinalsPerExchange = 1;
 inline constexpr int kMaxFileOffersPerExchange = 100;
@@ -216,36 +213,6 @@ private:
     QHash<QString, QVector<qint64>> m_exchangeStarts;
     QHash<QString, QVector<qint64>> m_controlStarts;
     QHash<QString, int> m_active;
-};
-
-// ---- LLM tool loop guard ----------------------------------------------
-/// Hard limits per exchange: <=8 tool rounds, <=16 tool calls, and the same
-/// tool name + canonical arguments may occur at most 2 times (the 3rd call,
-/// i.e. two repeats after the first, is rejected).
-class ToolLoopGuard
-{
-public:
-    explicit ToolLoopGuard(int maxRounds = kMaxToolRounds, int maxCalls = kMaxToolCalls,
-                           int maxDuplicateOccurrences = kMaxDuplicateToolCalls);
-
-    bool beginRound();
-    bool recordToolCall(const QString &toolName, const QString &canonicalArgs);
-    void reset();
-
-    int rounds() const { return m_rounds; }
-    int toolCalls() const { return m_calls; }
-    QString errorCode() const { return m_errorCode; }
-    QString lastError() const { return m_lastError; }
-
-private:
-    int m_maxRounds;
-    int m_maxCalls;
-    int m_maxDuplicateOccurrences;
-    int m_rounds = 0;
-    int m_calls = 0;
-    QHash<QString, int> m_callCounts;
-    QString m_errorCode;
-    QString m_lastError;
 };
 
 // ---- Exchange records (storage shape, see SPEC-AWAY §5.5) ---------------

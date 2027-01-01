@@ -69,6 +69,8 @@ struct AwayChatPacket {
     QString sessionCreatedAt;
     QString via; // "human" | "courier"
     QString text;
+    QString reasoning; // optional chain-of-thought from a courier model
+    QVector<AwayProtocol::AwayAction> actions; // optional courier tool calls
     QString peerDeviceId;
     QString peerName;
     QVector<AwayProtocol::AwayTransfer> transfers;
@@ -78,6 +80,7 @@ struct AwayChatPacket {
 struct AwayHandlerReply {
     bool ok = true;
     QString reply;
+    QString reasoning;
     bool needInput = false;
     QString needInputText;
     QVector<AwayProtocol::AwayAction> actions;

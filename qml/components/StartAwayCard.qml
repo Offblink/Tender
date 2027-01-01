@@ -274,27 +274,5 @@ Rectangle {
                 }
             }
         }
-
-        TenderText {
-            role: "caption"
-            id: awayEmptyText
-            visible: awayCard.recent.length === 0
-            anchors.top: awaySubtitle.bottom
-            anchors.topMargin: 14
-            width: parent.width
-            wrapMode: Text.Wrap
-            text: Away.error.length > 0 && !Away.busy
-                  ? Away.error
-                  : ((Away.trustedPeers || []).length === 0
-                     ? "需要先在「附近传输」配对并信任至少一台设备。"
-                     : (Away.enabled
-                        ? (Away.apiConfigured
-                           ? "信使已开启，等待已信任设备发来消息。"
-                           : "信使未配置 API，暂时只能手动聊天。")
-                        : "仅聊天（信使关闭）· 仍可接收和发送消息，点击查看对话。"))
-            color: (Away.error.length > 0 && !Away.busy)
-                   ? Expressive.error
-                   : Expressive.withAlpha(Expressive.content, 0.72)
-        }
     }
 }

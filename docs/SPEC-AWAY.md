@@ -173,7 +173,7 @@
    - 重复 `msgId` 去重（已处理集合）；`deadlineMs` 过期丢弃并关闭；
    - 单 exchange 控制消息（不含文件帧）≤ 64 条、`progress` ≤ 50 条；
    - 单 exchange 墙钟上限默认 10 分钟；LLM 单次调用超时 60s；
-   - 单 exchange LLM 工具循环上限：≤ 8 轮、≤ 16 次工具调用；同一工具 + 相同参数重复 ≥ 2 次则强制终止；
+   - 单 exchange LLM 工具循环不设轮数 / 工具调用次数 / 重复调用上限，仅受墙钟上限约束（工具执行结果逐条作为卡片记录到消息与 `chat` 信封）；
    - 每 peer 限流：每分钟 ≤ 6 个新 exchange、≤ 30 条控制消息；并发 exchange 每 peer ≤ 1；
    - 文件：单 exchange ≤ 100 个文件 offer；单文件大小受磁盘/FAT32 检查约束（沿用 Nearby）。
 4. 违反预算/协议：能回则回**一条**终局 `error{code:"budget_exhausted"|"protocol_violation"}`，随后关闭连接，不再等待/回应。
@@ -394,7 +394,7 @@ SettingsPage 增加「离开一下（Away）」区块（可放在扩展工具附
    - 只有 `request` 触发 turn：收到 `result`/`progress`/`ack`/文件帧不产生任何新消息；
    - 终局之后所有消息被忽略；
    - **坏 Agent 对打**：两端假 LLM 都返回「继续请求/继续回复」，在 `maxHops`/消息数/墙钟预算内终止，统计发出的控制消息不超过上限、终局后 0 条新增；
-   - 单 exchange 预算（超 8 轮工具 / 重复工具参数 2 次 / 超 64 条消息）触发 `budget_exhausted` 且只发一条终局 error。
+   - 单 exchange 预算（超 10 分钟墙钟 / 超 64 条消息）触发 `budget_exhausted` 且只发一条终局 error；工具轮数与重复调用不再设上限。
 2. **文件工具**
    - 临时目录内：search（有/无 Everything 回退）/list/stat/read（文本、二进制 base64、截断、offset）；
    - create/write/overwrite/append（含父目录、UTF-8 中文、长路径、`%ENV%`/`~`）；覆盖/追加前备份生成且内容正确、备份失败中止（可注入只读/无效备份目录）；move/copy/rename 冲突与 `overwrite`；create_directory；
@@ -480,12 +480,12 @@ ctest --preset windows-msvc-release --output-on-failure
 - **消息通道常开**：Tender 运行期间自动监听 TCP 47656 / UDP 47657（仅接受已信任设备），不需要 API 配置、不需要用户打开任何开关；`setEnabled` 只切换信使并做校验（锁定/信任设备/API）。
 - **发送 = 人类消息直投**：页 2 底部输入框发送（Ctrl+Enter）；不走 LLM、不需要 API。发送后本地立即写入会话（status `sending`），由后台 chat worker 通过 UDP 发现 + TCP 47656 `chat` 信封（可带文件 offer）投递，收到对端 `ack` 后置 `delivered`；失败置 `failed`（不自动重试，避免周期性发现开销）；聊天页气泡显示「未送达」+「重试」按钮，由用户点击 `Away.retryMessage(sessionId, messageId)` 手动重发（状态回 `sending` 并发起一次投递）。上次运行残留的 `sending` 消息在启动时转为 `failed` 等用户手动重试。不引入中继/服务器（跨网/对方离线时保持未送达）。
 - **数据模型**：`away.json` 新增 `sessions` 数组（`AwayChatSession`: id/peerDeviceId/peerName/createdAt/updatedAt/messages[]；`AwayChatMessage`: id(16-hex，同时是信封 msgId，用于幂等去重)/sender(`me`|`peer`，本地视角)/via(`human`|`courier`)/text/at/status/unread/actions/transfers/extra）。旧 `exchanges` 保留兼容。
-- **协议**：`AwayProtocol::MessageKind::Chat`（"chat"，replyExpected=false、final=false；body: sessionId/sessionCreatedAt/via/text）；`AwaySession::runChatSend` 握手→可选 `sendFiles`→chat→等待 `ack`；`AwaySession::runExecutor` 识别首个 `chat` 信封：暂存 `outcome.chatReceived/chat`、回 `ack`、不调用 request handler。发送端以 msgId 去重（重试同一 msgId），接收端按会话+消息 id 幂等落盘。
-- **信使（可选）**：接收端监听线程落盘一条新的 `via=human` 对端消息后，若 `away.enabled=true` 且 API 配置完整，把任务放入聊天 worker 的 courier 队列；worker 取该会话截至该消息的历史（新会话只有这一条，形成零上下文；已有会话带本会话上文，`AwayAgent::handleChat` 限制最近 20 条/单条 2000 字/总计 12000 字；本地消息=assistant，对端=user），跑同一个工具循环（8 轮/16 次/防重复/墙钟预算不变），回复作为 `via=courier` 的 `sender=me` 消息写回同一会话并经反向 chat 连接投递给对端；文件发送工具在 courier 模式下由 `AwayToolContext::queueSendFiles` 收集，随 courier 回复以 offer/DATA 附带。`via=courier` 消息永不触发对方信使（防乒乓）。打开信使时不补跑旧的未读消息。
+- **协议**：`AwayProtocol::MessageKind::Chat`（"chat"，replyExpected=false、final=false；body: sessionId/sessionCreatedAt/via/text，可选 `reasoning` 思维链与 `actions` 工具调用卡片数组）；`AwaySession::runChatSend` 握手→可选 `sendFiles`→chat→等待 `ack`（信封上限 64 KiB：超限时先丢最旧工具卡片、再收缩/丢弃思维链）；`AwaySession::runExecutor` 识别首个 `chat` 信封：暂存 `outcome.chatReceived/chat`、回 `ack`、不调用 request handler。发送端以 msgId 去重（重试同一 msgId），接收端按会话+消息 id 幂等落盘。
+- **信使（可选）**：接收端监听线程落盘一条新的 `via=human` 对端消息后，若 `away.enabled=true` 且 API 配置完整，把任务放入聊天 worker 的 courier 队列；worker 取该会话截至该消息的历史（新会话只有这一条，形成零上下文；已有会话带本会话上文，`AwayAgent::handleChat` 限制最近 20 条/单条 2000 字/总计 12000 字；本地消息=assistant，对端=user），跑同一个工具循环（不设轮数/次数/重复上限，仅墙钟预算 10 分钟不变；每次工具调用记录名称/参数/结果/耗时，模型返回的 `reasoning_content`/`reasoning` 一并记录），回复作为 `via=courier` 的 `sender=me` 消息写回同一会话并经反向 chat 连接投递给对端（含 `reasoning` 与 `actions`）；文件发送工具在 courier 模式下由 `AwayToolContext::queueSendFiles` 收集，随 courier 回复以 offer/DATA 附带。`via=courier` 消息永不触发对方信使（防乒乓）。打开信使时不补跑旧的未读消息。
 - **未读**：对端消息落盘 `unread=true`；会话详情页打开/停留在该会话时调用 `markSessionRead(sessionId)`（`onSessionsChanged` 也会补标），页 1/主页按会话 `unreadCount` 亮红点；`Away.unread` 为未读消息总数。
 - **UI（三级）**：
   - 主页：状态卡（右上是「信使」开关，关闭时仍显示「仅聊天 · 可接收消息」）+ 信任设备列表（未读红点/N 条新消息/会话数/最近消息预览）。
   - 页 1（某设备）：顶部工具栏左侧「会话」、右侧**「新建会话」**（主按钮，非底部）+「清空该设备会话」（只清该设备 sessions + 旧 exchanges）；会话列表按 updatedAt 倒序；页 1 没有输入框。
-  - 页 2（会话）：消息气泡流（我/我的信使在右，对方/对方信使在左；显示时间、我方的发送中/已送达/未送达将自动重试；信使消息附操作与文件传输）；**唯一输入框在页 2 底部**。点击「新建会话」进入空草稿页（selectedSessionId 为空），首条消息发送时由 `Away.sendMessage(peerId, "", text)` 创建会话并返回新 id；已有会话继续发送传当前 sessionId；发送后留在页 2。Esc/返回逐级后退，切页沿用双 Loader 160ms bellEase 滑动转场。
+  - 页 2（会话）：消息气泡流（我/我的信使在右，对方/对方信使在左；显示时间、我方的发送中/已送达/未送达将自动重试；信使消息在气泡内依次展示可折叠的「思维链」、每个工具调用一张卡片（工具名/成功失败/耗时/参数/结果/路径/写前备份）、回复正文与文件传输）；**唯一输入框在页 2 底部**。点击「新建会话」进入空草稿页（selectedSessionId 为空），首条消息发送时由 `Away.sendMessage(peerId, "", text)` 创建会话并返回新 id；已有会话继续发送传当前 sessionId；发送后留在页 2。Esc/返回逐级后退，切页沿用双 Loader 160ms bellEase 滑动转场。
 - **服务接口**：`sessions` QVariantList 属性 + `sessionsChanged` 信号；`sendMessage(peerDeviceId, sessionId, text) -> QString`、`markSessionRead(sessionId)`、`clearSessionsForPeer(peerId)`；`clearHistory()` 同时清 exchanges 与 sessions；`away.json` 跨线程读改写统一经 `awayFileMutex()`；`AwayService` 私有的 chat worker 线程负责 courier 队列与按任务触发的单次投递（`sendMessage`/`retryMessage` 入队）。
 - **测试**：`tests/test_core.cpp::awayChatLoopback`（握手 + chat 信封 + 附件 offer/DATA + ack + handler 不被调用）。

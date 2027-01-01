@@ -36,6 +36,7 @@ namespace {
 constexpr int kMaxProxyDownloadRetries = 3;
 constexpr int kMaxDirectDownloadRetries = 2;
 constexpr int kRetryBaseDelayMs = 1000;
+constexpr int kWaitOldProcessExitMs = 60000;
 
 QUrl updateApiUrl()
 {
@@ -181,21 +182,52 @@ QString proxyDescription(const QNetworkProxy &proxy)
         .arg(proxy.port());
 }
 
-bool waitProcessExit(qint64 pid, int timeoutMs)
+QString updateFailedPath()
 {
-    if (pid <= 0)
-        return true;
-#ifdef Q_OS_WIN
-    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
-    if (!h)
-        return true;
-    const DWORD w = WaitForSingleObject(h, DWORD(timeoutMs));
-    CloseHandle(h);
-    return w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
-#else
-    Q_UNUSED(timeoutMs);
-    return true;
-#endif
+    return QDir(Settings::configDir()).filePath(QStringLiteral("logs/update-failed.txt"));
+}
+
+void writeUpdateFailed(const QString &message)
+{
+    const QString path = updateFailedPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(Qt::ISODate) + QLatin1Char(' ') + message
+                 + QLatin1Char('\n'))
+                    .toUtf8());
+}
+
+// Returns the stored failure message (timestamp stripped) without deleting the
+// file; the file is cleared when a later check/install succeeds.
+QString readUpdateFailed()
+{
+    QFile f(updateFailedPath());
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QString();
+    const QString text = QString::fromUtf8(f.readAll()).trimmed();
+    if (text.isEmpty())
+        return QString();
+    const int sp = text.indexOf(QLatin1Char(' '));
+    return sp > 0 ? text.mid(sp + 1).trimmed() : text;
+}
+
+void clearUpdateFailed()
+{
+    QFile::remove(updateFailedPath());
+}
+
+// Root TenderUpdate-<tag> temp directory containing sourceDir, or empty.
+QString updateTempRootFor(const QString &sourceDir)
+{
+    const QDir tmp(QDir::tempPath());
+    const QString rel = tmp.relativeFilePath(QDir::cleanPath(QDir::fromNativeSeparators(sourceDir)));
+    if (rel.isEmpty() || rel.startsWith(QStringLiteral("..")) || QDir::isAbsolutePath(rel))
+        return QString();
+    const QString first = rel.section(QLatin1Char('/'), 0, 0);
+    if (!first.startsWith(QStringLiteral("TenderUpdate-"), Qt::CaseInsensitive))
+        return QString();
+    return QDir::cleanPath(tmp.filePath(first));
 }
 
 QByteArray fileSha256(const QString &path)
@@ -287,9 +319,11 @@ bool UpdateService::pickRelease(const QByteArray &json, const QString &currentVe
             continue;
         QString assetName;
         QString assetUrl;
+        QString assetDigest;
         qint64 assetSize = 0;
         QString fallbackName;
         QString fallbackUrl;
+        QString fallbackDigest;
         qint64 fallbackSize = 0;
         const QJsonArray assets = rel.value(QStringLiteral("assets")).toArray();
         for (const QJsonValue &av : assets) {
@@ -301,21 +335,26 @@ bool UpdateService::pickRelease(const QByteArray &json, const QString &currentVe
             if (!name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
                 continue;
             const qint64 size = qint64(asset.value(QStringLiteral("size")).toDouble(0));
+            const QString digest =
+                asset.value(QStringLiteral("digest")).toString().trimmed();
             if (name.contains(QStringLiteral("win64"), Qt::CaseInsensitive)) {
                 assetName = name;
                 assetUrl = url;
+                assetDigest = digest;
                 assetSize = size;
                 break;
             }
             if (fallbackName.isEmpty()) {
                 fallbackName = name;
                 fallbackUrl = url;
+                fallbackDigest = digest;
                 fallbackSize = size;
             }
         }
         if (assetUrl.isEmpty()) {
             assetName = fallbackName;
             assetUrl = fallbackUrl;
+            assetDigest = fallbackDigest;
             assetSize = fallbackSize;
         }
         if (assetUrl.isEmpty())
@@ -327,6 +366,7 @@ bool UpdateService::pickRelease(const QByteArray &json, const QString &currentVe
             best.htmlUrl = rel.value(QStringLiteral("html_url")).toString();
             best.assetName = assetName;
             best.assetUrl = assetUrl;
+            best.assetDigest = assetDigest;
             best.assetSize = assetSize;
             haveBest = true;
         }
@@ -346,6 +386,13 @@ UpdateService::UpdateService(Settings *settings, QObject *parent)
 {
     m_nam = new QNetworkAccessManager(this);
     m_status = QStringLiteral("尚未检查更新");
+    const QString previousFailure = readUpdateFailed();
+    if (!previousFailure.isEmpty()) {
+        m_status = QStringLiteral("上次更新失败");
+        m_error = QStringLiteral("上次更新失败：%1").arg(previousFailure);
+        appendUpdateLog(QStringLiteral("previousFailure %1").arg(previousFailure));
+    }
+    cleanupStaleUpdateDirs(QCoreApplication::applicationDirPath());
     m_autoTimer = new QTimer(this);
     m_autoTimer->setSingleShot(true);
     connect(m_autoTimer, &QTimer::timeout, this, &UpdateService::maybeAutoCheck);
@@ -490,6 +537,7 @@ void UpdateService::onCheckFinished(QNetworkReply *reply)
     m_latest = info;
     m_available = available;
     m_error.clear();
+    clearUpdateFailed();
     m_status = available
         ? QStringLiteral("发现新版本 %1（当前 %2）").arg(info.tag, currentVersion())
         : QStringLiteral("已是最新版本（%1）").arg(currentVersion());
@@ -510,6 +558,7 @@ void UpdateService::installUpdate()
     m_downloading = true;
     m_progress = 0;
     m_error.clear();
+    clearUpdateFailed();
     m_proxyRetryCount = 0;
     m_directRetryCount = 0;
     m_directFallbackUsed = false;
@@ -536,9 +585,12 @@ void UpdateService::installUpdate()
                                         ? QStringLiteral("Tender-update.zip")
                                         : m_latest.assetName);
     m_partPath = m_zipPath + QStringLiteral(".part");
-    appendUpdateLog(QStringLiteral("installStart tag=%1 asset=%2 size=%3 url=%4")
+    appendUpdateLog(QStringLiteral("installStart tag=%1 asset=%2 size=%3 digest=%4 url=%5")
                         .arg(m_latest.tag, m_latest.assetName,
-                             QString::number(m_latest.assetSize), m_latest.assetUrl));
+                             QString::number(m_latest.assetSize),
+                             m_latest.assetDigest.isEmpty() ? QStringLiteral("none")
+                                                            : m_latest.assetDigest,
+                             m_latest.assetUrl));
     startDownloadRequest(true);
 }
 
@@ -911,6 +963,25 @@ void UpdateService::onDownloadFinished(QNetworkReply *reply)
         failDownload(QStringLiteral("无法保存更新压缩包"));
         return;
     }
+    const QString digest = m_latest.assetDigest.trimmed();
+    if (digest.startsWith(QStringLiteral("sha256:"), Qt::CaseInsensitive)) {
+        const QString expectedHex = digest.mid(7).trimmed().toLower();
+        const QString gotHex = QString::fromLatin1(fileSha256(m_zipPath).toHex());
+        if (!expectedHex.isEmpty()
+            && (gotHex.isEmpty() || gotHex.compare(expectedHex, Qt::CaseInsensitive) != 0)) {
+            appendUpdateLog(QStringLiteral("digestMismatch expected=%1 got=%2")
+                                .arg(expectedHex, gotHex));
+            QFile::remove(m_zipPath);
+            const QString tempRoot = updateTempRootFor(m_zipPath);
+            if (!tempRoot.isEmpty())
+                QDir(tempRoot).removeRecursively();
+            failDownload(QStringLiteral("更新包校验失败（SHA-256 不匹配）"));
+            return;
+        }
+        appendUpdateLog(QStringLiteral("digestOk sha256=%1").arg(expectedHex));
+    } else {
+        appendUpdateLog(QStringLiteral("digestSkipped (release has no sha256 digest)"));
+    }
     m_downloading = false;
     m_progress = 100;
     m_installing = true;
@@ -1065,6 +1136,7 @@ bool UpdateService::probeToFile(const QString &outFile)
             root.insert(QStringLiteral("latestTag"), info.tag);
             root.insert(QStringLiteral("latestName"), info.name);
             root.insert(QStringLiteral("assetName"), info.assetName);
+            root.insert(QStringLiteral("assetDigest"), info.assetDigest);
             root.insert(QStringLiteral("assetSize"), info.assetSize);
             root.insert(QStringLiteral("assetUrl"), info.assetUrl);
             root.insert(QStringLiteral("htmlUrl"), info.htmlUrl);
@@ -1081,29 +1153,188 @@ bool UpdateService::probeToFile(const QString &outFile)
     return root.value(QStringLiteral("ok")).toBool();
 }
 
+bool UpdateService::stopOldProcess(qint64 pid, const QString &expectedExe, int timeoutMs,
+                                   QString *error)
+{
+    if (error)
+        error->clear();
+    if (pid <= 0)
+        return true;
+#ifdef Q_OS_WIN
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                           FALSE, DWORD(pid));
+    bool canQuery = h != nullptr;
+    if (!h) {
+        const DWORD firstError = GetLastError();
+        if (firstError == ERROR_ACCESS_DENIED) {
+            // Protected/elevated old instance: we can still wait for it, but we
+            // cannot verify its image path and must never force-kill it.
+            h = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
+            canQuery = false;
+        }
+        if (!h)
+            return true; // already exited
+    }
+    const QString expected = QDir::cleanPath(QDir::fromNativeSeparators(expectedExe));
+    auto imagePath = [&]() -> QString {
+        if (!canQuery)
+            return QString();
+        wchar_t buf[4096];
+        DWORD size = DWORD(sizeof(buf) / sizeof(buf[0]));
+        if (!QueryFullProcessImageNameW(h, 0, buf, &size))
+            return QString();
+        return QDir::cleanPath(
+            QDir::fromNativeSeparators(QString::fromWCharArray(buf, int(size))));
+    };
+    const QString initialImage = imagePath();
+    if (!initialImage.isEmpty() && initialImage.compare(expected, Qt::CaseInsensitive) != 0) {
+        appendUpdateLog(QStringLiteral("oldPidReused pid=%1 image=%2 expected=%3")
+                            .arg(pid)
+                            .arg(initialImage, expected));
+        CloseHandle(h);
+        return true;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    int nextLogAt = 5000;
+    for (;;) {
+        const qint64 remaining = qint64(timeoutMs) - timer.elapsed();
+        const DWORD slice = remaining > 0 ? DWORD(qMin<qint64>(remaining, 5000)) : 0;
+        const DWORD waited = WaitForSingleObject(h, slice);
+        if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED) {
+            appendUpdateLog(QStringLiteral("oldProcessExited pid=%1 waitedMs=%2")
+                                .arg(pid)
+                                .arg(timer.elapsed()));
+            CloseHandle(h);
+            return true;
+        }
+        if (timer.elapsed() >= timeoutMs)
+            break;
+        if (timer.elapsed() >= nextLogAt) {
+            appendUpdateLog(QStringLiteral("waitOldPid pid=%1 waitedMs=%2 timeoutMs=%3")
+                                .arg(pid)
+                                .arg(timer.elapsed())
+                                .arg(timeoutMs));
+            nextLogAt = int(timer.elapsed()) + 5000;
+        }
+    }
+    const QString image = imagePath();
+    if (image.isEmpty()) {
+        appendUpdateLog(QStringLiteral("oldPidTimeoutUnverified pid=%1 waitedMs=%2")
+                            .arg(pid)
+                            .arg(timer.elapsed()));
+        if (error)
+            *error = QStringLiteral("无法校验旧进程路径，未强制结束");
+        CloseHandle(h);
+        return false;
+    }
+    if (image.compare(expected, Qt::CaseInsensitive) != 0) {
+        appendUpdateLog(QStringLiteral("oldPidReused pid=%1 image=%2 expected=%3")
+                            .arg(pid)
+                            .arg(image, expected));
+        CloseHandle(h);
+        return true;
+    }
+    appendUpdateLog(QStringLiteral("terminateOldPid pid=%1 image=%2 waitedMs=%3")
+                        .arg(pid)
+                        .arg(image)
+                        .arg(timer.elapsed()));
+    if (!TerminateProcess(h, 1)) {
+        const DWORD e = GetLastError();
+        appendUpdateLog(QStringLiteral("terminateOldPidFailed pid=%1 err=%2").arg(pid).arg(e));
+        if (error)
+            *error = QStringLiteral("强制结束旧进程失败（错误 %1）").arg(e);
+        CloseHandle(h);
+        return false;
+    }
+    const DWORD afterKill = WaitForSingleObject(h, 5000);
+    CloseHandle(h);
+    if (afterKill != WAIT_OBJECT_0 && afterKill != WAIT_ABANDONED) {
+        if (error)
+            *error = QStringLiteral("强制结束后旧进程仍未退出");
+        return false;
+    }
+    appendUpdateLog(QStringLiteral("terminateOldPid ok pid=%1 waitedMs=%2")
+                        .arg(pid)
+                        .arg(timer.elapsed()));
+    return true;
+#else
+    Q_UNUSED(expectedExe);
+    Q_UNUSED(timeoutMs);
+    return true;
+#endif
+}
+
+void UpdateService::cleanupStaleUpdateDirs(const QString &keepDir)
+{
+    const QDir tmp(QDir::tempPath());
+    const QString keep = QDir::cleanPath(QDir::fromNativeSeparators(keepDir));
+    const QDateTime cutoff = QDateTime::currentDateTimeUtc().addSecs(-3600);
+    const QStringList dirs =
+        tmp.entryList({QStringLiteral("TenderUpdate-*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &name : dirs) {
+        const QString full = QDir::cleanPath(tmp.filePath(name));
+        if (!keep.isEmpty()
+            && (keep.compare(full, Qt::CaseInsensitive) == 0
+                || keep.startsWith(full + QLatin1Char('/'), Qt::CaseInsensitive)))
+            continue;
+        const QDateTime modified = QFileInfo(full).lastModified().toUTC();
+        if (!modified.isValid() || modified > cutoff)
+            continue;
+        if (QDir(full).removeRecursively())
+            appendUpdateLog(QStringLiteral("cleanedStaleTemp %1").arg(full));
+    }
+}
+
 int UpdateService::applyUpdate(const QString &sourceDir, const QString &targetDir, qint64 oldPid,
                                bool noRestart, QString *error)
 {
-    auto fail = [&](const QString &msg) {
-        if (error)
-            *error = msg;
-        appendUpdateLog(QStringLiteral("FAIL %1").arg(msg));
-        return 1;
-    };
     const QString src = QDir::cleanPath(QDir::fromNativeSeparators(sourceDir));
     const QString dst = QDir::cleanPath(QDir::fromNativeSeparators(targetDir));
+    const QString dstExe = dst.isEmpty() ? QString()
+                                         : QDir(dst).filePath(QStringLiteral("Tender.exe"));
+    const QString srcTempRoot = updateTempRootFor(src);
+    QString backupDir;
+
+    auto finishFailure = [&](const QString &msg, bool oldStateUsable) -> int {
+        if (error)
+            *error = msg;
+        QString note = msg;
+        if (!backupDir.isEmpty())
+            QDir(backupDir).removeRecursively();
+        if (!noRestart && oldStateUsable && QFileInfo::exists(dstExe)) {
+            if (QProcess::startDetached(dstExe, {}, dst)) {
+                note += QStringLiteral("（已恢复旧版本并重新启动）");
+                appendUpdateLog(QStringLiteral("restartedOld %1").arg(dstExe));
+            } else {
+                note += QStringLiteral("（重启旧版本失败）");
+                appendUpdateLog(QStringLiteral("restartOldFailed %1").arg(dstExe));
+            }
+        }
+        appendUpdateLog(QStringLiteral("FAIL %1").arg(msg));
+        writeUpdateFailed(note);
+        if (!srcTempRoot.isEmpty())
+            QDir(srcTempRoot).removeRecursively();
+        return 1;
+    };
+
     if (src.isEmpty() || dst.isEmpty())
-        return fail(QStringLiteral("参数无效"));
+        return finishFailure(QStringLiteral("参数无效"), false);
     if (src.compare(dst, Qt::CaseInsensitive) == 0)
-        return fail(QStringLiteral("更新源与目标目录相同"));
+        return finishFailure(QStringLiteral("更新源与目标目录相同"), false);
     const QString srcExe = QDir(src).filePath(QStringLiteral("Tender.exe"));
     if (!QFileInfo::exists(srcExe))
-        return fail(QStringLiteral("更新源中缺少 Tender.exe: %1").arg(srcExe));
+        return finishFailure(QStringLiteral("更新源中缺少 Tender.exe: %1").arg(srcExe), true);
     appendUpdateLog(QStringLiteral("apply source=%1 target=%2 oldPid=%3").arg(src, dst).arg(oldPid));
-    if (!waitProcessExit(oldPid, 15000))
-        return fail(QStringLiteral("旧进程未在 15 秒内退出"));
+    QString waitError;
+    if (!stopOldProcess(oldPid, dstExe, kWaitOldProcessExitMs, &waitError)) {
+        return finishFailure(QStringLiteral("旧进程未在 %1 秒内退出：%2")
+                                 .arg(kWaitOldProcessExitMs / 1000)
+                                 .arg(waitError),
+                             false);
+    }
     if (!QDir().mkpath(dst))
-        return fail(QStringLiteral("无法创建目标目录: %1").arg(dst));
+        return finishFailure(QStringLiteral("无法创建目标目录: %1").arg(dst), true);
 
     QDir srcDir(src);
     QStringList regularFiles;
@@ -1118,11 +1349,43 @@ int UpdateService::applyUpdate(const QString &sourceDir, const QString &targetDi
             regularFiles.append(file);
     }
     if (exeFile.isEmpty())
-        return fail(QStringLiteral("更新源中缺少 Tender.exe"));
+        return finishFailure(QStringLiteral("更新源中缺少 Tender.exe"), true);
+
+    QStringList relativePaths;
+    for (const QString &file : regularFiles)
+        relativePaths.append(srcDir.relativeFilePath(file));
+    relativePaths.append(srcDir.relativeFilePath(exeFile));
+
+    // Back up every destination file that will be replaced so a failed copy or
+    // verification can roll back to the previous version.
+    backupDir = QDir(QDir::tempPath()).filePath(
+        QStringLiteral("TenderUpdate-backup-%1").arg(QCoreApplication::applicationPid()));
+    QDir(backupDir).removeRecursively();
+    if (!QDir().mkpath(backupDir))
+        return finishFailure(QStringLiteral("无法创建更新备份目录"), true);
+    QStringList backedUp;
+    QStringList newFiles;
+    for (const QString &rel : relativePaths) {
+        const QString target = QDir(dst).filePath(rel);
+        const QFileInfo tf(target);
+        if (tf.exists() && tf.isFile()) {
+            const QString bk = QDir(backupDir).filePath(rel);
+            if (!QDir().mkpath(QFileInfo(bk).absolutePath()) || !QFile::copy(target, bk))
+                return finishFailure(QStringLiteral("备份旧文件失败: %1").arg(rel), true);
+            backedUp.append(rel);
+        } else {
+            newFiles.append(rel);
+        }
+    }
+    appendUpdateLog(QStringLiteral("backup done dir=%1 replaced=%2 new=%3")
+                        .arg(backupDir)
+                        .arg(backedUp.size())
+                        .arg(newFiles.size()));
 
     auto copyOne = [&](const QString &file) -> bool {
         const QString out = QDir(dst).filePath(srcDir.relativeFilePath(file));
-        QDir().mkpath(QFileInfo(out).absolutePath());
+        if (!QDir().mkpath(QFileInfo(out).absolutePath()))
+            return false;
         for (int attempt = 0; attempt < 50; ++attempt) {
             if (QFile::exists(out) && !QFile::remove(out)) {
                 QThread::msleep(150);
@@ -1134,24 +1397,73 @@ int UpdateService::applyUpdate(const QString &sourceDir, const QString &targetDi
         }
         return false;
     };
-    for (const QString &file : regularFiles) {
+    bool rollbackOk = true;
+    auto rollback = [&]() {
+        rollbackOk = true;
+        for (const QString &rel : backedUp) {
+            const QString bk = QDir(backupDir).filePath(rel);
+            const QString target = QDir(dst).filePath(rel);
+            if (QFile::exists(target) && !QFile::remove(target)) {
+                rollbackOk = false;
+                appendUpdateLog(QStringLiteral("rollbackRemoveFailed %1").arg(target));
+                continue;
+            }
+            if (!QFile::copy(bk, target)) {
+                rollbackOk = false;
+                appendUpdateLog(QStringLiteral("rollbackCopyFailed %1").arg(target));
+            }
+        }
+        for (const QString &rel : newFiles) {
+            const QString target = QDir(dst).filePath(rel);
+            if (QFile::exists(target) && !QFile::remove(target)) {
+                rollbackOk = false;
+                appendUpdateLog(QStringLiteral("rollbackNewRemoveFailed %1").arg(target));
+            }
+        }
+        appendUpdateLog(QStringLiteral("rollback %1 restored=%2 removedNew=%3")
+                            .arg(rollbackOk ? QStringLiteral("ok") : QStringLiteral("FAILED"))
+                            .arg(backedUp.size())
+                            .arg(newFiles.size()));
+        return rollbackOk;
+    };
+    auto failCopy = [&](const QString &msg) -> int {
+        const bool ok = rollback();
+        return finishFailure(msg, ok);
+    };
+
+    for (const QString &rel : relativePaths) {
+        const QString file = QDir(src).filePath(rel);
         if (!copyOne(file))
-            return fail(QStringLiteral("复制失败: %1").arg(srcDir.relativeFilePath(file)));
+            return failCopy(QStringLiteral("复制失败: %1").arg(rel));
+        const QByteArray want = fileSha256(file);
+        const QByteArray got = fileSha256(QDir(dst).filePath(rel));
+        if (want.isEmpty() || got != want)
+            return failCopy(QStringLiteral("文件校验失败: %1").arg(rel));
     }
-    if (!copyOne(exeFile))
-        return fail(QStringLiteral("复制 Tender.exe 失败"));
 
     const QByteArray srcHash = fileSha256(srcExe);
-    const QString dstExe = QDir(dst).filePath(QStringLiteral("Tender.exe"));
     const QByteArray dstHash = fileSha256(dstExe);
     if (srcHash.isEmpty() || srcHash != dstHash)
-        return fail(QStringLiteral("Tender.exe 校验失败"));
+        return failCopy(QStringLiteral("Tender.exe 校验失败"));
     appendUpdateLog(QStringLiteral("copy ok sha256=%1").arg(QString::fromLatin1(srcHash.toHex())));
+    QDir(backupDir).removeRecursively();
+    backupDir.clear();
+    clearUpdateFailed();
     if (!noRestart) {
-        if (!QProcess::startDetached(dstExe, {}, dst))
-            return fail(QStringLiteral("无法启动新版本"));
+        if (!QProcess::startDetached(dstExe, {}, dst)) {
+            const QString msg = QStringLiteral("更新已应用但无法启动新版本");
+            if (error)
+                *error = msg;
+            appendUpdateLog(QStringLiteral("FAIL %1").arg(msg));
+            writeUpdateFailed(msg);
+            if (!srcTempRoot.isEmpty())
+                QDir(srcTempRoot).removeRecursively();
+            return 1;
+        }
         appendUpdateLog(QStringLiteral("restarted %1").arg(dstExe));
     }
+    if (!srcTempRoot.isEmpty())
+        QDir(srcTempRoot).removeRecursively();
     if (error)
         error->clear();
     return 0;

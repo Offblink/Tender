@@ -29,7 +29,7 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
 ## 1. M1 已完成（commit `7bf6996`）
 
 新增文件 `src/core/`：
-- `AwayProtocol.{h,cpp}`：端口常量（TCP 47656 / UDP 47657）、`MessageKind`、16-hex 信封编解码/校验、`ExchangeGuard`、`PeerRateLimiter`、`ToolLoopGuard`、`fallbackSummary`、数据记录结构（`AwayExchange/AwayMessage/AwayAction/AwayTransfer`）。
+- `AwayProtocol.{h,cpp}`：端口常量（TCP 47656 / UDP 47657）、`MessageKind`、16-hex 信封编解码/校验、`ExchangeGuard`、`PeerRateLimiter`、`fallbackSummary`、数据记录结构（`AwayExchange/AwayMessage/AwayAction/AwayTransfer`）。（`ToolLoopGuard` 已于 2027-01-01 移除：工具循环不限轮数/次数/重复，仅受 10 分钟墙钟预算约束。）
 - `AwayStore.{h,cpp}`：`away.json` 原子写、未知字段保留（顶层 + exchange 级）、损坏/版本不符移 `.bak-<ts>` 重建、200 条 exchange 淘汰、open→interrupted 重启恢复、`closeExchange`、`away-audit.jsonl` 追加、`probeJson()` 脱敏。
   - API Key：`NearbyCrypto::protectData(plain, description, error)` 重载，描述串 `TenderAwayApiKey`；`setApiKey` 只改内存，调用方 `save()`；`apiKey()` 解密失败返回空并报错。
 - `AwayBackup.{h,cpp}`：文件/目录写前备份到 `<configDir>/away-backup/<yyyyMMdd-HHmmss>[-N]/`，保留原名、`manifest.json` 六字段、拒绝备份备份区自身、失败清理半成品；`cleanup(nowMs, 7 天, 2 GiB)` 从旧到新删除。
@@ -141,7 +141,7 @@ Away 的 **M0（基线）+ M1（协议/存储/备份）+ M2（会话/发现/faca
   - `requesterToolDefinitions()`：只有 `ask_peer(peer,text)`。
   - 系统提示词固定中文：executor 只能通过工具行动、无 shell/进程/注册表/桌控、默认回收站与写前备份、不反问只汇报；requester 把意图转成 request.text、一次用户发言最多一次 `ask_peer`、收到结果后解释且不自动追问。
 - `handleRequest(requestText, ops, context, config, session)`：
-  - 构造 system + user 消息（ops 非空附 JSON 提示）→ `ToolLoopGuard`（8 轮 / 16 次 / 同工具同参数第 3 次停）→ 每轮调用 LLM；无 tool_calls 时返回最终答复（截断 8000 字）；有 tool_calls 时追加 assistant 消息、逐个解析参数、经 `AwayTools::execute` 执行、把结果作为 `role:"tool"` 消息回灌，继续循环。
+  - 构造 system + user 消息（ops 非空附 JSON 提示）→ 每轮调用 LLM（工具循环不限轮数/次数/重复，仅受 10 分钟墙钟预算约束；每次工具调用记录 callId/arguments/result/elapsedMs，模型返回的 reasoning_content/reasoning 累积到 reply.reasoning）→ 无 tool_calls 时返回最终答复（截断 8000 字）；有 tool_calls 时追加 assistant 消息、逐个解析参数、经 `AwayTools::execute` 执行、把结果作为 `role:"tool"` 消息回灌，继续循环。
   - 每次工具轮后在 exchange 内 `session->sendProgress("已执行工具：…")`（≤8 条，不泄漏正文）。
   - 参数不是合法 JSON 对象时不崩：`{ok:false,code:"invalid_arguments",...}` 回灌模型并记 action 失败。
   - 预算/墙钟超限：返回 `reply.ok=false, errorCode="budget_exhausted"`（session 会发唯一终局 error）。

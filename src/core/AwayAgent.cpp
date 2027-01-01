@@ -256,6 +256,11 @@ AwayLlmResponse parseChatResponse(const HttpOutcome &http, qint64 elapsedMs)
     const QJsonObject message =
         choices.first().toObject().value(QStringLiteral("message")).toObject();
     out.content = contentFromMessageValue(message.value(QStringLiteral("content")));
+    const QString reasoning =
+        contentFromMessageValue(message.value(QStringLiteral("reasoning_content"))).trimmed();
+    out.reasoning = reasoning.isEmpty()
+        ? contentFromMessageValue(message.value(QStringLiteral("reasoning"))).trimmed()
+        : reasoning;
 
     const QJsonArray rawCalls = message.value(QStringLiteral("tool_calls")).toArray();
     for (const QJsonValue &value : rawCalls) {
@@ -314,51 +319,6 @@ bool parseArgsObject(const QString &raw, QJsonObject *out, QString *error)
     if (out)
         *out = doc.object();
     return true;
-}
-
-QString quoteJsonString(const QString &text)
-{
-    QByteArray bytes = QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
-    if (bytes.endsWith('\n'))
-        bytes.chop(1);
-    return QString::fromUtf8(bytes.mid(1, bytes.size() - 2));
-}
-
-QString canonicalJsonValue(const QJsonValue &value)
-{
-    if (value.isObject()) {
-        const QJsonObject object = value.toObject();
-        QStringList keys = object.keys();
-        std::sort(keys.begin(), keys.end());
-        QStringList parts;
-        for (const QString &key : keys)
-            parts.push_back(quoteJsonString(key) + QStringLiteral(":") + canonicalJsonValue(object.value(key)));
-        return QStringLiteral("{") + parts.join(QLatin1Char(',')) + QStringLiteral("}");
-    }
-    if (value.isArray()) {
-        QStringList parts;
-        for (const QJsonValue &item : value.toArray())
-            parts.push_back(canonicalJsonValue(item));
-        return QStringLiteral("[") + parts.join(QLatin1Char(',')) + QStringLiteral("]");
-    }
-    if (value.isString())
-        return quoteJsonString(value.toString());
-    if (value.isBool())
-        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
-    if (value.isNull())
-        return QStringLiteral("null");
-    if (value.isDouble()) {
-        QByteArray bytes = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
-        if (bytes.endsWith('\n'))
-            bytes.chop(1);
-        return QString::fromUtf8(bytes.mid(1, bytes.size() - 2));
-    }
-    return QStringLiteral("null");
-}
-
-QString canonicalArgs(const QJsonObject &object)
-{
-    return canonicalJsonValue(QJsonValue(object));
 }
 
 QJsonObject makeProperty(const QString &type, const QString &description)
@@ -774,33 +734,241 @@ AwayLlmResponse AwayAgent::callLlm(const AwayAgentConfig &config, const QJsonObj
 
 namespace {
 
+QString compactJsonPreview(const QJsonObject &object, int maxChars)
+{
+    QString text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+    if (text.size() > maxChars)
+        text = text.left(maxChars - 1) + QChar(0x2026);
+    return text;
+}
+
+QString formatByteSize(qint64 bytes)
+{
+    if (bytes < 1024)
+        return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(QString::number(bytes / 1024.0, 'f', 1));
+    return QStringLiteral("%1 MB").arg(QString::number(bytes / (1024.0 * 1024.0), 'f', 1));
+}
+
+QString summarizeToolArgs(const QString &name, const QJsonObject &args)
+{
+    auto str = [&args](const char *key) {
+        return args.value(QLatin1String(key)).toString();
+    };
+    if (name == QLatin1String("search_files")) {
+        const QString query = str("query");
+        if (query.isEmpty())
+            return QStringLiteral("列出文件");
+        return QStringLiteral("“%1”").arg(query);
+    }
+    if (name == QLatin1String("list_directory") || name == QLatin1String("stat_path"))
+        return str("path");
+    if (name == QLatin1String("read_file")) {
+        QString text = str("path");
+        const qint64 offset = qint64(args.value(QStringLiteral("offset")).toDouble(0));
+        if (offset > 0)
+            text += QStringLiteral(" · 从 %1 起").arg(offset);
+        const qint64 maxBytes = qint64(args.value(QStringLiteral("maxBytes")).toDouble(0));
+        if (maxBytes > 0)
+            text += QStringLiteral(" · 最多 %1").arg(formatByteSize(maxBytes));
+        return text;
+    }
+    if (name == QLatin1String("write_file")) {
+        QString text = str("path");
+        const QString mode = str("mode");
+        text += QStringLiteral(" · ");
+        text += mode == QLatin1String("overwrite")
+            ? QStringLiteral("覆盖")
+            : (mode == QLatin1String("append") ? QStringLiteral("追加") : QStringLiteral("新建"));
+        const QString content = str("content");
+        if (str("encoding") == QLatin1String("base64"))
+            text += QStringLiteral(" · base64 %1 字节").arg(content.size());
+        else if (!content.isEmpty())
+            text += QStringLiteral(" · %1 字符").arg(content.size());
+        return text;
+    }
+    if (name == QLatin1String("create_directory"))
+        return str("path");
+    if (name == QLatin1String("move_path") || name == QLatin1String("copy_path")) {
+        QString text = str("src") + QStringLiteral(" → ") + str("dst");
+        if (args.value(QStringLiteral("overwrite")).toBool(false))
+            text += QStringLiteral(" · 覆盖同名");
+        return text;
+    }
+    if (name == QLatin1String("rename_path"))
+        return str("path") + QStringLiteral(" → ") + str("newName");
+    if (name == QLatin1String("delete_path")) {
+        QString text = str("path");
+        text += args.value(QStringLiteral("permanent")).toBool(false)
+            ? QStringLiteral(" · 永久删除")
+            : QStringLiteral(" · 进回收站");
+        return text;
+    }
+    if (name == QLatin1String("send_files")) {
+        QStringList files;
+        for (const QJsonValue &value : args.value(QStringLiteral("paths")).toArray())
+            files.push_back(value.toString());
+        if (files.isEmpty())
+            return QString();
+        return files.size() == 1
+            ? files.first()
+            : QStringLiteral("%1 等 %2 个文件").arg(files.first()).arg(files.size());
+    }
+    if (name == QLatin1String("ask_peer"))
+        return str("peer") + QStringLiteral("：") + str("text");
+    QStringList parts;
+    for (const QString &key : args.keys()) {
+        const QJsonValue value = args.value(key);
+        if (value.isString())
+            parts.push_back(key + QLatin1Char(' ') + value.toString());
+        else if (value.isDouble())
+            parts.push_back(key + QLatin1Char(' ') + QString::number(value.toDouble()));
+        else if (value.isBool())
+            parts.push_back(key + QLatin1Char(' ')
+                            + (value.toBool() ? QStringLiteral("是") : QStringLiteral("否")));
+        else if (value.isArray())
+            parts.push_back(QStringLiteral("%1 项").arg(value.toArray().size()));
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
+QString summarizeToolResult(const QString &name, const QJsonObject &result)
+{
+    if (!result.value(QStringLiteral("ok")).toBool(false)) {
+        QString message = result.value(QStringLiteral("message")).toString().trimmed();
+        if (message.isEmpty())
+            message = result.value(QStringLiteral("code")).toString().trimmed();
+        return message.isEmpty() ? QStringLiteral("操作失败") : message;
+    }
+    if (name == QLatin1String("read_file")) {
+        const bool truncated = result.value(QStringLiteral("truncated")).toBool(false);
+        if (result.value(QStringLiteral("encoding")).toString() == QLatin1String("base64")) {
+            const qint64 bytes = qint64(result.value(QStringLiteral("bytesRead")).toDouble(0));
+            return QStringLiteral("二进制内容 · %1%2")
+                .arg(formatByteSize(bytes),
+                     truncated ? QStringLiteral("（已截断）") : QString());
+        }
+        QString text = result.value(QStringLiteral("text")).toString();
+        if (text.size() > 800)
+            text = text.left(799) + QChar(0x2026);
+        if (truncated)
+            text += QStringLiteral("\n…（已截断）");
+        return text.trimmed().isEmpty() ? QStringLiteral("（空文件）") : text;
+    }
+    if (name == QLatin1String("list_directory")) {
+        const QJsonArray entries = result.value(QStringLiteral("entries")).toArray();
+        if (entries.isEmpty())
+            return QStringLiteral("空目录");
+        QStringList names;
+        for (int i = 0; i < entries.size() && i < 12; ++i) {
+            const QJsonObject entry = entries.at(i).toObject();
+            QString entryName = entry.value(QStringLiteral("name")).toString();
+            if (entry.value(QStringLiteral("type")).toString().contains(QStringLiteral("dir")))
+                entryName += QLatin1Char('/');
+            names.push_back(entryName);
+        }
+        QString text = names.join(QStringLiteral("、"));
+        if (entries.size() > 12)
+            text += QStringLiteral(" 等 %1 项").arg(entries.size());
+        if (result.value(QStringLiteral("truncated")).toBool(false))
+            text += QStringLiteral("（列表已截断）");
+        return text;
+    }
+    if (name == QLatin1String("stat_path")) {
+        if (!result.value(QStringLiteral("exists")).toBool(true))
+            return QStringLiteral("不存在");
+        const QString type = result.value(QStringLiteral("type")).toString();
+        const qint64 size = qint64(result.value(QStringLiteral("size")).toDouble(0));
+        if (type.contains(QStringLiteral("dir")))
+            return QStringLiteral("目录");
+        QString text = type.isEmpty() ? QStringLiteral("文件") : type;
+        if (!type.contains(QStringLiteral("dir")))
+            text += QStringLiteral(" · %1").arg(formatByteSize(size));
+        return text;
+    }
+    if (name == QLatin1String("search_files")) {
+        const QJsonArray results = result.value(QStringLiteral("results")).toArray();
+        const int count = result.value(QStringLiteral("count")).toInt(results.size());
+        if (count == 0)
+            return QStringLiteral("没有找到匹配文件");
+        QStringList names;
+        for (int i = 0; i < results.size() && i < 5; ++i)
+            names.push_back(results.at(i).toObject().value(QStringLiteral("name")).toString());
+        QString text = QStringLiteral("找到 %1 个").arg(count);
+        if (!names.isEmpty())
+            text += QStringLiteral("：") + names.join(QStringLiteral("、"));
+        if (results.size() > 5)
+            text += QStringLiteral(" …");
+        return text;
+    }
+    if (name == QLatin1String("write_file")) {
+        const qint64 bytes = qint64(result.value(QStringLiteral("bytesWritten"))
+                                        .toDouble(result.value(QStringLiteral("size")).toDouble(0)));
+        return QStringLiteral("已写入 %1").arg(formatByteSize(bytes));
+    }
+    if (name == QLatin1String("create_directory"))
+        return result.value(QStringLiteral("created")).toBool(false) ? QStringLiteral("已创建")
+                                                                      : QStringLiteral("已存在");
+    if (name == QLatin1String("move_path") || name == QLatin1String("copy_path")
+        || name == QLatin1String("rename_path")) {
+        if (result.value(QStringLiteral("noop")).toBool(false))
+            return QStringLiteral("无需操作");
+        QString text;
+        if (name == QLatin1String("rename_path"))
+            text = result.value(QStringLiteral("from")).toString() + QStringLiteral(" → ")
+                + result.value(QStringLiteral("to")).toString();
+        else
+            text = result.value(QStringLiteral("src")).toString() + QStringLiteral(" → ")
+                + result.value(QStringLiteral("dst")).toString();
+        const qint64 size = qint64(result.value(QStringLiteral("size")).toDouble(0));
+        if (size > 0)
+            text += QStringLiteral(" · %1").arg(formatByteSize(size));
+        return text;
+    }
+    if (name == QLatin1String("delete_path"))
+        return result.value(QStringLiteral("recycled")).toBool(false) ? QStringLiteral("已移入回收站")
+                                                                      : QStringLiteral("已永久删除");
+    if (name == QLatin1String("send_files")) {
+        const QJsonArray files = result.value(QStringLiteral("files")).toArray();
+        const bool queued = result.value(QStringLiteral("queued")).toBool(false);
+        if (queued)
+            return QStringLiteral("已加入回复附件 · %1 个文件").arg(files.size());
+        return QStringLiteral("待发送 %1 个文件").arg(result.value(QStringLiteral("count")).toInt(files.size()));
+    }
+    return QStringLiteral("完成");
+}
+
 AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
                                      const AwayAgentConfig &config, AwaySession *session)
 {
     AwayHandlerReply reply;
     reply.ok = true;
     const QJsonArray tools = AwayAgent::executorToolDefinitions();
-    AwayProtocol::ToolLoopGuard guard;
     QElapsedTimer wallClock;
     wallClock.start();
     AwayLlmResponse lastResponse;
+    QStringList reasoningParts;
+    auto joinedReasoning = [&reasoningParts]() {
+        QString text = reasoningParts.join(QStringLiteral("\n\n")).trimmed();
+        if (text.size() > 12000)
+            text = text.left(11999) + QChar(0x2026);
+        return text;
+    };
+    auto fail = [&](const QString &code, const QString &message, bool retryable) {
+        reply.ok = false;
+        reply.errorCode = code;
+        reply.errorMessage = message;
+        reply.retryable = retryable;
+        reply.reply = message;
+        reply.reasoning = joinedReasoning();
+        return reply;
+    };
 
     for (;;) {
-        if (wallClock.elapsed() > AwayProtocol::kExchangeWallClockMs) {
-            reply.ok = false;
-            reply.errorCode = QStringLiteral("budget_exhausted");
-            reply.errorMessage = QStringLiteral("单 exchange 墙钟时间超过上限");
-            reply.reply = reply.errorMessage;
-            return reply;
-        }
-        if (!guard.beginRound()) {
-            reply.ok = false;
-            reply.errorCode = guard.errorCode().isEmpty() ? QStringLiteral("budget_exhausted")
-                                                          : guard.errorCode();
-            reply.errorMessage = guard.lastError();
-            reply.reply = reply.errorMessage;
-            return reply;
-        }
+        if (wallClock.elapsed() > AwayProtocol::kExchangeWallClockMs)
+            return fail(QStringLiteral("budget_exhausted"),
+                        QStringLiteral("单 exchange 墙钟时间超过上限"), false);
 
         QJsonObject body;
         body.insert(QStringLiteral("model"), config.model);
@@ -809,18 +977,14 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
         body.insert(QStringLiteral("stream"), false);
         lastResponse = AwayAgent::callLlm(config, body);
         if (!lastResponse.ok) {
-            reply.ok = false;
-            if (lastResponse.errorCode == QLatin1String("not_configured")) {
-                reply.errorCode = QStringLiteral("not_configured");
-                reply.errorMessage = lastResponse.errorMessage;
-            } else {
-                reply.errorCode = QStringLiteral("llm_failed");
-                reply.errorMessage = QStringLiteral("LLM 调用失败：%1").arg(lastResponse.errorMessage);
-            }
-            reply.retryable = lastResponse.retryable;
-            reply.reply = reply.errorMessage;
-            return reply;
+            if (lastResponse.errorCode == QLatin1String("not_configured"))
+                return fail(QStringLiteral("not_configured"), lastResponse.errorMessage, false);
+            return fail(QStringLiteral("llm_failed"),
+                        QStringLiteral("LLM 调用失败：%1").arg(lastResponse.errorMessage),
+                        lastResponse.retryable);
         }
+        if (!lastResponse.reasoning.trimmed().isEmpty())
+            reasoningParts.push_back(lastResponse.reasoning.trimmed());
 
         if (lastResponse.toolCalls.isEmpty()) {
             QString content = lastResponse.content.trimmed();
@@ -830,6 +994,7 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
                 content = content.left(7999) + QChar(0x2026);
             reply.ok = true;
             reply.reply = content;
+            reply.reasoning = joinedReasoning();
             return reply;
         }
 
@@ -848,6 +1013,21 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
             const QJsonObject fn = call.value(QStringLiteral("function")).toObject();
             const QString name = fn.value(QStringLiteral("name")).toString().trimmed();
             const QString rawArgs = fn.value(QStringLiteral("arguments")).toString();
+            const QString argsPreview =
+                rawArgs.trimmed().isEmpty() ? QStringLiteral("{}") : rawArgs.left(2000);
+            auto recordCall = [&](AwayAction &action, const QJsonObject &result,
+                                  const QString &argsText, qint64 elapsedMs) {
+                if (action.op.isEmpty())
+                    action.op = name;
+                action.extra.insert(QStringLiteral("callId"), callId);
+                action.extra.insert(QStringLiteral("arguments"), argsPreview);
+                action.extra.insert(QStringLiteral("result"), compactJsonPreview(result, 2000));
+                action.extra.insert(QStringLiteral("argsText"), argsText.left(500));
+                action.extra.insert(QStringLiteral("resultText"),
+                                    summarizeToolResult(name, result).left(1200));
+                action.extra.insert(QStringLiteral("elapsedMs"), double(elapsedMs));
+                reply.actions.push_back(action);
+            };
             QJsonObject args;
             QString argsError;
             if (!parseArgsObject(rawArgs, &args, &argsError)) {
@@ -856,7 +1036,9 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
                 action.op = name;
                 action.ok = false;
                 action.error = QStringLiteral("invalid_arguments");
-                reply.actions.push_back(action);
+                recordCall(action, toolError,
+                           rawArgs.trimmed().isEmpty() ? QStringLiteral("{}") : rawArgs.left(300),
+                           0);
                 QJsonObject toolMessage;
                 toolMessage.insert(QStringLiteral("role"), QStringLiteral("tool"));
                 toolMessage.insert(QStringLiteral("tool_call_id"), callId);
@@ -867,17 +1049,12 @@ AwayHandlerReply runExecutorMessages(QJsonArray messages, AwayToolContext ctx,
                 messages.append(toolMessage);
                 continue;
             }
-            if (!guard.recordToolCall(name, canonicalArgs(args))) {
-                reply.ok = false;
-                reply.errorCode = guard.errorCode().isEmpty() ? QStringLiteral("budget_exhausted")
-                                                              : guard.errorCode();
-                reply.errorMessage = guard.lastError();
-                reply.reply = reply.errorMessage;
-                return reply;
-            }
             AwayAction action;
+            QElapsedTimer toolTimer;
+            toolTimer.start();
             const QJsonObject result = AwayTools::execute(name, args, ctx, &action);
-            reply.actions.push_back(action);
+            const qint64 elapsedMs = toolTimer.elapsed();
+            recordCall(action, result, summarizeToolArgs(name, args), elapsedMs);
             if (!name.isEmpty())
                 executedNames.push_back(name);
             QJsonObject toolMessage;

@@ -42,6 +42,7 @@ public:
         QString htmlUrl;
         QString assetName;
         QString assetUrl;
+        QString assetDigest;
         qint64 assetSize = 0;
     };
 
@@ -75,6 +76,12 @@ public:
     static bool probeToFile(const QString &outFile);
     static int applyUpdate(const QString &sourceDir, const QString &targetDir, qint64 oldPid,
                            bool noRestart, QString *error);
+    // Wait up to timeoutMs for pid to exit; after the timeout force-terminate
+    // it only if its image path still matches expectedExe. Returns true when
+    // it is safe to continue (process gone, pid reused, or terminated).
+    static bool stopOldProcess(qint64 pid, const QString &expectedExe, int timeoutMs,
+                               QString *error);
+    static void cleanupStaleUpdateDirs(const QString &keepDir = QString());
 
 signals:
     void changed();

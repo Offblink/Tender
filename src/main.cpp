@@ -1900,10 +1900,24 @@ int main(int argc, char **argv)
     if (!parser.isSet(noHookOpt))
         hook.install();
 
-    QObject::connect(&controller, &ShellController::quitRequested, &app, [&controller, &app]() {
-        controller.shutdown();
-        app.quit();
-    });
+    const QByteArray shutdownTracePath = qgetenv("TENDER_SHUTDOWN_TRACE").trimmed();
+    auto traceMain = [&shutdownTracePath](const QString &line) {
+        if (shutdownTracePath.isEmpty())
+            return;
+        QFile f(QString::fromLocal8Bit(shutdownTracePath));
+        if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+            f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"))
+                     + QStringLiteral(" [main] ") + line + QLatin1Char('\n'))
+                        .toUtf8());
+    };
+    QObject::connect(&controller, &ShellController::quitRequested, &app,
+                     [&controller, &app, &traceMain]() {
+                         traceMain(QStringLiteral("quitRequested -> shutdown"));
+                         controller.shutdown();
+                         traceMain(QStringLiteral("shutdown done -> app.quit"));
+                         app.quit();
+                         traceMain(QStringLiteral("app.quit returned"));
+                     });
 
     if (galleryOnly) {
         engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("Gallery"));
@@ -2435,7 +2449,10 @@ int main(int argc, char **argv)
     }
 
     const int rc = app.exec();
+    traceMain(QStringLiteral("exec returned"));
     controller.shutdown();
+    traceMain(QStringLiteral("final shutdown done"));
     CoUninitialize();
+    traceMain(QStringLiteral("main returning (engine/controller/server teardown next)"));
     return rc;
 }

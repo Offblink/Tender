@@ -341,6 +341,18 @@ bool validateEnvelope(const QJsonObject &object, Envelope *out, QString *error)
                 *error = QStringLiteral("chat.body.sessionCreatedAt 必须是字符串");
             return false;
         }
+        if (env.body.contains(QStringLiteral("reasoning"))
+            && !env.body.value(QStringLiteral("reasoning")).isString()) {
+            if (error)
+                *error = QStringLiteral("chat.body.reasoning 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("actions"))
+            && !env.body.value(QStringLiteral("actions")).isArray()) {
+            if (error)
+                *error = QStringLiteral("chat.body.actions 必须是数组");
+            return false;
+        }
     } else if (env.final) {
         if (error)
             *error = QStringLiteral("%1 不能标记为 final").arg(env.type);
@@ -655,57 +667,6 @@ int PeerRateLimiter::controlCountInWindow(const QString &peerId, qint64 nowMs)
         return 0;
     prune(it.value(), nowMs, m_windowMs);
     return it.value().size();
-}
-
-ToolLoopGuard::ToolLoopGuard(int maxRounds, int maxCalls, int maxDuplicateOccurrences)
-    : m_maxRounds(qMax(1, maxRounds))
-    , m_maxCalls(qMax(1, maxCalls))
-    , m_maxDuplicateOccurrences(qMax(1, maxDuplicateOccurrences))
-{
-}
-
-bool ToolLoopGuard::beginRound()
-{
-    if (!m_errorCode.isEmpty())
-        return false;
-    if (m_rounds + 1 > m_maxRounds) {
-        m_errorCode = QStringLiteral("budget_exhausted");
-        m_lastError = QStringLiteral("工具循环轮数超过上限（%1）").arg(m_maxRounds);
-        return false;
-    }
-    ++m_rounds;
-    return true;
-}
-
-bool ToolLoopGuard::recordToolCall(const QString &toolName, const QString &canonicalArgs)
-{
-    if (!m_errorCode.isEmpty())
-        return false;
-    if (m_calls + 1 > m_maxCalls) {
-        m_errorCode = QStringLiteral("budget_exhausted");
-        m_lastError = QStringLiteral("工具调用次数超过上限（%1）").arg(m_maxCalls);
-        return false;
-    }
-    const QString key = toolName + QChar(0x1F) + canonicalArgs;
-    const int previous = m_callCounts.value(key, 0);
-    if (previous >= m_maxDuplicateOccurrences) {
-        m_errorCode = QStringLiteral("budget_exhausted");
-        m_lastError = QStringLiteral("同一工具与相同参数重复调用超过上限（%1 次）")
-                          .arg(m_maxDuplicateOccurrences);
-        return false;
-    }
-    m_callCounts.insert(key, previous + 1);
-    ++m_calls;
-    return true;
-}
-
-void ToolLoopGuard::reset()
-{
-    m_rounds = 0;
-    m_calls = 0;
-    m_callCounts.clear();
-    m_errorCode.clear();
-    m_lastError.clear();
 }
 
 QString exchangeStatusName(ExchangeStatus status)

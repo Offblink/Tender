@@ -41,6 +41,18 @@
 
 namespace {
 
+void awayShutdownTrace(const QString &line)
+{
+    const QByteArray path = qgetenv("TENDER_SHUTDOWN_TRACE").trimmed();
+    if (path.isEmpty())
+        return;
+    QFile f(QString::fromLocal8Bit(path));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"))
+                 + QStringLiteral(" [away] ") + line + QLatin1Char('\n'))
+                    .toUtf8());
+}
+
 struct ApartmentScope {
     ApartmentScope()
     {
@@ -159,6 +171,8 @@ QVector<NearbyWifiNetwork> scanAwayHotspotNetworks(qint64 deadlineMs,
 bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
                        const QString &sessionId, const QString &sessionCreatedAt,
                        const QString &messageId, const QString &via, const QString &text,
+                       const QString &reasoning,
+                       const QVector<AwayProtocol::AwayAction> &actions,
                        const QStringList &attachFiles, const std::atomic<bool> *cancel,
                        QVector<AwayProtocol::AwayTransfer> *transfersOut, QString *error)
 {
@@ -192,6 +206,8 @@ bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
     packet.sessionCreatedAt = sessionCreatedAt;
     packet.via = via;
     packet.text = text;
+    packet.reasoning = reasoning;
+    packet.actions = actions;
 
     QString lastError;
     auto attempt = [&](const QString &host, quint16 port, AwayChatPacket *sent) -> bool {
@@ -1040,6 +1056,8 @@ QVariantList AwayService::sessions() const
             mm.insert(QStringLiteral("at"), message.at);
             mm.insert(QStringLiteral("status"), message.status);
             mm.insert(QStringLiteral("unread"), message.unread);
+            mm.insert(QStringLiteral("reasoning"),
+                      message.extra.value(QStringLiteral("reasoning")).toString());
             QVariantList actions;
             for (const AwayProtocol::AwayAction &action : message.actions) {
                 QVariantMap am;
@@ -1048,6 +1066,18 @@ QVariantList AwayService::sessions() const
                 am.insert(QStringLiteral("backupPath"), action.backupPath);
                 am.insert(QStringLiteral("ok"), action.ok);
                 am.insert(QStringLiteral("error"), action.error);
+                am.insert(QStringLiteral("callId"),
+                          action.extra.value(QStringLiteral("callId")).toString());
+                am.insert(QStringLiteral("arguments"),
+                          action.extra.value(QStringLiteral("arguments")).toString());
+                am.insert(QStringLiteral("result"),
+                          action.extra.value(QStringLiteral("result")).toString());
+                am.insert(QStringLiteral("argsText"),
+                          action.extra.value(QStringLiteral("argsText")).toString());
+                am.insert(QStringLiteral("resultText"),
+                          action.extra.value(QStringLiteral("resultText")).toString());
+                am.insert(QStringLiteral("elapsedMs"),
+                          action.extra.value(QStringLiteral("elapsedMs")).toDouble());
                 actions.push_back(am);
             }
             mm.insert(QStringLiteral("actions"), actions);
@@ -1482,19 +1512,26 @@ void AwayService::stopAndCancel()
 
 void AwayService::shutdown()
 {
+    QElapsedTimer traceTimer;
+    traceTimer.start();
+    awayShutdownTrace(QStringLiteral("shutdown begin"));
     m_requestCancel.store(true);
     m_listenStop.store(true);
     if (m_listenThread.joinable())
         m_listenThread.join();
+    awayShutdownTrace(QStringLiteral("shutdown listenJoined +%1ms").arg(traceTimer.elapsed()));
     stopChatWorker();
+    awayShutdownTrace(QStringLiteral("shutdown chatStopped +%1ms").arg(traceTimer.elapsed()));
     m_listenActive.store(false);
     m_listening = false;
     if (m_requestThread.joinable())
         m_requestThread.join();
     m_requestBusy.store(false);
+    awayShutdownTrace(QStringLiteral("shutdown requestJoined +%1ms").arg(traceTimer.elapsed()));
     if (m_testThread.joinable())
         m_testThread.join();
     m_testing.store(false);
+    awayShutdownTrace(QStringLiteral("shutdown end +%1ms").arg(traceTimer.elapsed()));
 }
 
 void AwayService::postState(const QString &state, const QString &status, const QString &error)
@@ -1681,9 +1718,11 @@ bool AwayService::deliverOutgoingMessage(const QString &sessionId, const QString
     }
     QVector<AwayProtocol::AwayTransfer> transfers;
     QString error;
+    const QString reasoning = message.extra.value(QStringLiteral("reasoning")).toString();
     const bool ok = deliverChatPacket(configDir, session.peerDeviceId, session.id,
                                       session.createdAt, message.id, message.via, message.text,
-                                      attachFiles, &m_chatStop, &transfers, &error);
+                                      reasoning, message.actions, attachFiles, &m_chatStop,
+                                      &transfers, &error);
     {
         QMutexLocker lock(&awayFileMutex());
         AwayStore store(configDir);
@@ -1789,7 +1828,12 @@ void AwayService::runCourierTask(const CourierTask &task)
         message.at = now;
         message.status = QStringLiteral("sending");
         message.unread = false;
-        message.actions = reply.actions;
+        message.actions = reply.actions.size() > 200
+                              ? reply.actions.mid(reply.actions.size() - 200)
+                              : reply.actions;
+        const QString reasoning = reply.reasoning.trimmed().left(8000);
+        if (!reasoning.isEmpty())
+            message.extra.insert(QStringLiteral("reasoning"), reasoning);
         if (!queuedFiles.isEmpty()) {
             QJsonArray files;
             for (const QString &path : queuedFiles)
@@ -1857,12 +1901,21 @@ void AwayService::listenWorker()
         if (cleaned)
             return;
         cleaned = true;
+        awayShutdownTrace(QStringLiteral("cleanupHotspot begin hotspotStarted=%1 ble=%2 origValid=%3 wasOn=%4")
+                              .arg(hotspotStarted ? 1 : 0)
+                              .arg(bleRunning ? 1 : 0)
+                              .arg(originalCaptured && original.valid ? 1 : 0)
+                              .arg(originalCaptured && original.wasOn ? 1 : 0));
+        QElapsedTimer cleanupTimer;
+        cleanupTimer.start();
         if (bleRunning) {
             ble.stop();
             bleRunning = false;
+            awayShutdownTrace(QStringLiteral("cleanupHotspot bleStop +%1ms").arg(cleanupTimer.elapsed()));
         }
         if (originalCaptured && original.valid) {
             HotspotController::restoreAccessPoint(original, nullptr);
+            awayShutdownTrace(QStringLiteral("cleanupHotspot restoreAp +%1ms").arg(cleanupTimer.elapsed()));
             originalCaptured = false;
         }
         if (backupSaved) {
@@ -2125,6 +2178,10 @@ void AwayService::listenWorker()
                         message.status = QStringLiteral("delivered");
                         message.unread = true;
                         message.transfers = packet.transfers;
+                        message.actions = packet.actions;
+                        if (!packet.reasoning.isEmpty())
+                            message.extra.insert(QStringLiteral("reasoning"),
+                                                 packet.reasoning);
                         sess->messages.push_back(message);
                         isNew = true;
                     }
@@ -2658,12 +2715,21 @@ AwayService::CliResult AwayService::runListenCli(const QString &directory, int s
         if (cleaned)
             return;
         cleaned = true;
+        awayShutdownTrace(QStringLiteral("cleanupHotspot begin hotspotStarted=%1 ble=%2 origValid=%3 wasOn=%4")
+                              .arg(hotspotStarted ? 1 : 0)
+                              .arg(bleRunning ? 1 : 0)
+                              .arg(originalCaptured && original.valid ? 1 : 0)
+                              .arg(originalCaptured && original.wasOn ? 1 : 0));
+        QElapsedTimer cleanupTimer;
+        cleanupTimer.start();
         if (bleRunning) {
             ble.stop();
             bleRunning = false;
+            awayShutdownTrace(QStringLiteral("cleanupHotspot bleStop +%1ms").arg(cleanupTimer.elapsed()));
         }
         if (originalCaptured && original.valid) {
             HotspotController::restoreAccessPoint(original, nullptr);
+            awayShutdownTrace(QStringLiteral("cleanupHotspot restoreAp +%1ms").arg(cleanupTimer.elapsed()));
             originalCaptured = false;
         }
         if (backupSaved) {

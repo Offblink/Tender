@@ -56,6 +56,7 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDrag>
@@ -95,6 +96,19 @@
 #include "shell/ShellControllerSupport.h"
 
 using namespace tendershell;
+
+namespace {
+void shutdownTraceLog(const QByteArray &path, const QString &line)
+{
+    if (path.isEmpty())
+        return;
+    QFile f(QString::fromLocal8Bit(path));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        f.write((QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"))
+                 + QLatin1Char(' ') + line + QLatin1Char('\n'))
+                    .toUtf8());
+}
+} // namespace
 
 // FileWindow is a frameless WS_POPUP window. Adding WS_THICKFRAME /
 // WS_MAXIMIZEBOX / WS_SYSMENU makes Windows treat it as a snappable window
@@ -753,6 +767,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
 
 ShellController::~ShellController()
 {
+    shutdownTraceLog(qgetenv("TENDER_SHUTDOWN_TRACE").trimmed(),
+                     QStringLiteral("~ShellController"));
     shutdown();
 }
 
@@ -1422,22 +1438,42 @@ void ShellController::shutdown()
     if (m_shutdown)
         return;
     m_shutdown = true;
+    const QByteArray tracePath = qgetenv("TENDER_SHUTDOWN_TRACE").trimmed();
+    QElapsedTimer traceTimer;
+    if (!tracePath.isEmpty()) {
+        traceTimer.start();
+        shutdownTraceLog(tracePath, QStringLiteral("begin"));
+    }
+    auto step = [&](const char *name) {
+        if (tracePath.isEmpty())
+            return;
+        shutdownTraceLog(tracePath, QStringLiteral("%1 +%2ms").arg(QLatin1String(name))
+                                         .arg(traceTimer.elapsed()));
+    };
     m_standbyIdleTimer.stop();
     m_standbyWakeTimer.stop();
     exitStandby();
+    step("standby");
     if (m_magnifier)
         m_magnifier->shutdown();
+    step("magnifier");
     if (m_cursor)
         m_cursor->shutdown();
+    step("cursor");
     if (m_clipboard)
         m_clipboard->stop();
+    step("clipboard");
     restoreWindowsScreensaver();
+    step("screensaver");
     if (m_nearby)
         m_nearby->shutdown();
+    step("nearby");
     if (m_away)
         m_away->shutdown();
+    step("away");
     if (m_capture)
         m_capture->shutdown();
+    step("capture");
     uninstallClickAwayHook();
     m_guardTimer.stop();
     m_assocTimer.stop();
@@ -1460,25 +1496,37 @@ void ShellController::shutdown()
         m_dialogWatcher->stop();
     if (m_dialogShieldHwnd)
         ShowWindow(reinterpret_cast<HWND>(m_dialogShieldHwnd), SW_HIDE);
+    step("hooksTimers");
     restoreFolderAssociationForExit();
+    step("folderAssoc");
     restoreFeelTakeoverForExit();
+    step("feelAssoc");
     if (m_batteryAlert)
         m_batteryAlert->shutdown();
+    step("batteryAlert");
     if (m_notifyService)
         m_notifyService->shutdown();
+    step("notify");
     if (m_routines)
         m_routines->stop();
+    step("routines");
     if (m_usage)
         m_usage->shutdown();
+    step("usage");
     if (m_lock)
         m_lock->stop();
+    step("lock");
     if (m_wallpaper)
         m_wallpaper->shutdown();
+    step("wallpaper");
     if (m_desktopHost)
         m_desktopHost->deactivate();
+    step("desktopHost");
     if (m_desktop)
         m_desktop->stop();
+    step("desktop");
     TrayProbe::shutdownOverflowWorker();
+    step("trayWorker");
     if (m_desktopWindow && m_desktopWindow->isVisible())
         m_desktopWindow->hide();
     if (m_taskManager)
@@ -1503,6 +1551,7 @@ void ShellController::shutdown()
         m_feelWindow = nullptr;
         m_feelWindowHwnd = 0;
     }
+    step("windowsSmall");
     while (!m_fileWindows.isEmpty()) {
         const FileWindowEntry e = m_fileWindows.takeLast();
         if (e.window) {
@@ -1528,27 +1577,35 @@ void ShellController::shutdown()
         delete e.service;
     }
     setActiveFileService(nullptr);
+    step("fileWindows");
     if (m_nativeFilter) {
         if (QCoreApplication::instance())
             QCoreApplication::instance()->removeNativeEventFilter(m_nativeFilter);
         delete m_nativeFilter;
         m_nativeFilter = nullptr;
     }
+    step("nativeFilter");
     unregisterThumbnails();
+    step("thumbnails");
     if (m_appBar)
         m_appBar->unregister();
+    step("appBar");
     NativeTaskbar::restore();
+    step("taskbarRestore");
     if (m_hook)
         m_hook->uninstall();
+    step("hook");
     if (m_tray) {
         m_tray->hide();
         m_tray->deleteLater();
         m_tray = nullptr;
     }
+    step("tray");
     for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_clipboardWindow, m_unlockWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow}) {
         if (w && w->isVisible())
             w->hide();
     }
+    step("end");
 }
 
 void ShellController::handleSecondInstance(const QString &command)

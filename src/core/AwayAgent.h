@@ -16,6 +16,7 @@ struct AwayLlmResponse {
     QString errorCode;
     QString errorMessage;
     QString content;
+    QString reasoning; // message.reasoning_content / message.reasoning, if any
     QJsonArray toolCalls; // normalized OpenAI tool_calls
     int httpStatus = 0;
     qint64 elapsedMs = 0;
@@ -53,9 +54,10 @@ struct AwayRequesterResult {
 /// Tender "Away" minimal Agent (see docs/SPEC-AWAY.md §5).
 ///
 /// Executor: fixed system prompt + AwayTools function calls in an
-/// OpenAI-compatible tool loop capped by ToolLoopGuard (8 rounds, 16 calls,
-/// duplicate tool+args 2). Requester: fixed system prompt + a single ask_peer
-/// call per user turn followed by a tool-less explanation. Summary: one
+/// OpenAI-compatible tool loop with no round/call cap (bounded only by the
+/// single-exchange wall-clock budget, 10 min). Requester: fixed system prompt
+/// + a single ask_peer call per user turn followed by a tool-less explanation.
+/// Summary: one
 /// lightweight no-tool call (<=120 chars, 20s, no retry) with deterministic
 /// AwayProtocol::fallbackSummary fallback.
 class AwayAgent

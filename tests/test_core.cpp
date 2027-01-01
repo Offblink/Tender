@@ -90,12 +90,34 @@
 #include <QThread>
 #include <QUrl>
 #include <QVariantMap>
+#include <QElapsedTimer>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <thread>
 
 namespace {
+
+struct EnvGuard {
+    QByteArray key;
+    QByteArray old;
+    bool had = false;
+    explicit EnvGuard(const char *k)
+        : key(k)
+    {
+        had = qEnvironmentVariableIsSet(k);
+        if (had)
+            old = qgetenv(k);
+    }
+    ~EnvGuard()
+    {
+        if (had)
+            qputenv(key.constData(), old);
+        else
+            qunsetenv(key.constData());
+    }
+    void set(const QByteArray &value) { qputenv(key.constData(), value); }
+};
 
 QVariantMap makeApp(const QString &name, const QString &group)
 {
@@ -312,6 +334,8 @@ private slots:
     void unlockScanFindsWorkingDirHolder();
     void updateVersionAndReleaseParsing();
     void updateApplyCopiesTreeAndVerifies();
+    void updateApplyRollsBackOnFailure();
+    void updateApplyStopsSlowOldProcess();
     void updateDownloadResumesAfterMidstreamDisconnect();
     void transferProgressTotals();
     void transferKeepFinishedRetainsResults();
@@ -9315,9 +9339,6 @@ void TestCore::awayProtocolEnvelopeAndAntiPingPong()
     QCOMPARE(kMaxHops, 3);
     QCOMPARE(kMaxControlMessages, 64);
     QCOMPARE(kMaxProgressMessages, 50);
-    QCOMPARE(kMaxToolRounds, 8);
-    QCOMPARE(kMaxToolCalls, 16);
-    QCOMPARE(kMaxDuplicateToolCalls, 2);
     QCOMPARE(kHistoryLimit, 200);
     QCOMPARE(kMaxExchangesPerMinute, 6);
     QCOMPARE(kMaxControlPerMinute, 30);
@@ -9659,38 +9680,6 @@ void TestCore::awayProtocolEnvelopeAndAntiPingPong()
         QCOMPARE(messagesAfterFinal, 0);
         QVERIFY(wireMessages <= cfg.maxControlMessages);
         QCOMPARE(wireMessages, 2);
-    }
-
-    // Tool-loop guard: 8 rounds, 16 calls, duplicate tool+args limit.
-    {
-        ToolLoopGuard rounds;
-        for (int i = 0; i < 8; ++i)
-            QVERIFY(rounds.beginRound());
-        QVERIFY(!rounds.beginRound());
-        QCOMPARE(rounds.rounds(), 8);
-        QCOMPARE(rounds.errorCode(), QStringLiteral("budget_exhausted"));
-        QVERIFY(!rounds.lastError().isEmpty());
-
-        ToolLoopGuard calls;
-        for (int i = 0; i < 16; ++i)
-            QVERIFY(calls.recordToolCall(QStringLiteral("read_file"),
-                                         QStringLiteral("{\"path\":\"f%1\"}").arg(i)));
-        QVERIFY(!calls.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"new\"}")));
-        QCOMPARE(calls.toolCalls(), 16);
-        QCOMPARE(calls.errorCode(), QStringLiteral("budget_exhausted"));
-
-        ToolLoopGuard duplicate;
-        QVERIFY(duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
-        QVERIFY(duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
-        QVERIFY(!duplicate.recordToolCall(QStringLiteral("read_file"), QStringLiteral("{\"path\":\"a\"}")));
-        QCOMPARE(duplicate.errorCode(), QStringLiteral("budget_exhausted"));
-        QCOMPARE(duplicate.toolCalls(), 2);
-
-        ToolLoopGuard distinct;
-        QVERIFY(distinct.recordToolCall(QStringLiteral("read_file"), QStringLiteral("same")));
-        QVERIFY(distinct.recordToolCall(QStringLiteral("stat_path"), QStringLiteral("same")));
-        QVERIFY(distinct.recordToolCall(QStringLiteral("read_file"), QStringLiteral("different")));
-        QCOMPARE(distinct.toolCalls(), 3);
     }
 
     // Per-peer rate limiter: 6 exchanges/min, 30 controls/min, 1 concurrent.
@@ -10503,6 +10492,16 @@ void TestCore::awayChatLoopback()
     packet.sessionCreatedAt = QStringLiteral("2026-12-31T00:00:00Z");
     packet.via = QStringLiteral("human");
     packet.text = QStringLiteral("请把 hello.txt 发给我");
+    packet.reasoning = QStringLiteral("先确认文件位置，再发送");
+    AwayProtocol::AwayAction act;
+    act.op = QStringLiteral("read_file");
+    act.path = QStringLiteral("C:/hello.txt");
+    act.ok = true;
+    act.extra.insert(QStringLiteral("callId"), QStringLiteral("call_1"));
+    act.extra.insert(QStringLiteral("argsText"), QStringLiteral("C:/hello.txt"));
+    act.extra.insert(QStringLiteral("resultText"), QStringLiteral("读取 8 B 文本"));
+    act.extra.insert(QStringLiteral("elapsedMs"), 12.0);
+    packet.actions.append(act);
     AwaySessionOptions requesterOptions;
     requesterOptions.receiveDir = requesterDir;
     requesterOptions.autoAcceptFiles = true;
@@ -10525,12 +10524,42 @@ void TestCore::awayChatLoopback()
     QCOMPARE(listenOutcome.chat.sessionCreatedAt, packet.sessionCreatedAt);
     QCOMPARE(listenOutcome.chat.via, QStringLiteral("human"));
     QCOMPARE(listenOutcome.chat.text, packet.text);
+    QCOMPARE(listenOutcome.chat.reasoning, QStringLiteral("先确认文件位置，再发送"));
+    QCOMPARE(listenOutcome.chat.actions.size(), 1);
+    QCOMPARE(listenOutcome.chat.actions.first().op, QStringLiteral("read_file"));
+    QCOMPARE(listenOutcome.chat.actions.first().path, QStringLiteral("C:/hello.txt"));
+    QCOMPARE(listenOutcome.chat.actions.first().extra.value(QStringLiteral("callId")).toString(),
+             QStringLiteral("call_1"));
+    QCOMPARE(listenOutcome.chat.actions.first().extra.value(QStringLiteral("argsText")).toString(),
+             QStringLiteral("C:/hello.txt"));
+    QCOMPARE(listenOutcome.chat.actions.first().extra.value(QStringLiteral("resultText")).toString(),
+             QStringLiteral("读取 8 B 文本"));
+    QCOMPARE(listenOutcome.chat.actions.first().extra.value(QStringLiteral("elapsedMs")).toDouble(),
+             12.0);
     QCOMPARE(listenOutcome.chat.peerDeviceId, storeRequester.deviceId());
     QCOMPARE(listenOutcome.chat.transfers.size(), 1);
     const QString receivedPath = QDir(executorDir).filePath(QStringLiteral("hello.txt"));
     QFile received(receivedPath);
     QVERIFY(received.open(QIODevice::ReadOnly));
     QCOMPARE(received.readAll(), QByteArray("chat-attach"));
+
+    // Reasoning + tool call extra fields survive away.json (de)serialization.
+    AwayChatMessage stored;
+    stored.id = packet.messageId;
+    stored.sender = QStringLiteral("me");
+    stored.via = QStringLiteral("courier");
+    stored.text = packet.text;
+    stored.actions = packet.actions;
+    stored.extra.insert(QStringLiteral("reasoning"), packet.reasoning);
+    const AwayChatMessage restored =
+        AwayStore::chatMessageFromJson(AwayStore::chatMessageToJson(stored));
+    QCOMPARE(restored.extra.value(QStringLiteral("reasoning")).toString(), packet.reasoning);
+    QCOMPARE(restored.actions.size(), 1);
+    QCOMPARE(restored.actions.first().op, QStringLiteral("read_file"));
+    QCOMPARE(restored.actions.first().extra.value(QStringLiteral("argsText")).toString(),
+             QStringLiteral("C:/hello.txt"));
+    QCOMPARE(restored.actions.first().extra.value(QStringLiteral("resultText")).toString(),
+             QStringLiteral("读取 8 B 文本"));
 }
 
 void TestCore::awaySessionLoopbackTransfer()
@@ -12004,15 +12033,22 @@ void TestCore::awayAgentToolLoopAndLimits()
     QCOMPARE(reply.actions.size(), 1);
     QVERIFY(!reply.actions.first().ok);
     QCOMPARE(reply.actions.first().error, QStringLiteral("invalid_arguments"));
+    QCOMPARE(reply.actions.first().extra.value(QStringLiteral("argsText")).toString(),
+             QStringLiteral("not json"));
+    QVERIFY(!reply.actions.first().extra.value(QStringLiteral("resultText")).toString().isEmpty());
     QCOMPARE(invalidCalls, 2);
 
-    // Duplicate tool + identical args terminates on the third occurrence.
+    // No tool-round/call/duplicate cap: identical calls and >8 rounds keep going.
     int dupCalls = 0;
     AwayAgentConfig dup = config;
     dup.transport = [&](const QJsonObject &) -> AwayLlmResponse {
         ++dupCalls;
         AwayLlmResponse response;
         response.ok = true;
+        if (dupCalls > 2) {
+            response.content = QStringLiteral("重复调用之后完成");
+            return response;
+        }
         QJsonObject args;
         args.insert(QStringLiteral("path"), QDir(dir.path()).filePath(QStringLiteral("missing-away")));
         QJsonObject fn;
@@ -12027,19 +12063,22 @@ void TestCore::awayAgentToolLoopAndLimits()
         return response;
     };
     reply = AwayAgent::handleRequest(QStringLiteral("重复调用"), QJsonArray(), ctx, dup);
-    QVERIFY(!reply.ok);
-    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
-    QVERIFY(reply.errorMessage.contains(QStringLiteral("重复")));
+    QVERIFY2(reply.ok, qPrintable(reply.errorMessage));
     QCOMPARE(dupCalls, 3);
     QCOMPARE(reply.actions.size(), 2);
+    QCOMPARE(reply.reply, QStringLiteral("重复调用之后完成"));
 
-    // Round cap: exactly 8 LLM tool rounds, then budget_exhausted.
+    // Ten tool rounds in a row all execute; only the exchange wall-clock cap bounds it.
     int roundCounter = 0;
     AwayAgentConfig rounds = config;
     rounds.transport = [&](const QJsonObject &) -> AwayLlmResponse {
         const int n = ++roundCounter;
         AwayLlmResponse response;
         response.ok = true;
+        if (n > 10) {
+            response.content = QStringLiteral("十轮之后完成");
+            return response;
+        }
         QJsonObject args;
         args.insert(QStringLiteral("path"),
                     QDir(dir.path()).filePath(QStringLiteral("missing-%1").arg(n)));
@@ -12054,20 +12093,23 @@ void TestCore::awayAgentToolLoopAndLimits()
         response.toolCalls = QJsonArray{call};
         return response;
     };
-    reply = AwayAgent::handleRequest(QStringLiteral("轮数上限"), QJsonArray(), ctx, rounds);
-    QVERIFY(!reply.ok);
-    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
-    QCOMPARE(roundCounter, 8);
-    QCOMPARE(reply.actions.size(), 8);
-    QVERIFY(reply.errorMessage.contains(QStringLiteral("8")));
+    reply = AwayAgent::handleRequest(QStringLiteral("轮数无上限"), QJsonArray(), ctx, rounds);
+    QVERIFY2(reply.ok, qPrintable(reply.errorMessage));
+    QCOMPARE(roundCounter, 11);
+    QCOMPARE(reply.actions.size(), 10);
+    QCOMPARE(reply.reply, QStringLiteral("十轮之后完成"));
 
-    // Call cap: 16 tool calls allowed, the 17th triggers budget_exhausted.
+    // One round may run more than 16 tool calls.
     int manyCalls = 0;
     AwayAgentConfig many = config;
     many.transport = [&](const QJsonObject &) -> AwayLlmResponse {
         ++manyCalls;
         AwayLlmResponse response;
         response.ok = true;
+        if (manyCalls > 1) {
+            response.content = QStringLiteral("十七次调用完成");
+            return response;
+        }
         QJsonArray calls;
         for (int i = 0; i < 17; ++i) {
             QJsonObject args;
@@ -12086,12 +12128,55 @@ void TestCore::awayAgentToolLoopAndLimits()
         response.toolCalls = calls;
         return response;
     };
-    reply = AwayAgent::handleRequest(QStringLiteral("次数上限"), QJsonArray(), ctx, many);
-    QVERIFY(!reply.ok);
-    QCOMPARE(reply.errorCode, QStringLiteral("budget_exhausted"));
-    QCOMPARE(manyCalls, 1);
-    QCOMPARE(reply.actions.size(), 16);
-    QVERIFY(reply.errorMessage.contains(QStringLiteral("16")));
+    reply = AwayAgent::handleRequest(QStringLiteral("次数无上限"), QJsonArray(), ctx, many);
+    QVERIFY2(reply.ok, qPrintable(reply.errorMessage));
+    QCOMPARE(manyCalls, 2);
+    QCOMPARE(reply.actions.size(), 17);
+    QCOMPARE(reply.reply, QStringLiteral("十七次调用完成"));
+
+    // Reasoning content from every round is accumulated; tool calls keep
+    // callId / arguments / result / elapsedMs for the chat cards.
+    int reasonCalls = 0;
+    AwayAgentConfig reasoningCfg = config;
+    reasoningCfg.transport = [&](const QJsonObject &) -> AwayLlmResponse {
+        ++reasonCalls;
+        AwayLlmResponse response;
+        response.ok = true;
+        if (reasonCalls == 1) {
+            response.reasoning = QStringLiteral("先看看目录");
+            QJsonObject args;
+            args.insert(QStringLiteral("path"), dir.path());
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("list_directory"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"), QStringLiteral("reason_1"));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            response.toolCalls = QJsonArray{call};
+            return response;
+        }
+        response.reasoning = QStringLiteral("目录已经看完");
+        response.content = QStringLiteral("已完成检查");
+        return response;
+    };
+    reply = AwayAgent::handleRequest(QStringLiteral("列出目录"), QJsonArray(), ctx, reasoningCfg);
+    QVERIFY2(reply.ok, qPrintable(reply.errorMessage));
+    QCOMPARE(reply.reply, QStringLiteral("已完成检查"));
+    QCOMPARE(reply.reasoning,
+             QStringLiteral("先看看目录\n\n目录已经看完"));
+    QCOMPARE(reply.actions.size(), 1);
+    QCOMPARE(reply.actions.first().op, QStringLiteral("list_directory"));
+    QVERIFY(reply.actions.first().ok);
+    QCOMPARE(reply.actions.first().extra.value(QStringLiteral("callId")).toString(),
+             QStringLiteral("reason_1"));
+    QCOMPARE(reply.actions.first().extra.value(QStringLiteral("argsText")).toString(),
+             dir.path());
+    QVERIFY(!reply.actions.first().extra.value(QStringLiteral("resultText")).toString().isEmpty());
+    QVERIFY(!reply.actions.first().extra.value(QStringLiteral("resultText")).toString()
+                 .contains(QStringLiteral("{"), Qt::CaseSensitive));
+    QVERIFY(reply.actions.first().extra.contains(QStringLiteral("elapsedMs")));
 
     // Unconfigured API and LLM failure mapping.
     AwayAgentConfig empty;
@@ -12200,13 +12285,14 @@ void TestCore::awayAgentHttpClientAndErrors()
 
     // Success: request shape, bearer header, content and tool_calls parsing.
     {
-        const QByteArray okBody = R"({"choices":[{"message":{"role":"assistant","content":"你好","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"C:/x.txt\"}"}}]}}]})";
+        const QByteArray okBody = R"({"choices":[{"message":{"role":"assistant","content":"你好","reasoning_content":"先读文件","tool_calls":[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"C:/x.txt\"}"}}]}}]})";
         QVector<QByteArray> captured;
         const AwayLlmResponse response =
             runHttp({httpResponse(200, "OK", okBody)}, 0, base, &captured);
         QVERIFY(response.ok);
         QCOMPARE(response.httpStatus, 200);
         QCOMPARE(response.content, QStringLiteral("你好"));
+        QCOMPARE(response.reasoning, QStringLiteral("先读文件"));
         QCOMPARE(response.toolCalls.size(), 1);
         const QJsonObject fn = response.toolCalls.first()
                                    .toObject()
@@ -12577,6 +12663,10 @@ void TestCore::awayAgentBadAgentLoopback()
         ++llmCalls;
         AwayLlmResponse response;
         response.ok = true;
+        if (llmCalls > 9) {
+            response.content = QStringLiteral("循环之后完成");
+            return response;
+        }
         QJsonObject args;
         args.insert(QStringLiteral("path"),
                     QDir(base).filePath(QStringLiteral("missing-loop")));
@@ -12608,13 +12698,12 @@ void TestCore::awayAgentBadAgentLoopback()
                         QStringLiteral("循环请求"), QStringList(), handler);
     QVERIFY2(run.executorRan, qPrintable(run.executor.error));
     QVERIFY2(run.requesterRan, qPrintable(run.requester.error));
-    QVERIFY(!run.requester.ok);
-    QCOMPARE(run.requester.errorCode, QStringLiteral("budget_exhausted"));
-    QVERIFY(run.requester.error.contains(QStringLiteral("重复")));
-    QCOMPARE(llmCalls, 3);
+    QVERIFY2(run.requester.ok, qPrintable(run.requester.error));
+    QCOMPARE(run.requester.replyText, QStringLiteral("循环之后完成"));
+    QCOMPARE(llmCalls, 10);
     QVERIFY(run.executor.ok);
     QCOMPARE(run.executor.handledCount, 1);
-    QCOMPARE(run.executor.request.actions.size(), 2);
+    QCOMPARE(run.executor.request.actions.size(), 9);
 }
 
 void TestCore::feelServiceMediaKindsAndSort()
@@ -14659,7 +14748,8 @@ void TestCore::updateVersionAndReleaseParsing()
       {"tag_name":"v0.2.1","name":"stable","draft":false,
        "html_url":"https://example/r/021","body":"notes 021",
        "assets":[{"name":"checksums.txt","browser_download_url":"https://example/a/sums.txt","size":10},
-                 {"name":"Tender-0.2.1-win64.zip","browser_download_url":"https://example/a/021.zip","size":200}]}
+                 {"name":"Tender-0.2.1-win64.zip","browser_download_url":"https://example/a/021.zip","size":200,
+                  "digest":"sha256:abcd0123"}]}
     ])JSON";
     UpdateService::ReleaseInfo info;
     bool available = false;
@@ -14669,6 +14759,7 @@ void TestCore::updateVersionAndReleaseParsing()
     QCOMPARE(info.tag, QStringLiteral("v0.2.1"));
     QCOMPARE(info.assetName, QStringLiteral("Tender-0.2.1-win64.zip"));
     QCOMPARE(info.assetUrl, QStringLiteral("https://example/a/021.zip"));
+    QCOMPARE(info.assetDigest, QStringLiteral("sha256:abcd0123"));
     QCOMPARE(info.assetSize, qint64(200));
     QCOMPARE(info.notes, QStringLiteral("notes 021"));
 
@@ -14690,6 +14781,10 @@ void TestCore::updateVersionAndReleaseParsing()
 
 void TestCore::updateApplyCopiesTreeAndVerifies()
 {
+    EnvGuard configEnv("TENDER_CONFIG_DIR");
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    configEnv.set(configDir.path().toUtf8());
     QTemporaryDir root;
     QVERIFY(root.isValid());
     QDir r(root.path());
@@ -14731,28 +14826,89 @@ void TestCore::updateApplyCopiesTreeAndVerifies()
     QVERIFY(!error.isEmpty());
 }
 
+void TestCore::updateApplyRollsBackOnFailure()
+{
+    EnvGuard configEnv("TENDER_CONFIG_DIR");
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    configEnv.set(configDir.path().toUtf8());
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkpath(QStringLiteral("src/sub")));
+    QVERIFY(r.mkpath(QStringLiteral("dst")));
+    const QString src = QDir::toNativeSeparators(r.filePath(QStringLiteral("src")));
+    const QString dst = QDir::toNativeSeparators(r.filePath(QStringLiteral("dst")));
+    QVERIFY(writeTestFile(QDir(src).filePath(QStringLiteral("Tender.exe")), "fake-exe-v2"));
+    QVERIFY(writeTestFile(QDir(src).filePath(QStringLiteral("a-first.txt")), "new-a"));
+    QVERIFY(writeTestFile(QDir(src).filePath(QStringLiteral("keep.txt")), "updated-keep"));
+    QVERIFY(writeTestFile(QDir(src).filePath(QStringLiteral("sub/data.txt")), "nested"));
+    QVERIFY(writeTestFile(QDir(dst).filePath(QStringLiteral("Tender.exe")), "fake-exe-v1"));
+    QVERIFY(writeTestFile(QDir(dst).filePath(QStringLiteral("keep.txt")), "keep"));
+    // A regular file named "sub" blocks mkpath(dst/sub), so copying
+    // sub/data.txt fails after earlier files were already replaced.
+    QVERIFY(writeTestFile(QDir(dst).filePath(QStringLiteral("sub")), "blocker"));
+
+    QString error;
+    QCOMPARE(UpdateService::applyUpdate(src, dst, 0, true, &error), 1);
+    QVERIFY(!error.isEmpty());
+    auto read = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("Tender.exe"))), QByteArray("fake-exe-v1"));
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("keep.txt"))), QByteArray("keep"));
+    QCOMPARE(read(QDir(dst).filePath(QStringLiteral("sub"))), QByteArray("blocker"));
+    QVERIFY(!QFileInfo::exists(QDir(dst).filePath(QStringLiteral("a-first.txt"))));
+    QVERIFY(!QFileInfo::exists(QDir(dst).filePath(QStringLiteral("sub/data.txt"))));
+
+    // Failure reason is persisted for the next Tender start to surface.
+    QFile failed(QDir(configDir.path()).filePath(QStringLiteral("logs/update-failed.txt")));
+    QVERIFY(failed.open(QIODevice::ReadOnly));
+    const QByteArray content = failed.readAll();
+    QVERIFY(content.contains("复制失败"));
+    QVERIFY(content.contains("sub"));
+}
+
+void TestCore::updateApplyStopsSlowOldProcess()
+{
+#ifdef Q_OS_WIN
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QDir r(root.path());
+    QVERIFY(r.mkdir(QStringLiteral("dst")));
+    const QString pingSrc =
+        QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")))
+            .filePath(QStringLiteral("System32/PING.EXE"));
+    if (!QFileInfo::exists(pingSrc))
+        QSKIP("System32/PING.EXE not available");
+    const QString fakeExe = r.filePath(QStringLiteral("dst/Tender.exe"));
+    QVERIFY(QFile::copy(pingSrc, fakeExe));
+    QProcess child;
+    child.start(fakeExe, {QStringLiteral("-n"), QStringLiteral("30"), QStringLiteral("127.0.0.1")});
+    QVERIFY(child.waitForStarted(3000));
+    QVERIFY(child.state() == QProcess::Running);
+    const qint64 pid = qint64(child.processId());
+    const QString expected = QDir::cleanPath(QDir::fromNativeSeparators(fakeExe));
+    QString error;
+    // Mismatched image path (pid reuse): must not wait or kill.
+    QVERIFY(UpdateService::stopOldProcess(
+        pid, QDir::cleanPath(r.filePath(QStringLiteral("dst/Other.exe"))), 200, &error));
+    QVERIFY(child.state() == QProcess::Running);
+    // Matching image path: short timeout force-terminates the old process.
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(UpdateService::stopOldProcess(pid, expected, 300, &error));
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(child.waitForFinished(5000));
+    QVERIFY(timer.elapsed() < 5000);
+    QVERIFY(child.state() == QProcess::NotRunning);
+#endif
+}
+
 void TestCore::updateDownloadResumesAfterMidstreamDisconnect()
 {
-    struct EnvGuard {
-        QByteArray key;
-        QByteArray old;
-        bool had = false;
-        explicit EnvGuard(const char *k)
-            : key(k)
-        {
-            had = qEnvironmentVariableIsSet(k);
-            if (had)
-                old = qgetenv(k);
-        }
-        ~EnvGuard()
-        {
-            if (had)
-                qputenv(key.constData(), old);
-            else
-                qunsetenv(key.constData());
-        }
-        void set(const QByteArray &value) { qputenv(key.constData(), value); }
-    };
     EnvGuard configEnv("TENDER_CONFIG_DIR");
     EnvGuard apiEnv("TENDER_UPDATE_API_URL");
 
