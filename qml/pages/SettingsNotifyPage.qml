@@ -56,7 +56,7 @@ Column {
             role: "caption"
             width: parent.width
             wrapMode: Text.Wrap
-            text: "提醒、文件传输完成与截屏/录屏保存使用各自专属铃声（截屏失败为低沉提示音）。"
+            text: "提醒、离开一下来信、文件传输完成、截屏/录屏保存与低电量使用各自专属铃声（截屏失败为低沉提示音）。"
             color: Expressive.contentVariantLight
         }
 
@@ -78,6 +78,10 @@ Column {
             Button {
                 text: "试听低电量"
                 onClicked: App.previewSound("battery-low")
+            }
+            Button {
+                text: "试听来信"
+                onClicked: App.previewSound("away-message")
             }
         }
     }

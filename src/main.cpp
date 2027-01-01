@@ -1048,7 +1048,7 @@ int main(int argc, char **argv)
 
     if (parser.isSet(previewSoundOpt)) {
         if (!SoundService::playByName(parser.value(previewSoundOpt))) {
-            qWarning("Tender preview-sound: kind must be reminder|transfer|capture|capture-error");
+            qWarning("Tender preview-sound: kind must be reminder|transfer|capture|capture-error|battery-low|away-message");
             return 2;
         }
         // PlaySound(SND_ASYNC) returns immediately; keep the process alive for the clip.

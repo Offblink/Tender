@@ -266,6 +266,8 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
     m_nearby->setLockChecker([this]() { return lockActive(); });
     m_away = new AwayService(m_settings, this);
     m_away->setLockChecker([this]() { return lockActive(); });
+    connect(m_away, &AwayService::peerMessageReceived, this,
+            &ShellController::onAwayPeerMessage);
     m_update = new UpdateService(m_settings, this);
     connect(m_update, &UpdateService::restartRequested, this, &ShellController::requestQuit);
     m_feel = new FeelService(m_settings, this);

@@ -23,6 +23,8 @@ const char *resourceFor(SoundService::Kind kind)
         return ":/sounds/capture-error.wav";
     case SoundService::Kind::BatteryLow:
         return ":/sounds/battery-low.wav";
+    case SoundService::Kind::AwayMessage:
+        return ":/sounds/away-message.wav";
     }
     return ":/sounds/reminder.wav";
 }
@@ -37,6 +39,7 @@ const QByteArray &wavBytes(SoundService::Kind kind)
     static QByteArray capture;
     static QByteArray captureError;
     static QByteArray batteryLow;
+    static QByteArray awayMessage;
     QByteArray *slot = &reminder;
     switch (kind) {
     case SoundService::Kind::Reminder:
@@ -53,6 +56,9 @@ const QByteArray &wavBytes(SoundService::Kind kind)
         break;
     case SoundService::Kind::BatteryLow:
         slot = &batteryLow;
+        break;
+    case SoundService::Kind::AwayMessage:
+        slot = &awayMessage;
         break;
     }
     if (slot->isEmpty()) {
@@ -97,5 +103,7 @@ bool SoundService::playByName(const QString &name)
         return play(Kind::CaptureError);
     if (key == QStringLiteral("battery-low") || key == QStringLiteral("battery"))
         return play(Kind::BatteryLow);
+    if (key == QStringLiteral("away-message") || key == QStringLiteral("away"))
+        return play(Kind::AwayMessage);
     return false;
 }

@@ -38,8 +38,8 @@ Rectangle {
 
         { section: "notify", key: "notifyTakeover", title: "接管系统通知", detail: "由 Tender 显示通知卡片", keywords: "通知 系统通知 接管 toast notification" },
         { section: "notify", key: "notifyTest", title: "测试通知", detail: "发送一条测试通知卡片", keywords: "测试通知 test notification" },
-        { section: "notify", key: "soundEnabled", title: "通知铃声", detail: "提醒 / 传输 / 截屏 / 低电量专属铃声", keywords: "铃声 声音 通知 sound ringtone" },
-        { section: "notify", key: "soundPreview", title: "试听铃声", detail: "试听提醒、传输、截屏、低电量提示音", keywords: "试听 铃声 preview sound" },
+        { section: "notify", key: "soundEnabled", title: "通知铃声", detail: "提醒 / 来信 / 传输 / 截屏 / 低电量专属铃声", keywords: "铃声 声音 通知 sound ringtone" },
+        { section: "notify", key: "soundPreview", title: "试听铃声", detail: "试听提醒、来信、传输、截屏、低电量提示音", keywords: "试听 铃声 preview sound" },
         { section: "notify", key: "batteryTakeover", title: "接管低电量提示", detail: "电量低时由 Tender 弹出提醒卡片", keywords: "电池 电量 低电量 提醒 battery low" },
         { section: "notify", key: "batteryThreshold", title: "低电量提示下限", detail: "调整触发低电量提醒的百分比", keywords: "电池 电量 阈值 百分比 battery threshold" },
         { section: "notify", key: "batteryTest", title: "测试低电量提醒", detail: "立即触发一条低电量提醒", keywords: "测试 低电量 battery test" },

@@ -29,6 +29,8 @@ Window {
             return r.captureKey || ("capture:" + (r.body || ""))
         if (r.kind === "battery")
             return r.key || ("battery:" + (r.id !== undefined ? r.id : ""))
+        if (r.kind === "away")
+            return r.key || ("away:" + (r.sessionId || ""))
         return "sys:" + (r.id !== undefined ? r.id : "")
     }
 
@@ -67,7 +69,9 @@ Window {
                 captureFileName: src.captureFileName || "",
                 captureError: src.captureError === true,
                 batteryPercent: src.batteryPercent !== undefined ? Number(src.batteryPercent) : 0,
-                batteryThreshold: src.batteryThreshold !== undefined ? Number(src.batteryThreshold) : 0
+                batteryThreshold: src.batteryThreshold !== undefined ? Number(src.batteryThreshold) : 0,
+                sessionId: src.sessionId || "",
+                peerDeviceId: src.peerDeviceId || ""
             }
             var found = -1
             for (var m = 0; m < toastModel.count; ++m) {
@@ -142,6 +146,7 @@ Window {
                 readonly property bool isTransfer: kind === "transfer"
                 readonly property bool isCapture: kind === "capture"
                 readonly property bool isBattery: kind === "battery"
+                readonly property bool isAway: kind === "away"
                 readonly property real batteryLevel: batteryPercent !== undefined ? Number(batteryPercent) : 0
                 readonly property bool transferRunning: isTransfer && transferState === "running"
                 property int snoozeMinutes: 10
@@ -233,6 +238,8 @@ Window {
                     onTriggered: card.fadeOut(function() {
                         if (card.isTransfer)
                             App.hideTransferToast()
+                        else if (card.isAway)
+                            App.hideAwayNotification(key)
                         else
                             App.hideNotification(notifId)
                     })
@@ -267,6 +274,8 @@ Window {
                             card.fadeOut(function() { App.activateCaptureNotification() })
                         else if (card.isTransfer)
                             App.openTransferFromNotification()
+                        else if (card.isAway)
+                            card.fadeOut(function() { App.activateAwayNotification(key) })
                         else
                             App.activateNotification(notifId)
                     }
@@ -284,7 +293,7 @@ Window {
                     FileGlyph {
                         anchors.fill: parent
                         anchors.margins: 10
-                        visible: card.isTransfer || card.isCapture
+                        visible: card.isTransfer || card.isCapture || card.isAway
                         kind: "tender"
                     }
                     TenderGlyph {
@@ -299,7 +308,7 @@ Window {
                     Image {
                         anchors.fill: parent
                         anchors.margins: 4
-                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && iconKey.length > 0
+                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && !card.isAway && iconKey.length > 0
                         source: iconKey.length > 0 ? "image://icon/" + iconKey : ""
                         sourceSize.width: 96
                         sourceSize.height: 96
@@ -308,7 +317,7 @@ Window {
                     }
                     Text {
                         anchors.centerIn: parent
-                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && iconKey.length === 0
+                        visible: !card.isTransfer && !card.isCapture && !card.isBattery && !card.isAway && iconKey.length === 0
                         text: card.isRoutine ? "\uE7E7" : "\uEA8F"
                         color: card.isRoutine ? App.accentColor : Expressive.contentVariant
                         font.family: "Segoe MDL2 Assets"
@@ -328,10 +337,10 @@ Window {
                         width: parent.width
                         text: appName
                         elide: Text.ElideRight
-                        color: (card.isRoutine || card.isTransfer || card.isCapture || card.isBattery)
+                        color: (card.isRoutine || card.isTransfer || card.isCapture || card.isBattery || card.isAway)
                             ? (card.isCapture && captureError ? Expressive.error : App.accentColor)
                             : Expressive.contentVariant
-                        font.weight: (card.isRoutine || card.isTransfer || card.isCapture) ? 600 : Expressive.type.caption.weight
+                        font.weight: (card.isRoutine || card.isTransfer || card.isCapture || card.isAway) ? 600 : Expressive.type.caption.weight
                     }
                     TenderText {
                         role: "titleMedium"
@@ -558,9 +567,11 @@ Window {
                     TenderText {
                         role: "labelLarge"
                         anchors.centerIn: parent
-                        text: card.isCapture
-                            ? (captureFolder.length > 0 ? "打开所在位置" : "关闭")
-                            : (card.isBattery ? "知道了" : "Get It")
+                        text: card.isAway
+                            ? "忽略"
+                            : (card.isCapture
+                               ? (captureFolder.length > 0 ? "打开所在位置" : "关闭")
+                               : (card.isBattery ? "知道了" : "Get It"))
                         color: App.onAccentColor
                     }
 
@@ -577,6 +588,8 @@ Window {
                             card.fadeOut(function() {
                                 if (card.isTransfer)
                                     App.hideTransferToast()
+                                else if (card.isAway)
+                                    App.hideAwayNotification(key)
                                 else
                                     App.dismissNotification(notifId)
                             })

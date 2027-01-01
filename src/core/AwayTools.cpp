@@ -24,6 +24,9 @@
 #include <QSet>
 #include <QStringList>
 #include <QUuid>
+#include <QXmlStreamReader>
+
+#include <QtCore/private/qzipreader_p.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1059,6 +1062,76 @@ ToolOutcome toolStatPath(const QJsonObject &args, const AwayToolContext &ctx)
     return out;
 }
 
+/// Extract plain text from a .docx (OOXML zip -> word/document.xml).
+/// Mirrors Fungi's docx reader: namespace-agnostic XML walk, one line per
+/// non-empty paragraph, tab/line-break elements preserved, deleted text and
+/// field instructions skipped (only w:t carries visible text).
+bool extractDocxText(const QString &path, QString *textOut, QString *error)
+{
+    QZipReader zip(path);
+    if (!zip.isReadable() || zip.status() != QZipReader::NoError) {
+        if (error)
+            *error = QStringLiteral("无法读取 .docx（不是有效的 Word 文档包）");
+        return false;
+    }
+    bool hasDocument = false;
+    const QList<QZipReader::FileInfo> entries = zip.fileInfoList();
+    for (const QZipReader::FileInfo &info : entries) {
+        if (info.filePath == QLatin1String("word/document.xml")) {
+            hasDocument = true;
+            break;
+        }
+    }
+    if (!hasDocument) {
+        if (error)
+            *error = QStringLiteral("不是标准的 .docx：缺少 word/document.xml");
+        return false;
+    }
+    const QByteArray xml = zip.fileData(QStringLiteral("word/document.xml"));
+    if (xml.isEmpty()) {
+        textOut->clear();
+        return true;
+    }
+    QXmlStreamReader reader(xml);
+    reader.setNamespaceProcessing(true);
+    QString out;
+    QString paragraph;
+    bool inText = false;
+    while (!reader.atEnd()) {
+        const QXmlStreamReader::TokenType token = reader.readNext();
+        if (token == QXmlStreamReader::StartElement) {
+            const auto name = reader.name();
+            if (name == QLatin1String("tab"))
+                paragraph += QLatin1Char('\t');
+            else if (name == QLatin1String("br") || name == QLatin1String("cr"))
+                paragraph += QLatin1Char('\n');
+            else if (name == QLatin1String("t"))
+                inText = true;
+        } else if (token == QXmlStreamReader::EndElement) {
+            const auto name = reader.name();
+            if (name == QLatin1String("t")) {
+                inText = false;
+            } else if (name == QLatin1String("p")) {
+                if (!paragraph.trimmed().isEmpty()) {
+                    if (!out.isEmpty())
+                        out += QLatin1Char('\n');
+                    out += paragraph;
+                }
+                paragraph.clear();
+            }
+        } else if (token == QXmlStreamReader::Characters && inText) {
+            paragraph += reader.text();
+        }
+    }
+    if (reader.hasError()) {
+        if (error)
+            *error = QStringLiteral("解析 word/document.xml 失败：%1").arg(reader.errorString());
+        return false;
+    }
+    *textOut = out;
+    return true;
+}
+
 ToolOutcome toolReadFile(const QJsonObject &args, const AwayToolContext &ctx)
 {
     Q_UNUSED(ctx);
@@ -1096,6 +1169,34 @@ ToolOutcome toolReadFile(const QJsonObject &args, const AwayToolContext &ctx)
     if (attrs & FILE_ATTRIBUTE_DIRECTORY)
         return errorOutcome(QStringLiteral("is_directory"),
                             QStringLiteral("是目录，不能当文件读取：%1").arg(path));
+
+    if (path.endsWith(QStringLiteral(".docx"), Qt::CaseInsensitive)) {
+        QString docxText;
+        QString docxError;
+        if (!extractDocxText(path, &docxText, &docxError))
+            return errorOutcome(QStringLiteral("invalid_docx"), docxError);
+        const QByteArray utf8 = docxText.toUtf8();
+        const qint64 total = utf8.size();
+        if (offset > total)
+            offset = total;
+        const qint64 got = qBound<qint64>(0, maxBytes, total - offset);
+        const bool eof = offset + got >= total;
+        ToolOutcome out;
+        out.path = path;
+        out.bytes = got;
+        out.json = makeOk();
+        out.json.insert(QStringLiteral("format"), QStringLiteral("docx"));
+        out.json.insert(QStringLiteral("path"), path);
+        out.json.insert(QStringLiteral("size"), double(total));
+        out.json.insert(QStringLiteral("sourceSize"), double(fileSizeOf(path)));
+        out.json.insert(QStringLiteral("offset"), double(offset));
+        out.json.insert(QStringLiteral("bytesRead"), double(got));
+        out.json.insert(QStringLiteral("truncated"), !eof);
+        out.json.insert(QStringLiteral("eof"), eof);
+        out.json.insert(QStringLiteral("encoding"), QStringLiteral("utf8"));
+        out.json.insert(QStringLiteral("text"), QString::fromUtf8(utf8.mid(int(offset), int(got))));
+        return out;
+    }
 
     const quint64 size = fileSizeOf(path);
     if (quint64(offset) > size)

@@ -15,7 +15,7 @@ Tender（原 Wag）是 Windows 11 上的子操作系统 —— 不是换皮主�
 - **日历与状态**：点击任务栏时间弹出月历（周一开始、今日/选中高亮、前后月切换、回到今天；支持方向键选日、PageUp/PageDown 或滚轮翻月、Home/T 回到今天）。每条状态有日期、可选标题和状态类型（开心、兴奋、期待、浪漫、感恩、平静、放松、专注、疲惫、难过、焦虑、生气，每种映射到固定颜色）；同一天可多条，按当天手动顺序排列（悬停行可置顶 / 上移 / 下移，点击行编辑，删除需二次确认）；月历日期下方显示当天状态颜色点（最多 3 个，更多显示 `+`），今天有状态时任务栏时钟旁显示色点。开始屏幕显示本月状态统计卡片与统计页（按记录次数：状态记录数、有记录天数、使用状态数、状态分布与明细）。数据保存于 `%APPDATA%\Tender\states.json`（首次启动自动迁移旧 `schedules.json`）。
 - **提醒**：开始屏幕「提醒」卡片按时间排序显示每条提醒（同一时间的单次提醒按日期由早到晚），支持当日完成勾选；每条有标题与单个 `HH:mm` 时间（上下滚动刻度选择），重复预设为单次 / 每天 / 工作日 / 周末 / 自定义星期几；单次日期复用月历组件选择，不选日期时自动确定为最近一次。到点弹出 Tender 通知卡片并播放专属提醒铃声；卡片不自动消失，支持延后（1–120 分钟，只记录延后到期时间、不改原始时间）、Get It 完成本次、下次别叫我（循环提醒可用，仅跳过最近一次，之后自动恢复）；循环类按当天完成、次日恢复，单次完成后保留为已完成。支持休眠/唤醒后补提醒。数据保存于 `%APPDATA%\Tender\routines.json`。
 - **通知接管（可选）**：逐应用 `ShowBanner=0` 隐藏原生横幅，通过 Windows `UserNotificationListener` 轮询捕获通知，在右下角显示 Tender 自绘卡片（5 秒自动收起，点击打开来源应用，`Get It` 先渐隐再收起并从通知中心移除）；多条通知从下往上填充，新通知出现在底部，已有卡片平滑上移/下移，仅新出现的卡片渐显；窗口高度同步动画。Win+N 打开右侧滑入的通知历史面板（列出当前提醒与历史通知，支持点击打开来源应用、单条清除与全部清除，历史持久化到 `notification-history.json`）。接管只隐藏横幅，Windows 仍会播放系统通知提示音，Tender 不重复播放；设置页「测试通知」仍播放系统提示音。
-- **专属铃声**：提醒、文件传输完成、截屏/录屏保存各有独立内嵌铃声（提醒：三音上行的暖铃；传输完成：滑音 + 马林巴两音；截屏/录屏保存：轻快门 + 确认音；保存失败：低沉双击）；设置 → 通知可开关与试听（`sound.enabled`）。系统接管通知仍由 Windows 播放原生提示音，Tender 不重复播放。
+- **专属铃声**：提醒、离开一下来信、文件传输完成、截屏/录屏保存与低电量各有独立内嵌铃声（提醒：三音上行的暖铃；来信：F#6→D6 两音下行铃；传输完成：滑音 + 马林巴两音；截屏/录屏保存：轻快门 + 确认音；保存失败：低沉双击）；设置 → 通知可开关与试听（`sound.enabled`）。系统接管通知仍由 Windows 播放原生提示音，Tender 不重复播放。
 - **截屏 / 录屏 / OCR / 滚动截屏**：PrtSc 打开遮罩，顶部切换截屏 / 录屏 / OCR / 滚动截屏四种模式（Alt+PrtSc 截取当前窗口）；支持矩形 / 窗口选区、标注、复制、另存；录屏控制条可拖动，录屏中仍可截屏 / OCR / 嵌套编辑；滚动截屏自动滚轮并拼成长图（避开固定顶 / 底栏，上限 25 屏 / 16000 px，可随时停止）；OCR 使用 Windows 本地识别。保存后弹提示并播放专属铃声。
 - **Win+H 语音输入**：接管 Win+H，使用本地离线 SenseVoice + Silero VAD + CT-Transformer 标点，边说边通过 SendInput 写入当前输入框；底部 HUD 只显示 4 条跃动条形图（不显示文字、不抢焦点），Esc 取消。首次使用时自动下载约 300 MB 模型到 `%APPDATA%\Tender\models\voice`；设置页可关闭接管 / 自动标点或手动下载模型。
 - **媒体查看器 · Feel**：内置图片 / 音频 / 视频查看与播放（Media Foundation），支持媒体库卡片网格、文件夹与面包屑、筛选 / 搜索 / 收藏 / 重命名 / 选择模式 / 移动 / 回收站删除、视频首帧缩略图缓存、悬停进度预览、长按变速、图片旋转持久化与 OCR；设置 → 媒体查看器可接管常见图片 / 视频 / 音频默认打开（写 Win11 UserChoiceLatest 哈希并备份，关闭或退出恢复原关联）。
@@ -82,7 +82,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `--show-flyout wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|weather\|calendar` | 打开对应系统面板 |
 | `--show-menu connectivity\|wifi\|bluetooth\|hotspot\|battery\|volume\|brightness\|start` | 打开托盘菜单 |
 | `--show-tray-overflow` / `--show-notification` | 打开通知区溢出面板 / 显示测试通知卡片 |
-| `--preview-sound <reminder\|transfer\|capture\|capture-error\|battery-low>` | 试听对应铃声后退出（0 成功，2 未知类型） |
+| `--preview-sound <reminder\|away-message\|transfer\|capture\|capture-error\|battery-low>` | 试听对应铃声后退出（0 成功，2 未知类型） |
 | `--capture-preview <screenshot\|record\|ocr\|scroll> [--capture-preview-state selecting]` | 打开截屏遮罩预览（探针） |
 | `--capture-scroll-rect <x,y,w,h>` | 自动进入滚动截屏并开始（探针） |
 | `--voice-transcribe <wav> [--voice-probe-out <file>]` / `--voice-start` | 离线语音转写 / 启动 Win+H 语音输入（需已下载语音模型） |
@@ -116,7 +116,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | `switcher.altTab` / `switcher.winTab` / `switcher.thumbnails` | `true` | 切换器开关与实时缩略图 |
 | `start.pinned` / `taskbar.pinned` | 空 / 自动探测 | 开始屏置顶应用 / 任务栏固定应用列表 |
 | `notify.takeover` | `false` | 接管系统通知（仅隐藏原生横幅） |
-| `sound.enabled` | `true` | 提醒 / 文件传输 / 截屏录屏 / 低电量专属铃声开关 |
+| `sound.enabled` | `true` | 提醒 / 来信 / 文件传输 / 截屏录屏 / 低电量专属铃声开关 |
 | `voice.winH` / `voice.autoPunctuation` | `true` / `true` | 接管 Win+H 语音输入 / 自动标点 |
 | `capture.prtsc` / `capture.recordFps` / `capture.ocrLanguage` | `true` / `30` / `auto` | 接管 PrtSc / 录屏帧率 / OCR 语言 |
 | `cursor.custom` / `cursor.magnifier.enabled` | `true` / `true` | Glass/Neon 自绘光标 / 按住 Ctrl 放大镜 |

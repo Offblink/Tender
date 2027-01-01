@@ -213,7 +213,7 @@
 | `search_files` | `query`, `limit`(≤100) | 优先 `EverythingSearch`（Everything 客户端 IPC，带超时）；不可用时回退到有界目录遍历（受时间/深度上限保护，超时返回部分结果+`truncated`） |
 | `list_directory` | `path` | 列目录项（名称、类型、大小、mtime；不递归） |
 | `stat_path` | `path` | 类型、大小、时间、只读/隐藏等属性、是否存在 |
-| `read_file` | `path`, `offset`, `maxBytes`(≤64 KiB) | 文本按 UTF-8 返回（非法字节替换）；二进制返回 base64；返回 `truncated` |
+| `read_file` | `path`, `offset`, `maxBytes`(≤64 KiB) | 文本按 UTF-8 返回（非法字节替换）；二进制返回 base64；`.docx` 用 QZipReader 解包 `word/document.xml` 提取正文纯文本（每段一行、保留制表/换行、跳过已删除文本与域代码；返回 `format:"docx"`、`size`=提取文本 UTF-8 字节数、`sourceSize`=原文件大小，再按 `offset`/`maxBytes` 切片；不是有效 docx 报 `invalid_docx`）；返回 `truncated` |
 | `write_file` | `path`, `content`, `encoding`(utf8/base64), `mode`(create/overwrite/append) | 默认 `create`（目标存在则报 `exists`）；`overwrite`/`append` 前必须写前备份；先写同目录临时文件再原子替换（append 直接追加但先备份）；自动创建父目录可选 `createParents` |
 | `create_directory` | `path` | 递归建目录（已有则成功/无操作） |
 | `move_path` | `src`, `dst`, `overwrite`(默认 false) | 同卷移动/跨卷复制后删源；目标存在且 `overwrite=false` 报 `exists`；覆盖前备份目标 |
@@ -483,6 +483,7 @@ ctest --preset windows-msvc-release --output-on-failure
 - **协议**：`AwayProtocol::MessageKind::Chat`（"chat"，replyExpected=false、final=false；body: sessionId/sessionCreatedAt/via/text，可选 `reasoning` 思维链与 `actions` 工具调用卡片数组）；`AwaySession::runChatSend` 握手→可选 `sendFiles`→chat→等待 `ack`（信封上限 64 KiB：超限时先丢最旧工具卡片、再收缩/丢弃思维链）；`AwaySession::runExecutor` 识别首个 `chat` 信封：暂存 `outcome.chatReceived/chat`、回 `ack`、不调用 request handler。发送端以 msgId 去重（重试同一 msgId），接收端按会话+消息 id 幂等落盘。
 - **信使（可选）**：接收端监听线程落盘一条新的 `via=human` 对端消息后，若 `away.enabled=true` 且 API 配置完整，把任务放入聊天 worker 的 courier 队列；worker 取该会话截至该消息的历史（新会话只有这一条，形成零上下文；已有会话带本会话上文，`AwayAgent::handleChat` 限制最近 20 条/单条 2000 字/总计 12000 字；本地消息=assistant，对端=user），跑同一个工具循环（不设轮数/次数/重复上限，仅墙钟预算 10 分钟不变；每次工具调用记录名称/参数/结果/耗时，模型返回的 `reasoning_content`/`reasoning` 一并记录），回复作为 `via=courier` 的 `sender=me` 消息写回同一会话并经反向 chat 连接投递给对端（含 `reasoning` 与 `actions`）；文件发送工具在 courier 模式下由 `AwayToolContext::queueSendFiles` 收集，随 courier 回复以 offer/DATA 附带。`via=courier` 消息永不触发对方信使（防乒乓）。打开信使时不补跑旧的未读消息。
 - **未读**：对端消息落盘 `unread=true`；会话详情页打开/停留在该会话时调用 `markSessionRead(sessionId)`（`onSessionsChanged` 也会补标），页 1/主页按会话 `unreadCount` 亮红点；`Away.unread` 为未读消息总数。
+- **来信通知**：监听线程落盘新的对端消息后发 `AwayService::peerMessageReceived`（queued 到 GUI 线程），`ShellController` 在通知 Toast 插入一张 `kind="away"` 卡片（每会话一张，新消息覆盖旧卡片；5s 自动收起；点卡片调 `activateAwayNotification(key)`：移除卡片 → `openPage("away")` + `Away.requestOpenSession(sessionId, peerDeviceId)`，`AwayPage` 消费 `openRequest` 直接跳到该会话的聊天详情页并标已读；点「忽略」只收起卡片）。正在查看该会话（AwayPage 位于 detail 且 `selectedSessionId` 匹配）时不弹通知。通知铃声复用 `SoundService::Kind::Reminder`（受 `sound.enabled` 控制）。
 - **UI（三级）**：
   - 主页：状态卡（右上是「信使」开关，关闭时仍显示「仅聊天 · 可接收消息」）+ 信任设备列表（未读红点/N 条新消息/会话数/最近消息预览）。
   - 页 1（某设备）：顶部工具栏左侧「会话」、右侧**「新建会话」**（主按钮，非底部）+「清空该设备会话」（只清该设备 sessions + 旧 exchanges）；会话列表按 updatedAt 倒序；页 1 没有输入框。

@@ -398,6 +398,7 @@ qt_add_resources(Tender "sounds"
         assets/sounds/capture.wav
         assets/sounds/capture-error.wav
         assets/sounds/battery-low.wav
+        assets/sounds/away-message.wav
 )
 
 qt_add_resources(Tender "lockbackground"
@@ -432,7 +433,7 @@ endif()
 target_compile_definitions(Tender PRIVATE _WIN32_WINNT=0x0A00)
 target_include_directories(Tender PRIVATE src "${TENDER_OPENCV_ROOT}/include" "${TENDER_SHERPA_ROOT}/include")
 target_link_libraries(Tender PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network
+    Qt6::Core Qt6::CorePrivate Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network
     "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
     "${TENDER_SHERPA_ROOT}/lib/sherpa-onnx-c-api.lib"
     "${TENDER_SHERPA_ROOT}/lib/onnxruntime.lib"
@@ -538,7 +539,7 @@ if(BUILD_TESTING)
         endif()
     endif()
     target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
-    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
+    target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::CorePrivate Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
         bcrypt rstrtmgr ntdll shell32 user32 gdi32 dwmapi ole32 advapi32 propsys uuid uiautomationcore
         windowsapp crypt32 mfplat mf mfuuid powrprof winbio)

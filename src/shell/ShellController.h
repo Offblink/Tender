@@ -510,6 +510,9 @@ public:
     Q_INVOKABLE void activateNotification(uint id);
     Q_INVOKABLE void dismissNotification(uint id);
     Q_INVOKABLE void hideNotification(uint id);
+    Q_INVOKABLE void activateAwayNotification(const QString &key);
+    Q_INVOKABLE void hideAwayNotification(const QString &key);
+    Q_INVOKABLE void setAwayViewingSession(const QString &sessionId);
     Q_INVOKABLE void activateCaptureNotification();
     Q_INVOKABLE void dismissCaptureToast();
     Q_INVOKABLE void showTestNotification();
@@ -694,6 +697,9 @@ private:
     QString transferOwnWindowTitle() const;
     void consumeTransferNotification();
     QVariantMap transferNoticeItem() const;
+    void onAwayPeerMessage(const QString &sessionId, const QString &messageId,
+                           const QString &peerDeviceId, const QString &peerName,
+                           const QString &text, const QString &via);
     void discardTransferResults();
     void updateRunWindowGeometry();
     void hideRunWindow(bool restoreForeground);
@@ -863,6 +869,8 @@ private:
     QPoint m_transferSavedPos;
     bool m_transferHasSavedPos = false;
     QString m_transferNoticeState; // "" | "running" | "done"
+    QVariantList m_awayNotifications; // transient toasts for incoming Away messages
+    QString m_awayViewingSession;     // chat session currently open in AwayPage detail
     QString m_transferSummary;
     qint64 m_transferNoticeTimestamp = 0;
     bool m_transferToastVisible = false;

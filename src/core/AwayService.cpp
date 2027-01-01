@@ -1345,6 +1345,27 @@ void AwayService::markSessionRead(const QString &sessionId)
     emit exchangesChanged();
 }
 
+void AwayService::requestOpenSession(const QString &sessionId, const QString &peerDeviceId)
+{
+    const QString sid = sessionId.trimmed();
+    if (sid.isEmpty())
+        return;
+    m_openRequest = QVariantMap{
+        {QStringLiteral("sessionId"), sid},
+        {QStringLiteral("peerDeviceId"), peerDeviceId.trimmed()},
+        {QStringLiteral("serial"), ++m_openRequestSerial},
+    };
+    emit openRequestChanged();
+}
+
+void AwayService::clearOpenRequest()
+{
+    if (m_openRequest.isEmpty())
+        return;
+    m_openRequest.clear();
+    emit openRequestChanged();
+}
+
 void AwayService::clearSessionsForPeer(const QString &peerDeviceId)
 {
     const QString target = peerDeviceId.trimmed();
@@ -2270,6 +2291,15 @@ void AwayService::listenWorker()
                 Qt::QueuedConnection);
             if (isNew) {
                 emitChatUpdated();
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, sessionId = packet.sessionId, messageId = packet.messageId,
+                     peerDeviceId = packet.peerDeviceId, peerName = packet.peerName,
+                     text = packet.text, via = packet.via]() {
+                        emit peerMessageReceived(sessionId, messageId, peerDeviceId,
+                                                 peerName, text, via);
+                    },
+                    Qt::QueuedConnection);
                 const bool courierOn =
                     QSettings(Settings::configFile(), QSettings::IniFormat)
                         .value(QStringLiteral("away.enabled"), false)

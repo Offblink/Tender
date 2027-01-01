@@ -20,6 +20,7 @@
 #include "core/MagnifierService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
+#include "core/MarkdownRenderer.h"
 #include "core/FeelService.h"
 #include "core/FileManagerService.h"
 #include "core/FilePickerService.h"
@@ -521,6 +522,8 @@ QVariantList ShellController::notifications() const
     }
     if (m_notifyService)
         out.append(m_notifyService->notifications());
+    if (!m_awayNotifications.isEmpty())
+        out += m_awayNotifications;
     if (m_capture && m_capture->toastVisible()) {
         const QString key = QStringLiteral("capture:%1").arg(m_captureToastSerial);
         const bool captureError = m_capture->toastError();
@@ -621,6 +624,122 @@ void ShellController::hideNotification(uint id)
 {
     if (m_notifyService)
         m_notifyService->hide(id);
+}
+
+void ShellController::onAwayPeerMessage(const QString &sessionId, const QString &messageId,
+                                        const QString &peerDeviceId, const QString &peerName,
+                                        const QString &text, const QString &via)
+{
+    if (sessionId.isEmpty())
+        return;
+    const bool viewingThisSession = !lockActive() && m_page == QStringLiteral("away")
+                                    && m_pageWindow && m_pageWindow->isVisible()
+                                    && m_awayViewingSession == sessionId;
+    if (viewingThisSession)
+        return;
+    QString preview = MarkdownRenderer::toPreviewText(text).simplified();
+    if (preview.isEmpty())
+        preview = QStringLiteral("收到一条消息");
+    if (preview.size() > 120)
+        preview = preview.left(119) + QChar(0x2026);
+    const QString key = QStringLiteral("away:") + sessionId;
+    const QDateTime now = QDateTime::currentDateTime();
+    QVariantMap map;
+    map.insert(QStringLiteral("key"), key);
+    map.insert(QStringLiteral("kind"), QStringLiteral("away"));
+    map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
+    map.insert(QStringLiteral("appId"), QStringLiteral("Tender.Away"));
+    map.insert(QStringLiteral("appName"),
+               via == QLatin1String("courier") ? QStringLiteral("离开一下 · 对方信使")
+                                               : QStringLiteral("离开一下"));
+    map.insert(QStringLiteral("title"),
+               peerName.isEmpty() ? QStringLiteral("对方来信") : peerName);
+    map.insert(QStringLiteral("body"), preview);
+    map.insert(QStringLiteral("timeText"), now.toString(QStringLiteral("HH:mm")));
+    map.insert(QStringLiteral("timestamp"), now.toSecsSinceEpoch());
+    map.insert(QStringLiteral("iconKey"), QString());
+    map.insert(QStringLiteral("sessionId"), sessionId);
+    map.insert(QStringLiteral("messageId"), messageId);
+    map.insert(QStringLiteral("peerDeviceId"), peerDeviceId);
+    map.insert(QStringLiteral("via"), via);
+    bool replaced = false;
+    for (int i = 0; i < m_awayNotifications.size(); ++i) {
+        if (m_awayNotifications.at(i).toMap().value(QStringLiteral("key")).toString() == key) {
+            m_awayNotifications[i] = map;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced)
+        m_awayNotifications.append(map);
+    while (m_awayNotifications.size() > 8)
+        m_awayNotifications.removeFirst();
+    playNotificationSound(SoundService::Kind::AwayMessage);
+    emit notificationsChanged();
+    updateNotificationWindow();
+}
+
+void ShellController::hideAwayNotification(const QString &key)
+{
+    bool removed = false;
+    for (int i = m_awayNotifications.size() - 1; i >= 0; --i) {
+        if (m_awayNotifications.at(i).toMap().value(QStringLiteral("key")).toString() == key) {
+            m_awayNotifications.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed)
+        return;
+    emit notificationsChanged();
+    updateNotificationWindow();
+}
+
+void ShellController::activateAwayNotification(const QString &key)
+{
+    QString sessionId;
+    QString peerDeviceId;
+    bool removed = false;
+    for (int i = 0; i < m_awayNotifications.size(); ++i) {
+        const QVariantMap map = m_awayNotifications.at(i).toMap();
+        if (map.value(QStringLiteral("key")).toString() == key) {
+            sessionId = map.value(QStringLiteral("sessionId")).toString();
+            peerDeviceId = map.value(QStringLiteral("peerDeviceId")).toString();
+            m_awayNotifications.removeAt(i);
+            removed = true;
+            break;
+        }
+    }
+    if (removed) {
+        emit notificationsChanged();
+        updateNotificationWindow();
+    }
+    if (sessionId.isEmpty() || !m_away || lockActive())
+        return;
+    m_away->requestOpenSession(sessionId, peerDeviceId);
+    if (m_page == QStringLiteral("away") && m_pageWindow && m_pageWindow->isVisible())
+        return; // Already open; Away.openRequestChanged navigates in place.
+    openPage(QStringLiteral("away"));
+}
+
+void ShellController::setAwayViewingSession(const QString &sessionId)
+{
+    if (m_awayViewingSession == sessionId)
+        return;
+    m_awayViewingSession = sessionId;
+    if (sessionId.isEmpty())
+        return;
+    const QString key = QStringLiteral("away:") + sessionId;
+    bool removed = false;
+    for (int i = m_awayNotifications.size() - 1; i >= 0; --i) {
+        if (m_awayNotifications.at(i).toMap().value(QStringLiteral("key")).toString() == key) {
+            m_awayNotifications.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed)
+        return;
+    emit notificationsChanged();
+    updateNotificationWindow();
 }
 
 void ShellController::activateCaptureNotification()

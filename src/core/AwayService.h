@@ -49,6 +49,9 @@ class AwayService : public QObject
     /// In-progress local streaming reply: sessionId/messageId/text/reasoning/actions/at.
     Q_PROPERTY(QVariantMap liveReply READ liveReply NOTIFY liveReplyChanged)
     Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
+    /// External navigation request: { sessionId, peerDeviceId, serial }.
+    /// AwayPage consumes and clears it to jump straight into a conversation.
+    Q_PROPERTY(QVariantMap openRequest READ openRequest NOTIFY openRequestChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY exchangesChanged)
     Q_PROPERTY(int unread READ unread NOTIFY exchangesChanged)
     Q_PROPERTY(QString activePeer READ activePeer NOTIFY stateChanged)
@@ -96,6 +99,7 @@ public:
     QVariantList sessions() const;
     QVariantMap liveReply() const { return m_liveReply; }
     QVariantList exchanges() const;
+    QVariantMap openRequest() const { return m_openRequest; }
     QString lastSummary() const;
     int unread() const { return m_unread; }
     QString activePeer() const { return m_activePeer; }
@@ -112,6 +116,10 @@ public:
     Q_INVOKABLE QString sendMessage(const QString &peerDeviceId, const QString &sessionId,
                                     const QString &text);
     Q_INVOKABLE void markSessionRead(const QString &sessionId);
+    /// Ask AwayPage (currently loaded or loaded later) to open this session's
+    /// chat detail view. Emits openRequestChanged; AwayPage clears it.
+    Q_INVOKABLE void requestOpenSession(const QString &sessionId, const QString &peerDeviceId);
+    Q_INVOKABLE void clearOpenRequest();
     Q_INVOKABLE void clearSessionsForPeer(const QString &peerDeviceId);
     Q_INVOKABLE void retryMessage(const QString &sessionId, const QString &messageId);
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
@@ -157,6 +165,11 @@ signals:
     void sessionsChanged();
     void liveReplyChanged();
     void exchangesChanged();
+    void openRequestChanged();
+    /// A brand-new chat message from the trusted peer was stored (GUI thread).
+    void peerMessageReceived(const QString &sessionId, const QString &messageId,
+                             const QString &peerDeviceId, const QString &peerName,
+                             const QString &text, const QString &via);
 
 private:
     struct CourierTask {
@@ -213,6 +226,8 @@ private:
     QVariantMap m_liveReply;
     bool m_hotspotActive = false;
     QString m_hotspotSsid;
+    QVariantMap m_openRequest;
+    int m_openRequestSerial = 0;
     int m_unread = 0;
     QSet<QString> m_unreadExchangeIds;
     bool m_listening = false;

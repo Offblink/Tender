@@ -76,6 +76,8 @@
 #include <QSignalSpy>
 #include <QProcess>
 #include <QEventLoop>
+
+#include <QtCore/private/qzipwriter_p.h>
 #include <QCryptographicHash>
 #include <QTimer>
 #include <objbase.h>
@@ -11244,6 +11246,51 @@ void TestCore::awayToolsPathAndReadWrite()
     r = AwayTools::execute(QStringLiteral("read_file"), bigRead, ctx);
     QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), int(big.size()));
     QCOMPARE(r.value(QStringLiteral("truncated")).toBool(), false);
+
+    // ---- docx text extraction (OOXML zip -> word/document.xml) ----
+    const QString docxPath = p(QStringLiteral("report.docx"));
+    const QByteArray docXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:body>"
+        "<w:p><w:r><w:t>Hello </w:t></w:r><w:r><w:t>docx</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t xml:space=\"preserve\">第二段 </w:t></w:r><w:r><w:tab/><w:t>带制表</w:t></w:r></w:p>"
+        "<w:p><w:r><w:delText>已删除</w:delText><w:t>保留</w:t></w:r></w:p>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>单元格A</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>单元格B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        "<w:p/><w:sectPr/></w:body></w:document>";
+    {
+        QZipWriter writer(docxPath);
+        writer.addFile(QStringLiteral("word/document.xml"), docXml);
+        writer.close();
+    }
+    QJsonObject docxRead;
+    docxRead.insert(QStringLiteral("path"), docxPath);
+    r = AwayTools::execute(QStringLiteral("read_file"), docxRead, ctx);
+    QVERIFY2(r.value(QStringLiteral("ok")).toBool(),
+             qPrintable(r.value(QStringLiteral("message")).toString()));
+    QCOMPARE(r.value(QStringLiteral("format")).toString(), QStringLiteral("docx"));
+    QCOMPARE(r.value(QStringLiteral("encoding")).toString(), QStringLiteral("utf8"));
+    const QString expectedDocx =
+        QStringLiteral("Hello docx\n第二段 \t带制表\n保留\n单元格A\n单元格B");
+    QCOMPARE(r.value(QStringLiteral("text")).toString(), expectedDocx);
+    QCOMPARE(r.value(QStringLiteral("bytesRead")).toInt(), expectedDocx.toUtf8().size());
+    QCOMPARE(r.value(QStringLiteral("size")).toInt(), expectedDocx.toUtf8().size());
+    QVERIFY(r.value(QStringLiteral("sourceSize")).toInt() > 0);
+    QVERIFY(r.value(QStringLiteral("eof")).toBool());
+    QCOMPARE(r.value(QStringLiteral("truncated")).toBool(), false);
+    docxRead.insert(QStringLiteral("maxBytes"), 8);
+    r = AwayTools::execute(QStringLiteral("read_file"), docxRead, ctx);
+    QCOMPARE(r.value(QStringLiteral("text")).toString(), QStringLiteral("Hello do"));
+    QVERIFY(r.value(QStringLiteral("truncated")).toBool());
+    docxRead.remove(QStringLiteral("maxBytes"));
+    const QString badDocx = p(QStringLiteral("bad.docx"));
+    QVERIFY(writeTestFile(badDocx, "not a zip"));
+    QJsonObject badDocxRead;
+    badDocxRead.insert(QStringLiteral("path"), badDocx);
+    r = AwayTools::execute(QStringLiteral("read_file"), badDocxRead, ctx);
+    QVERIFY(!r.value(QStringLiteral("ok")).toBool());
+    QCOMPARE(r.value(QStringLiteral("code")).toString(), QStringLiteral("invalid_docx"));
 
     // ---- read errors ----
     QJsonObject missingRead;

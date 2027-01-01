@@ -18,6 +18,10 @@ Rectangle {
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
 
+    onVisibleChanged: syncViewingSession()
+    onViewChanged: syncViewingSession()
+    onSelectedSessionIdChanged: syncViewingSession()
+
     readonly property var peers: Away.trustedPeers || []
     readonly property var sessionList: Away.sessions || []
     readonly property var deviceRows: buildDeviceRows()
@@ -380,6 +384,50 @@ Rectangle {
         page.navigateTo("detail", 1)
     }
 
+    // Jump straight to the chat detail of a specific session (used by the
+    // incoming-message notification). Works from any sub-page and even while
+    // a slide animation is in flight.
+    function openSessionExternal(sessionId, peerDeviceId) {
+        var sid = String(sessionId || "")
+        if (sid.length === 0)
+            return
+        var peer = String(peerDeviceId || "")
+        if (peer.length === 0) {
+            var list = Away.sessions || []
+            for (var i = 0; i < list.length; ++i) {
+                if (list[i].id === sid) {
+                    peer = String(list[i].peerDeviceId || "")
+                    break
+                }
+            }
+        }
+        page.selectedPeerId = peer
+        page.selectedSessionId = sid
+        page.requestDraft = ""
+        Away.markSessionRead(sid)
+        page.resetLoaders("detail")
+    }
+
+    function applyOpenRequest() {
+        var req = Away.openRequest || ({})
+        var sid = req.sessionId ? String(req.sessionId) : ""
+        if (sid.length === 0)
+            return
+        var peer = req.peerDeviceId ? String(req.peerDeviceId) : ""
+        Away.clearOpenRequest()
+        page.openSessionExternal(sid, peer)
+    }
+
+    function viewingSessionId() {
+        if (!page.visible || page.view !== "detail" || page.selectedSessionId.length === 0)
+            return ""
+        return page.selectedSessionId
+    }
+
+    function syncViewingSession() {
+        App.setAwayViewingSession(page.viewingSessionId())
+    }
+
     function handleBack() {
         if (page.animating)
             return
@@ -414,13 +462,20 @@ Rectangle {
     Component.onCompleted: {
         Away.refresh()
         page.resetLoaders("peers")
+        page.applyOpenRequest()
+        page.syncViewingSession()
     }
+
+    Component.onDestruction: App.setAwayViewingSession("")
 
     Connections {
         target: Away
         function onSessionsChanged() {
             if (page.visible && page.view === "detail" && page.selectedSessionId.length > 0)
                 Away.markSessionRead(page.selectedSessionId)
+        }
+        function onOpenRequestChanged() {
+            page.applyOpenRequest()
         }
     }
 

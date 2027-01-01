@@ -13,6 +13,7 @@ public:
         Capture,
         CaptureError,
         BatteryLow,
+        AwayMessage,
     };
 
     /// qrc path for a kind, e.g. ":/sounds/reminder.wav".
@@ -22,6 +23,7 @@ public:
     /// missing or the audio call failed.
     static bool play(Kind kind);
 
-    /// CLI / QML helper: "reminder" | "transfer" | "capture" | "capture-error".
+    /// CLI / QML helper: "reminder" | "transfer" | "capture" | "capture-error"
+    /// | "battery-low" | "away-message" ("away").
     static bool playByName(const QString &name);
 };
