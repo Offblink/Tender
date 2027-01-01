@@ -306,7 +306,7 @@
 - 路由：`PageWindow.qml` 的 `pageSource` 增加 `"away"` → `"pages/AwayPage.qml"`；`main.cpp` `--show-page` 合法性列表加入 `away`；`CMakeLists.txt` 的 `QML_FILES` 加入 `qml/pages/AwayPage.qml`。
 - 页面内容（三级子页 + 应用内滑动转场，参照 `PageWindow` 的双 Loader 160ms bellEase 滑动淡入淡出；PageWindow 的 Esc 快捷键对 `away` 让位，由 AwayPage 自己按层级后退）：
   - **主页（信任设备）**：
-    - `PageHeader`：标题「离开一下」，副标题说明本地直连/不跨互联网；
+    - `PageHeader`：标题「离开一下」（无副标题）；
     - 状态区：开关（与卡片一致，可在此关闭；开启时显示醒目警告条「已信任设备可读写删除本机文件」；关闭开关即取消所有活跃 exchange 并断开，不再单独提供「断开 / 急停」按钮）；
     - 信任设备列表：每台设备一行（名称、deviceId、会话数、最近一次会话时间与总结、未读红点与「N 条新回复」）；点击进入该设备的历史会话页。历史里不再信任的设备单独列在末尾（「仅历史」），只能查看；
     - 无信任设备时给出前往「附近传输」配对的按钮与引导。

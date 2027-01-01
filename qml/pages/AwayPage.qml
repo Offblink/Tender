@@ -529,7 +529,6 @@ Rectangle {
                     PageHeader {
                         width: parent.width
                         title: "离开一下"
-                        subtitle: "已信任设备之间聊天 · 信使可选（自动处理文件请求并回复）· 不跨互联网"
                         showBack: true
                         onBackClicked: page.handleBack()
                     }

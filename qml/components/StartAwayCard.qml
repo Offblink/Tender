@@ -30,7 +30,7 @@ Rectangle {
     }
     readonly property real naturalWidth: Math.max(272, Math.min(340,
         Math.max(awayTitle.implicitWidth, awaySubtitle.implicitWidth,
-                 awayRecentLabel.implicitWidth, 180) + 40))
+                 awayRecentLabel.implicitWidth, awayEmptyHint.implicitWidth, 180) + 40))
 
     function previewText(md) {
         if (!md || md.length === 0)
@@ -174,6 +174,18 @@ Rectangle {
                 App.settingsSection = "away"
                 App.openPage("settings")
             }
+        }
+
+        TenderText {
+            role: "caption"
+            id: awayEmptyHint
+            anchors.top: awaySubtitle.bottom
+            anchors.topMargin: 10
+            width: parent.width
+            visible: awayCard.recent.length === 0
+            elide: Text.ElideRight
+            text: "还没有对话 · 点击开始聊天"
+            color: Expressive.withAlpha(Expressive.content, 0.6)
         }
 
         TenderText {
