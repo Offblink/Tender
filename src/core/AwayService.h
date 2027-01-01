@@ -48,6 +48,10 @@ class AwayService : public QObject
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
     /// In-progress local streaming reply: sessionId/messageId/text/reasoning/actions/at.
     Q_PROPERTY(QVariantMap liveReply READ liveReply NOTIFY liveReplyChanged)
+    /// In-progress remote streaming reply (courier on the peer streaming
+    /// `chatDelta` frames): sessionId/messageId/peerDeviceId/peerName/text/
+    /// reasoning/actions/at. Empty map when idle.
+    Q_PROPERTY(QVariantMap remoteLiveReply READ remoteLiveReply NOTIFY remoteLiveReplyChanged)
     Q_PROPERTY(QVariantList exchanges READ exchanges NOTIFY exchangesChanged)
     /// External navigation request: { sessionId, peerDeviceId, serial }.
     /// AwayPage consumes and clears it to jump straight into a conversation.
@@ -98,6 +102,7 @@ public:
     QVariantList trustedPeers() const;
     QVariantList sessions() const;
     QVariantMap liveReply() const { return m_liveReply; }
+    QVariantMap remoteLiveReply() const { return m_remoteLiveReply; }
     QVariantList exchanges() const;
     QVariantMap openRequest() const { return m_openRequest; }
     QString lastSummary() const;
@@ -164,6 +169,7 @@ signals:
     void peersChanged();
     void sessionsChanged();
     void liveReplyChanged();
+    void remoteLiveReplyChanged();
     void exchangesChanged();
     void openRequestChanged();
     /// A brand-new chat message from the trusted peer was stored (GUI thread).
@@ -224,6 +230,7 @@ private:
     QString m_testStatus;
     QString m_activePeer;
     QVariantMap m_liveReply;
+    QVariantMap m_remoteLiveReply;
     bool m_hotspotActive = false;
     QString m_hotspotSsid;
     QVariantMap m_openRequest;

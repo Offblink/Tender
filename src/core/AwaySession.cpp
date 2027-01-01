@@ -138,6 +138,7 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
     m_socket = socket;
     m_requesterSide = requesterSide;
     m_peerTrusted = false;
+    m_peerChatStream = false;
     if (!m_socket) {
         if (error)
             *error = QStringLiteral("连接无效");
@@ -228,6 +229,11 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
     confirm.insert(QStringLiteral("sasOk"), true);
     confirm.insert(QStringLiteral("role"),
                    requesterSide ? QStringLiteral("requester") : QStringLiteral("executor"));
+    if (m_options.advertiseChatStream) {
+        QJsonArray caps;
+        caps.append(QStringLiteral("chatStream"));
+        confirm.insert(QStringLiteral("caps"), caps);
+    }
     const qint64 timeout = waitTimeout(NearbyProtocol::kSasTimeoutMs);
     if (timeout <= 0 || !sendJson(*m_io, *m_codec, confirm, timeout)) {
         if (error)
@@ -266,6 +272,14 @@ bool AwaySession::establish(QTcpSocket *socket, bool requesterSide, QString *err
             *error = QStringLiteral("对端确认失败");
         m_lastErrorCode = QStringLiteral("protocol_violation");
         return false;
+    }
+    m_peerChatStream = false;
+    const QJsonValue peerCaps = peerConfirm.value(QStringLiteral("caps"));
+    if (peerCaps.isArray()) {
+        for (const QJsonValue &cap : peerCaps.toArray()) {
+            if (cap.toString() == QLatin1String("chatStream"))
+                m_peerChatStream = true;
+        }
     }
     return true;
 }
@@ -1651,6 +1665,119 @@ QJsonArray encodeChatActions(const QVector<AwayProtocol::AwayAction> &actions, i
     }
     return array;
 }
+
+QJsonObject chatMessageBody(const AwayChatPacket &packet, bool includeMessageId)
+{
+    QJsonObject body;
+    body.insert(QStringLiteral("sessionId"), packet.sessionId);
+    if (!packet.sessionCreatedAt.isEmpty())
+        body.insert(QStringLiteral("sessionCreatedAt"), packet.sessionCreatedAt);
+    body.insert(QStringLiteral("via"),
+                packet.via.isEmpty() ? QStringLiteral("human") : packet.via);
+    if (includeMessageId)
+        body.insert(QStringLiteral("messageId"), packet.messageId);
+    body.insert(QStringLiteral("text"), packet.text);
+    if (!packet.reasoning.isEmpty())
+        body.insert(QStringLiteral("reasoning"), packet.reasoning.left(6000));
+    if (!packet.actions.isEmpty()) {
+        int firstAction = 0;
+        const QJsonArray encoded = encodeChatActions(packet.actions, firstAction);
+        if (!encoded.isEmpty())
+            body.insert(QStringLiteral("actions"), encoded);
+    }
+    return body;
+}
+
+/// Builds a chat/chatDelta envelope whose compact JSON fits the 64 KiB cap:
+/// drops the oldest tool cards, then shrinks/drops the reasoning, then shrinks
+/// the text. Returns false only when nothing reasonable fits.
+bool buildFittedChatEnvelope(AwayProtocol::MessageKind kind, const AwayChatPacket &packet,
+                             bool includeMessageId, const QString &exchangeId, qint64 seq,
+                             qint64 deadlineMs, const QString &msgId,
+                             AwayProtocol::Envelope *out)
+{
+    QJsonObject body = chatMessageBody(packet, includeMessageId);
+    int firstAction = 0;
+    auto make = [&]() {
+        return AwayProtocol::makeMessage(kind, exchangeId, seq, 1, body, deadlineMs, msgId);
+    };
+    AwayProtocol::Envelope envelope = make();
+    while (AwayProtocol::encodeEnvelope(envelope).isEmpty()) {
+        if (body.contains(QStringLiteral("actions"))) {
+            const int count = packet.actions.size();
+            const int shown = body.value(QStringLiteral("actions")).toArray().size();
+            firstAction = count - shown + 1;
+            if (firstAction < count)
+                body.insert(QStringLiteral("actions"),
+                            encodeChatActions(packet.actions, firstAction));
+            else
+                body.remove(QStringLiteral("actions"));
+            envelope = make();
+            continue;
+        }
+        if (body.contains(QStringLiteral("reasoning"))) {
+            const QString reasoning = body.value(QStringLiteral("reasoning")).toString();
+            if (reasoning.size() > 256)
+                body.insert(QStringLiteral("reasoning"),
+                            reasoning.left(reasoning.size() / 2) + QChar(0x2026));
+            else
+                body.remove(QStringLiteral("reasoning"));
+            envelope = make();
+            continue;
+        }
+        if (body.contains(QStringLiteral("text"))) {
+            const QString text = body.value(QStringLiteral("text")).toString();
+            if (text.size() > 64) {
+                body.insert(QStringLiteral("text"),
+                            text.left(text.size() * 3 / 4) + QChar(0x2026));
+                envelope = make();
+                continue;
+            }
+        }
+        break;
+    }
+    if (AwayProtocol::encodeEnvelope(envelope).isEmpty())
+        return false;
+    if (out)
+        *out = envelope;
+    return true;
+}
+
+AwayChatPacket chatPacketFromEnvelope(const AwayProtocol::Envelope &env, bool delta,
+                                      const QString &peerDeviceId, const QString &peerName)
+{
+    AwayChatPacket packet;
+    packet.sessionId = env.body.value(QStringLiteral("sessionId")).toString();
+    packet.messageId = delta ? env.body.value(QStringLiteral("messageId")).toString()
+                             : env.msgId;
+    packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
+    packet.via = env.body.value(QStringLiteral("via")).toString();
+    if (delta && packet.via.isEmpty())
+        packet.via = QStringLiteral("courier");
+    packet.text = env.body.value(QStringLiteral("text")).toString();
+    packet.reasoning = env.body.value(QStringLiteral("reasoning")).toString();
+    for (const QJsonValue &value : env.body.value(QStringLiteral("actions")).toArray()) {
+        const QJsonObject object = value.toObject();
+        AwayProtocol::AwayAction action;
+        action.op = object.value(QStringLiteral("op")).toString();
+        action.path = object.value(QStringLiteral("path")).toString();
+        action.backupPath = object.value(QStringLiteral("backupPath")).toString();
+        action.ok = object.value(QStringLiteral("ok")).toBool(true);
+        action.error = object.value(QStringLiteral("error")).toString();
+        action.extra.insert(QStringLiteral("callId"),
+                            object.value(QStringLiteral("callId")).toString());
+        action.extra.insert(QStringLiteral("argsText"),
+                            object.value(QStringLiteral("argsText")).toString());
+        action.extra.insert(QStringLiteral("resultText"),
+                            object.value(QStringLiteral("resultText")).toString());
+        action.extra.insert(QStringLiteral("elapsedMs"),
+                            object.value(QStringLiteral("elapsedMs")).toDouble());
+        packet.actions.append(action);
+    }
+    packet.peerDeviceId = peerDeviceId;
+    packet.peerName = peerName;
+    return packet;
+}
 } // namespace
 
 bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
@@ -1692,50 +1819,9 @@ bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
             sentOut->fileResults = m_fileResults;
         }
     }
-    QJsonObject body;
-    body.insert(QStringLiteral("sessionId"), packet.sessionId);
-    if (!packet.sessionCreatedAt.isEmpty())
-        body.insert(QStringLiteral("sessionCreatedAt"), packet.sessionCreatedAt);
-    body.insert(QStringLiteral("via"),
-                packet.via.isEmpty() ? QStringLiteral("human") : packet.via);
-    body.insert(QStringLiteral("text"), packet.text);
-    if (!packet.reasoning.isEmpty())
-        body.insert(QStringLiteral("reasoning"), packet.reasoning.left(6000));
-    int firstAction = 0;
-    if (!packet.actions.isEmpty())
-        body.insert(QStringLiteral("actions"), encodeChatActions(packet.actions, firstAction));
-    const qint64 seq = ++m_seq;
-    AwayProtocol::Envelope chatEnvelope = AwayProtocol::makeMessage(
-        AwayProtocol::MessageKind::Chat, m_exchangeId, seq, 1, body, m_deadlineMs, msgId);
-    // Envelopes are capped at 64 KiB: drop the oldest tool cards, then shrink
-    // or drop the chain-of-thought, until the encoded envelope fits.
-    while (AwayProtocol::encodeEnvelope(chatEnvelope).isEmpty()) {
-        if (body.contains(QStringLiteral("actions"))) {
-            const int count = packet.actions.size();
-            firstAction = count - body.value(QStringLiteral("actions")).toArray().size() + 1;
-            if (firstAction < count)
-                body.insert(QStringLiteral("actions"),
-                            encodeChatActions(packet.actions, firstAction));
-            else
-                body.remove(QStringLiteral("actions"));
-            chatEnvelope = AwayProtocol::makeMessage(AwayProtocol::MessageKind::Chat, m_exchangeId,
-                                                     seq, 1, body, m_deadlineMs, msgId);
-            continue;
-        }
-        if (body.contains(QStringLiteral("reasoning"))) {
-            const QString reasoning = body.value(QStringLiteral("reasoning")).toString();
-            if (reasoning.size() > 256)
-                body.insert(QStringLiteral("reasoning"),
-                            reasoning.left(reasoning.size() / 2) + QChar(0x2026));
-            else
-                body.remove(QStringLiteral("reasoning"));
-            chatEnvelope = AwayProtocol::makeMessage(AwayProtocol::MessageKind::Chat, m_exchangeId,
-                                                     seq, 1, body, m_deadlineMs, msgId);
-            continue;
-        }
-        break;
-    }
-    if (AwayProtocol::encodeEnvelope(chatEnvelope).isEmpty()) {
+    AwayProtocol::Envelope chatEnvelope;
+    if (!buildFittedChatEnvelope(AwayProtocol::MessageKind::Chat, packet, false, m_exchangeId,
+                                 ++m_seq, m_deadlineMs, msgId, &chatEnvelope)) {
         if (error)
             *error = QStringLiteral("消息过大");
         disconnectGracefully();
@@ -1771,7 +1857,148 @@ bool AwaySession::runChatSend(QTcpSocket *socket, const AwayChatPacket &packet,
             disconnectGracefully();
             return false;
         }
-        if (reply.kind() == AwayProtocol::MessageKind::Progress)
+        if (reply.kind() == AwayProtocol::MessageKind::Progress
+            || reply.kind() == AwayProtocol::MessageKind::ChatDelta)
+            continue;
+        if (reply.kind() == AwayProtocol::MessageKind::Cancel) {
+            if (error)
+                *error = QStringLiteral("对方取消");
+            disconnectGracefully();
+            return false;
+        }
+    }
+}
+
+bool AwaySession::runChatStreamSend(QTcpSocket *socket, const AwayChatStreamPuller &puller,
+                                    AwayChatPacket *sentOut, QString *error)
+{
+    if (sentOut)
+        *sentOut = AwayChatPacket();
+    QString err;
+    if (!establish(socket, true, &err)) {
+        if (error)
+            *error = err;
+        disconnectGracefully();
+        return false;
+    }
+    const QString exchangeId = AwayProtocol::generateId();
+    beginExchange(exchangeId, nowMs(), true);
+    if (!m_peerChatStream) {
+        if (error)
+            *error = QStringLiteral("对端不支持流式消息");
+        m_lastErrorCode = QStringLiteral("peer_no_stream");
+        disconnectGracefully();
+        return false;
+    }
+    AwayChatPacket finalPacket;
+    QStringList attachFiles;
+    while (true) {
+        AwayChatPacket snapshot;
+        QStringList unusedFiles;
+        const AwayChatStreamPull pull =
+            puller ? puller(60, &snapshot, &unusedFiles) : AwayChatStreamPull::Done;
+        if (pull == AwayChatStreamPull::Timeout)
+            continue;
+        if (pull == AwayChatStreamPull::Done) {
+            finalPacket = snapshot;
+            attachFiles = unusedFiles;
+            break;
+        }
+        if (snapshot.sessionId.isEmpty() || snapshot.messageId.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("流式快照缺少会话标识");
+            m_lastErrorCode = QStringLiteral("protocol_violation");
+            disconnectGracefully();
+            return false;
+        }
+        if (snapshot.via.isEmpty())
+            snapshot.via = QStringLiteral("courier");
+        if (snapshot.text.size() > 8000)
+            snapshot.text = snapshot.text.left(7999) + QChar(0x2026);
+        if (snapshot.reasoning.size() > 6000)
+            snapshot.reasoning = snapshot.reasoning.left(5999) + QChar(0x2026);
+        AwayProtocol::Envelope deltaEnvelope;
+        if (!buildFittedChatEnvelope(AwayProtocol::MessageKind::ChatDelta, snapshot, true,
+                                     m_exchangeId, ++m_seq, m_deadlineMs, QString(),
+                                     &deltaEnvelope)) {
+            if (error)
+                *error = QStringLiteral("流式消息过大");
+            m_lastErrorCode = QStringLiteral("message_too_large");
+            disconnectGracefully();
+            return false;
+        }
+        if (!sendEnvelopeChecked(deltaEnvelope, 10000, &err)) {
+            if (error)
+                *error = err;
+            disconnectGracefully();
+            return false;
+        }
+    }
+    const QString msgId =
+        finalPacket.messageId.isEmpty() ? AwayProtocol::generateId() : finalPacket.messageId;
+    if (sentOut) {
+        *sentOut = finalPacket;
+        sentOut->messageId = msgId;
+        sentOut->peerDeviceId = m_peerDeviceId;
+        sentOut->peerName = m_peerName;
+    }
+    if (!attachFiles.isEmpty()) {
+        QString filesError;
+        if (!sendFiles(attachFiles, nullptr, &filesError)) {
+            if (error)
+                *error = filesError.isEmpty() ? QStringLiteral("发送文件失败") : filesError;
+            if (sentOut) {
+                sentOut->transfers = m_transfers;
+                sentOut->fileResults = m_fileResults;
+            }
+            disconnectGracefully();
+            return false;
+        }
+        if (sentOut) {
+            sentOut->transfers = m_transfers;
+            sentOut->fileResults = m_fileResults;
+        }
+    }
+    AwayProtocol::Envelope chatEnvelope;
+    if (!buildFittedChatEnvelope(AwayProtocol::MessageKind::Chat, finalPacket, false,
+                                 m_exchangeId, ++m_seq, m_deadlineMs, msgId, &chatEnvelope)) {
+        if (error)
+            *error = QStringLiteral("消息过大");
+        disconnectGracefully();
+        return false;
+    }
+    if (!sendEnvelopeChecked(chatEnvelope, 30000, &err)) {
+        if (error)
+            *error = err;
+        disconnectGracefully();
+        return false;
+    }
+    emitState(QStringLiteral("waiting_result"));
+    while (true) {
+        AwayProtocol::Envelope reply;
+        QString recvError;
+        bool timedOut = false;
+        if (!receiveNextEnvelope(&reply, m_options.idleTimeoutMs, &recvError, &timedOut)) {
+            if (error)
+                *error = recvError.isEmpty() ? QStringLiteral("等待对方确认超时") : recvError;
+            disconnectGracefully();
+            return false;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Ack) {
+            disconnectGracefully();
+            return true;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Error) {
+            if (error) {
+                const QString message = reply.body.value(QStringLiteral("message")).toString();
+                *error = message.isEmpty() ? QStringLiteral("对端拒绝消息") : message;
+            }
+            m_lastErrorCode = reply.body.value(QStringLiteral("code")).toString();
+            disconnectGracefully();
+            return false;
+        }
+        if (reply.kind() == AwayProtocol::MessageKind::Progress
+            || reply.kind() == AwayProtocol::MessageKind::ChatDelta)
             continue;
         if (reply.kind() == AwayProtocol::MessageKind::Cancel) {
             if (error)
@@ -1819,34 +2046,15 @@ bool AwaySession::runExecutor(QTcpSocket *socket, const AwayRequestHandler &hand
             request = env;
             gotRequest = true;
             break;
+        case AwayProtocol::MessageKind::ChatDelta: {
+            AwayChatPacket delta = chatPacketFromEnvelope(env, true, m_peerDeviceId, m_peerName);
+            if (m_callbacks.onChatDelta)
+                m_callbacks.onChatDelta(delta);
+            break;
+        }
         case AwayProtocol::MessageKind::Chat: {
-            AwayChatPacket packet;
-            packet.sessionId = env.body.value(QStringLiteral("sessionId")).toString();
-            packet.messageId = env.msgId;
-            packet.sessionCreatedAt = env.body.value(QStringLiteral("sessionCreatedAt")).toString();
-            packet.via = env.body.value(QStringLiteral("via")).toString();
-            packet.text = env.body.value(QStringLiteral("text")).toString();
-            packet.reasoning = env.body.value(QStringLiteral("reasoning")).toString();
-            for (const QJsonValue &value : env.body.value(QStringLiteral("actions")).toArray()) {
-                const QJsonObject object = value.toObject();
-                AwayProtocol::AwayAction action;
-                action.op = object.value(QStringLiteral("op")).toString();
-                action.path = object.value(QStringLiteral("path")).toString();
-                action.backupPath = object.value(QStringLiteral("backupPath")).toString();
-                action.ok = object.value(QStringLiteral("ok")).toBool(true);
-                action.error = object.value(QStringLiteral("error")).toString();
-                action.extra.insert(QStringLiteral("callId"),
-                                    object.value(QStringLiteral("callId")).toString());
-                action.extra.insert(QStringLiteral("argsText"),
-                                    object.value(QStringLiteral("argsText")).toString());
-                action.extra.insert(QStringLiteral("resultText"),
-                                    object.value(QStringLiteral("resultText")).toString());
-                action.extra.insert(QStringLiteral("elapsedMs"),
-                                    object.value(QStringLiteral("elapsedMs")).toDouble());
-                packet.actions.append(action);
-            }
-            packet.peerDeviceId = m_peerDeviceId;
-            packet.peerName = m_peerName;
+            AwayChatPacket packet =
+                chatPacketFromEnvelope(env, false, m_peerDeviceId, m_peerName);
             packet.transfers = m_transfers;
             packet.fileResults = m_fileResults;
             QJsonObject ackBody;

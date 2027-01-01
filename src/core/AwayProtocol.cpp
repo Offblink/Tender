@@ -74,6 +74,7 @@ QString messageKindName(MessageKind kind)
     case MessageKind::Result: return QStringLiteral("result");
     case MessageKind::Error: return QStringLiteral("error");
     case MessageKind::Chat: return QStringLiteral("chat");
+    case MessageKind::ChatDelta: return QStringLiteral("chatDelta");
     case MessageKind::Offer: return QStringLiteral("offer");
     case MessageKind::Accept: return QStringLiteral("accept");
     case MessageKind::Reject: return QStringLiteral("reject");
@@ -100,6 +101,8 @@ MessageKind parseMessageKind(const QString &name)
         return MessageKind::Error;
     if (name == QLatin1String("chat"))
         return MessageKind::Chat;
+    if (name == QLatin1String("chatDelta"))
+        return MessageKind::ChatDelta;
     if (name == QLatin1String("offer"))
         return MessageKind::Offer;
     if (name == QLatin1String("accept"))
@@ -351,6 +354,58 @@ bool validateEnvelope(const QJsonObject &object, Envelope *out, QString *error)
             && !env.body.value(QStringLiteral("actions")).isArray()) {
             if (error)
                 *error = QStringLiteral("chat.body.actions 必须是数组");
+            return false;
+        }
+    } else if (kind == MessageKind::ChatDelta) {
+        if (env.replyExpected || env.final) {
+            if (error)
+                *error = QStringLiteral("chatDelta 必须 replyExpected=false, final=false");
+            return false;
+        }
+        const QJsonValue sessionId = env.body.value(QStringLiteral("sessionId"));
+        if (!sessionId.isString() || !isValidId(sessionId.toString())) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.sessionId 必须是 16 位十六进制");
+            return false;
+        }
+        const QJsonValue messageId = env.body.value(QStringLiteral("messageId"));
+        if (!messageId.isString() || !isValidId(messageId.toString())) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.messageId 必须是 16 位十六进制");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("via"))) {
+            const QJsonValue via = env.body.value(QStringLiteral("via"));
+            if (!via.isString()
+                || (via.toString() != QLatin1String("human")
+                    && via.toString() != QLatin1String("courier"))) {
+                if (error)
+                    *error = QStringLiteral("chatDelta.body.via 必须是 human 或 courier");
+                return false;
+            }
+        }
+        if (env.body.contains(QStringLiteral("text"))
+            && !env.body.value(QStringLiteral("text")).isString()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.text 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("sessionCreatedAt"))
+            && !env.body.value(QStringLiteral("sessionCreatedAt")).isString()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.sessionCreatedAt 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("reasoning"))
+            && !env.body.value(QStringLiteral("reasoning")).isString()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.reasoning 必须是字符串");
+            return false;
+        }
+        if (env.body.contains(QStringLiteral("actions"))
+            && !env.body.value(QStringLiteral("actions")).isArray()) {
+            if (error)
+                *error = QStringLiteral("chatDelta.body.actions 必须是数组");
             return false;
         }
     } else if (env.final) {

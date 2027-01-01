@@ -14,9 +14,169 @@ Rectangle {
     property string selectedSessionId: ""
     property string requestDraft: ""
     readonly property var liveReply: Away.liveReply || ({})
+    readonly property var remoteLive: Away.remoteLiveReply || ({})
 
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
+
+    // Streaming "generating…" bubble shared by the local courier (right, mine)
+    // and the peer's courier streaming chatDelta frames (left, not mine).
+    component LiveBubble: Rectangle {
+        id: liveRoot
+        property var live: ({})
+        property bool mine: true
+        property var host: null
+        readonly property string entryText: live && live.text ? live.text : ""
+        readonly property string reasoningText: live && live.reasoning ? live.reasoning : ""
+        readonly property var actionItems: live && live.actions && live.actions.length > 0
+                                           ? live.actions : []
+        width: Math.min(parent.width * 0.78, 760)
+        height: liveCol.implicitHeight + 20
+        radius: Expressive.shapeLg
+        color: mine ? Expressive.primaryContainer : Expressive.surfaceContainerHighLight
+        border.width: 1
+        border.color: mine ? Expressive.withAlpha(App.accentColor, 0.35)
+                           : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+        Column {
+            id: liveCol
+            x: 12
+            y: 10
+            width: parent.width - 24
+            spacing: 4
+
+            Row {
+                spacing: 6
+                TenderText {
+                    role: "caption"
+                    text: liveRoot.host
+                          ? liveRoot.host.senderLabelFrom(liveRoot.mine ? "me" : "peer", "courier")
+                          : ""
+                    color: liveRoot.mine ? Expressive.primaryLight : Expressive.contentLight
+                    font.weight: 600
+                }
+                TenderText {
+                    role: "caption"
+                    text: liveRoot.host
+                          ? liveRoot.host.formatDateTime(liveRoot.live ? liveRoot.live.at : "")
+                          : ""
+                    color: Expressive.contentVariantLight
+                }
+                TenderText {
+                    role: "caption"
+                    text: "生成中…"
+                    color: liveRoot.mine ? Expressive.primaryLight : Expressive.contentVariantLight
+                }
+            }
+
+            Text {
+                visible: liveRoot.reasoningText.length > 0
+                width: parent.width
+                wrapMode: Text.Wrap
+                maximumLineCount: 8
+                elide: Text.ElideRight
+                textFormat: Text.RichText
+                text: liveRoot.host ? liveRoot.host.renderedMarkdown(liveRoot.reasoningText) : ""
+                color: Expressive.contentVariantLight
+                font.pixelSize: Expressive.type.caption.size
+                onLinkActivated: (link) => {
+                    if (liveRoot.host)
+                        liveRoot.host.openMarkdownLink(link)
+                }
+            }
+
+            Repeater {
+                model: liveRoot.actionItems
+                delegate: Rectangle {
+                    id: liveCard
+                    readonly property string argsText: modelData.argsText
+                        ? modelData.argsText : (modelData.path || "")
+                    readonly property string resultText: modelData.resultText
+                        ? modelData.resultText
+                        : (modelData.ok ? "" : (modelData.error || "操作失败"))
+                    width: liveCol.width
+                    height: liveActionCol.implicitHeight + 12
+                    radius: Expressive.shapeMd
+                    color: Expressive.withAlpha(Expressive.content, 0.05)
+
+                    Column {
+                        id: liveActionCol
+                        x: 8
+                        y: 6
+                        width: parent.width - 16
+                        spacing: 2
+
+                        Row {
+                            spacing: 6
+                            TenderText {
+                                role: "caption"
+                                text: modelData.ok ? "✓" : "✗"
+                                color: modelData.ok ? Expressive.primaryLight
+                                                    : Expressive.error
+                            }
+                            TenderText {
+                                role: "caption"
+                                text: liveRoot.host ? liveRoot.host.toolLabel(modelData.op)
+                                                    : modelData.op
+                                color: Expressive.contentLight
+                                font.weight: 600
+                            }
+                            TenderText {
+                                role: "caption"
+                                visible: modelData.op && modelData.op.length > 0
+                                text: modelData.op
+                                color: Expressive.withAlpha(Expressive.content, 0.45)
+                            }
+                        }
+                        Text {
+                            visible: liveCard.argsText.length > 0
+                            width: parent.width
+                            wrapMode: Text.WrapAnywhere
+                            maximumLineCount: 1
+                            elide: Text.ElideMiddle
+                            text: liveCard.argsText
+                            color: Expressive.contentVariantLight
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                        Text {
+                            visible: liveCard.resultText.length > 0
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                            text: liveCard.resultText
+                            color: modelData.ok ? Expressive.contentLight
+                                                : Expressive.error
+                            font.pixelSize: Expressive.type.caption.size
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: liveRoot.entryText.length === 0
+                text: "正在生成…"
+                color: Expressive.contentVariantLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+            }
+
+            Text {
+                visible: liveRoot.entryText.length > 0
+                width: parent.width
+                wrapMode: Text.Wrap
+                textFormat: Text.RichText
+                text: liveRoot.host ? liveRoot.host.renderedMarkdown(liveRoot.entryText) : ""
+                color: Expressive.contentLight
+                font.family: Expressive.fontFamily
+                font.pixelSize: Expressive.type.bodyMedium.size
+                onLinkActivated: (link) => {
+                    if (liveRoot.host)
+                        liveRoot.host.openMarkdownLink(link)
+                }
+            }
+        }
+    }
 
     onVisibleChanged: syncViewingSession()
     onViewChanged: syncViewingSession()
@@ -1447,7 +1607,26 @@ Rectangle {
                         }
                     }
 
-                    // Live streaming reply (local only; replaced by the stored bubble when done)
+                    // Remote courier streaming reply (peer's chatDelta frames;
+                    // replaced by the stored peer message when the final chat lands)
+                    Item {
+                        id: remoteLiveItem
+                        readonly property bool active: !!page.remoteLive.sessionId
+                                                       && page.remoteLive.sessionId === page.selectedSessionId
+                        visible: active
+                        width: detailCol.width
+                        height: active ? remoteLiveBox.height : 0
+
+                        LiveBubble {
+                            id: remoteLiveBox
+                            x: 0
+                            live: page.remoteLive
+                            mine: false
+                            host: page
+                        }
+                    }
+
+                    // Local courier streaming reply (replaced by the stored bubble when done)
                     Item {
                         id: liveBubbleItem
                         readonly property bool active: !!page.liveReply.sessionId
@@ -1456,148 +1635,12 @@ Rectangle {
                         width: detailCol.width
                         height: active ? liveBubble.height : 0
 
-                        Rectangle {
+                        LiveBubble {
                             id: liveBubble
                             x: parent.width - width
-                            width: Math.min(parent.width * 0.78, 760)
-                            height: liveCol.implicitHeight + 20
-                            radius: Expressive.shapeLg
-                            color: Expressive.primaryContainer
-                            border.width: 1
-                            border.color: Expressive.withAlpha(App.accentColor, 0.35)
-
-                            Column {
-                                id: liveCol
-                                x: 12
-                                y: 10
-                                width: parent.width - 24
-                                spacing: 4
-
-                                Row {
-                                    spacing: 6
-                                    TenderText {
-                                        role: "caption"
-                                        text: "我·信使"
-                                        color: Expressive.primaryLight
-                                        font.weight: 600
-                                    }
-                                    TenderText {
-                                        role: "caption"
-                                        text: page.formatDateTime(page.liveReply.at)
-                                        color: Expressive.contentVariantLight
-                                    }
-                                    TenderText {
-                                        role: "caption"
-                                        text: "生成中…"
-                                        color: Expressive.primaryLight
-                                    }
-                                }
-
-                                Text {
-                                    visible: !!page.liveReply.reasoning
-                                             && page.liveReply.reasoning.length > 0
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 8
-                                    elide: Text.ElideRight
-                                    textFormat: Text.RichText
-                                    text: page.renderedMarkdown(page.liveReply.reasoning || "")
-                                    color: Expressive.contentVariantLight
-                                    font.pixelSize: Expressive.type.caption.size
-                                    onLinkActivated: (link) => page.openMarkdownLink(link)
-                                }
-
-                                Repeater {
-                                    model: page.liveReply.actions
-                                           && page.liveReply.actions.length > 0
-                                           ? page.liveReply.actions : []
-                                    delegate: Rectangle {
-                                        id: liveCard
-                                        readonly property string argsText: modelData.argsText
-                                            ? modelData.argsText : (modelData.path || "")
-                                        readonly property string resultText: modelData.resultText
-                                            ? modelData.resultText
-                                            : (modelData.ok ? "" : (modelData.error || "操作失败"))
-                                        width: liveCol.width
-                                        height: liveActionCol.implicitHeight + 12
-                                        radius: Expressive.shapeMd
-                                        color: Expressive.withAlpha(Expressive.content, 0.05)
-
-                                        Column {
-                                            id: liveActionCol
-                                            x: 8
-                                            y: 6
-                                            width: parent.width - 16
-                                            spacing: 2
-
-                                            Row {
-                                                spacing: 6
-                                                TenderText {
-                                                    role: "caption"
-                                                    text: modelData.ok ? "✓" : "✗"
-                                                    color: modelData.ok ? Expressive.primaryLight
-                                                                        : Expressive.error
-                                                }
-                                                TenderText {
-                                                    role: "caption"
-                                                    text: page.toolLabel(modelData.op)
-                                                    color: Expressive.contentLight
-                                                    font.weight: 600
-                                                }
-                                                TenderText {
-                                                    role: "caption"
-                                                    visible: modelData.op && modelData.op.length > 0
-                                                    text: modelData.op
-                                                    color: Expressive.withAlpha(Expressive.content, 0.45)
-                                                }
-                                            }
-                                            Text {
-                                                visible: liveCard.argsText.length > 0
-                                                width: parent.width
-                                                wrapMode: Text.WrapAnywhere
-                                                maximumLineCount: 1
-                                                elide: Text.ElideMiddle
-                                                text: liveCard.argsText
-                                                color: Expressive.contentVariantLight
-                                                font.pixelSize: Expressive.type.caption.size
-                                            }
-                                            Text {
-                                                visible: liveCard.resultText.length > 0
-                                                width: parent.width
-                                                wrapMode: Text.Wrap
-                                                maximumLineCount: 3
-                                                elide: Text.ElideRight
-                                                text: liveCard.resultText
-                                                color: modelData.ok ? Expressive.contentLight
-                                                                    : Expressive.error
-                                                font.pixelSize: Expressive.type.caption.size
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    visible: !page.liveReply.text
-                                             || page.liveReply.text.length === 0
-                                    text: "正在生成…"
-                                    color: Expressive.contentVariantLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
-                                }
-
-                                Text {
-                                    visible: !!page.liveReply.text
-                                             && page.liveReply.text.length > 0
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    textFormat: Text.RichText
-                                    text: page.renderedMarkdown(page.liveReply.text || "")
-                                    color: Expressive.contentLight
-                                    font.family: Expressive.fontFamily
-                                    font.pixelSize: Expressive.type.bodyMedium.size
-                                    onLinkActivated: (link) => page.openMarkdownLink(link)
-                                }
-                            }
+                            live: page.liveReply
+                            mine: true
+                            host: page
                         }
                     }
                 }

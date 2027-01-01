@@ -46,6 +46,7 @@ enum class MessageKind {
     Result,
     Error,
     Chat,
+    ChatDelta,
     Offer,
     Accept,
     Reject,

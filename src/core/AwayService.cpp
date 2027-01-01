@@ -187,20 +187,27 @@ QVector<NearbyWifiNetwork> scanAwayHotspotNetworks(qint64 deadlineMs,
     return out;
 }
 
-/// Delivers one chat message (optionally with attached files) to a trusted
-/// peer: LAN UDP discovery first, then Tender-* hotspot fallback. Blocking;
-/// run from the chat worker thread. Returns true once the peer ACKed.
-bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
-                       const QString &sessionId, const QString &sessionCreatedAt,
-                       const QString &messageId, const QString &via, const QString &text,
-                       const QString &reasoning,
-                       const QVector<AwayProtocol::AwayAction> &actions,
-                       const QStringList &attachFiles, const std::atomic<bool> *cancel,
-                       QVector<AwayProtocol::AwayTransfer> *transfersOut, QString *error)
+QString resolveAwayReceiveDir()
 {
-    NearbyStore nearby(configDir);
-    QString warning;
-    nearby.load(&warning);
+    const QString configuredRecv =
+        QSettings(Settings::configFile(), QSettings::IniFormat)
+            .value(QStringLiteral("away.receiveDir"))
+            .toString()
+            .trimmed();
+    const QString recvDir =
+        configuredRecv.isEmpty() ? AwayService::defaultReceiveDir() : configuredRecv;
+    QDir().mkpath(recvDir);
+    return recvDir;
+}
+
+/// Reaches a trusted peer: LAN UDP discovery first, then Tender-* hotspot
+/// fallback. `attempt(host, port, err)` does the actual handshake/send; the
+/// first successful attempt wins. A failed LAN attempt does not fall through
+/// to the hotspot scan (matches the original delivery behaviour).
+bool withPeerTransport(NearbyStore &nearby, const QString &peerDeviceId,
+                       const std::atomic<bool> *cancel, QString *error,
+                       const std::function<bool(const QString &, quint16, QString *)> &attempt)
+{
     bool trusted = false;
     for (const NearbyPeer &peer : nearby.trustedPeers()) {
         if (peer.deviceId == peerDeviceId) {
@@ -213,64 +220,21 @@ bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
             *error = QStringLiteral("目标设备不在信任列表中");
         return false;
     }
-    const QString configuredRecv =
-        QSettings(Settings::configFile(), QSettings::IniFormat)
-            .value(QStringLiteral("away.receiveDir"))
-            .toString()
-            .trimmed();
-    const QString recvDir =
-        configuredRecv.isEmpty() ? AwayService::defaultReceiveDir() : configuredRecv;
-    QDir().mkpath(recvDir);
-
-    AwayChatPacket packet;
-    packet.sessionId = sessionId;
-    packet.messageId = messageId;
-    packet.sessionCreatedAt = sessionCreatedAt;
-    packet.via = via;
-    packet.text = text;
-    packet.reasoning = reasoning;
-    packet.actions = actions;
-
-    QString lastError;
-    auto attempt = [&](const QString &host, quint16 port, AwayChatPacket *sent) -> bool {
-        QTcpSocket socket;
-        socket.setProxy(QNetworkProxy::NoProxy);
-        socket.connectToHost(host, port);
-        if (!socket.waitForConnected(8000)) {
-            lastError = QStringLiteral("连接对端失败：%1").arg(socket.errorString());
-            return false;
-        }
-        AwaySessionOptions options;
-        options.receiveDir = recvDir;
-        options.autoAcceptFiles = true;
-        options.connectTimeoutMs = 8000;
-        options.idleTimeoutMs = 30000;
-        options.cancel = const_cast<std::atomic<bool> *>(cancel);
-        options.expectedPeerDeviceId = peerDeviceId;
-        AwaySession session(nearby, options);
-        QString err;
-        const bool ok = session.runChatSend(&socket, packet, attachFiles, sent, &err);
-        if (!ok)
-            lastError = err.isEmpty() ? QStringLiteral("发送失败") : err;
-        return ok;
-    };
 
     const QVector<AwayDiscoveredPeer> peers = AwayDiscovery::findPeers(
         nearby.deviceId(), 1500, 2, cancel, AwayProtocol::kUdpPort, true);
     for (const AwayDiscoveredPeer &candidate : peers) {
         if (candidate.deviceId != peerDeviceId)
             continue;
-        AwayChatPacket sent;
-        if (attempt(candidate.host, candidate.tcpPort, &sent)) {
-            if (transfersOut)
-                *transfersOut = sent.transfers;
+        QString attemptError;
+        if (attempt(candidate.host, candidate.tcpPort, &attemptError))
             return true;
-        }
         if (error)
-            *error = lastError;
+            *error = attemptError;
         return false;
     }
 
+    QString lastError;
     const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 8000;
     const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
     bool wifiSwitched = false;
@@ -303,12 +267,10 @@ bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
         wifiSwitched = true;
         const QString host =
             join.gateway.isEmpty() ? QStringLiteral("192.168.137.1") : join.gateway;
-        AwayChatPacket sent;
-        if (attempt(host, AwayProtocol::kTcpPort, &sent)) {
-            if (transfersOut)
-                *transfersOut = sent.transfers;
+        QString attemptError;
+        if (attempt(host, AwayProtocol::kTcpPort, &attemptError))
             return true;
-        }
+        lastError = attemptError;
         break;
     }
     if (error) {
@@ -317,6 +279,167 @@ bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
                      : lastError;
     }
     return false;
+}
+
+/// Delivers one chat message (optionally with attached files) to a trusted
+/// peer: LAN UDP discovery first, then Tender-* hotspot fallback. Blocking;
+/// run from the chat worker thread. Returns true once the peer ACKed.
+bool deliverChatPacket(const QString &configDir, const QString &peerDeviceId,
+                       const QString &sessionId, const QString &sessionCreatedAt,
+                       const QString &messageId, const QString &via, const QString &text,
+                       const QString &reasoning,
+                       const QVector<AwayProtocol::AwayAction> &actions,
+                       const QStringList &attachFiles, const std::atomic<bool> *cancel,
+                       QVector<AwayProtocol::AwayTransfer> *transfersOut, QString *error)
+{
+    NearbyStore nearby(configDir);
+    QString warning;
+    nearby.load(&warning);
+    const QString recvDir = resolveAwayReceiveDir();
+
+    AwayChatPacket packet;
+    packet.sessionId = sessionId;
+    packet.messageId = messageId;
+    packet.sessionCreatedAt = sessionCreatedAt;
+    packet.via = via;
+    packet.text = text;
+    packet.reasoning = reasoning;
+    packet.actions = actions;
+
+    QVector<AwayProtocol::AwayTransfer> transfers;
+    const bool ok = withPeerTransport(
+        nearby, peerDeviceId, cancel, error,
+        [&](const QString &host, quint16 port, QString *attemptError) -> bool {
+            QTcpSocket socket;
+            socket.setProxy(QNetworkProxy::NoProxy);
+            socket.connectToHost(host, port);
+            if (!socket.waitForConnected(8000)) {
+                const QString message =
+                    QStringLiteral("连接对端失败：%1").arg(socket.errorString());
+                if (attemptError)
+                    *attemptError = message;
+                return false;
+            }
+            AwaySessionOptions options;
+            options.receiveDir = recvDir;
+            options.autoAcceptFiles = true;
+            options.connectTimeoutMs = 8000;
+            options.idleTimeoutMs = 30000;
+            options.cancel = const_cast<std::atomic<bool> *>(cancel);
+            options.expectedPeerDeviceId = peerDeviceId;
+            AwaySession session(nearby, options);
+            QString err;
+            AwayChatPacket sent;
+            const bool sentOk = session.runChatSend(&socket, packet, attachFiles, &sent, &err);
+            if (!sentOk) {
+                if (attemptError)
+                    *attemptError = err.isEmpty() ? QStringLiteral("发送失败") : err;
+                return false;
+            }
+            transfers = sent.transfers;
+            return true;
+        });
+    if (ok && transfersOut)
+        *transfersOut = transfers;
+    return ok;
+}
+
+/// Shared state between the courier worker (producing snapshots) and the
+/// streaming thread (pushing `chatDelta` frames to the peer).
+struct ChatStreamShared {
+    std::mutex mutex;
+    std::condition_variable cv;
+    AwayChatPacket latest;
+    quint64 version = 0;
+    bool finished = false;
+    AwayChatPacket finalPacket;
+    QStringList attachFiles;
+};
+
+struct ChatStreamResult {
+    bool delivered = false;
+    bool unsupported = false;
+    QString error;
+    QVector<AwayProtocol::AwayTransfer> transfers;
+};
+
+/// Streams one courier reply over a single long-lived chat connection:
+/// `chatDelta` snapshots as they are produced, then the final `chat` envelope
+/// with the peer's ACK. Blocking; runs on its own thread so the courier worker
+/// keeps generating. Any failure leaves final delivery to the caller's
+/// reliable deliverOutgoingMessage fallback.
+ChatStreamResult deliverChatStream(const QString &configDir, const QString &peerDeviceId,
+                                   const std::shared_ptr<ChatStreamShared> &state,
+                                   const std::atomic<bool> *cancel)
+{
+    ChatStreamResult result;
+    NearbyStore nearby(configDir);
+    QString warning;
+    nearby.load(&warning);
+    const QString recvDir = resolveAwayReceiveDir();
+    const bool ok = withPeerTransport(
+        nearby, peerDeviceId, cancel, &result.error,
+        [&](const QString &host, quint16 port, QString *attemptError) -> bool {
+            QTcpSocket socket;
+            socket.setProxy(QNetworkProxy::NoProxy);
+            socket.connectToHost(host, port);
+            if (!socket.waitForConnected(8000)) {
+                const QString message =
+                    QStringLiteral("连接对端失败：%1").arg(socket.errorString());
+                if (attemptError)
+                    *attemptError = message;
+                result.error = message;
+                return false;
+            }
+            AwaySessionOptions options;
+            options.receiveDir = recvDir;
+            options.autoAcceptFiles = true;
+            options.connectTimeoutMs = 8000;
+            options.idleTimeoutMs = 30000;
+            options.cancel = const_cast<std::atomic<bool> *>(cancel);
+            options.expectedPeerDeviceId = peerDeviceId;
+            AwaySession session(nearby, options);
+            quint64 seenVersion = 0;
+            const AwayChatStreamPuller puller =
+                [state, &seenVersion](int waitMs, AwayChatPacket *out,
+                                      QStringList *attachFilesOut) -> AwayChatStreamPull {
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->cv.wait_for(lock, std::chrono::milliseconds(waitMs), [&]() {
+                    return state->finished || state->version != seenVersion;
+                });
+                if (state->version != seenVersion) {
+                    seenVersion = state->version;
+                    if (out)
+                        *out = state->latest;
+                    return AwayChatStreamPull::Delta;
+                }
+                if (state->finished) {
+                    if (out)
+                        *out = state->finalPacket;
+                    if (attachFilesOut)
+                        *attachFilesOut = state->attachFiles;
+                    return AwayChatStreamPull::Done;
+                }
+                return AwayChatStreamPull::Timeout;
+            };
+            AwayChatPacket sent;
+            QString err;
+            const bool delivered = session.runChatStreamSend(&socket, puller, &sent, &err);
+            if (!delivered) {
+                result.error = err.isEmpty() ? QStringLiteral("流式发送失败") : err;
+                if (attemptError)
+                    *attemptError = result.error;
+                if (session.lastErrorCode() == QLatin1String("peer_no_stream"))
+                    result.unsupported = true;
+                return false;
+            }
+            result.delivered = true;
+            result.transfers = sent.transfers;
+            return true;
+        });
+    if (!ok && result.error.isEmpty())
+        result.error = QStringLiteral("流式发送失败");
+    return result;
 }
 
 bool writeJsonOut(const QString &path, const QJsonObject &object, QString *error)
@@ -1843,9 +1966,31 @@ void AwayService::runCourierTask(const CourierTask &task)
 
     const QString now = isoNowUtc();
     const QString replyId = AwayProtocol::generateId();
-    // Local streaming: publish a live bubble while the model streams. This is
-    // UI-only (no wire change); the final message is stored and delivered as
-    // before once the tool loop finishes.
+    // Peer streaming: publish a snapshot state for the streaming thread that
+    // opens a chatStream connection to the peer and pushes `chatDelta` frames
+    // while the model generates; the same connection then carries the final
+    // `chat` envelope (ACKed) and replaces the peer's live bubble. Any stream
+    // failure falls back to the existing reliable deliverOutgoingMessage path.
+    std::shared_ptr<ChatStreamShared> streamState = std::make_shared<ChatStreamShared>();
+    streamState->latest.sessionId = task.sessionId;
+    streamState->latest.messageId = replyId;
+    streamState->latest.sessionCreatedAt = snapshot.createdAt;
+    streamState->latest.via = QStringLiteral("courier");
+    ChatStreamResult streamResult;
+    std::thread streamThread;
+    if (!config.transport) {
+        streamThread = std::thread([configDir, peerDeviceId = snapshot.peerDeviceId, streamState,
+                                    &streamResult, this]() {
+            streamResult = deliverChatStream(configDir, peerDeviceId, streamState, &m_chatStop);
+        });
+    }
+    auto finishStream = [&streamThread]() {
+        if (streamThread.joinable())
+            streamThread.join();
+    };
+    ScopeExit streamJoinGuard{finishStream};
+
+    // Local streaming: publish a live bubble while the model streams.
     QMetaObject::invokeMethod(
         this,
         [this, sessionId = task.sessionId, replyId, now]() {
@@ -1859,7 +2004,15 @@ void AwayService::runCourierTask(const CourierTask &task)
             emit liveReplyChanged();
         },
         Qt::QueuedConnection);
-    config.onStream = [this, replyId](const AwayStreamSnapshot &snapshot) {
+    config.onStream = [this, replyId, streamState](const AwayStreamSnapshot &snapshot) {
+        {
+            std::lock_guard<std::mutex> lock(streamState->mutex);
+            streamState->latest.text = snapshot.content;
+            streamState->latest.reasoning = snapshot.reasoning;
+            streamState->latest.actions = snapshot.actions;
+            ++streamState->version;
+        }
+        streamState->cv.notify_all();
         QVariantList actionList;
         actionList.reserve(snapshot.actions.size());
         for (const AwayProtocol::AwayAction &action : snapshot.actions)
@@ -1896,6 +2049,25 @@ void AwayService::runCourierTask(const CourierTask &task)
     }
     if (replyText.size() > 8000)
         replyText = replyText.left(7999) + QChar(0x2026);
+    const QVector<AwayProtocol::AwayAction> finalActions =
+        reply.actions.size() > 200 ? reply.actions.mid(reply.actions.size() - 200)
+                                   : reply.actions;
+    const QString finalReasoning = reply.reasoning.trimmed().left(8000);
+    {
+        std::lock_guard<std::mutex> lock(streamState->mutex);
+        streamState->finalPacket.sessionId = task.sessionId;
+        streamState->finalPacket.messageId = replyId;
+        streamState->finalPacket.sessionCreatedAt = snapshot.createdAt;
+        streamState->finalPacket.via = QStringLiteral("courier");
+        streamState->finalPacket.text = replyText;
+        streamState->finalPacket.reasoning = finalReasoning;
+        streamState->finalPacket.actions = finalActions;
+        streamState->attachFiles = queuedFiles;
+        streamState->finished = true;
+    }
+    streamState->cv.notify_all();
+    finishStream();
+    const bool streamDelivered = streamResult.delivered;
 
     {
         QMutexLocker lock(&awayFileMutex());
@@ -1911,15 +2083,15 @@ void AwayService::runCourierTask(const CourierTask &task)
         message.via = QStringLiteral("courier");
         message.text = replyText;
         message.at = now;
-        message.status = QStringLiteral("sending");
+        message.status =
+            streamDelivered ? QStringLiteral("delivered") : QStringLiteral("sending");
         message.unread = false;
-        message.actions = reply.actions.size() > 200
-                              ? reply.actions.mid(reply.actions.size() - 200)
-                              : reply.actions;
-        const QString reasoning = reply.reasoning.trimmed().left(8000);
-        if (!reasoning.isEmpty())
-            message.extra.insert(QStringLiteral("reasoning"), reasoning);
-        if (!queuedFiles.isEmpty()) {
+        message.actions = finalActions;
+        if (!finalReasoning.isEmpty())
+            message.extra.insert(QStringLiteral("reasoning"), finalReasoning);
+        if (streamDelivered) {
+            message.transfers = streamResult.transfers;
+        } else if (!queuedFiles.isEmpty()) {
             QJsonArray files;
             for (const QString &path : queuedFiles)
                 files.append(path);
@@ -1930,7 +2102,8 @@ void AwayService::runCourierTask(const CourierTask &task)
         store.save();
     }
     emitChatUpdated();
-    deliverOutgoingMessage(task.sessionId, replyId);
+    if (!streamDelivered)
+        deliverOutgoingMessage(task.sessionId, replyId);
 }
 
 void AwayService::listenWorker()
@@ -2216,6 +2389,32 @@ void AwayService::listenWorker()
                 },
                 Qt::QueuedConnection);
         };
+        QString streamMessageId;
+        callbacks.onChatDelta = [this, &streamMessageId](const AwayChatPacket &delta) {
+            streamMessageId = delta.messageId;
+            QVariantList actionList;
+            actionList.reserve(delta.actions.size());
+            for (const AwayProtocol::AwayAction &action : delta.actions)
+                actionList.push_back(actionToVariantMap(action));
+            const QString at = isoNowUtc();
+            QMetaObject::invokeMethod(
+                this,
+                [this, sessionId = delta.sessionId, messageId = delta.messageId,
+                 peerDeviceId = delta.peerDeviceId, peerName = delta.peerName, text = delta.text,
+                 reasoning = delta.reasoning, actionList, at]() {
+                    m_remoteLiveReply.clear();
+                    m_remoteLiveReply.insert(QStringLiteral("sessionId"), sessionId);
+                    m_remoteLiveReply.insert(QStringLiteral("messageId"), messageId);
+                    m_remoteLiveReply.insert(QStringLiteral("peerDeviceId"), peerDeviceId);
+                    m_remoteLiveReply.insert(QStringLiteral("peerName"), peerName);
+                    m_remoteLiveReply.insert(QStringLiteral("text"), text);
+                    m_remoteLiveReply.insert(QStringLiteral("reasoning"), reasoning);
+                    m_remoteLiveReply.insert(QStringLiteral("actions"), actionList);
+                    m_remoteLiveReply.insert(QStringLiteral("at"), at);
+                    emit remoteLiveReplyChanged();
+                },
+                Qt::QueuedConnection);
+        };
         AwaySession session(nearby, options, callbacks);
         sessionPtr = &session;
         AwayListenOutcome outcome;
@@ -2224,6 +2423,18 @@ void AwayService::listenWorker()
             socket, makeAgentHandler(agentConfig, configDir), &outcome);
         sessionPtr = nullptr;
         delete socket;
+        if (!streamMessageId.isEmpty()) {
+            QMetaObject::invokeMethod(
+                this,
+                [this, messageId = streamMessageId]() {
+                    if (m_remoteLiveReply.value(QStringLiteral("messageId")).toString()
+                        != messageId)
+                        return;
+                    m_remoteLiveReply.clear();
+                    emit remoteLiveReplyChanged();
+                },
+                Qt::QueuedConnection);
+        }
         if (outcome.chatReceived) {
             const AwayChatPacket packet = outcome.chat;
             bool isNew = false;

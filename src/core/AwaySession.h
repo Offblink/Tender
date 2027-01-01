@@ -37,6 +37,9 @@ struct AwaySessionOptions {
     AwayProtocol::PeerRateLimiter *rateLimiter = nullptr;
     /// Test hook: abort the connection abruptly after N DATA bytes once.
     quint64 failAfterBytes = 0;
+    /// Advertise the `chatStream` capability in the encrypted `confirm` frame
+    /// (tests set false to simulate an older peer).
+    bool advertiseChatStream = true;
 };
 
 struct AwayTransferProgress {
@@ -105,7 +108,22 @@ struct AwaySessionCallbacks {
     std::function<void(const QString &peerDeviceId, const QString &peerName,
                        const QString &errorCode, const QString &errorMessage)>
         onRejected;
+    /// Streaming chat snapshot received on an inbound connection (`chatDelta`).
+    /// Delivered before the final `chat` envelope on the same connection.
+    std::function<void(const AwayChatPacket &delta)> onChatDelta;
 };
+
+enum class AwayChatStreamPull {
+    Delta,
+    Done,
+    Timeout,
+};
+
+/// Puller used by runChatStreamSend: returns the next snapshot to push
+/// (`Delta`, fills `out`), the final chat packet + attached files (`Done`,
+/// fills `out` and `attachFilesOut`), or `Timeout` when nothing new arrived.
+using AwayChatStreamPuller = std::function<AwayChatStreamPull(
+    int waitMs, AwayChatPacket *out, QStringList *attachFilesOut)>;
 
 struct AwayRequestOutcome {
     bool ok = false;
@@ -171,6 +189,17 @@ public:
                      const QStringList &attachFiles, AwayChatPacket *sentOut,
                      QString *error = nullptr);
 
+    /// Messenger streaming send: handshake (advertising chatStream and checking
+    /// the peer's capability), push `chatDelta` snapshots pulled from `puller`,
+    /// then send the final `chat` envelope (msgId = Done packet's messageId)
+    /// plus attached files and wait for the peer's `ack`. Fails with
+    /// lastErrorCode() == "peer_no_stream" when the peer did not advertise
+    /// chatStream; callers then fall back to runChatSend.
+    bool runChatStreamSend(QTcpSocket *socket, const AwayChatStreamPuller &puller,
+                           AwayChatPacket *sentOut, QString *error = nullptr);
+    bool peerSupportsChatStream() const { return m_peerChatStream; }
+    QString lastErrorCode() const { return m_lastErrorCode; }
+
     /// Available while handling a request (executor/requester tools).
     bool sendProgress(const QString &text, QString *error = nullptr);
     bool sendFiles(const QStringList &paths, QVector<AwayFileTransferResult> *results = nullptr,
@@ -223,6 +252,7 @@ private:
     QString m_peerDeviceId;
     QString m_peerName;
     bool m_peerTrusted = false;
+    bool m_peerChatStream = false;
     bool m_requesterSide = false;
     qint64 m_deadlineMs = 0;
     qint64 m_startedAtMs = 0;
