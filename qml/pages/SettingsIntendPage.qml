@@ -8,7 +8,43 @@ Column {
 
     signal intendResetRequested()
 
+    property int copiedIndex: -1
+    property bool primaryCopied: false
+
+    function copyText(value, rowIndex) {
+        clipHelper.text = value
+        clipHelper.selectAll()
+        clipHelper.copy()
+        clipHelper.text = ""
+        if (rowIndex >= 0) {
+            copiedIndex = rowIndex
+        } else {
+            primaryCopied = true
+            primaryCopiedTimer.restart()
+        }
+    }
+
     Component.onCompleted: Intend.refresh()
+
+    // Invisible helper: TextEdit.copy() writes the selection to the system clipboard.
+    TextEdit {
+        id: clipHelper
+        visible: false
+        readOnly: true
+        text: ""
+    }
+
+    Timer {
+        id: copiedTimer
+        interval: 1500
+        onTriggered: root.copiedIndex = -1
+    }
+
+    Timer {
+        id: primaryCopiedTimer
+        interval: 1500
+        onTriggered: root.primaryCopied = false
+    }
 
     SettingSection {
         title: "InTend 手机接入"
@@ -90,20 +126,34 @@ Column {
                     text: "用 InTend 手机端扫码，或在手机浏览器打开下面的地址"
                 }
 
-                TextEdit {
-                    objectName: "intendUrl"
+                Row {
                     width: parent.width
-                    text: Intend.primaryUrl
-                    readOnly: true
-                    selectByMouse: true
-                    wrapMode: TextEdit.WrapAnywhere
-                    color: Expressive.content
-                    font.pixelSize: 13
-                    font.family: "Consolas"
-                    activeFocusOnPress: false
-                    cursorPosition: 0
-                    height: contentHeight + 4
-                    onTextChanged: cursorPosition = 0
+                    spacing: 8
+
+                    TextEdit {
+                        objectName: "intendUrl"
+                        width: parent.width - intendUrlCopyBtn.width - 8
+                        text: Intend.primaryUrl
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.WrapAnywhere
+                        color: Expressive.content
+                        font.pixelSize: 13
+                        font.family: "Consolas"
+                        activeFocusOnPress: false
+                        cursorPosition: 0
+                        height: contentHeight + 4
+                        onTextChanged: cursorPosition = 0
+                    }
+                    Button {
+                        id: intendUrlCopyBtn
+                        objectName: "intendUrlCopy"
+                        width: 72
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.primaryCopied ? "已复制" : "复制"
+                        buttonRole: 2
+                        onClicked: root.copyText(Intend.primaryUrl, -1)
+                    }
                 }
 
                 Row {
@@ -135,12 +185,51 @@ Column {
             }
         }
 
-        TenderText {
-            role: "caption"
+        Column {
+            objectName: "intendAllUrls"
             width: parent.width
-            wrapMode: Text.Wrap
-            text: "全部地址：" + (Intend.urls || []).join("   ")
-            color: Expressive.contentVariantLight
+            spacing: 6
+
+            TenderText {
+                role: "caption"
+                text: "全部地址（每行一个，点击「复制」）"
+                color: Expressive.contentVariantLight
+            }
+
+            Repeater {
+                model: Intend.urls || []
+                delegate: Row {
+                    objectName: "intendUrlRow"
+                    width: parent.width
+                    spacing: 8
+
+                    TextEdit {
+                        width: parent.width - urlCopyBtn.width - 8
+                        text: modelData
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: TextEdit.WrapAnywhere
+                        color: Expressive.content
+                        font.pixelSize: 13
+                        font.family: "Consolas"
+                        activeFocusOnPress: false
+                        cursorPosition: 0
+                        height: contentHeight + 4
+                        onTextChanged: cursorPosition = 0
+                    }
+                    Button {
+                        id: urlCopyBtn
+                        width: 72
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.copiedIndex === index ? "已复制" : "复制"
+                        buttonRole: 2
+                        onClicked: {
+                            root.copyText(modelData, index)
+                            copiedTimer.restart()
+                        }
+                    }
+                }
+            }
         }
     }
 

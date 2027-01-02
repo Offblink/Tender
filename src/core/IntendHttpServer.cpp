@@ -1426,7 +1426,16 @@ void IntendHttpServer::start()
         std::lock_guard<std::mutex> lock(m_impl->stateMutex);
         m_impl->listenError.clear();
     }
-    m_impl->store.ensureToken();
+    const QString ensuredToken = m_impl->store.ensureToken();
+    if (ensuredToken.isEmpty()) {
+        {
+            std::lock_guard<std::mutex> lock(m_impl->stateMutex);
+            m_impl->listenError = QStringLiteral("无法写入 inten.json（配对令牌），InTend 未启动");
+        }
+        m_impl->notifyChanged();
+        emit changed();
+        return;
+    }
     m_impl->uploads.setInboxDir(m_impl->inboxDir());
     m_impl->uploads.sweep(QDateTime::currentMSecsSinceEpoch());
     m_impl->store.pruneTickets();

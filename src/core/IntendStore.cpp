@@ -15,6 +15,7 @@
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
 namespace {
 
@@ -175,15 +176,18 @@ QJsonObject IntendStore::loadConfigObject(bool *corruptRebuilt) const
 bool IntendStore::saveConfigObject(QJsonObject object) const
 {
     QDir().mkpath(m_dir);
-    QSaveFile file(m_configPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return false;
     const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
-    if (file.write(bytes) != bytes.size()) {
+    // QSaveFile's rename over the existing file can transiently fail on
+    // Windows while another handle (indexer/AV/first-launch reader) lingers.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        QSaveFile file(m_configPath);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            && file.write(bytes) == bytes.size() && file.commit())
+            return true;
         file.cancelWriting();
-        return false;
+        QThread::msleep(50);
     }
-    return file.commit();
+    return false;
 }
 
 bool IntendStore::enabled() const
@@ -216,15 +220,19 @@ QString IntendStore::token() const
 QString IntendStore::ensureToken()
 {
     QMutexLocker lock(&intendMutex());
-    QJsonObject object = loadConfigObject();
-    QString token = object.value(QStringLiteral("token")).toString();
-    if (token.isEmpty()) {
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        QJsonObject object = loadConfigObject();
+        QString token = object.value(QStringLiteral("token")).toString();
+        if (!token.isEmpty())
+            return token;
         token = generateTokenString();
         object.insert(QStringLiteral("token"), token);
         object.insert(QStringLiteral("tokenCreatedAt"), isoNow());
-        saveConfigObject(object);
+        if (saveConfigObject(object))
+            return token;
+        QThread::msleep(50);
     }
-    return token;
+    return QString();
 }
 
 bool IntendStore::rotateToken(QString *newToken)
