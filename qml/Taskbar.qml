@@ -57,6 +57,44 @@ Window {
         var usable = windowAreaWidth - Math.max(0, winCount - 1) * 2
         return Math.max(40, Math.floor(usable / winCount))
     }
+    // Window-button delegate widths are driven by layoutShare, which is
+    // applied explicitly in syncWindows() *before* the model is mutated.
+    // Binding the width to windowShare (which tracks windowModel.count)
+    // makes every delegate width change inside the same ListView refill
+    // that removes a row; ListView then lays the displaced items out with a
+    // mix of old and new widths, leaving overlapping buttons after a window
+    // closes (or a stuck gap after one opens).
+    property real layoutShare: 0
+    property bool syncingWindows: false
+    onWindowShareChanged: {
+        if (!win.syncingWindows)
+            win.layoutShare = win.windowShare
+    }
+    // Same math as pinSlotWidth + pinnedWidth + windowAreaWidth +
+    // windowShare above, but evaluated for an arbitrary window count.
+    function shareForCount(count) {
+        if (count <= 0)
+            return 0
+        var divider = (pinCount > 0 && count > 0) ? 5 : 0
+        var slot = 40
+        if (pinCount > 0) {
+            var minWin = count * 40 + Math.max(0, count - 1) * 2
+            var slots = [40, 32, 24]
+            slot = 24
+            for (var i = 0; i < slots.length; ++i) {
+                var s = slots[i]
+                var pinnedForSlot = pinCount * s + Math.max(0, pinCount - 1) * 2
+                if (pinnedForSlot + divider + minWin <= contentViewport.width) {
+                    slot = s
+                    break
+                }
+            }
+        }
+        var pinned = pinCount > 0 ? pinCount * slot + Math.max(0, pinCount - 1) * 2 : 0
+        var area = Math.max(0, contentViewport.width - pinned - divider)
+        var usable = area - Math.max(0, count - 1) * 2
+        return Math.max(40, Math.floor(usable / count))
+    }
     property real scrollX: 0
     readonly property real maxScroll: Math.max(0, contentRow.implicitWidth - contentViewport.width)
     readonly property bool canScroll: maxScroll > 0.5
@@ -299,16 +337,25 @@ Window {
         }
         if (structural)
             win.hideTip()
-        KeyedListSync.sync(windowModel, desired, "hwnd", function(d) {
-            return {
-                hwnd: d.hwnd,
-                title: d.title || "",
-                iconKey: d.iconKey || "",
-                active: !!d.active,
-                minimized: !!d.minimized,
-                attention: d.attention || ""
-            }
-        })
+        // Update the delegate width share before touching the model so
+        // ListView sees one consistent width change and then a plain
+        // insert/remove/move (see layoutShare above).
+        win.syncingWindows = true
+        win.layoutShare = win.shareForCount(desired.length)
+        try {
+            KeyedListSync.sync(windowModel, desired, "hwnd", function(d) {
+                return {
+                    hwnd: d.hwnd,
+                    title: d.title || "",
+                    iconKey: d.iconKey || "",
+                    active: !!d.active,
+                    minimized: !!d.minimized,
+                    attention: d.attention || ""
+                }
+            })
+        } finally {
+            win.syncingWindows = false
+        }
         if (win.tipVisible || tipTimer.running || statusTipTimer.running)
             Qt.callLater(win.refreshTip)
     }
@@ -731,7 +778,7 @@ Window {
                             return w
                         return 0
                     }
-                    width: Math.max(40, Math.min(win.windowShare, preferredWidth))
+                    width: Math.max(40, Math.min(win.layoutShare, preferredWidth))
                     height: windowButtons.height
                     z: isDragging ? 20 : 0
 
