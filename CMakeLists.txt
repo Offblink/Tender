@@ -5,6 +5,7 @@ enable_language(RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Qml Quick Sql Network)
 qt_standard_project_setup(REQUIRES 6.5)
@@ -195,6 +196,20 @@ set(APP_SOURCES
     src/core/AwayAgent.cpp
     src/core/AwayService.h
     src/core/AwayService.cpp
+    src/core/IntendProtocol.h
+    src/core/IntendProtocol.cpp
+    src/core/IntendRange.h
+    src/core/IntendRange.cpp
+    src/core/IntendStore.h
+    src/core/IntendStore.cpp
+    src/core/IntendUploads.h
+    src/core/IntendUploads.cpp
+    src/core/IntendNet.h
+    src/core/IntendNet.cpp
+    src/core/QrCodec.h
+    src/core/QrCodec.cpp
+    src/core/IntendHttpServer.h
+    src/core/IntendHttpServer.cpp
     src/core/UpdateService.h
     src/core/UpdateService.cpp
     src/core/MarkdownRenderer.h
@@ -320,6 +335,7 @@ set(QML_FILES
     qml/pages/SettingsFilesPage.qml
     qml/pages/SettingsExtensionsPage.qml
     qml/pages/SettingsAwayPage.qml
+    qml/pages/SettingsIntendPage.qml
     qml/pages/SettingsAboutPage.qml
     qml/pages/LockPage.qml
     qml/pages/DynSettingsPage.qml
@@ -376,7 +392,7 @@ set_source_files_properties(qml/Expressive.qml PROPERTIES QT_QML_SINGLETON_TYPE 
 set_source_files_properties(qml/TenderTheme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/KeyedListSync.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc)
+qt_add_executable(Tender WIN32 src/main.cpp assets/tender.rc resources/intend.qrc)
 set_source_files_properties(assets/tender.rc PROPERTIES
     COMPILE_FLAGS "/I \"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
 set_target_properties(Tender PROPERTIES OUTPUT_NAME "Tender")
@@ -438,7 +454,7 @@ target_link_libraries(Tender PRIVATE
     "${TENDER_SHERPA_ROOT}/lib/sherpa-onnx-c-api.lib"
     "${TENDER_SHERPA_ROOT}/lib/onnxruntime.lib"
     dwmapi shell32 ole32 oleaut32 uuid shlwapi user32 gdi32 advapi32 propsys
-    runtimeobject windowsapp wlanapi iphlpapi bthprops uiautomationcore wbemuuid psapi
+    runtimeobject windowsapp wlanapi iphlpapi bthprops ws2_32 uiautomationcore wbemuuid psapi
     bcrypt rstrtmgr ntdll gdiplus d3d11 dxgi dcomp crypt32 mfplat mf mfuuid
     mfreadwrite avrt mmdevapi winmm
     powrprof winbio
@@ -457,6 +473,7 @@ if(BUILD_TESTING)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     qt_add_executable(TenderTests
         tests/test_core.cpp
+        resources/intend.qrc
         src/core/Settings.h src/core/Settings.cpp
         src/core/BatteryAlertService.h src/core/BatteryAlertService.cpp
         src/core/VoicePunctuation.h src/core/VoicePunctuation.cpp
@@ -527,6 +544,16 @@ if(BUILD_TESTING)
         src/core/AwaySession.h src/core/AwaySession.cpp
         src/core/AwayTools.h src/core/AwayTools.cpp
         src/core/AwayAgent.h src/core/AwayAgent.cpp
+        src/core/AwayService.h src/core/AwayService.cpp
+        src/core/HotspotController.h src/core/HotspotController.cpp
+        src/core/NearbyDiscovery.h src/core/NearbyDiscovery.cpp
+        src/core/IntendProtocol.h src/core/IntendProtocol.cpp
+        src/core/IntendRange.h src/core/IntendRange.cpp
+        src/core/IntendStore.h src/core/IntendStore.cpp
+        src/core/IntendUploads.h src/core/IntendUploads.cpp
+        src/core/IntendNet.h src/core/IntendNet.cpp
+        src/core/QrCodec.h src/core/QrCodec.cpp
+        src/core/IntendHttpServer.h src/core/IntendHttpServer.cpp
         src/core/UpdateService.h src/core/UpdateService.cpp
         src/core/MarkdownRenderer.h src/core/MarkdownRenderer.cpp
         src/shell/HotkeyState.h src/shell/HotkeyState.cpp
@@ -538,11 +565,11 @@ if(BUILD_TESTING)
             target_include_directories(TenderTests PRIVATE "${_cppwinrt_inc_tests}")
         endif()
     endif()
-    target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_definitions(TenderTests PRIVATE _WIN32_WINNT=0x0A00 TENDER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(TenderTests PRIVATE Qt6::Core Qt6::CorePrivate Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test
         "${TENDER_OPENCV_ROOT}/x64/vc16/lib/opencv_world4100.lib"
         bcrypt rstrtmgr ntdll shell32 user32 gdi32 dwmapi ole32 advapi32 propsys uuid uiautomationcore
-        windowsapp crypt32 mfplat mf mfuuid powrprof winbio)
+        windowsapp crypt32 mfplat mf mfuuid powrprof winbio wlanapi iphlpapi bthprops runtimeobject ws2_32)
     add_test(NAME core COMMAND TenderTests)
     set_tests_properties(core PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:C:/Qt/6.8.3/msvc2022_64/bin;PATH=path_list_prepend:${TENDER_OPENCV_ROOT}/x64/vc16/bin")

@@ -240,6 +240,10 @@ public:
     QString nearbyLastDir() const;
     void setNearbyLastDir(const QString &value);
 
+    // InTend phone bridge (persisted in <configDir>/inten.json)
+    bool intendEnabled() const;
+    void setIntendEnabled(bool value);
+
     // Away file agent
     bool awayEnabled() const;
     void setAwayEnabled(bool value);
@@ -308,6 +312,7 @@ signals:
     void captureChanged();
     void nearbyChanged();
     void awayChanged();
+    void intendChanged();
     void accentChanged();
     void themeModeChanged();
     void reducedMotionChanged();

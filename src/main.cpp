@@ -31,6 +31,7 @@
 #include "core/LockService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
+#include "core/IntendHttpServer.h"
 #include "core/UnlockService.h"
 #include "core/WindowsAutoLock.h"
 #include "core/UpdateService.h"
@@ -592,6 +593,12 @@ int main(int argc, char **argv)
     QCommandLineOption nearbyLoopbackInterruptOpt(
         QStringLiteral("nearby-loopback-interrupt"),
         QStringLiteral("Abort once during --nearby-loopback to verify resume"));
+    QCommandLineOption intendProbeOpt(QStringLiteral("intend-probe"),
+                                       QStringLiteral("Write InTend status JSON (never contains token)"),
+                                       QStringLiteral("file"));
+    QCommandLineOption intendPortOpt(QStringLiteral("intend-port"),
+                                     QStringLiteral("Override InTend HTTP port (testing)"),
+                                     QStringLiteral("port"));
     QCommandLineOption awayProbeOpt(QStringLiteral("away-probe"),
                                     QStringLiteral("Write Away status JSON (never contains API key)"),
                                     QStringLiteral("file"));
@@ -696,7 +703,7 @@ int main(int argc, char **argv)
                        nearbyLoopbackInterruptOpt,
                        voiceTranscribeOpt, voiceProbeOutOpt, voiceInjectFileOpt,
                        voiceInjectDelayOpt, voiceInjectOutOpt, voiceStartOpt, voiceStartWavOpt});
-    parser.addOptions({awayProbeOpt, awayListenOpt, awayRequestOpt, awayTextOpt, awayHostOpt,
+    parser.addOptions({intendProbeOpt, intendPortOpt, awayProbeOpt, awayListenOpt, awayRequestOpt, awayTextOpt, awayHostOpt,
                        awaySecondsOpt, awayDirOpt, awayPortOpt, awayFakeLlmOpt, awaySendOpt,
                        awayHotspotOpt});
     parser.process(app);
@@ -1578,6 +1585,19 @@ int main(int argc, char **argv)
         return writeJsonFile(parser.value(awayProbeOpt), root) ? 0 : 1;
     }
 
+    if (parser.isSet(intendProbeOpt)) {
+        Settings settings;
+        IntendHttpServer probeServer(&settings, nullptr);
+        if (parser.isSet(intendPortOpt)) {
+            bool ok = false;
+            const int port = parser.value(intendPortOpt).toInt(&ok);
+            if (ok && port >= 1 && port <= 65535)
+                probeServer.setPortOverride(port);
+        }
+        const QJsonObject root = probeServer.probeJson();
+        return writeJsonFile(parser.value(intendProbeOpt), root) ? 0 : 1;
+    }
+
     if (parser.isSet(clipboardProbeOpt) || parser.isSet(clipboardCaptureOpt)) {
         Settings settings;
         IconStore icons;
@@ -1799,6 +1819,15 @@ int main(int argc, char **argv)
         hook.setProbeFile(parser.value(probeOpt));
 
     ShellController controller(&settings, &registry, &tracker, &hook, icons);
+    IntendHttpServer intendServer(&settings, controller.awayService());
+    if (parser.isSet(intendPortOpt)) {
+        bool portOk = false;
+        const int parsedPort = parser.value(intendPortOpt).toInt(&portOk);
+        if (portOk && parsedPort >= 1 && parsedPort <= 65535)
+            intendServer.setPortOverride(parsedPort);
+        else
+            qWarning("Tender intend: invalid --intend-port");
+    }
     SystemStatus systemStatus;
     WeatherService weatherService(&settings);
     VoiceService voice(&settings);
@@ -1838,6 +1867,7 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     controller.setEngine(&engine);
     engine.addImageProvider(QStringLiteral("icon"), icons);
+    engine.addImageProvider(QStringLiteral("intendqr"), new IntendQrProvider(&intendServer));
     engine.addImageProvider(QStringLiteral("feelthumb"), new FeelThumbProvider(256));
     engine.addImageProvider(QStringLiteral("lockbackground"), new LockBackgroundProvider());
     engine.addImageProvider(QStringLiteral("capture"),
@@ -1857,6 +1887,7 @@ int main(int argc, char **argv)
     engine.rootContext()->setContextProperty(QStringLiteral("Voice"), &voice);
     engine.rootContext()->setContextProperty(QStringLiteral("Nearby"), controller.nearbyService());
     engine.rootContext()->setContextProperty(QStringLiteral("Away"), controller.awayService());
+    engine.rootContext()->setContextProperty(QStringLiteral("Intend"), &intendServer);
     engine.rootContext()->setContextProperty(QStringLiteral("Update"), controller.updateService());
     engine.rootContext()->setContextProperty(QStringLiteral("Feel"), controller.feelService());
     engine.rootContext()->setContextProperty(QStringLiteral("Clipboard"), controller.clipboardService());
@@ -1962,6 +1993,8 @@ int main(int argc, char **argv)
                              controller.restoreFolderAssociationForExit();
                          },
                          Qt::DirectConnection);
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &intendServer,
+                         [&intendServer]() { intendServer.stop(); });
         QObject::connect(&app, &QCoreApplication::aboutToQuit, &controller,
                          [&controller]() { controller.shutdown(); });
 
@@ -1975,6 +2008,8 @@ int main(int argc, char **argv)
         });
 
         controller.start(!parser.isSet(noHookOpt));
+        if (intendServer.enabled())
+            intendServer.start();
         const QString pickerIpcName = parser.isSet(pickerIpcNameOpt)
             ? parser.value(pickerIpcNameOpt).trimmed()
             : ((!allowMultiple && !galleryOnly) ? QStringLiteral("Tender.Picker.v1")

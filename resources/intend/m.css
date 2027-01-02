@@ -1,0 +1,93 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 12px;
+  font: 14px/1.45 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: #f6f6f8;
+  color: #1c1c1e;
+}
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+header strong { font-size: 16px; }
+#net { color: #5a5a66; font-size: 12px; }
+section {
+  background: #fff;
+  border: 1px solid #dcdce2;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+h2 { font-size: 13px; margin: 0 0 8px; color: #5a5a66; font-weight: 600; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+input[type="text"], select {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid #c9c9d2;
+  border-radius: 7px;
+  font: inherit;
+  background: #fff;
+}
+input[type="file"] { flex: 1 1 220px; }
+button {
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: #3a5bd9;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  background: #f1f1f5;
+  border-radius: 7px;
+  font: 12px/1.4 Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow: auto;
+}
+pre:empty { display: none; }
+.messages {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid #e3e3e9;
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bubble {
+  max-width: 85%;
+  padding: 6px 9px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}
+.bubble.peer { align-self: flex-end; background: #3a5bd9; color: #fff; }
+.bubble.me { align-self: flex-start; background: #ececf2; color: #1c1c1e; }
+.bubble.system { align-self: center; background: #fff4d6; color: #6b5300; font-size: 12px; }
+.bubble .meta { display: block; font-size: 11px; opacity: 0.7; margin-top: 2px; }
+.bubble .live { opacity: 0.85; font-style: italic; }
+.filecard {
+  display: inline-block;
+  margin: 4px 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: #fff;
+  color: #3a5bd9;
+  border: 1px solid #cfd7f5;
+  cursor: pointer;
+  font-size: 12px;
+}
+.bubble.me .filecard { background: #f2f4ff; }

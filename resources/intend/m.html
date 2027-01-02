@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tender InTend 调试页</title>
+<link rel="stylesheet" href="/m.css">
+</head>
+<body>
+<header>
+  <strong>InTend 调试页</strong>
+  <span id="net"></span>
+</header>
+<main>
+  <section>
+    <h2>连接</h2>
+    <div class="row">
+      <input id="token" type="text" placeholder="配对令牌（扫码 URL 的 t 参数）" autocomplete="off">
+      <button id="saveToken">保存</button>
+      <button id="ping">自检 /ping</button>
+    </div>
+    <pre id="pingOut"></pre>
+  </section>
+
+  <section>
+    <h2>会话</h2>
+    <div class="row">
+      <button id="newSession">新建会话</button>
+      <select id="sessionSelect"></select>
+      <button id="refreshSessions">刷新列表</button>
+    </div>
+    <div id="messages" class="messages"></div>
+    <div class="row">
+      <input id="msgText" type="text" placeholder="输入消息…">
+      <button id="sendMsg">发送</button>
+    </div>
+    <pre id="eventLog"></pre>
+  </section>
+
+  <section>
+    <h2>文件</h2>
+    <div class="row">
+      <input id="uploadFile" type="file">
+      <button id="doUpload">上传到 inbox</button>
+    </div>
+    <progress id="uploadProgress" value="0" max="100"></progress>
+    <pre id="uploadOut"></pre>
+    <div class="row">
+      <input id="downloadPath" type="text" placeholder="C:\Users\你\Desktop\a.zip">
+      <button id="metaBtn">查询</button>
+      <button id="downloadBtn">下载</button>
+    </div>
+    <pre id="downloadOut"></pre>
+  </section>
+
+  <section>
+    <h2>让本机联系另一台 PC</h2>
+    <div class="row">
+      <select id="peerSelect"></select>
+      <button id="refreshPeers">刷新</button>
+    </div>
+    <div class="row">
+      <input id="requestText" type="text" placeholder="请求内容">
+      <button id="sendRequest">发送请求</button>
+    </div>
+    <pre id="requestOut"></pre>
+  </section>
+</main>
+<script src="/m.js"></script>
+</body>
+</html>

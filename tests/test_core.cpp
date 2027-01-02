@@ -45,6 +45,14 @@
 #include "core/AwaySession.h"
 #include "core/AwayTools.h"
 #include "core/AwayAgent.h"
+#include "core/AwayService.h"
+#include "core/IntendProtocol.h"
+#include "core/IntendRange.h"
+#include "core/IntendStore.h"
+#include "core/IntendUploads.h"
+#include "core/IntendHttpServer.h"
+#include "core/IntendNet.h"
+#include "core/QrCodec.h"
 #include "core/MarkdownRenderer.h"
 #include "core/FaceTemplates.h"
 #include "core/UnlockService.h"
@@ -73,6 +81,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkProxy>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QProcess>
 #include <QEventLoop>
@@ -389,6 +399,16 @@ private slots:
     void awayAgentStreamingSseAndSnapshots();
     void awayAgentSummaryAndRequester();
     void awayAgentBadAgentLoopback();
+    void intendRangeParse();
+    void intendQrCodec();
+    void intendHttpBasics();
+    void intendAuthTokenAndRevoke();
+    void intendUploadWindows();
+    void intendDownloadDirect();
+    void intendTickets();
+    void intendMessagesAndCourierParity();
+    void intendEventsTape();
+    void intendRequestsRelay();
     void markdownRendererBasics();
     void hotkeyWinComboConsumedByWheel();
     void feelServiceMediaKindsAndSort();
@@ -15722,6 +15742,1923 @@ void TestCore::markdownRendererBasics()
     preview = toPreviewText(QStringLiteral("[bad](javascript:alert(1)) [ok](https://e.com) ![alt](https://e.com/a.png)"));
     QVERIFY(!preview.contains(QStringLiteral("javascript:")));
     QVERIFY(preview.contains(QStringLiteral("bad ok [图片] alt")));
+}
+
+
+// ===========================================================================
+// InTend phone bridge (SPEC-INTEND §11.1)
+// ===========================================================================
+
+namespace {
+
+struct IntendResp {
+    int status = 0;
+    QHash<QString, QString> headers;
+    QByteArray body;
+};
+
+bool intendReadResponse(QTcpSocket &sock, IntendResp *out, int timeoutMs = 20000)
+{
+    QByteArray raw;
+    QElapsedTimer timer;
+    timer.start();
+    while (raw.indexOf("\r\n\r\n") < 0 && timer.elapsed() < timeoutMs) {
+        if (sock.bytesAvailable() > 0) {
+            raw += sock.readAll();
+            continue;
+        }
+        if (sock.waitForReadyRead(200))
+            raw += sock.readAll();
+        else if (sock.state() != QAbstractSocket::ConnectedState)
+            break;
+    }
+    const int sep = raw.indexOf("\r\n\r\n");
+    if (sep < 0)
+        return false;
+    const QByteArray head = raw.left(sep);
+    const QList<QByteArray> lines = head.split('\n');
+    if (lines.isEmpty())
+        return false;
+    const QList<QByteArray> statusParts = lines.at(0).trimmed().split(' ');
+    if (statusParts.size() >= 2)
+        out->status = statusParts.at(1).toInt();
+    for (int i = 1; i < lines.size(); ++i) {
+        QByteArray line = lines.at(i).trimmed();
+        const int colon = line.indexOf(':');
+        if (colon <= 0)
+            continue;
+        out->headers.insert(QString::fromLatin1(line.left(colon)).trimmed().toLower(),
+                            QString::fromLatin1(line.mid(colon + 1)).trimmed());
+    }
+    QByteArray data = raw.mid(sep + 4);
+    qint64 contentLength = -1;
+    if (out->headers.contains(QStringLiteral("content-length")))
+        contentLength = out->headers.value(QStringLiteral("content-length")).toLongLong();
+    while (timer.elapsed() < timeoutMs) {
+        if (contentLength >= 0 && data.size() >= contentLength)
+            break;
+        if (sock.bytesAvailable() > 0) {
+            data += sock.readAll();
+            continue;
+        }
+        if (sock.waitForReadyRead(200)) {
+            data += sock.readAll();
+            continue;
+        }
+        if (sock.state() != QAbstractSocket::ConnectedState)
+            break;
+    }
+    out->body = data;
+    return true;
+}
+
+IntendResp intendRequest(quint16 port, const QByteArray &method, const QByteArray &target,
+                         const QList<QPair<QByteArray, QByteArray>> &headers = {},
+                         const QByteArray &body = {}, int timeoutMs = 20000)
+{
+    IntendResp out;
+    QTcpSocket sock;
+    sock.setProxy(QNetworkProxy::NoProxy);
+    sock.connectToHost(QHostAddress::LocalHost, port);
+    if (!sock.waitForConnected(3000))
+        return out;
+    QByteArray req = method + ' ' + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+    for (const auto &h : headers)
+        req += h.first + ": " + h.second + "\r\n";
+    if (method == "POST" || !body.isEmpty())
+        req += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+    req += "Connection: close\r\n\r\n" + body;
+    sock.write(req);
+    sock.flush();
+    intendReadResponse(sock, &out, timeoutMs);
+    return out;
+}
+
+/// Like intendRequest, but pumps the test thread's event loop while a worker
+/// thread waits for the response. Needed whenever the server's reply depends
+/// on queued GUI-thread work (AwayService /requests job completion).
+IntendResp intendRequestPumped(quint16 port, const QByteArray &method, const QByteArray &target,
+                               const QList<QPair<QByteArray, QByteArray>> &headers = {},
+                               const QByteArray &body = {}, int timeoutMs = 20000)
+{
+    struct State {
+        IntendResp resp;
+        std::atomic<bool> done{false};
+        std::thread thread;
+    };
+    auto state = std::make_shared<State>();
+    state->thread = std::thread([state, port, method, target, headers, body, timeoutMs]() {
+        state->resp = intendRequest(port, method, target, headers, body, timeoutMs);
+        state->done.store(true);
+    });
+    QElapsedTimer timer;
+    timer.start();
+    while (!state->done.load() && timer.elapsed() < timeoutMs + 3000)
+        QTest::qWait(30);
+    state->thread.join();
+    return state->resp;
+}
+
+QJsonObject intendJson(const IntendResp &r)
+{
+    return QJsonDocument::fromJson(r.body).object();
+}
+
+QList<QJsonObject> intendNdjson(const QByteArray &body)
+{
+    QList<QJsonObject> out;
+    for (const QByteArray &line : body.split('\n')) {
+        const QByteArray trimmed = line.trimmed();
+        if (trimmed.isEmpty())
+            continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(trimmed);
+        if (doc.isObject())
+            out.append(doc.object());
+    }
+    return out;
+}
+
+QJsonObject intendSendJson(quint16 port, const QByteArray &method, const QByteArray &target,
+                           const QJsonObject &body,
+                           const QList<QPair<QByteArray, QByteArray>> &extraHeaders = {})
+{
+    QList<QPair<QByteArray, QByteArray>> headers = extraHeaders;
+    headers.append({QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")});
+    return intendJson(intendRequest(port, method, target, headers,
+                                    QJsonDocument(body).toJson(QJsonDocument::Compact)));
+}
+
+QByteArray intendTestBytes(int size, quint32 seed)
+{
+    QByteArray data(size, Qt::Uninitialized);
+    quint32 state = seed;
+    for (int i = 0; i < size; ++i) {
+        state = state * 1664525u + 1013904223u;
+        data[i] = char(state >> 24);
+    }
+    return data;
+}
+
+void intendWaitFor(const std::function<bool()> &condition, int timeoutMs = 8000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition() && timer.elapsed() < timeoutMs)
+        QTest::qWait(40);
+}
+
+quint16 intendFreePort()
+{
+    QTcpServer probe;
+    if (!probe.listen(QHostAddress::LocalHost, 0))
+        return 0;
+    const quint16 port = probe.serverPort();
+    probe.close();
+    return port;
+}
+
+/// Sends raw request bytes; reads only the status line + headers, then closes.
+int intendRawStatus(quint16 port, const QByteArray &target, QByteArray *headersOut = nullptr)
+{
+    QTcpSocket sock;
+    sock.setProxy(QNetworkProxy::NoProxy);
+    sock.connectToHost(QHostAddress::LocalHost, port);
+    if (!sock.waitForConnected(3000))
+        return 0;
+    sock.write("GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    sock.flush();
+    QByteArray raw;
+    QElapsedTimer timer;
+    timer.start();
+    while (raw.indexOf("\r\n\r\n") < 0 && timer.elapsed() < 5000) {
+        if (sock.bytesAvailable() > 0)
+            raw += sock.readAll();
+        else if (!sock.waitForReadyRead(200) && sock.state() != QAbstractSocket::ConnectedState)
+            break;
+    }
+    const int sep = raw.indexOf("\r\n\r\n");
+    if (sep < 0)
+        return 0;
+    if (headersOut)
+        *headersOut = raw.left(sep);
+    const QList<QByteArray> parts = raw.left(sep).split('\n').value(0).trimmed().split(' ');
+    return parts.size() >= 2 ? parts.at(1).toInt() : 0;
+}
+
+struct IntendFixture {
+    QTemporaryDir root;
+    QString cfgDir;
+    QString inboxDir;
+    EnvGuard cfgEnv{"TENDER_CONFIG_DIR"};
+    EnvGuard listenEnv{"TENDER_AWAY_NO_LISTEN"};
+    EnvGuard firewallEnv{"TENDER_INTEND_NO_FIREWALL"};
+    std::unique_ptr<Settings> settings;
+    std::unique_ptr<AwayService> away;
+    std::unique_ptr<IntendHttpServer> server;
+    quint16 port = 0;
+
+    bool init(bool awayEnabled, bool createAway, bool startServer = true)
+    {
+        if (!root.isValid())
+            return false;
+        cfgDir = QDir(root.path()).filePath(QStringLiteral("cfg"));
+        inboxDir = QDir(root.path()).filePath(QStringLiteral("inbox"));
+        if (!QDir().mkpath(cfgDir) || !QDir().mkpath(inboxDir))
+            return false;
+        cfgEnv.set(cfgDir.toUtf8());
+        listenEnv.set("1");
+        firewallEnv.set("1");
+        writeConfig(awayEnabled);
+        settings = std::make_unique<Settings>();
+        if (createAway) {
+            away = std::make_unique<AwayService>(settings.get());
+            QTest::qWait(150); // let the constructor's queued start run
+        }
+        port = intendFreePort();
+        if (port == 0)
+            return false;
+        server = std::make_unique<IntendHttpServer>(settings.get(), away.get());
+        server->setPortOverride(int(port));
+        if (startServer)
+            server->start();
+        return !startServer || server->isRunning();
+    }
+
+    void writeConfig(bool awayEnabled)
+    {
+        QSettings ini(QDir(cfgDir).filePath(QStringLiteral("config.ini")), QSettings::IniFormat);
+        ini.setValue(QStringLiteral("away.enabled"), awayEnabled);
+        ini.setValue(QStringLiteral("away.hotspotFallback"), false);
+        ini.setValue(QStringLiteral("away.receiveDir"), inboxDir);
+        ini.sync();
+    }
+
+    void setAwayEnabled(bool on)
+    {
+        writeConfig(on);
+        if (settings)
+            settings->setAwayEnabled(on);
+    }
+
+    bool restartServer()
+    {
+        if (server)
+            server->stop();
+        server.reset();
+        port = intendFreePort();
+        if (port == 0)
+            return false;
+        server = std::make_unique<IntendHttpServer>(settings.get(), away.get());
+        server->setPortOverride(int(port));
+        server->start();
+        return server->isRunning();
+    }
+
+    QByteArray token() const
+    {
+        return server ? server->token().toLatin1() : QByteArray();
+    }
+
+    QList<QPair<QByteArray, QByteArray>> auth() const
+    {
+        return {{QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token()}};
+    }
+
+    QString auditPath() const
+    {
+        return QDir(cfgDir).filePath(QStringLiteral("inten-audit.jsonl"));
+    }
+
+    QList<QJsonObject> auditLines() const
+    {
+        QList<QJsonObject> out;
+        QFile file(auditPath());
+        if (!file.open(QIODevice::ReadOnly))
+            return out;
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            const QJsonDocument doc = QJsonDocument::fromJson(line.trimmed());
+            if (doc.isObject())
+                out.append(doc.object());
+        }
+        return out;
+    }
+
+    ~IntendFixture()
+    {
+        if (server)
+            server->stop();
+        server.reset();
+        away.reset();
+        settings.reset();
+    }
+};
+
+} // namespace
+
+void TestCore::intendRangeParse()
+{
+    using IntendRange::Result;
+    auto parse = [](const QByteArray &header, quint64 size) {
+        return IntendRange::parseRange(header, size);
+    };
+
+    QVERIFY(parse("", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("   ", 100).kind == Result::Kind::Full);
+
+    {
+        const auto r = parse("bytes=0-9", 100);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(0));
+        QCOMPARE(r.end, quint64(9));
+    }
+    {
+        const auto r = parse("bytes=10-", 100);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(10));
+        QCOMPARE(r.end, quint64(99));
+    }
+    {
+        const auto r = parse("bytes=90-95", 100);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(90));
+        QCOMPARE(r.end, quint64(95));
+    }
+    { // End clamped to size - 1.
+        const auto r = parse("bytes=50-9999", 100);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(50));
+        QCOMPARE(r.end, quint64(99));
+    }
+    // Start at/after size -> 416.
+    QVERIFY(parse("bytes=100-", 100).kind == Result::Kind::Unsatisfiable);
+    QVERIFY(parse("bytes=200-300", 100).kind == Result::Kind::Unsatisfiable);
+    QVERIFY(parse("bytes=100-100", 100).kind == Result::Kind::Unsatisfiable);
+    // Empty file.
+    QVERIFY(parse("", 0).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=0-", 0).kind == Result::Kind::Unsatisfiable);
+    QVERIFY(parse("bytes=0-0", 0).kind == Result::Kind::Unsatisfiable);
+    // Single byte.
+    {
+        const auto r = parse("bytes=0-0", 1);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(0));
+        QCOMPARE(r.end, quint64(0));
+    }
+    // Ignored forms -> full body (RFC 9110 allows ignoring).
+    QVERIFY(parse("bytes=0-1,4-5", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=-5", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("items=0-1", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=9-3", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=abc", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=1", 100).kind == Result::Kind::Full);
+    QVERIFY(parse("bytes=--", 100).kind == Result::Kind::Full);
+    {
+        const auto r = parse("Bytes=5-6", 100);
+        QVERIFY(r.kind == Result::Kind::Partial);
+        QCOMPARE(r.start, quint64(5));
+        QCOMPARE(r.end, quint64(6));
+    }
+}
+
+void TestCore::intendQrCodec()
+{
+    QFile file(QDir(QStringLiteral(TENDER_SOURCE_DIR))
+                   .filePath(QStringLiteral("tests/data/intend_qr_expected.json")));
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
+    const QJsonObject expected = QJsonDocument::fromJson(file.readAll()).object();
+    QVERIFY(expected.contains(QStringLiteral("URL_AUTO_MASK")));
+
+    auto matrixString = [](const QVector<QVector<bool>> &matrix) {
+        QStringList rows;
+        rows.reserve(matrix.size());
+        for (const auto &row : matrix) {
+            QString text;
+            text.reserve(row.size());
+            for (bool cell : row)
+                text += cell ? QLatin1Char('1') : QLatin1Char('0');
+            rows << text;
+        }
+        return rows.join(QLatin1Char('/'));
+    };
+    const QString url = QStringLiteral(
+        "http://192.168.1.100:47658/m?t=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG");
+    const QString longText = url + url.left(40);
+    const QList<QPair<QString, QString>> texts = {
+        {QStringLiteral("HELLO"), QStringLiteral("HELLO")},
+        {QStringLiteral("URL"), url},
+        {QStringLiteral("LONG"), longText},
+    };
+    int compared = 0;
+    for (const auto &item : texts) {
+        for (int mask = 0; mask < 8; ++mask) {
+            const QString key = item.first + QLatin1Char('_') + QString::number(mask);
+            if (!expected.contains(key))
+                continue;
+            QString error;
+            const auto matrix = QrCodec::matrix(item.second, &error, mask);
+            QVERIFY2(!matrix.isEmpty(), qPrintable(error));
+            QCOMPARE(matrixString(matrix), expected.value(key).toString());
+            ++compared;
+        }
+    }
+    QVERIFY(compared >= 12);
+
+    // Auto mask selection matches segno for the URL (lowest penalty -> mask 4).
+    QString error;
+    const auto autoMatrix = QrCodec::matrix(url, &error);
+    QVERIFY2(!autoMatrix.isEmpty(), qPrintable(error));
+    const int segnoMask = int(expected.value(QStringLiteral("URL_AUTO_MASK")).toDouble());
+    QCOMPARE(matrixString(autoMatrix),
+             expected.value(QStringLiteral("URL_%1").arg(segnoMask)).toString());
+
+    const QImage image = QrCodec::render(QStringLiteral("HELLO"), 4);
+    QVERIFY(!image.isNull());
+    QCOMPARE(image.size(), QSize((21 + 8) * 4, (21 + 8) * 4));
+    QCOMPARE(image.pixelColor(0, 0), QColor(Qt::white));
+
+    const auto tooLong = QrCodec::matrix(QString(400, QLatin1Char('a')), &error);
+    QVERIFY(tooLong.isEmpty());
+    QVERIFY(!error.isEmpty());
+}
+
+void TestCore::intendHttpBasics()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+
+    // Unknown route, wrong method, JSON error shape, Connection: close.
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/nope");
+        QCOMPARE(r.status, 404);
+        const QJsonObject o = intendJson(r);
+        QCOMPARE(o.value("ok").toBool(true), false);
+        QCOMPARE(o.value("code").toString(), QStringLiteral("unknown_route"));
+        QVERIFY(!o.value("error").toString().isEmpty());
+        QCOMPARE(r.headers.value("connection"), QStringLiteral("close"));
+        QCOMPARE(r.headers.value("cache-control"), QStringLiteral("no-store"));
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "POST", "/ping", {}, QByteArray("{}"));
+        QCOMPARE(r.status, 405);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("method_not_allowed"));
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "PUT", "/sessions");
+        QCOMPARE(r.status, 405);
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/");
+        QCOMPARE(r.status, 404);
+    }
+
+    // Static /m assets need no token (even when tokens are enforced).
+    fx.server->setRequireTokenForTests(true);
+    {
+        const IntendResp html = intendRequest(fx.port, "GET", "/m");
+        QCOMPARE(html.status, 200);
+        QVERIFY(html.headers.value("content-type").contains("text/html"));
+        QVERIFY(html.body.contains("InTend"));
+        const IntendResp js = intendRequest(fx.port, "GET", "/m.js");
+        QCOMPARE(js.status, 200);
+        QVERIFY(js.headers.value("content-type").contains("javascript"));
+        QVERIFY(js.body.contains("/messages"));
+        const IntendResp css = intendRequest(fx.port, "GET", "/m.css");
+        QCOMPARE(css.status, 200);
+        QVERIFY(css.headers.value("content-type").contains("text/css"));
+        QVERIFY(!css.body.isEmpty());
+    }
+    // Data route without token -> 403 JSON (auth happens before body parsing).
+    {
+        const IntendResp r = intendRequest(fx.port, "POST", "/messages",
+                                           {{"Content-Type", "application/json"}}, "{}");
+        QCOMPARE(r.status, 403);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unauthorized"));
+    }
+    fx.server->setRequireTokenForTests(false);
+
+    // Oversized JSON body -> 413 (rejected from Content-Length before reading).
+    {
+        QTcpSocket sock;
+        sock.setProxy(QNetworkProxy::NoProxy);
+        sock.connectToHost(QHostAddress::LocalHost, fx.port);
+        QVERIFY(sock.waitForConnected(3000));
+        sock.write("POST /messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                   "Content-Length: 65537\r\nConnection: close\r\n\r\n");
+        sock.flush();
+        IntendResp r;
+        QVERIFY(intendReadResponse(sock, &r, 5000));
+        QCOMPARE(r.status, 413);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("body_too_large"));
+    }
+    // Oversized upload window -> 413 window_too_large.
+    {
+        QTcpSocket sock;
+        sock.setProxy(QNetworkProxy::NoProxy);
+        sock.connectToHost(QHostAddress::LocalHost, fx.port);
+        QVERIFY(sock.waitForConnected(3000));
+        sock.write("POST /upload?sid=big&offset=0&size=20000000 HTTP/1.1\r\nHost: x\r\n"
+                   "X-Intend-Filename: big.bin\r\nContent-Length: 16777217\r\n"
+                   "Connection: close\r\n\r\n");
+        sock.flush();
+        IntendResp r;
+        QVERIFY(intendReadResponse(sock, &r, 5000));
+        QCOMPARE(r.status, 413);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("window_too_large"));
+    }
+    // Garbage request line -> 400.
+    {
+        QTcpSocket sock;
+        sock.setProxy(QNetworkProxy::NoProxy);
+        sock.connectToHost(QHostAddress::LocalHost, fx.port);
+        QVERIFY(sock.waitForConnected(3000));
+        sock.write("GARBAGE\r\n\r\n");
+        sock.flush();
+        IntendResp r;
+        QVERIFY(intendReadResponse(sock, &r, 5000));
+        QCOMPARE(r.status, 400);
+    }
+
+    // NDJSON headers on /events (use a fresh session; courier off -> immediate done).
+    const QJsonObject posted = intendSendJson(
+        fx.port, "POST", "/messages",
+        QJsonObject{{QStringLiteral("text"), QStringLiteral("你好")}});
+    QVERIFY(posted.value("ok").toBool());
+    const QString sessionId = posted.value("sessionId").toString();
+    {
+        const IntendResp r =
+            intendRequest(fx.port, "GET", "/events?sessionId=" + sessionId.toLatin1());
+        QCOMPARE(r.status, 200);
+        QVERIFY(r.headers.value("content-type").contains("application/x-ndjson"));
+        QCOMPARE(r.headers.value("connection"), QStringLiteral("close"));
+        const auto events = intendNdjson(r.body);
+        QCOMPARE(events.size(), 2);
+        QCOMPARE(events.at(0).value("type").toString(), QStringLiteral("sessionId"));
+        QCOMPARE(events.at(0).value("content").toString(), sessionId);
+        QCOMPARE(events.at(1).value("type").toString(), QStringLiteral("done"));
+        QVERIFY(events.at(1).value("content").isNull());
+    }
+    // /files with an invalid/unknown id -> 404 unknown_ticket.
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/files/0000000000000000");
+        QCOMPARE(r.status, 404);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unknown_ticket"));
+    }
+    // Probe JSON: keys present, never contains the token.
+    {
+        const QJsonObject probe = fx.server->probeJson();
+        for (const char *key : {"enabled", "listening", "port", "hasPairedPhone", "lastPhoneSeen",
+                                "apiConfigured", "awayEnabled", "trustedPeerCount"}) {
+            QVERIFY2(probe.contains(QString::fromLatin1(key)), key);
+        }
+        QVERIFY(!probe.contains(QStringLiteral("token")));
+        QVERIFY(!QString::fromUtf8(QJsonDocument(probe).toJson()).contains(fx.token()));
+        QCOMPARE(probe.value("listening").toBool(), true);
+        QCOMPARE(probe.value("port").toInt(), int(fx.port));
+    }
+}
+
+void TestCore::intendAuthTokenAndRevoke()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+
+    const QByteArray token1 = fx.token();
+    QVERIFY(token1.size() >= 43); // >= 32 random bytes, base64url (43 chars)
+    QVERIFY(!token1.contains('+') && !token1.contains('/')); // base64url alphabet
+
+    // Loopback is token-free by default.
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping");
+        QCOMPARE(r.status, 200);
+        QVERIFY(intendJson(r).value("ok").toBool());
+    }
+
+    fx.server->setRequireTokenForTests(true);
+    // Missing token -> 403 + pair_fail audit line.
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping");
+        QCOMPARE(r.status, 403);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unauthorized"));
+    }
+    // Wrong tokens -> 403.
+    {
+        const IntendResp r = intendRequest(
+            fx.port, "GET", "/ping",
+            {{"Authorization", "Bearer wrong-token"}});
+        QCOMPARE(r.status, 403);
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping?t=wrong");
+        QCOMPARE(r.status, 403);
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping?t=" + token1);
+        QCOMPARE(r.status, 200);
+    }
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping", fx.auth());
+        QCOMPARE(r.status, 200);
+        QVERIFY(intendJson(r).value("ok").toBool());
+        QVERIFY(r.body.contains("\"apiConfigured\""));
+        QVERIFY(r.body.contains("\"trustedPeerCount\""));
+    }
+    // Authorized remote access records lastPhoneSeen.
+    QVERIFY(!fx.server->lastPhoneSeen().isEmpty());
+
+    // Rotate: old token 403 immediately, new token 200.
+    QString newToken;
+    {
+        const QByteArray oldToken = token1;
+        IntendStore store(fx.cfgDir);
+        QString rotated;
+        QVERIFY(store.rotateToken(&rotated));
+        fx.server->refresh();
+        const QByteArray newTok = rotated.toLatin1();
+        QVERIFY(newTok != oldToken);
+        {
+            const IntendResp r = intendRequest(
+                fx.port, "GET", "/ping", {{"Authorization", "Bearer " + oldToken}});
+            QCOMPARE(r.status, 403);
+        }
+        {
+            const IntendResp r = intendRequest(
+                fx.port, "GET", "/ping", {{"Authorization", "Bearer " + newTok}});
+            QCOMPARE(r.status, 200);
+        }
+        {
+            const IntendResp r = intendRequest(fx.port, "GET", "/ping?t=" + newTok);
+            QCOMPARE(r.status, 200);
+        }
+        newToken = rotated;
+    }
+    // Audit: pair_fail + token_reset present, no token plaintext anywhere.
+    {
+        QFile file(fx.auditPath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray auditBytes = file.readAll();
+        QVERIFY(!auditBytes.contains(token1));
+        QVERIFY(!auditBytes.contains(newToken.toUtf8()));
+        const auto lines = fx.auditLines();
+        bool sawPairFail = false;
+        bool sawTokenReset = false;
+        for (const QJsonObject &line : lines) {
+            const QString op = line.value("op").toString();
+            if (op == QLatin1String("pair_fail"))
+                sawPairFail = true;
+            if (op == QLatin1String("token_reset"))
+                sawTokenReset = true;
+            QCOMPARE(line.value("channel").toString(), QStringLiteral("intend"));
+        }
+        QVERIFY(sawPairFail);
+        QVERIFY(sawTokenReset);
+    }
+    // Token persists across server restart.
+    QVERIFY(fx.restartServer());
+    QCOMPARE(fx.server->token(), newToken);
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping");
+        QCOMPARE(r.status, 200); // new server: loopback free again
+    }
+}
+
+void TestCore::intendUploadWindows()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+    const quint16 port = fx.port;
+
+    // Capability probe.
+    {
+        const IntendResp r = intendRequest(port, "GET", "/upload");
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("parts").toBool(), true);
+        QCOMPARE(qint64(o.value("min_part").toDouble()), qint64(4194304));
+    }
+
+    const QByteArray data = intendTestBytes(1000, 71);
+    const QString name = QStringLiteral("测试 文件.bin");
+    const QByteArray nameHeader = QUrl::toPercentEncoding(name);
+    auto uploadWindow = [&](const QByteArray &sid, qint64 offset, qint64 total,
+                            const QByteArray &filename, const QByteArray &chunk,
+                            const QByteArray &extraSha = {}, const QByteArray &sessionId = {}) {
+        QList<QPair<QByteArray, QByteArray>> headers{
+            {QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/octet-stream")},
+            {QByteArrayLiteral("X-Intend-Filename"), filename},
+        };
+        if (!extraSha.isEmpty())
+            headers.append({QByteArrayLiteral("X-Intend-Sha256"), extraSha});
+        if (!sessionId.isEmpty())
+            headers.append({QByteArrayLiteral("X-Session-Id"), sessionId});
+        const QByteArray target = "/upload?sid=" + QUrl::toPercentEncoding(QString::fromLatin1(sid))
+                                  + "&offset=" + QByteArray::number(offset)
+                                  + "&size=" + QByteArray::number(total);
+        return intendRequest(fx.port, "POST", target, headers, chunk);
+    };
+
+    // Out-of-order windows + duplicate window does not double count.
+    {
+        IntendResp r = uploadWindow("u1", 500, 1000, nameHeader, data.mid(500));
+        QCOMPARE(r.status, 200);
+        QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("done").toBool(), false);
+        QCOMPARE(qint64(o.value("received").toDouble()), qint64(500));
+        QCOMPARE(o.value("missing").toArray().size(), 1);
+        QCOMPARE(qint64(o.value("missing").toArray().at(0).toArray().at(0).toDouble()), qint64(0));
+        QCOMPARE(qint64(o.value("missing").toArray().at(0).toArray().at(1).toDouble()), qint64(500));
+        // Duplicate window.
+        r = uploadWindow("u1", 500, 1000, nameHeader, data.mid(500));
+        QCOMPARE(r.status, 200);
+        o = intendJson(r);
+        QCOMPARE(qint64(o.value("received").toDouble()), qint64(500));
+        // GET status matches.
+        const IntendResp st = intendRequest(port, "GET", "/upload?sid=u1");
+        QCOMPARE(st.status, 200);
+        QCOMPARE(qint64(intendJson(st).value("received").toDouble()), qint64(500));
+        // Part file exists while in flight.
+        QVERIFY(QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u1.part")));
+        // Complete with the missing window.
+        r = uploadWindow("u1", 0, 1000, nameHeader, data.mid(0, 500));
+        QCOMPARE(r.status, 200);
+        o = intendJson(r);
+        QVERIFY(o.value("done").toBool());
+        QVERIFY(o.value("first").toBool());
+        const QString path = o.value("path").toString();
+        QCOMPARE(QFileInfo(path).fileName(), QStringLiteral("测试 文件.bin"));
+        QCOMPARE(QFileInfo(path).absolutePath(),
+                 QDir(fx.inboxDir).absolutePath());
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), data);
+        saved.close();
+        // Session + sidecar cleaned up after landing.
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u1.part")));
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u1.json")));
+        // Landed name shows up on the inbox.
+        QCOMPARE(intendJson(intendRequest(port, "GET", "/upload?sid=u1")).value("ok").toBool(),
+                 false); // session forgotten after landing -> 404
+    }
+    // Conflict at landing: keepBothName -> "(2)".
+    {
+        const IntendResp r = uploadWindow("u2", 0, 1000, nameHeader, data);
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("done").toBool());
+        QCOMPARE(QFileInfo(o.value("path").toString()).fileName(),
+                 QStringLiteral("测试 文件 (2).bin"));
+    }
+    // Missing bytes keep the final name absent.
+    {
+        const QByteArray partName = QUrl::toPercentEncoding(QStringLiteral("部分.bin"));
+        const QByteArray partData = intendTestBytes(1000, 99);
+        const IntendResp r = uploadWindow("u3", 700, 1000, partName, partData.mid(700));
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QCOMPARE(o.value("done").toBool(), false);
+        const QJsonArray missing = o.value("missing").toArray();
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(qint64(missing.at(0).toArray().at(0).toDouble()), qint64(0));
+        QCOMPARE(qint64(missing.at(0).toArray().at(1).toDouble()), qint64(700));
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(QStringLiteral("部分.bin"))));
+        QVERIFY(QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u3.part")));
+    }
+    // sid metadata mismatch -> 409.
+    {
+        const QByteArray a = QUrl::toPercentEncoding(QStringLiteral("a.bin"));
+        const QByteArray b = QUrl::toPercentEncoding(QStringLiteral("b.bin"));
+        const IntendResp first = uploadWindow("u4", 0, 1000, a, intendTestBytes(10, 1));
+        QCOMPARE(first.status, 200);
+        const IntendResp badName = uploadWindow("u4", 10, 1000, b, intendTestBytes(10, 2));
+        QCOMPARE(badName.status, 409);
+        QCOMPARE(intendJson(badName).value("code").toString(), QStringLiteral("sid_mismatch"));
+        const IntendResp badTotal = uploadWindow("u4", 10, 999, a, intendTestBytes(10, 2));
+        QCOMPARE(badTotal.status, 409);
+        QCOMPARE(intendJson(badTotal).value("code").toString(), QStringLiteral("sid_mismatch"));
+    }
+    // Invalid sid -> 400 (never falls back to a whole-file upload).
+    {
+        const IntendResp r = uploadWindow("bad sid!", 0, 10, nameHeader, intendTestBytes(10, 3));
+        QCOMPARE(r.status, 400);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("invalid_sid"));
+        const IntendResp g = intendRequest(port, "GET", "/upload?sid=bad%20sid");
+        QCOMPARE(g.status, 400);
+    }
+    // Missing filename header -> 400.
+    {
+        const IntendResp r = intendRequest(
+            port, "POST", "/upload?sid=u5&offset=0&size=10",
+            {{"X-Intend-Filename", ""}}, intendTestBytes(10, 4));
+        QCOMPARE(r.status, 400);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("invalid_filename"));
+    }
+    // Invalid window arithmetic -> 400.
+    {
+        const IntendResp r = uploadWindow("u5", 0, 10, nameHeader, intendTestBytes(11, 4));
+        QCOMPARE(r.status, 400);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("invalid_window"));
+        const IntendResp r2 = uploadWindow("u5", 10, 10, nameHeader, intendTestBytes(1, 4));
+        QCOMPARE(r2.status, 400);
+    }
+    // sha256 mismatch -> 422 and part removed.
+    {
+        const QByteArray wrongSha(64, '0');
+        const QByteArray smallBytes = intendTestBytes(500, 5);
+        const IntendResp r = uploadWindow("u6", 0, 500, nameHeader, smallBytes, wrongSha);
+        QCOMPARE(r.status, 422);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("sha256_mismatch"));
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u6.part")));
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u6.json")));
+        QCOMPARE(intendRequest(port, "GET", "/upload?sid=u6").status, 404);
+    }
+    // Declared sha256 that matches -> lands.
+    {
+        const QByteArray payload = intendTestBytes(800, 6);
+        const QByteArray sha = QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+        const QByteArray fname = QUrl::toPercentEncoding(QStringLiteral("校验.bin"));
+        IntendResp r = uploadWindow("u7", 300, 800, fname, payload.mid(300), sha);
+        QCOMPARE(r.status, 200);
+        QCOMPARE(intendJson(r).value("done").toBool(), false);
+        r = uploadWindow("u7", 0, 800, fname, payload.mid(0, 300), sha);
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("done").toBool());
+        QFile file(o.value("path").toString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), payload);
+    }
+    // Landing appends a system line to the named session; never triggers the courier.
+    {
+        const QJsonObject post = intendSendJson(
+            port, "POST", "/messages",
+            QJsonObject{{QStringLiteral("text"), QStringLiteral("准备上传")},
+                        {QStringLiteral("phoneName"), QStringLiteral("上传手机")}});
+        QVERIFY(post.value("ok").toBool());
+        QCOMPARE(post.value("courier").toBool(), false);
+        const QString sessionId = post.value("sessionId").toString();
+        const QByteArray payload = intendTestBytes(300, 8);
+        const QByteArray fname = QUrl::toPercentEncoding(QStringLiteral("上传落行.txt"));
+        IntendResp r = uploadWindow("u8", 0, 300, fname, payload, {}, sessionId.toLatin1());
+        QCOMPARE(r.status, 200);
+        QVERIFY(intendJson(r).value("done").toBool());
+        const QString landedPath = intendJson(r).value("path").toString();
+        const IntendResp sr = intendRequest(
+            port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+        const QJsonArray messages = intendJson(sr).value("messages").toArray();
+        QCOMPARE(messages.size(), 2);
+        const QJsonObject sys = messages.at(1).toObject();
+        QCOMPARE(sys.value("via").toString(), QStringLiteral("system"));
+        QCOMPARE(sys.value("sender").toString(), QStringLiteral("peer"));
+        QVERIFY(sys.value("text").toString().contains("手机上传：上传落行.txt"));
+        QVERIFY(sys.value("text").toString().contains("300"));
+        QCOMPARE(sys.value("kind").toString(), QStringLiteral("upload"));
+        QCOMPARE(sys.value("path").toString(), landedPath);
+        QVERIFY(sys.value("tickets").isUndefined());
+    }
+    // Sidecar resume across a server restart, then TTL sweep.
+    {
+        const QByteArray payload = intendTestBytes(1000, 12);
+        const QByteArray fname = QUrl::toPercentEncoding(QStringLiteral("续传.bin"));
+        IntendResp r = uploadWindow("u9", 0, 1000, fname, payload.mid(0, 600));
+        QCOMPARE(r.status, 200);
+        QCOMPARE(intendJson(r).value("done").toBool(), false);
+        QVERIFY(fx.restartServer());
+        const quint16 newPort = fx.port;
+        const IntendResp st = intendRequest(newPort, "GET", "/upload?sid=u9");
+        QCOMPARE(st.status, 200);
+        const QJsonObject so = intendJson(st);
+        QCOMPARE(qint64(so.value("received").toDouble()), qint64(600));
+        QCOMPARE(qint64(so.value("missing").toArray().at(0).toArray().at(0).toDouble()),
+                 qint64(600));
+        const QByteArray target = "/upload?sid=u9&offset=600&size=1000";
+        r = intendRequest(newPort, "POST", target,
+                          {{"Content-Type", "application/octet-stream"},
+                           {"X-Intend-Filename", fname}},
+                          payload.mid(600));
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("done").toBool());
+        QFile file(o.value("path").toString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), payload);
+    }
+    {
+        // Older-than-7-days part is swept when a new server starts.
+        const QByteArray payload = intendTestBytes(500, 13);
+        const QByteArray fname = QUrl::toPercentEncoding(QStringLiteral("过期.bin"));
+        const IntendResp r = uploadWindow("u10", 0, 500, fname, payload.mid(0, 100));
+        QCOMPARE(r.status, 200);
+        const QString sidecarPath = QDir(fx.inboxDir).filePath(".intend-parts/u10.json");
+        QVERIFY(QFileInfo::exists(sidecarPath));
+        QFile file(sidecarPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject sidecar = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        const QDateTime old = QDateTime::currentDateTimeUtc().addDays(-8);
+        sidecar.insert(QStringLiteral("createdAt"), old.toString(Qt::ISODate));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(sidecar).toJson(QJsonDocument::Compact));
+        file.close();
+        QVERIFY(fx.restartServer());
+        QVERIFY(!QFileInfo::exists(sidecarPath));
+        QVERIFY(!QFileInfo::exists(QDir(fx.inboxDir).filePath(".intend-parts/u10.part")));
+    }
+    // Audit records the upload landing.
+    {
+        const auto lines = fx.auditLines();
+        bool sawUpload = false;
+        for (const QJsonObject &line : lines) {
+            if (line.value("op").toString() == QLatin1String("upload")
+                && line.value("status").toString() == QLatin1String("ok")) {
+                sawUpload = true;
+                QVERIFY(!line.value("path").toString().isEmpty());
+            }
+        }
+        QVERIFY(sawUpload);
+    }
+}
+
+void TestCore::intendDownloadDirect()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+    const quint16 port = fx.port;
+
+    const QByteArray content = intendTestBytes(100000, 21);
+    const QString fileName = QStringLiteral("测试 文档.txt");
+    const QString filePath = QDir(fx.root.path()).filePath(fileName);
+    QVERIFY(writeTestFile(filePath, content));
+    const QByteArray encodedPath = QUrl::toPercentEncoding(filePath);
+
+    // ?meta=1
+    {
+        const IntendResp r = intendRequest(port, "GET", "/download?path=" + encodedPath + "&meta=1");
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("name").toString(), fileName);
+        QCOMPARE(qint64(o.value("size").toDouble()), qint64(content.size()));
+        QVERIFY(qint64(o.value("mtimeMs").toDouble()) > 0);
+    }
+    // Full 200 body.
+    {
+        const IntendResp r = intendRequest(port, "GET", "/download?path=" + encodedPath);
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, content);
+        QCOMPARE(r.headers.value("accept-ranges"), QStringLiteral("bytes"));
+        QCOMPARE(r.headers.value("content-type"), QStringLiteral("text/plain; charset=utf-8"));
+        QCOMPARE(r.headers.value("cache-control"), QStringLiteral("no-store"));
+        QCOMPARE(qint64(r.headers.value("content-length").toLongLong()), qint64(content.size()));
+        const QString disposition = r.headers.value("content-disposition");
+        QVERIFY(disposition.startsWith(QStringLiteral("attachment; filename=\"")));
+        QVERIFY(disposition.contains(QStringLiteral("filename*=UTF-8''")
+                                     + QString::fromLatin1(QUrl::toPercentEncoding(fileName))));
+    }
+    // 206 range with Content-Range.
+    {
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + encodedPath, {{"Range", "bytes=100-199"}});
+        QCOMPARE(r.status, 206);
+        QCOMPARE(r.headers.value("content-range"),
+                 QStringLiteral("bytes 100-199/100000"));
+        QCOMPARE(qint64(r.headers.value("content-length").toLongLong()), qint64(100));
+        QCOMPARE(r.body, content.mid(100, 100));
+    }
+    // Open-ended range.
+    {
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + encodedPath, {{"Range", "bytes=99990-"}});
+        QCOMPARE(r.status, 206);
+        QCOMPARE(r.headers.value("content-range"),
+                 QStringLiteral("bytes 99990-99999/100000"));
+        QCOMPARE(r.body, content.mid(99990));
+    }
+    // Start past end -> 416, no body.
+    {
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + encodedPath, {{"Range", "bytes=100000-"}});
+        QCOMPARE(r.status, 416);
+        QCOMPARE(r.headers.value("content-range"), QStringLiteral("bytes */100000"));
+        QCOMPARE(r.headers.value("content-length"), QStringLiteral("0"));
+        QVERIFY(r.body.isEmpty());
+    }
+    // Ignored range forms serve the full body.
+    for (const char *range : {"bytes=0-1,4-5", "bytes=-5", "bytes=9-3", "items=0-1"}) {
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + encodedPath, {{"Range", range}});
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body.size(), content.size());
+    }
+    // Missing path / nonexistent / directory.
+    {
+        const IntendResp r = intendRequest(port, "GET", "/download");
+        QCOMPARE(r.status, 400);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("invalid_path"));
+    }
+    {
+        const IntendResp r = intendRequest(
+            port, "GET",
+            "/download?path=" + QUrl::toPercentEncoding(QDir(fx.root.path()).filePath("nope.bin")));
+        QCOMPARE(r.status, 404);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("not_found"));
+    }
+    {
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + QUrl::toPercentEncoding(fx.root.path()));
+        QCOMPARE(r.status, 404);
+    }
+    // OS access denied -> 403 (hold the file with exclusive sharing mode).
+    {
+        const QString lockedPath = QDir(fx.root.path()).filePath(QStringLiteral("locked.bin"));
+        QVERIFY(writeTestFile(lockedPath, "locked"));
+        const std::wstring wide = QDir::toNativeSeparators(lockedPath).toStdWString();
+        HANDLE handle = CreateFileW(wide.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(handle != INVALID_HANDLE_VALUE);
+        const IntendResp r = intendRequest(
+            port, "GET", "/download?path=" + QUrl::toPercentEncoding(lockedPath));
+        CloseHandle(handle);
+        QCOMPARE(r.status, 403);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("access_denied"));
+    }
+
+    // Audit lines: download entries with status/path/bytes/range, never content.
+    {
+        const auto lines = fx.auditLines();
+        QSet<QString> statuses;
+        bool sawRange = false;
+        for (const QJsonObject &line : lines) {
+            if (line.value("op").toString() != QLatin1String("download"))
+                continue;
+            statuses.insert(line.value("status").toString());
+            if (!line.value("range").toString().isEmpty())
+                sawRange = true;
+        }
+        for (const QString &expected : {QStringLiteral("200"), QStringLiteral("206"),
+                                        QStringLiteral("416"), QStringLiteral("404"),
+                                        QStringLiteral("403"), QStringLiteral("400")}) {
+            QVERIFY2(statuses.contains(expected), qPrintable(expected));
+        }
+        QVERIFY(sawRange);
+        QFile audit(fx.auditPath());
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        QVERIFY(!audit.readAll().contains(content.mid(1000, 40)));
+    }
+
+    // Concurrency cap: 4 slow downloads hold the slots, the 5th gets 429.
+    {
+        const QString bigPath = QDir(fx.root.path()).filePath(QStringLiteral("big.bin"));
+        QFile big(bigPath);
+        QVERIFY(big.open(QIODevice::WriteOnly));
+        QVERIFY(big.resize(64 * 1024 * 1024));
+        big.close();
+        const QByteArray encodedBig = QUrl::toPercentEncoding(bigPath);
+        const QByteArray requestBytes =
+            "GET /download?path=" + encodedBig + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        QVector<QTcpSocket *> holders;
+        for (int i = 0; i < 4; ++i) {
+            auto *sock = new QTcpSocket();
+            sock->setProxy(QNetworkProxy::NoProxy);
+            sock->connectToHost(QHostAddress::LocalHost, port);
+            QVERIFY(sock->waitForConnected(3000));
+            sock->write(requestBytes);
+            sock->flush();
+            QByteArray got;
+            QElapsedTimer timer;
+            timer.start();
+            while (got.indexOf("\r\n\r\n") < 0 && timer.elapsed() < 5000) {
+                if (sock->bytesAvailable() > 0)
+                    got += sock->readAll();
+                else if (!sock->waitForReadyRead(200)
+                         && sock->state() != QAbstractSocket::ConnectedState)
+                    break;
+            }
+            QVERIFY2(got.contains("200 OK"), got.left(60).constData());
+            holders.push_back(sock);
+        }
+        const int fifth = intendRawStatus(
+            port, "/download?path=" + encodedBig);
+        QCOMPARE(fifth, 429);
+        for (QTcpSocket *sock : holders) {
+            sock->abort();
+            delete sock;
+        }
+        // Slots free up once the client sockets are gone.
+        int recovered = 0;
+        intendWaitFor(
+            [&]() {
+                recovered = intendRawStatus(port, "/download?path=" + encodedBig);
+                return recovered != 429 && recovered != 0;
+            },
+            6000);
+        QVERIFY2(recovered == 200 || recovered == 206, QByteArray::number(recovered).constData());
+    }
+}
+
+void TestCore::intendTickets()
+{
+    IntendFixture fx;
+    // Start with the courier off: AwayService disables away.enabled at
+    // startup when no trusted device is paired yet. Enable it after setup.
+    QVERIFY(fx.init(false, true));
+    fx.setAwayEnabled(true);
+    const quint16 port = fx.port;
+
+    const QByteArray payload = intendTestBytes(5000, 31);
+    const QString srcName = QStringLiteral("报告 草稿.txt");
+    const QString srcPath = QDir(fx.root.path()).filePath(srcName);
+    QVERIFY(writeTestFile(srcPath, payload));
+    const QByteArray expectedSha =
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+
+    fx.away->setTestLlmTransport([srcPath](const QJsonObject &body) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = true;
+        response.httpStatus = 200;
+        bool hasToolResult = false;
+        for (const QJsonValue &value : body.value(QStringLiteral("messages")).toArray()) {
+            if (value.toObject().value(QStringLiteral("role")).toString() == QLatin1String("tool"))
+                hasToolResult = true;
+        }
+        if (!hasToolResult) {
+            QJsonObject args;
+            args.insert(QStringLiteral("paths"), QJsonArray{srcPath});
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("send_files"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"), QStringLiteral("call_ticket_1"));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            response.toolCalls.append(call);
+        } else {
+            response.content = QStringLiteral("已发送文件");
+        }
+        return response;
+    });
+
+    QTest::qWait(120);
+    const QJsonObject posted = intendSendJson(
+        port, "POST", "/messages",
+        QJsonObject{{QStringLiteral("text"), QStringLiteral("把文件发我")},
+                    {QStringLiteral("phoneName"), QStringLiteral("票据手机")}});
+    QVERIFY(posted.value("ok").toBool());
+    QCOMPARE(posted.value("courier").toBool(), true);
+    const QString sessionId = posted.value("sessionId").toString();
+
+    QString ticketId;
+    QString messageId;
+    QJsonObject courierMessage;
+    intendWaitFor(
+        [&]() {
+            const IntendResp r = intendRequest(
+                port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            const QJsonArray messages = intendJson(r).value("messages").toArray();
+            for (const QJsonValue &value : messages) {
+                const QJsonObject m = value.toObject();
+                if (m.value("via").toString() == QLatin1String("courier")) {
+                    courierMessage = m;
+                    messageId = m.value("id").toString();
+                    return true;
+                }
+            }
+            return false;
+        },
+        10000);
+    QVERIFY2(!messageId.isEmpty(), "courier reply did not arrive");
+    QCOMPARE(courierMessage.value("sender").toString(), QStringLiteral("me"));
+    QCOMPARE(courierMessage.value("status").toString(), QStringLiteral("delivered"));
+    const QJsonArray tickets = courierMessage.value("tickets").toArray();
+    QCOMPARE(tickets.size(), 1);
+    ticketId = tickets.at(0).toObject().value("id").toString();
+    QVERIFY(IntendProtocol::isValidTicketId(ticketId));
+    QCOMPARE(tickets.at(0).toObject().value("name").toString(), srcName);
+    QCOMPARE(qint64(tickets.at(0).toObject().value("size").toDouble()), qint64(payload.size()));
+
+    // Ticket audit entry.
+    {
+        const auto lines = fx.auditLines();
+        bool sawCreate = false;
+        for (const QJsonObject &line : lines) {
+            if (line.value("op").toString() == QLatin1String("ticket_create"))
+                sawCreate = true;
+        }
+        QVERIFY(sawCreate);
+    }
+
+    // Background sha256 finishes and shows up in meta.
+    QString sha;
+    intendWaitFor(
+        [&]() {
+            const IntendResp r =
+                intendRequest(port, "GET", "/files/" + ticketId.toLatin1() + "?meta=1");
+            const QJsonObject o = intendJson(r);
+            if (o.value("sha256").isString() && !o.value("sha256").toString().isEmpty()) {
+                sha = o.value("sha256").toString();
+                return true;
+            }
+            return false;
+        },
+        8000);
+    QCOMPARE(sha, QString::fromLatin1(expectedSha));
+    {
+        const IntendResp r =
+            intendRequest(port, "GET", "/files/" + ticketId.toLatin1() + "?meta=1");
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QCOMPARE(o.value("name").toString(), srcName);
+        QCOMPARE(qint64(o.value("size").toDouble()), qint64(payload.size()));
+    }
+    // Partial range does not complete the ticket.
+    {
+        const IntendResp r = intendRequest(
+            port, "GET", "/files/" + ticketId.toLatin1(), {{"Range", "bytes=2-5"}});
+        QCOMPARE(r.status, 206);
+        QCOMPARE(r.headers.value("content-range"),
+                 QStringLiteral("bytes 2-5/%1").arg(payload.size()));
+        QCOMPARE(r.body, payload.mid(2, 4));
+        QCOMPARE(r.headers.value("x-intend-sha256"), QString::fromLatin1(expectedSha));
+        const IntendResp sr = intendRequest(
+            port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+        for (const QJsonValue &value : intendJson(sr).value("messages").toArray()) {
+            if (value.toObject().value("id").toString() == messageId)
+                QVERIFY(value.toObject().value("transfers").toArray().isEmpty());
+        }
+    }
+    // Full download completes + records the transfer exactly once.
+    auto transferCount = [&]() -> int {
+        const IntendResp sr = intendRequest(
+            port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+        for (const QJsonValue &value : intendJson(sr).value("messages").toArray()) {
+            const QJsonObject m = value.toObject();
+            if (m.value("id").toString() == messageId)
+                return int(m.value("transfers").toArray().size());
+        }
+        return -1;
+    };
+    for (int round = 0; round < 2; ++round) {
+        // round 0 = first download; round 1 = repeat (allowed, no duplicate accounting).
+        const IntendResp r = intendRequest(port, "GET", "/files/" + ticketId.toLatin1());
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, payload);
+        QCOMPARE(r.headers.value("content-length").toLongLong(), qint64(payload.size()));
+        QCOMPARE(transferCount(), 1);
+        if (round == 0) {
+            const IntendResp sr = intendRequest(
+                port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            for (const QJsonValue &value : intendJson(sr).value("messages").toArray()) {
+                const QJsonObject m = value.toObject();
+                if (m.value("id").toString() != messageId)
+                    continue;
+                const QJsonObject t = m.value("transfers").toArray().at(0).toObject();
+                QCOMPARE(t.value("direction").toString(), QStringLiteral("out"));
+                QCOMPARE(t.value("name").toString(), srcName);
+                QCOMPARE(qint64(t.value("size").toDouble()), qint64(payload.size()));
+                QCOMPARE(t.value("sha256").toString(), QString::fromLatin1(expectedSha));
+                QCOMPARE(QFileInfo(t.value("path").toString()).canonicalFilePath(),
+                         QFileInfo(srcPath).canonicalFilePath());
+                QCOMPARE(t.value("status").toString(), QStringLiteral("done"));
+            }
+        }
+    }
+    // Unknown ticket -> 404; expired -> 410.
+    {
+        const IntendResp r = intendRequest(port, "GET", "/files/0000000000000000");
+        QCOMPARE(r.status, 404);
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unknown_ticket"));
+    }
+    {
+        const QString ticketsPath = QDir(fx.cfgDir).filePath(QStringLiteral("inten-tickets.json"));
+        QFile file(ticketsPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonArray array = root.value(QStringLiteral("tickets")).toArray();
+        for (int i = 0; i < array.size(); ++i) {
+            QJsonObject tick = array.at(i).toObject();
+            if (tick.value(QStringLiteral("id")).toString() == ticketId) {
+                tick.insert(QStringLiteral("expiresAt"),
+                            QDateTime::currentDateTimeUtc().addSecs(-3600).toString(Qt::ISODate));
+                array[i] = tick;
+            }
+        }
+        root.insert(QStringLiteral("tickets"), array);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        file.close();
+        const IntendResp meta =
+            intendRequest(port, "GET", "/files/" + ticketId.toLatin1() + "?meta=1");
+        QCOMPARE(meta.status, 410);
+        QCOMPARE(intendJson(meta).value("code").toString(), QStringLiteral("expired"));
+        const IntendResp body = intendRequest(port, "GET", "/files/" + ticketId.toLatin1());
+        QCOMPARE(body.status, 410);
+    }
+}
+
+void TestCore::intendMessagesAndCourierParity()
+{
+    {
+        IntendFixture fx;
+        QVERIFY(fx.init(false, true));
+        const quint16 port = fx.port;
+
+        // Create a phone session (courier off -> no auto reply).
+        const QJsonObject first = intendSendJson(
+            port, "POST", "/messages",
+            QJsonObject{{QStringLiteral("text"), QStringLiteral("你好")},
+                        {QStringLiteral("phoneName"), QStringLiteral("测试手机")}});
+        QVERIFY(first.value("ok").toBool());
+        QCOMPARE(first.value("courier").toBool(), false);
+        const QString sessionId = first.value("sessionId").toString();
+        QVERIFY(AwayProtocol::isValidId(sessionId));
+        QVERIFY(AwayProtocol::isValidId(first.value("messageId").toString()));
+
+        // /sessions lists only phone-channel sessions, lightweight shape.
+        {
+            const IntendResp r = intendRequest(port, "GET", "/sessions");
+            QCOMPARE(r.status, 200);
+            const QJsonObject o = intendJson(r);
+            QVERIFY(o.value("ok").toBool());
+            const QJsonArray sessions = o.value("sessions").toArray();
+            QCOMPARE(sessions.size(), 1);
+            const QJsonObject s = sessions.at(0).toObject();
+            QCOMPARE(s.value("id").toString(), sessionId);
+            QCOMPARE(s.value("peerDeviceId").toString(), QStringLiteral("phone:owner"));
+            QCOMPARE(s.value("peerName").toString(), QStringLiteral("测试手机"));
+            QCOMPARE(s.value("channel").toString(), QStringLiteral("http"));
+            QCOMPARE(s.value("lastText").toString(), QStringLiteral("你好"));
+            QCOMPARE(s.value("messageCount").toInt(), 1);
+            QCOMPARE(s.value("unreadCount").toInt(), 1);
+            QVERIFY(!s.contains(QStringLiteral("messages")));
+        }
+        // /session messages shape + after cursor validation.
+        {
+            const IntendResp r =
+                intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            QCOMPARE(r.status, 200);
+            const QJsonObject o = intendJson(r);
+            QCOMPARE(o.value("total").toInt(), 1);
+            const QJsonObject m = o.value("messages").toArray().at(0).toObject();
+            QCOMPARE(m.value("sender").toString(), QStringLiteral("peer"));
+            QCOMPARE(m.value("via").toString(), QStringLiteral("human"));
+            QCOMPARE(m.value("status").toString(), QStringLiteral("delivered"));
+            QCOMPARE(m.value("unread").toBool(), true);
+            QCOMPARE(m.value("text").toString(), QStringLiteral("你好"));
+            const IntendResp after = intendRequest(
+                port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=1");
+            QCOMPARE(intendJson(after).value("messages").toArray().size(), 0);
+            QCOMPARE(intendJson(after).value("total").toInt(), 1);
+            QCOMPARE(intendRequest(port, "GET",
+                                   "/session?id=" + sessionId.toLatin1() + "&after=-1").status,
+                     400);
+            QCOMPARE(intendRequest(port, "GET",
+                                   "/session?id=" + sessionId.toLatin1() + "&after=abc").status,
+                     400);
+            QCOMPARE(intendRequest(port, "GET", "/session?id=0000000000000000").status, 404);
+        }
+        // Append + msgId idempotency.
+        {
+            const QJsonObject second = intendSendJson(
+                port, "POST", "/messages",
+                QJsonObject{{QStringLiteral("sessionId"), sessionId},
+                            {QStringLiteral("text"), QStringLiteral("第二条")}});
+            QVERIFY(second.value("ok").toBool());
+            QCOMPARE(second.value("sessionId").toString(), sessionId);
+
+            const QString msgId = QStringLiteral("0123456789abcdef");
+            const QJsonObject a = intendSendJson(
+                port, "POST", "/messages",
+                QJsonObject{{QStringLiteral("sessionId"), sessionId},
+                            {QStringLiteral("text"), QStringLiteral("幂等")},
+                            {QStringLiteral("msgId"), msgId}});
+            QVERIFY(a.value("ok").toBool());
+            QCOMPARE(a.value("messageId").toString(), msgId);
+            const QJsonObject b = intendSendJson(
+                port, "POST", "/messages",
+                QJsonObject{{QStringLiteral("sessionId"), sessionId},
+                            {QStringLiteral("text"), QStringLiteral("幂等")},
+                            {QStringLiteral("msgId"), msgId}});
+            QVERIFY(b.value("ok").toBool());
+            QCOMPARE(b.value("messageId").toString(), msgId);
+            QCOMPARE(b.value("duplicate").toBool(), true);
+            QCOMPARE(b.value("courier").toBool(), false);
+            const IntendResp r =
+                intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            QCOMPARE(intendJson(r).value("total").toInt(), 3);
+        }
+        // Validation errors.
+        {
+            QCOMPARE(intendSendJson(port, "POST", "/messages",
+                                    QJsonObject{{QStringLiteral("text"), QStringLiteral("   ")}})
+                         .value("code").toString(),
+                     QStringLiteral("invalid_text"));
+            QCOMPARE(intendSendJson(
+                         port, "POST", "/messages",
+                         QJsonObject{{QStringLiteral("text"), QString(8001, QLatin1Char('a'))}})
+                         .value("code").toString(),
+                     QStringLiteral("text_too_long"));
+            QCOMPARE(intendSendJson(
+                         port, "POST", "/messages",
+                         QJsonObject{{QStringLiteral("sessionId"), sessionId},
+                                     {QStringLiteral("text"), QStringLiteral("x")},
+                                     {QStringLiteral("msgId"), QStringLiteral("xyz")}})
+                         .value("code").toString(),
+                     QStringLiteral("invalid_msgid"));
+            const IntendResp unknown = intendRequest(
+                port, "POST", "/messages",
+                {{"Content-Type", "application/json"}},
+                QJsonDocument(QJsonObject{{QStringLiteral("sessionId"),
+                                           QStringLiteral("feedfacefeedface")},
+                                          {QStringLiteral("text"), QStringLiteral("x")}})
+                    .toJson(QJsonDocument::Compact));
+            QCOMPARE(unknown.status, 404);
+            // Invalid JSON body.
+            const IntendResp badJson = intendRequest(
+                port, "POST", "/messages", {{"Content-Type", "application/json"}},
+                QByteArray("{not json"));
+            QCOMPARE(badJson.status, 400);
+            QCOMPARE(intendJson(badJson).value("code").toString(), QStringLiteral("invalid_json"));
+        }
+        // A PC peer session is invisible to the phone endpoints.
+        {
+            const QString pcSessionId = QStringLiteral("abcdef0123456789");
+            // Seed a non-phone session via away.json under the shared file mutex.
+            {
+                AwayStore store(fx.cfgDir);
+                QString warning;
+                store.load(&warning);
+                AwayChatSession session;
+                session.id = pcSessionId;
+                session.peerDeviceId = QStringLiteral("pc-peer-1");
+                session.peerName = QStringLiteral("PC-B");
+                session.createdAt = QStringLiteral("2027-01-02T00:00:00Z");
+                session.updatedAt = session.createdAt;
+                store.upsertSession(session);
+                store.save();
+            }
+            QCOMPARE(intendRequest(port, "GET", "/session?id=" + pcSessionId.toLatin1()).status,
+                     404);
+            const QJsonObject posted = intendSendJson(
+                port, "POST", "/messages",
+                QJsonObject{{QStringLiteral("sessionId"), pcSessionId},
+                            {QStringLiteral("text"), QStringLiteral("x")}});
+            QCOMPARE(posted.value("ok").toBool(), false);
+            QCOMPARE(posted.value("code").toString(), QStringLiteral("unknown_session"));
+            QCOMPARE(intendJson(intendRequest(port, "GET", "/sessions"))
+                         .value("sessions").toArray().size(),
+                     1);
+        }
+        // Courier off: no courier reply appears for the human message.
+        QTest::qWait(300);
+        {
+            const IntendResp r =
+                intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            for (const QJsonValue &value : intendJson(r).value("messages").toArray()) {
+                QVERIFY(value.toObject().value("via").toString() != QStringLiteral("courier"));
+            }
+        }
+        // Courier on + fake LLM: HTTP message triggers the same courier path.
+        fx.setAwayEnabled(true);
+        fx.away->setTestLlmTransport([](const QJsonObject &) -> AwayLlmResponse {
+            AwayLlmResponse response;
+            response.ok = true;
+            response.httpStatus = 200;
+            response.content = QStringLiteral("信使已收到");
+            return response;
+        });
+        QTest::qWait(60);
+        const QJsonObject third = intendSendJson(
+            port, "POST", "/messages",
+            QJsonObject{{QStringLiteral("sessionId"), sessionId},
+                        {QStringLiteral("text"), QStringLiteral("帮我看看桌面")}});
+        QVERIFY(third.value("ok").toBool());
+        QCOMPARE(third.value("courier").toBool(), true);
+        bool courierReplied = false;
+        QString courierId;
+        intendWaitFor(
+            [&]() {
+                const IntendResp r =
+                    intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+                for (const QJsonValue &value : intendJson(r).value("messages").toArray()) {
+                    const QJsonObject m = value.toObject();
+                    if (m.value("via").toString() == QLatin1String("courier")) {
+                        courierId = m.value("id").toString();
+                        if (m.value("text").toString() == QStringLiteral("信使已收到")) {
+                            courierReplied = true;
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            },
+            10000);
+        QVERIFY2(courierReplied, "courier reply not stored");
+        // via=courier never self-triggers another turn.
+        QTest::qWait(400);
+        {
+            const IntendResp r =
+                intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+            int courierCount = 0;
+            int total = 0;
+            for (const QJsonValue &value : intendJson(r).value("messages").toArray()) {
+                ++total;
+                if (value.toObject().value("via").toString() == QLatin1String("courier"))
+                    ++courierCount;
+            }
+            QCOMPARE(courierCount, 1);
+            QCOMPARE(total, 5); // 你好, 第二条, 幂等, 帮我看看桌面, courier
+        }
+        // Audit entries for messages exist.
+        {
+            int count = 0;
+            for (const QJsonObject &line : fx.auditLines()) {
+                if (line.value("op").toString() == QLatin1String("messages"))
+                    ++count;
+            }
+            QVERIFY(count >= 4);
+        }
+    }
+
+    // Paired phone satisfies the away.enabled "trusted device" precondition.
+    {
+        IntendFixture fx;
+        QVERIFY(fx.init(false, true));
+        fx.settings->setAwayApiUrl(QStringLiteral("http://127.0.0.1:9/v1/chat/completions"));
+        fx.settings->setAwayModel(QStringLiteral("test-model"));
+        QVERIFY(fx.away->saveApiKey(QStringLiteral("test-key")));
+
+        // No nearby peers and no paired phone yet -> rejected.
+        fx.away->setEnabled(true);
+        QCOMPARE(fx.away->enabled(), false);
+        QVERIFY(fx.away->error().contains(QStringLiteral("InTend")));
+
+        // Enabled + lastPhoneSeen non-empty -> counts as a paired phone.
+        IntendStore store(fx.cfgDir);
+        QVERIFY(store.setEnabled(true));
+        QVERIFY(store.recordPhoneSeen(QStringLiteral("手机A")));
+        QVERIFY(store.hasPairedPhone());
+        fx.away->setEnabled(true);
+        QCOMPARE(fx.away->enabled(), true);
+        QVERIFY(fx.away->error().isEmpty());
+        fx.away->setEnabled(false);
+    }
+}
+
+void TestCore::intendEventsTape()
+{
+    {
+        IntendFixture fx;
+        QVERIFY(fx.init(false, true));
+        fx.setAwayEnabled(true);
+        const quint16 port = fx.port;
+
+        const QString srcPath = QDir(fx.root.path()).filePath(QStringLiteral("事件附件.txt"));
+        QVERIFY(writeTestFile(srcPath, "tape-attach"));
+        fx.away->setTestLlmTransport([srcPath](const QJsonObject &body) -> AwayLlmResponse {
+            AwayLlmResponse response;
+            response.ok = true;
+            response.httpStatus = 200;
+            bool hasToolResult = false;
+            for (const QJsonValue &value : body.value(QStringLiteral("messages")).toArray()) {
+                if (value.toObject().value(QStringLiteral("role")).toString()
+                    == QLatin1String("tool"))
+                    hasToolResult = true;
+            }
+            if (!hasToolResult) {
+                QJsonObject args;
+                args.insert(QStringLiteral("paths"), QJsonArray{srcPath});
+                QJsonObject fn;
+                fn.insert(QStringLiteral("name"), QStringLiteral("send_files"));
+                fn.insert(QStringLiteral("arguments"),
+                          QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+                QJsonObject call;
+                call.insert(QStringLiteral("id"), QStringLiteral("call_tape_1"));
+                call.insert(QStringLiteral("type"), QStringLiteral("function"));
+                call.insert(QStringLiteral("function"), fn);
+                response.toolCalls.append(call);
+                return response;
+            }
+            // Slow final so the /events follower sees live events first.
+            QThread::msleep(450);
+            response.content = QStringLiteral("事件流完成");
+            return response;
+        });
+        QTest::qWait(100);
+        const QJsonObject posted = intendSendJson(
+            port, "POST", "/messages",
+            QJsonObject{{QStringLiteral("text"), QStringLiteral("把附件发我")},
+                        {QStringLiteral("phoneName"), QStringLiteral("事件手机")}});
+        QVERIFY(posted.value("ok").toBool());
+        QCOMPARE(posted.value("courier").toBool(), true);
+        const QString sessionId = posted.value("sessionId").toString();
+
+        // Open /events and read incrementally: the first NDJSON line must
+        // arrive before the slow final (no whole-stream buffering).
+        QTcpSocket sock;
+        sock.setProxy(QNetworkProxy::NoProxy);
+        sock.connectToHost(QHostAddress::LocalHost, port);
+        QVERIFY(sock.waitForConnected(3000));
+        sock.write("GET /events?sessionId=" + sessionId.toLatin1()
+                   + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        sock.flush();
+        QByteArray raw;
+        qint64 firstLineMs = -1;
+        QElapsedTimer timer;
+        timer.start();
+        QList<QJsonObject> events;
+        QByteArray head;
+        while (timer.elapsed() < 15000) {
+            if (sock.bytesAvailable() > 0) {
+                raw += sock.readAll();
+                if (head.isEmpty()) {
+                    const int sep = raw.indexOf("\r\n\r\n");
+                    if (sep >= 0) {
+                        head = raw.left(sep);
+                        raw = raw.mid(sep + 4);
+                    }
+                }
+                if (!head.isEmpty()) {
+                    int nl;
+                    while ((nl = raw.indexOf('\n')) >= 0) {
+                        const QByteArray line = raw.left(nl).trimmed();
+                        raw = raw.mid(nl + 1);
+                        if (line.isEmpty())
+                            continue;
+                        const QJsonDocument doc = QJsonDocument::fromJson(line);
+                        if (!doc.isObject())
+                            continue;
+                        if (firstLineMs < 0)
+                            firstLineMs = timer.elapsed();
+                        events.append(doc.object());
+                    }
+                }
+                // Stop once the stream ended (done event observed).
+                if (!events.isEmpty()
+                    && events.last().value("type").toString() == QLatin1String("done"))
+                    break;
+            } else if (!sock.waitForReadyRead(150)
+                       && sock.state() != QAbstractSocket::ConnectedState) {
+                break;
+            }
+        }
+        QVERIFY(!head.isEmpty());
+        QVERIFY(head.contains("application/x-ndjson"));
+        QVERIFY(head.contains("Connection: close"));
+        QVERIFY2(firstLineMs >= 0 && firstLineMs < 400,
+                 QByteArray::number(firstLineMs).constData());
+        QVERIFY(events.size() >= 4);
+        QCOMPARE(events.first().value("type").toString(), QStringLiteral("sessionId"));
+        QCOMPARE(events.first().value("content").toString(), sessionId);
+        QCOMPARE(events.last().value("type").toString(), QStringLiteral("done"));
+        QVERIFY(events.last().value("content").isNull());
+        int firstLive = -1;
+        int messageIndex = -1;
+        for (int i = 0; i < events.size(); ++i) {
+            const QString type = events.at(i).value("type").toString();
+            if (type == QLatin1String("live") && firstLive < 0)
+                firstLive = i;
+            if (type == QLatin1String("message") && messageIndex < 0)
+                messageIndex = i;
+        }
+        QVERIFY2(firstLive >= 0, "no live event on tape");
+        QVERIFY2(messageIndex > firstLive, "message event must follow live events");
+        const QJsonObject messageEvent = events.at(messageIndex).value("content").toObject();
+        QCOMPARE(messageEvent.value("via").toString(), QStringLiteral("courier"));
+        QCOMPARE(messageEvent.value("text").toString(), QStringLiteral("事件流完成"));
+        QCOMPARE(messageEvent.value("tickets").toArray().size(), 1);
+        const QJsonObject liveEvent = events.at(firstLive).value("content").toObject();
+        QVERIFY(liveEvent.contains(QStringLiteral("messageId")));
+        QVERIFY(liveEvent.contains(QStringLiteral("text")));
+        QVERIFY(liveEvent.contains(QStringLiteral("reasoning")));
+        QVERIFY(liveEvent.contains(QStringLiteral("actions")));
+
+        // Reconnect within the 60s grace: tape replays the same turn.
+        {
+            const IntendResp replay = intendRequest(
+                port, "GET", "/events?sessionId=" + sessionId.toLatin1());
+            QCOMPARE(replay.status, 200);
+            const auto replayed = intendNdjson(replay.body);
+            QVERIFY(replayed.size() >= 4);
+            QCOMPARE(replayed.first().value("type").toString(), QStringLiteral("sessionId"));
+            QCOMPARE(replayed.last().value("type").toString(), QStringLiteral("done"));
+            int messageCount = 0;
+            for (const QJsonObject &ev : replayed) {
+                if (ev.value("type").toString() == QLatin1String("message"))
+                    ++messageCount;
+            }
+            QCOMPARE(messageCount, 1);
+        }
+        // Unknown / missing sessionId -> JSON errors, not streams.
+        {
+            const IntendResp r = intendRequest(port, "GET", "/events?sessionId=0000000000000000");
+            QCOMPARE(r.status, 404);
+            QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unknown_session"));
+            const IntendResp missing = intendRequest(port, "GET", "/events");
+            QCOMPARE(missing.status, 400);
+        }
+    }
+    // Session without an active turn / tape: /events confirms and closes at once.
+    {
+        IntendFixture fx;
+        QVERIFY(fx.init(false, true));
+        const quint16 port = fx.port;
+        const QJsonObject posted = intendSendJson(
+            port, "POST", "/messages",
+            QJsonObject{{QStringLiteral("text"), QStringLiteral("普通消息")}});
+        QVERIFY(posted.value("ok").toBool());
+        const QString sessionId = posted.value("sessionId").toString();
+        const IntendResp r =
+            intendRequest(port, "GET", "/events?sessionId=" + sessionId.toLatin1());
+        QCOMPARE(r.status, 200);
+        const auto events = intendNdjson(r.body);
+        QCOMPARE(events.size(), 2);
+        QCOMPARE(events.at(0).value("type").toString(), QStringLiteral("sessionId"));
+        QCOMPARE(events.at(1).value("type").toString(), QStringLiteral("done"));
+        // /session?after=N cursor only returns newer rows.
+        const IntendResp single =
+            intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
+        QCOMPARE(intendJson(single).value("messages").toArray().size(), 1);
+        const IntendResp empty =
+            intendRequest(port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=1");
+        QCOMPARE(intendJson(empty).value("messages").toArray().size(), 0);
+        QCOMPARE(intendJson(empty).value("total").toInt(), 1);
+    }
+}
+
+void TestCore::intendRequestsRelay()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+    const quint16 port = fx.port;
+
+    // No API configured and no fake transport: plain forwarding path fails
+    // fast with the existing "not trusted" error, streamed as status/result/done.
+    {
+        const IntendResp r = intendRequestPumped(
+            port, "POST", "/requests",
+            {{"Content-Type", "application/json"}},
+            QJsonDocument(QJsonObject{{QStringLiteral("peer"), QStringLiteral("unknown-pc")},
+                                      {QStringLiteral("text"), QStringLiteral("看看文件")}})
+                .toJson(QJsonDocument::Compact));
+        QCOMPARE(r.status, 200);
+        const auto events = intendNdjson(r.body);
+        QVERIFY(events.size() >= 3);
+        QCOMPARE(events.first().value("type").toString(), QStringLiteral("status"));
+        QCOMPARE(events.last().value("type").toString(), QStringLiteral("done"));
+        bool sawResult = false;
+        for (const QJsonObject &ev : events) {
+            if (ev.value("type").toString() != QLatin1String("result"))
+                continue;
+            sawResult = true;
+            const QJsonObject result = ev.value("content").toObject();
+            QCOMPARE(result.value("ok").toBool(), false);
+            QVERIFY(result.value("error").toString().contains(QStringLiteral("信任列表")));
+            QVERIFY(result.contains(QStringLiteral("summary")));
+            QVERIFY(result.contains(QStringLiteral("exchangeId")));
+        }
+        QVERIFY(sawResult);
+    }
+
+    // Validation errors.
+    {
+        auto post = [&](const QJsonObject &body) {
+            return intendRequest(port, "POST", "/requests",
+                                 {{"Content-Type", "application/json"}},
+                                 QJsonDocument(body).toJson(QJsonDocument::Compact));
+        };
+        QCOMPARE(post(QJsonObject{{"peer", ""}, {"text", "x"}}).status, 400);
+        QCOMPARE(post(QJsonObject{{"peer", "p"}, {"text", "  "}}).status, 400);
+        QCOMPARE(post(QJsonObject{{"peer", QString(200, 'p')}, {"text", "x"}}).status, 400);
+        const IntendResp bad = intendRequest(port, "POST", "/requests",
+                                             {{"Content-Type", "application/json"}},
+                                             QByteArray("{oops"));
+        QCOMPARE(bad.status, 400);
+    }
+
+    // With a fake LLM: requester asks the (untrusted) peer via ask_peer; the
+    // error surfaces in the result event. Slow tool call also lets a second
+    // concurrent /requests hit 409 busy.
+    std::atomic<bool> slow{false};
+    std::atomic<int> askCalls{0};
+    fx.away->setTestLlmTransport([&](const QJsonObject &body) -> AwayLlmResponse {
+        AwayLlmResponse response;
+        response.ok = true;
+        response.httpStatus = 200;
+        bool askPeerTool = false;
+        for (const QJsonValue &value : body.value(QStringLiteral("tools")).toArray()) {
+            if (value.toObject().value(QStringLiteral("function")).toObject()
+                    .value(QStringLiteral("name")).toString()
+                == QLatin1String("ask_peer"))
+                askPeerTool = true;
+        }
+        bool hasToolResult = false;
+        for (const QJsonValue &value : body.value(QStringLiteral("messages")).toArray()) {
+            if (value.toObject().value(QStringLiteral("role")).toString() == QLatin1String("tool"))
+                hasToolResult = true;
+        }
+        if (askPeerTool && !hasToolResult) {
+            if (slow.load())
+                QThread::msleep(900);
+            QJsonObject args;
+            args.insert(QStringLiteral("peer"), QString());
+            args.insert(QStringLiteral("text"), QStringLiteral("帮我看看文件"));
+            QJsonObject fn;
+            fn.insert(QStringLiteral("name"), QStringLiteral("ask_peer"));
+            fn.insert(QStringLiteral("arguments"),
+                      QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact)));
+            QJsonObject call;
+            call.insert(QStringLiteral("id"),
+                        QStringLiteral("call_ask_%1").arg(++askCalls));
+            call.insert(QStringLiteral("type"), QStringLiteral("function"));
+            call.insert(QStringLiteral("function"), fn);
+            response.toolCalls.append(call);
+        } else {
+            response.content = QStringLiteral("已转告对方");
+        }
+        return response;
+    });
+    QTest::qWait(60);
+
+    {
+        const IntendResp r = intendRequestPumped(
+            port, "POST", "/requests",
+            {{"Content-Type", "application/json"}},
+            QJsonDocument(QJsonObject{{QStringLiteral("peer"), QStringLiteral("另一台PC")},
+                                      {QStringLiteral("text"), QStringLiteral("查看桌面")}})
+                .toJson(QJsonDocument::Compact));
+        QCOMPARE(r.status, 200);
+        const auto events = intendNdjson(r.body);
+        bool sawResult = false;
+        for (const QJsonObject &ev : events) {
+            if (ev.value("type").toString() != QLatin1String("result"))
+                continue;
+            sawResult = true;
+            const QJsonObject result = ev.value("content").toObject();
+            QCOMPARE(result.value("ok").toBool(), false);
+            QVERIFY(result.value("error").toString().contains(QStringLiteral("信任列表")));
+        }
+        QVERIFY(sawResult);
+        QVERIFY(askCalls.load() >= 1);
+    }
+
+    // busy -> 409 JSON (no stream).
+    {
+        slow.store(true);
+        IntendResp firstResp;
+        std::atomic<bool> done{false};
+        std::thread first([&]() {
+            firstResp = intendRequest(
+                port, "POST", "/requests",
+                {{"Content-Type", "application/json"}},
+                QJsonDocument(QJsonObject{{QStringLiteral("peer"), QStringLiteral("另一台PC")},
+                                          {QStringLiteral("text"), QStringLiteral("慢请求")}})
+                    .toJson(QJsonDocument::Compact),
+                20000);
+            done.store(true);
+        });
+        QTest::qWait(220);
+        const IntendResp busy = intendRequest(
+            port, "POST", "/requests",
+            {{"Content-Type", "application/json"}},
+            QJsonDocument(QJsonObject{{QStringLiteral("peer"), QStringLiteral("另一台PC")},
+                                      {QStringLiteral("text"), QStringLiteral("第二个请求")}})
+                .toJson(QJsonDocument::Compact));
+        QCOMPARE(busy.status, 409);
+        QCOMPARE(intendJson(busy).value("code").toString(), QStringLiteral("busy"));
+        QVERIFY(!intendJson(busy).value("ok").toBool(true));
+        QElapsedTimer timer;
+        timer.start();
+        while (!done.load() && timer.elapsed() < 15000)
+            QTest::qWait(40);
+        first.join();
+        QCOMPARE(firstResp.status, 200);
+        const auto events = intendNdjson(firstResp.body);
+        QVERIFY(events.size() >= 3);
+        QCOMPARE(events.last().value("type").toString(), QStringLiteral("done"));
+    }
+    // After completion the relay accepts another request.
+    {
+        slow.store(false);
+        const IntendResp r = intendRequestPumped(
+            port, "POST", "/requests",
+            {{"Content-Type", "application/json"}},
+            QJsonDocument(QJsonObject{{QStringLiteral("peer"), QStringLiteral("另一台PC")},
+                                      {QStringLiteral("text"), QStringLiteral("恢复后")}})
+                .toJson(QJsonDocument::Compact));
+        QCOMPARE(r.status, 200);
+    }
+    // Audit entries for requests.
+    {
+        int count = 0;
+        for (const QJsonObject &line : fx.auditLines()) {
+            if (line.value("op").toString() == QLatin1String("requests"))
+                ++count;
+        }
+        QVERIFY(count >= 3);
+    }
 }
 
 QTEST_MAIN(TestCore)

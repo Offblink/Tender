@@ -26,6 +26,7 @@ Rectangle {
         { id: "files", title: "文件与媒体", subtitle: "文件管理器接管与 Feel 媒体关联", group: "设置", icon: "folder" },
         { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子、铜雀与附近传输", group: "扩展", icon: "\uE71B" },
         { id: "away", title: "离开一下", subtitle: "Away 模型 API、接收目录与安全选项", group: "扩展", icon: "\uE724" },
+        { id: "intend", title: "InTend 手机接入", subtitle: "手机扫码配对、聊天与文件互传（HTTP 47658）", group: "扩展", icon: "\uE8EA" },
         { id: "about", title: "关于", subtitle: "版本、更新与许可信息", group: "其他", icon: "\uE946" }
     ]
 
@@ -106,6 +107,10 @@ Rectangle {
         { section: "away", key: "awayPeers", title: "Away 已信任设备管理", detail: "配对或忘记已信任设备", keywords: "离开一下 Away 已信任 设备 配对 peers" },
         { section: "away", key: "awayClear", title: "清空 Away 对话记录", detail: "清空所有离开一下对话记录", keywords: "离开一下 Away 清空 对话 记录 clear history" },
 
+        { section: "intend", key: "intendEnabled", title: "启用 InTend 手机接入", detail: "手机通过局域网 HTTP 连接本机", keywords: "InTend 手机 配对 HTTP 47658 接入 intend phone" },
+        { section: "intend", key: "intendUrl", title: "InTend 配对二维码与地址", detail: "扫码配对、手输 URL 与重置令牌", keywords: "InTend 二维码 扫码 配对 token 令牌 url QR intend" },
+        { section: "intend", key: "intendFirewall", title: "InTend 防火墙放行", detail: "添加 TCP 47658 入站规则", keywords: "InTend 防火墙 端口 47658 firewall intend" },
+
         { section: "about", key: "updateAutoCheck", title: "自动检查更新", detail: "启动后每天自动检查一次 GitHub 发布", keywords: "更新 自动检查 升级 update auto check github" },
         { section: "about", key: "updateCheck", title: "检查更新", detail: "手动检查并一键下载安装新版本", keywords: "更新 升级 新版本 update upgrade release" },
         { section: "about", key: "about", title: "关于 Tender", detail: "版本与许可信息", keywords: "关于 版本 许可 license version about" }
@@ -161,6 +166,8 @@ Rectangle {
             return "SettingsExtensionsPage.qml"
         if (id === "away")
             return "SettingsAwayPage.qml"
+        if (id === "intend")
+            return "SettingsIntendPage.qml"
         if (id === "about")
             return "SettingsAboutPage.qml"
         return "SettingsAppearancePage.qml"
@@ -597,6 +604,11 @@ Rectangle {
                 "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
                 "清空", "取消")
         }
+        function onIntendResetRequested() {
+            intendResetDialog.show("重置配对令牌",
+                "将生成新的配对令牌，已配对的手机立即失效，需要重新扫码。是否继续？",
+                "重置", "取消")
+        }
     }
 
     ConfirmDialog {
@@ -616,5 +628,12 @@ Rectangle {
         anchors.fill: parent
         hasCancel: true
         onAccepted: Away.clearHistory()
+    }
+
+    ConfirmDialog {
+        id: intendResetDialog
+        anchors.fill: parent
+        hasCancel: true
+        onAccepted: Intend.resetToken()
     }
 }

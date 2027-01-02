@@ -1,10 +1,12 @@
 #pragma once
 
+#include "core/AwayAgent.h"
 #include "core/AwayProtocol.h"
 #include "core/AwayStore.h"
 #include "core/NearbyStore.h"
 #include "core/Settings.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -67,6 +69,8 @@ public:
     ~AwayService() override;
 
     void setLockChecker(std::function<bool()> checker) { m_lockChecker = std::move(checker); }
+    /// Test seam: injects a fake LLM transport for courier/requester turns.
+    void setTestLlmTransport(AwayLlmTransport transport) { m_testTransport = std::move(transport); }
     bool isLocked() const { return m_lockChecker && m_lockChecker(); }
     /// Returns true when the nearby-transfer module currently owns/uses the
     /// mobile hotspot, so Away must not start its own hotspot fallback.
@@ -142,6 +146,34 @@ public:
     Q_INVOKABLE QString renderMarkdownPreview(const QString &markdown) const;
     void shutdown();
 
+    // ---- InTend phone bridge (HTTP 47658, docs/SPEC-INTEND.md) ----
+    // Thread-safe: called from IntendHttpServer connection threads. They
+    // never touch QML properties directly; GUI updates go through queued
+    // invokes (see emitChatUpdated / peerMessageReceived).
+    QJsonObject intendPingJson();
+    QJsonObject intendPeersJson();
+    QJsonObject intendSessionsJson();
+    /// `after` is the message count cursor (0 = all). Unknown/non-phone
+    /// session yields {ok:false, code:"unknown_session"}.
+    QJsonObject intendSessionJson(const QString &sessionId, int after);
+    /// Body: {sessionId?, text, msgId?, phoneName?}. Reply:
+    /// {ok:true, sessionId, messageId, courier} or {ok:false, code, error}.
+    QJsonObject intendPostMessageJson(const QJsonObject &body);
+    bool intendIsPhoneSession(const QString &sessionId);
+    /// Tape poll for GET /events: {ok, known, events:[since...], active, done}.
+    QJsonObject intendEventsPoll(const QString &sessionId, int since);
+    /// POST /requests entry. {ok:true, jobId} or {ok:false, code:"busy"}.
+    QJsonObject intendStartRequest(const QString &peer, const QString &text);
+    /// Poll a relay request started by intendStartRequest.
+    QJsonObject intendRequestPoll(const QString &jobId, int sinceStatus);
+    /// Appends the "手机上传：..." system line to a phone session (no courier).
+    void intendAppendUploadLine(const QString &sessionId, const QString &name,
+                                const QString &path, qint64 size);
+    /// Records a completed ticket download into its source message transfers (once).
+    void intendRecordTicketDownload(const QString &sessionId, const QString &messageId,
+                                    const QString &name, qint64 size, const QString &sha256,
+                                    const QString &path);
+
     static QString defaultReceiveDir();
     static QJsonObject probeJson(Settings &settings);
     /// Restores a leftover nearby-hotspot-backup.json snapshot (crash recovery).
@@ -196,14 +228,25 @@ private:
     void notifyChatWorker();
     void enqueueCourier(const CourierTask &task);
     void runCourierTask(const CourierTask &task);
+    /// Shared by the Away listener and the HTTP phone bridge: enqueues the
+    /// courier when `away.enabled` + API are configured and `via=="human"`.
+    /// When `httpChannel`, starts the /events tape before enqueuing.
+    bool acceptIncomingHumanChat(const QString &sessionId, const QString &messageId,
+                                 const QString &peerDeviceId, const QString &peerName,
+                                 const QString &text, const QString &via, bool httpChannel);
+    void intendTapeBegin(const QString &sessionId);
+    void intendTapeAppend(const QString &sessionId, const QJsonObject &event);
+    void intendTapeDone(const QString &sessionId);
+    void intendRequestPushStatus(const QString &status);
     void enqueueSend(const QString &sessionId, const QString &messageId);
     bool deliverOutgoingMessage(const QString &sessionId, const QString &messageId);
     void emitChatUpdated();
-    void requestWorker(QString peer, QString text);
+    void requestWorker(QString peer, QString text, bool intendMode = false);
     void postState(const QString &state, const QString &status, const QString &error = QString());
     void reloadStores();
 
     Settings *m_settings = nullptr;
+    AwayLlmTransport m_testTransport;
     std::function<bool()> m_lockChecker;
     std::function<bool()> m_nearbyBusyChecker;
     NearbyStore m_nearbyStore;
@@ -238,4 +281,25 @@ private:
     int m_unread = 0;
     QSet<QString> m_unreadExchangeIds;
     bool m_listening = false;
+
+    // InTend /events tape: recent turn events per phone session, kept 60s
+    // after `done` for reconnect replay.
+    struct IntendTapeState {
+        QVector<QJsonObject> events;
+        bool active = false;
+        bool done = false;
+        qint64 doneAtMs = 0;
+    };
+    std::mutex m_intendTapeMutex;
+    QHash<QString, IntendTapeState> m_intendTapes;
+
+    // InTend /requests relay job (one request at a time, like sendRequest).
+    struct IntendRequestJob {
+        QString id;
+        QStringList statuses;
+        bool done = false;
+        QJsonObject result;
+    };
+    std::mutex m_intendReqMutex;
+    IntendRequestJob m_intendReqJob;
 };

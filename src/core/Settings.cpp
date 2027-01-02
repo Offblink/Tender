@@ -1,6 +1,7 @@
 #include "core/Settings.h"
 
 #include "core/BatteryAlertService.h"
+#include "core/IntendStore.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -1537,6 +1538,19 @@ void Settings::setNearbyLastDir(const QString &value)
     m_settings.setValue(QStringLiteral("nearby.lastDir"), value);
     m_settings.sync();
     emit nearbyChanged();
+}
+
+bool Settings::intendEnabled() const
+{
+    return IntendStore(configDir()).enabled();
+}
+
+void Settings::setIntendEnabled(bool value)
+{
+    if (intendEnabled() == value)
+        return;
+    IntendStore(configDir()).setEnabled(value);
+    emit intendChanged();
 }
 
 bool Settings::awayEnabled() const

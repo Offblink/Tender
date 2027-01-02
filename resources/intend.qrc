@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/intend">
+        <file alias="m.html">intend/m.html</file>
+        <file alias="m.js">intend/m.js</file>
+        <file alias="m.css">intend/m.css</file>
+    </qresource>
+</RCC>

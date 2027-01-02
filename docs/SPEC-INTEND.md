@@ -1,7 +1,7 @@
 # Tender InTend 手机接入（HTTP 桥）规格
 
 - 日期：2027-01-02
-- 状态：规格定稿，待实现（尚未写代码）
+- 状态：Tender（PC）侧已实现（待 review）；InTend 手机端未开始（2027-01-02 起，等 PC 侧 review 后再动）
 - 适用代码：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`
 - 手机端规格（客户端行为）：`C:\Users\37549\Desktop\Vibe Coding\useful\InTend\docs\SPEC.md`
 - 相关文档：`docs/SPEC-AWAY.md`（离开一下/信使/会话）、`docs/SPEC-NEARBY-TRANSFER.md`（文件/续传/信任基础）、`docs/SPEC.md`
@@ -402,6 +402,7 @@
 - QR 编码器选型（vendored 小型 C++ 库 vs 自实现）；`/m` 调试页功能范围（最小集见 §9.1）。
 - 单令牌 vs 每手机独立令牌（v1 单令牌，重置=全部失效）。
 - PC 端 AwayPage 对手机会话的展示深度（v1 最低：列会话、看消息/信使卡片、文件卡；回复是否允许在 PC 端直接输入待定）。
-- `send_files` 票据与现有 Away `transfers` 字段的统一/去重细节（实现时定）。
-- 手机端大文件直连下载是否要 Range 断点续传（Tender 侧已备 Range；客户端策略见 InTend spec）。
+- `send_files` 票据与现有 Away `transfers` 字段的统一/去重细节（实现时定；当前实现：票据下载完成时一次性登记到终稿消息 `transfers`，重复下载不重复登记）。
+- 实现说明（2027-01-02，Tender 侧）：`/events` 采用服务端内存 tape + 连接线程每 80ms 轮询（无跨线程信号）；`/requests` 完成状态依赖 GUI 线程 queued invoke，HTTP 测试用 pumped client；票据过期在 `expiresAt` 后即回 410，启动清理只移除过期超过 24h 的条目；二维码编码器为 `src/core/QrCodec.{h,cpp}`（字节模式/ECC M/版本 1-10，已与 python-qrcode 逐掩码比对）；测试 `tests/data/intend_qr_expected.json` 为期望矩阵。
+- 手机端大文件直连下载是否要 Range 断点续传：**已拍板做断点续传**（2027-01-02，用户）；Tender 侧已备 Range 契约，客户端策略待手机端实现时落地。
 - 后续：TLS/ECDH（v2）、每手机令牌与吊销列表、跨网中继、手机端后台推送。

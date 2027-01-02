@@ -1041,8 +1041,12 @@ Rectangle {
                                         }
                                         TenderText {
                                             role: "caption"
-                                            text: modelData.deviceId
-                                                   + (modelData.trusted ? "" : " · 仅历史（已不在信任设备）")
+                                            text: (modelData.deviceId.indexOf("phone:") === 0 ? "手机 · " : "")
+                                                   + modelData.deviceId
+                                                   + (modelData.trusted ? ""
+                                                       : (modelData.deviceId.indexOf("phone:") === 0
+                                                           ? " · InTend 手机接入（HTTP）"
+                                                           : " · 仅历史（已不在信任设备）"))
                                             color: Expressive.contentVariantLight
                                         }
                                         Text {
