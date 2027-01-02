@@ -500,3 +500,17 @@ ctest --preset windows-msvc-release --output-on-failure
 - **UI**：`AwayPage.qml` 内联组件 `LiveBubble` 供两侧复用：本地流式（右、`Away.liveReply`，「我的信使」）与对端流式（左、`Away.remoteLiveReply`，`mine:false`「对方信使」），均显示「生成中…」、思维链（最多 8 行）、紧凑工具卡、Markdown 正文，并受 detailFlick 的贴底跟随控制。
 - **兼容口径**：旧端（≤0.2.6）只收终稿不显示对端流式；两端均升级（或只要对端声明 chatStream）才逐字。旧端收到未知 `chatDelta` 会 `protocol_violation`，因此绝不对未协商对端发送。
 - **测试**：`tests/test_core.cpp::awayChatStreamLoopback`（chatDelta 增量字段校验、三段快照→增量编码→接收端累计含 textReset 与 actions 去重、终稿 loopback、caps 协商、未声明 caps 时 `peer_no_stream` 回退）。
+
+## 14. 增补（2027-01-02）：InTend 手机接入（独立规格）
+
+- 手机端 InTend（Capacitor 9，Android 先行）通过同局域网 HTTP（固定 TCP **47658**）接入 Tender。完整规格见 `docs/SPEC-INTEND.md`（线协议权威）；手机端页面/构建见 `C:\Users\37549\Desktop\Vibe Coding\useful\InTend\docs\SPEC.md`。
+- 本增补**限定性打开** §1.3 非目标里的「手机端」与 §12 的「不引入服务器」：仅限该 HTTP 通道。PC↔PC 协议（TCP 47656 / UDP 47657）、`nearby.json` ECDSA 信任、防乒乓规则、`chatDelta` 流式与所有现有行为不变。
+- 手机在 PC 侧为 `peerDeviceId="phone:owner"` 的会话来源（`extra.channel="http"`）；消息与信使触发条件与 PC 端完全一致（`away.enabled` + API 配置 + `via=human`）。已配对手机（`inten.enabled` 且 token 曾被手机成功访问）可满足 `away.enabled` 的「至少一个可信设备」前置（§6 的 `setEnabled` 检查）。
+- 新增能力（详见 `docs/SPEC-INTEND.md`）：
+  - 直连只读文件通道 `GET /download?path=…[&meta=1]`（token=主人设备，与 Agent `read` 同级，无目录白名单，支持 Range 200/206/416）；
+  - Agent `send_files` 票据下载 `GET /files/{ticketId}`（会话消息附 `extra.tickets`，24h 过期，完成回写 transfers）；
+  - 窗口上传（`/upload`，只落 inbox=`awayReceiveDir`，落地后可选会话落行 `via="system"`，不触发信使）；
+  - 手机→A→B 中转 `POST /requests`（包装 `AwayService::sendRequest` + `ask_peer` / 无 API 裸转发 fallback）；
+  - 会话/消息/流式：`/sessions`、`/session?id&after=N`、`/events?sessionId=`（NDJSON tape）、`POST /messages`；PC 端 `IntendHttpServer` 手写 HTTP/1.1（Qt 6.8.3 无 HttpServer/WebSockets 模块）。
+- 写/删/移动/改名仍只经 PC Agent 工具（`AwayTools`，写前备份 + 审计）；手机不提供直接写删入口。
+- 细节（端点表、Range 契约、上传状态机、NDJSON 事件、配置/审计、测试与验收）全部以 `docs/SPEC-INTEND.md` 为准。
