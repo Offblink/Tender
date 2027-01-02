@@ -10,6 +10,7 @@ Column {
 
     property int copiedIndex: -1
     property bool primaryCopied: false
+    property bool showAllUrls: false
 
     function copyText(value, rowIndex) {
         clipHelper.text = value
@@ -190,16 +191,28 @@ Column {
             width: parent.width
             spacing: 6
 
-            TenderText {
-                role: "caption"
-                text: "全部地址（每行一个，点击「复制」）"
-                color: Expressive.contentVariantLight
+            Row {
+                spacing: 8
+
+                TenderText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    role: "caption"
+                    text: "全部地址：" + (Intend.urls || []).length + " 个（虚拟网卡/回环等备用地址）"
+                    color: Expressive.contentVariantLight
+                }
+                Button {
+                    objectName: "intendUrlsToggle"
+                    text: root.showAllUrls ? "收起" : "展开全部地址"
+                    buttonRole: 3
+                    onClicked: root.showAllUrls = !root.showAllUrls
+                }
             }
 
             Repeater {
                 model: Intend.urls || []
                 delegate: Row {
                     objectName: "intendUrlRow"
+                    visible: root.showAllUrls
                     width: parent.width
                     spacing: 8
 

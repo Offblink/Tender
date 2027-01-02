@@ -179,13 +179,27 @@ bool IntendStore::saveConfigObject(QJsonObject object) const
     const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
     // QSaveFile's rename over the existing file can transiently fail on
     // Windows while another handle (indexer/AV/first-launch reader) lingers.
-    for (int attempt = 0; attempt < 4; ++attempt) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
         QSaveFile file(m_configPath);
-        if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-            && file.write(bytes) == bytes.size() && file.commit())
+        bool failed = false;
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            qWarning("IntendStore: open %s failed (attempt %d): %s", qPrintable(m_configPath),
+                     attempt, qPrintable(file.errorString()));
+            failed = true;
+        } else if (file.write(bytes) != bytes.size()) {
+            qWarning("IntendStore: write %s failed (attempt %d): %s", qPrintable(m_configPath),
+                     attempt, qPrintable(file.errorString()));
+            file.cancelWriting();
+            failed = true;
+        } else if (file.commit()) {
             return true;
-        file.cancelWriting();
-        QThread::msleep(50);
+        } else {
+            qWarning("IntendStore: commit %s failed (attempt %d): %s", qPrintable(m_configPath),
+                     attempt, qPrintable(file.errorString()));
+            failed = true;
+        }
+        Q_UNUSED(failed);
+        QThread::msleep(60);
     }
     return false;
 }
