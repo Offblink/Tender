@@ -22,6 +22,7 @@
 - **`Tonight/web/` 已补件并推送**（2027-01-02，Offblink/Tonight，最新 commit `1644078`）：在组件库补了 InTend 重写需要的 `add` 图标、`.t-bubble__body ol`、`.t-progress__fill.is-error`、`.t-ticket-card` 左对齐、`.t-skeleton--bubble`、`.t-page-enter-forward/back`（先补 HTML 再拷进 InTend）；画廊验证 errors 0，截图重出（1280×8861）。
 - **`InTend` 新 APK**：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`，42,135,524 B，sha256 `d6fb16cd22dc7fa59db618ee20d91907d60d446d3c7d04d6b289642f9e3cb65a`（新版 UI；包含 `assets/public/css/{expressive,intend,app}.css`、`js/icons.js`、`main.js` 98,316 B）。
 - **e2e 全量验收（M0–M3）未做、仍暂缓**（用户 2027-01-02：不用 e2e）；重写后只做构建级验证（37 单测 + assembleDebug + APK 内容核验 + 模拟器安装启动看首页）与无头 Chromium 页面冒烟（临时 mock 服务，非仓内）。详见 §6.1。
+- **下一轮任务（用户 2027-01-02 追加，本轮只写 handoff、下轮实现；按顺序，详见 §6.2）**：① **先做** InTend **启动界面**（效仿 Spore-Mobile 的 SplashActivity + WebView splash：字标/飞点/打字 tagline，深浅主题防白闪）；② 排查**真机扫描 PC 二维码显示「无法连接」**（Tender 已开启 InTend 且同一 Wi-Fi；按 §6.2 的证据链查 QR IP/防火墙/监听/权限/路由器隔离，不盲改）。
 
 ## 1. 提交与部署台账（2027-01-02）
 
@@ -134,6 +135,44 @@
 5. M2：上传 100MB+（断网重试/缺段/续传/落行）；直连下载小文件分块拼装 + 中断续传（关 App 重开再点同一路径，验证只拉缺块）+ CJK 名 + 403/404 文案；票据（PC 假回合 `send_files`）。
 6. M3：`/requests` 手机→A→B（A 忙 409、B 不在信任列表）；真机同 Wi-Fi + PC 防火墙首次 UAC。
 7. 截图验收：adb screencap / `--grab-window`（PC 设置页）。
+
+### 6.2 下一轮任务（用户 2027-01-02 追加；**本轮只记 handoff，下轮实现；按顺序**）
+
+> 用户原话：「目前手机端扫描PC二维码显示无法连接，但是显然tender已开启，而且都位于同一wifi下 / 另外，先做这个任务：为intend设计启动界面，你可以效仿spore-Mobile / 这两个任务写进handoff，下一轮对话实现」
+
+#### 任务 A（先做）：为 InTend 设计启动界面（效仿 Spore-Mobile）
+
+- **目标**：给 InTend 做启动页（Splash），视觉语言沿用 InTend/Tender（M3 Expressive，`Tonight/web` 的 `--t-*` 令牌与深浅主题、violet `#AA00FF`/`#FFFFFF` 强调色；零外部资源/无 CDN/内嵌 SVG；reduced-motion 直接终态），交互/实现形态效仿 Spore-Mobile 的启动页。**先设计**（补 `InTend/docs/DESIGN.md` 新 §6.11 启动页规范：构图/字标/动效时间线/深浅色/文案），**再实现**；若需新组件/图标，按既定顺序先补 `Tonight/web` 画廊再进 InTend。
+- **Spore-Mobile 参考实现（本机路径，2026-11 定稿）**：
+  - `C:\Users\37549\Desktop\Vibe Coding\useful\spore-kit\Spore-Mobile\app\src\main\assets\web\splash.html` / `splash.css` / `splash.js`（整页 WebView 启动页，纯展示无桥）
+  - `app\src\main\java\org\offblink\spore\SplashActivity.java`（独立 Activity 作为 LAUNCHER；`onPageFinished` 后 `SHOW_MS=2200` 跳 MainActivity，`DEADLINE_MS=5000` 死线兜底；`web.setBackgroundColor(R.color.spore_splash_bg)`；`loadUrl("...splash.html#t=" + resolvedTheme)` 把主题交给页面；WebView debugging + console 进 logcat）
+  - `app\src\main\res\layout\activity_splash.xml`、`values/themes.xml` + `values-v31/themes.xml`（`Theme.Spore.Splash`：`windowBackground/statusBarColor/navigationBarColor` = `@color/spore_splash_bg`；API31+ `windowSplashScreenBackground` + `windowSplashScreenAnimatedIcon=@drawable/splash_blank` 抹掉系统默认图标闪现）、`values/colors.xml` + `values-night/colors.xml`（`spore_splash_bg` 白 `#FFFFFF` / 深 `#12141C`）、`AndroidManifest.xml`（SplashActivity 为 LAUNCHER，MainActivity 不再是）
+  - 动画要点（`splash.js`）：字标（Spore 是英文五字母大字 `font-size:60/weight:800` 用 accent 色）+ 一个 accent 圆点从首字母外侧沿三次贝塞尔弧线飞到尾字母外侧（路径按实测 DOM 锚点算，`offset-path: path(...)` + `offset-distance`，1100ms 时间线：pop 出生 → 弧线飞行 → 落地 `scale(1.75,.5)` 压扁 → 回弹 `scale(.8,1.3)` → 余震 → 静止）；落地后（~700ms）底部 tagline 逐字打字（65ms/字）+ 闪烁 caret；`prefers-reduced-motion` 直接摆终态；Spore 文案为「让答案触手可及」
+  - 切页防白闪经验（`spore-mobile-theme-and-icon`）：原生窗口背景 = 启动页底色（values + values-night 双值），WebView 构造后 `setBackgroundColor(...)`，页面 `html,body{background:var(--bg)}`；启动页无桥 → 原生把 resolved 主题拼 hash `#t=light|dark`，页面先读 hash 再回退 `prefers-color-scheme`
+- **InTend 落点建议（下轮定稿）**：
+  - 设计与文件：`InTend/docs/DESIGN.md` 新增启动页章节；页面实现放 `www/splash.html`（+ `www/css/splash.css` + `www/js/splash.js` 或合并进现有令牌/组件；`cap sync` 会把 `www/**` 拷到 `android/app/src/main/assets/public/`，SplashActivity 可加载 `file:///android_asset/public/splash.html`；注意不引 `gallery.css/js`，只用 `expressive.css`/`intend.css` 令牌与内嵌 SVG）。
+  - 视觉：InTend 字标（`InTend` 或 `InTend.` + accent 圆点）+ 圆点/连线意象（手机↔电脑 / inter-tender 连接）；tagline 待设计（面向用户中文短句，例如「手机与电脑，一步相连」之类；按 `DESIGN.md` §8 文案口径，不写技术词/免责声明）；深浅色跟随系统（`--t-surface` `#141218`/`#FEF7FF`，accent `#AA00FF`/`#FFFFFF`）。
+  - 原生：新增 `SplashActivity`（LAUNCHER intent-filter 从 `MainActivity` 移交；`MainActivity` 仍保留 `registerPlugin(LocalNetworkPlugin.class)` 在 `super.onCreate` 前）；`AndroidManifest.xml` 主题改为启动主题（窗口背景=`@color/intend_splash_bg`，values/values-night 两值），API31+ `windowSplashScreenAnimatedIcon` 用空白 drawable 防系统图标闪现；Splash 定时跳 `MainActivity`（时长参考 Spore：动画 ~1.4s + 停留，总 ~2.2s；5s 死线兜底）；**先确认 Capacitor 9 模板工程是否带 AppCompat / Material 主题依赖**（`MainActivity` 继承 `BridgeActivity`；若没有 AppCompat 主题，用 `Activity`+WebView 或沿用 Capacitor 模板主题，不新增重依赖）。
+  - 主题传递：InTend v1 跟随系统深浅（无应用内主题设置）；SplashActivity 读 `Configuration.uiMode & UI_MODE_NIGHT_MASK` 得 light/dark 拼 `#t=` 传给 splash.html，页面先读 hash 再回退 matchMedia（同 Spore），确保首帧正确。
+  - 行为：启动页纯展示无桥；不改变现有路由/主页逻辑；`boot()` 仍照旧（设备加载/主题切换）；`prefers-reduced-motion` 直接终态；不要新增外部资源。
+  - 验收（下轮）：设计与实现分别提交/推送？InTend 无远端 → 本地 commit；`node --test tests/*.test.js` 37 绿；`cap sync android` + `assembleDebug`；APK `assets/public/splash.html` 等存在 + `aapt2 dump badging`/`unzip -p AndroidManifest` 确认 LAUNCHER 为 SplashActivity；无头 Chromium 打开 `splash.html?t`/`#t=dark|light` 检查构图/动效终态/errors 0；模拟器冷启动看启动页（若用户未反对；不做 M0–M3 e2e）。
+- **需要用户确认的设计点（如实现前仍无明确口径，可按保守默认并告知）**：字标文案（`InTend` / `InTend.` / 图形化字标）、tagline 文案、启动页底色（浅色 `#FEF7FF`/深色 `#141218` vs 纯色）、是否沿用 Spore 的「圆点沿弧线飞过字标」动效还是做「手机↔电脑连线」意象。
+
+#### 任务 B：排查真机扫码配对显示「无法连接」（Tender 已开启 InTend，且手机与 PC 在同一 Wi-Fi）
+
+- **现象**：手机端 InTend 扫描 PC 上 Tender 设置页的 InTend 二维码 → 界面显示「无法连接」（当前对应 `main.js` `mapPairError` 的 timeout/network 文案：「无法连接电脑。请确认手机和电脑在同一 Wi-Fi、电脑上的 InTend 已开启。」）；但 Tender 已开启 InTend、两者在同一 Wi-Fi。**未取到现场证据前不要盲改**（先分清是：二维码 IP 不可达 / 防火墙或路由器隔离 / 未监听 / 本地网络权限 / 扫码内容/解析问题 / 客户端 fetch 限制）。
+- **下轮排查顺序与证据（先做）**：
+  1. **确认 QR 内容与失败阶段**：临时加诊断（开发版 UI 或 logcat，注意最终 UI 不展示技术细节）：`scanQr()` 返回的原始字符串（应为 `http://<lan_ip>:47658/m?t=<token>`，是否有多余空白/换行/被截断/URL 编码问题）；`parsePairing` 后的 `baseUrl`、token 是否合法；失败时 `IntendError{code,status}` 到底是什么（`timeout`=8s Abort；`network`=fetch TypeError；403=令牌；`no_permission`=权限）。当前 `mapPairError` 把 timeout/network 合并同一句，需拆分定位；可在 `pairWith`/`pingWithTimeout` 临时 `console.log` 并用 `adb logcat` / WebView debugging 查看。
+  2. **核对二维码里的 IP 是否是手机可达的 Wi-Fi 网卡 IP**：Tender `SettingsIntendPage` 的主 URL/二维码来自 `IntendNet::primaryLanIp()`（UDP connect 8.8.8.8:80 路由法）；多网卡（Hyper-V/WSL/VMware/虚拟网卡/VPN/公共网络）或路由表可能选错网卡，显示的是虚拟网卡 IP 而非 Wi-Fi IP；对照 `ipconfig` 的 Wi-Fi 适配器 IPv4；展开 Tender 设置页「全部地址」逐项核对；用手机浏览器直接打开二维码 URL（`/m` 免 token；`/ping?t=<token>` 验证 token）判断手机→PC 是否真通；也检查是否连到同一 SSID/网段（2.4G/5G 不隔离则同网段；访客网络/AP 隔离则不通）。
+  3. **PC 侧监听与防火墙**：
+     - 监听：`netstat -ano | findstr 47658` 应有 `0.0.0.0:47658 LISTENING`（或对应进程 PID）；本机 `curl http://127.0.0.1:47658/ping` 应 200（loopback 免 token）；`inten.json` 是否 `{"v":1,"enabled":true}`；确认用户跑的是最新 `dist/Tender.exe`（旧 exe/`enabled=false` 不监听；端口被占/启动失败看日志/设置页错误）。
+     - 防火墙：Tender `IntendNet::firewallRulePresent()`/`ensureFirewallRule()` 用管理员 `netsh advfirewall firewall add rule name="Tender InTend" dir=in action=allow protocol=TCP localport=47658 remoteip=localsubnet profile=any`；用户未批准 UAC/检测未做则可能没有规则；核对 `netsh advfirewall firewall show rule name="Tender InTend"` / `Get-NetFirewallRule -DisplayName 'Tender InTend' | fl`；Windows 当前网络配置是「专用」还是「公用」；第三方安全软件（火绒/360 等）拦截；`Tender` 设置页防火墙三态显示什么。
+     - PC 上其他阻挡：VPN/代理虚拟网卡、Windows 防火墙对 Java/Qt 程序的入站提示、端口转发、Tender 进程是否真在监听（`--intend-probe`）。
+  4. **Android 17 本地网络权限**：`ACCESS_LOCAL_NETWORK` 运行时权限是否真的 granted（设置页 InTend「权限」状态；`adb shell dumpsys package com.offblink.intend | grep -i ACCESS_LOCAL_NETWORK`；`android/app/src/main/java/.../LocalNetworkPlugin.java` 请求逻辑）；若未授权，按当前文案应提示「需要本地网络权限…」而非「无法连接」，需确认 `ensureLocalNetwork()` 返回值与前端分支；权限已授予但系统/路由器阻止仍需按步骤 2–3 查。
+  5. **客户端/传输层**：`network_security_config.xml` cleartext true 是否生效（minSdk 26 / targetSdk 37；`androidScheme:'http'`；别开 CapacitorHttp）；`/ping` 是否因 token 错返回 403（那是「配对令牌已失效」文案，不是「无法连接」）；扫码 ZXING 是否返回异常字符串（`scanQr` trim/`ALL` hint）；检查手机 WebView 版本/控制台报错（`chrome://inspect` 或 logcat）。
+  6. **修复与验证**：先修根因（如主 IP 选错网卡 → `primaryLanIp`/QR/地址选择优化；防火墙未添加 → 引导/自动规则；AP 隔离/网络问题 → 文案与引导；权限 → 权限请求/提示；客户端解析 → 修 `parsePairing`/`scanQr` 结果清洗）。也可改进错误区分（`timeout`/`network`/`no_permission`/`unauthorized` 文案/诊断日志，最终用户文案仍按 DESIGN.md §8）。验证用同网段真机/手机必测（用户报告是真实场景；模拟器 `10.0.2.2` 只能验证代码路径）；e2e 仍暂缓，别擅自跑大范围模拟器 e2e。
+
+---
 
 ## 7. PC 侧测试/构建/部署配方（沿用）
 
