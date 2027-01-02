@@ -16197,6 +16197,9 @@ void TestCore::intendHttpBasics()
         QVERIFY(!o.value("error").toString().isEmpty());
         QCOMPARE(r.headers.value("connection"), QStringLiteral("close"));
         QCOMPARE(r.headers.value("cache-control"), QStringLiteral("no-store"));
+        // CORS: the phone WebView calls from http://localhost, so every
+        // response (errors included) must be readable cross-origin.
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
     }
     {
         const IntendResp r = intendRequest(fx.port, "POST", "/ping", {}, QByteArray("{}"));
@@ -16212,12 +16215,48 @@ void TestCore::intendHttpBasics()
         QCOMPARE(r.status, 404);
     }
 
+    // CORS preflight: answered before auth, on every path, without a token
+    // (a preflight never carries Authorization; it lists it in
+    // Access-Control-Request-Headers instead).
+    fx.server->setRequireTokenForTests(true);
+    for (const char *target : {"/ping", "/messages", "/events?sessionId=x",
+                               "/upload?sid=a&offset=0&size=1", "/download?path=C%3A%2Fx",
+                               "/files/abc", "/m"}) {
+        const IntendResp r = intendRequest(
+            fx.port, "OPTIONS", target,
+            {{"Origin", "http://localhost"},
+             {"Access-Control-Request-Method", "POST"},
+             {"Access-Control-Request-Headers", "authorization, content-type"}});
+        QCOMPARE(r.status, 204);
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        const QString methods = r.headers.value("access-control-allow-methods");
+        QVERIFY(methods.contains("GET") && methods.contains("POST") && methods.contains("OPTIONS"));
+        const QString allowHeaders = r.headers.value("access-control-allow-headers").toLower();
+        for (const char *h : {"authorization", "content-type", "range", "x-session-id",
+                              "x-intend-filename", "x-intend-sha256"}) {
+            QVERIFY2(allowHeaders.contains(QLatin1String(h)), h);
+        }
+        QVERIFY(r.headers.value("access-control-max-age").toInt() > 0);
+        QVERIFY(r.body.isEmpty());
+    }
+    // 403 responses stay unreadable to the wrong token, but carry CORS headers
+    // so the client can parse the JSON error instead of a network TypeError.
+    {
+        const IntendResp r = intendRequest(fx.port, "GET", "/ping",
+                                           {{"Origin", "http://localhost"}});
+        QCOMPARE(r.status, 403);
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        QCOMPARE(intendJson(r).value("code").toString(), QStringLiteral("unauthorized"));
+    }
+    fx.server->setRequireTokenForTests(false);
+
     // Static /m assets need no token (even when tokens are enforced).
     fx.server->setRequireTokenForTests(true);
     {
         const IntendResp html = intendRequest(fx.port, "GET", "/m");
         QCOMPARE(html.status, 200);
         QVERIFY(html.headers.value("content-type").contains("text/html"));
+        QCOMPARE(html.headers.value("access-control-allow-origin"), QStringLiteral("*"));
         QVERIFY(html.body.contains("InTend"));
         const IntendResp js = intendRequest(fx.port, "GET", "/m.js");
         QCOMPARE(js.status, 200);
@@ -16290,6 +16329,7 @@ void TestCore::intendHttpBasics()
             intendRequest(fx.port, "GET", "/events?sessionId=" + sessionId.toLatin1());
         QCOMPARE(r.status, 200);
         QVERIFY(r.headers.value("content-type").contains("application/x-ndjson"));
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
         QCOMPARE(r.headers.value("connection"), QStringLiteral("close"));
         const auto events = intendNdjson(r.body);
         QCOMPARE(events.size(), 2);
@@ -16710,6 +16750,10 @@ void TestCore::intendDownloadDirect()
         QCOMPARE(r.headers.value("accept-ranges"), QStringLiteral("bytes"));
         QCOMPARE(r.headers.value("content-type"), QStringLiteral("text/plain; charset=utf-8"));
         QCOMPARE(r.headers.value("cache-control"), QStringLiteral("no-store"));
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        QVERIFY(r.headers.value("access-control-expose-headers")
+                    .toLower()
+                    .contains(QStringLiteral("content-range")));
         QCOMPARE(qint64(r.headers.value("content-length").toLongLong()), qint64(content.size()));
         const QString disposition = r.headers.value("content-disposition");
         QVERIFY(disposition.startsWith(QStringLiteral("attachment; filename=\"")));
@@ -16724,6 +16768,10 @@ void TestCore::intendDownloadDirect()
         QCOMPARE(r.headers.value("content-range"),
                  QStringLiteral("bytes 100-199/100000"));
         QCOMPARE(qint64(r.headers.value("content-length").toLongLong()), qint64(100));
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        QVERIFY(r.headers.value("access-control-expose-headers")
+                    .toLower()
+                    .contains(QStringLiteral("content-range")));
         QCOMPARE(r.body, content.mid(100, 100));
     }
     // Open-ended range.
@@ -16742,6 +16790,7 @@ void TestCore::intendDownloadDirect()
         QCOMPARE(r.status, 416);
         QCOMPARE(r.headers.value("content-range"), QStringLiteral("bytes */100000"));
         QCOMPARE(r.headers.value("content-length"), QStringLiteral("0"));
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
         QVERIFY(r.body.isEmpty());
     }
     // Ignored range forms serve the full body.
@@ -16979,6 +17028,10 @@ void TestCore::intendTickets()
         QCOMPARE(r.status, 206);
         QCOMPARE(r.headers.value("content-range"),
                  QStringLiteral("bytes 2-5/%1").arg(payload.size()));
+        QCOMPARE(r.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        const QString exposed = r.headers.value("access-control-expose-headers").toLower();
+        QVERIFY(exposed.contains(QStringLiteral("content-range")));
+        QVERIFY(exposed.contains(QStringLiteral("x-intend-sha256")));
         QCOMPARE(r.body, payload.mid(2, 4));
         QCOMPARE(r.headers.value("x-intend-sha256"), QString::fromLatin1(expectedSha));
         const IntendResp sr = intendRequest(

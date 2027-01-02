@@ -52,6 +52,7 @@ QByteArray reasonPhrase(int status)
 {
     switch (status) {
     case 200: return "OK";
+    case 204: return "No Content";
     case 206: return "Partial Content";
     case 400: return "Bad Request";
     case 403: return "Forbidden";
@@ -139,6 +140,19 @@ QByteArray contentDisposition(const QString &name)
 }
 
 constexpr qint64 kStreamChunk = 64 * 1024;
+
+// InTend runs in a WebView page served from http://localhost, so every
+// request to http://<lan_ip>:47658 is cross-origin (docs/SPEC-INTEND.md §4).
+// Auth is an explicit Bearer header (no cookies/credentials mode), so a
+// wildcard origin is valid and keeps the token semantics unchanged.
+constexpr auto kCorsAllowOrigin = "Access-Control-Allow-Origin: *\r\n";
+constexpr auto kCorsAllowMethods = "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+constexpr auto kCorsAllowHeaders =
+    "Access-Control-Allow-Headers: Authorization, Content-Type, Range, "
+    "X-Session-Id, X-Intend-Filename, X-Intend-Sha256\r\n";
+constexpr auto kCorsExposeHeaders =
+    "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, "
+    "Content-Disposition, X-Intend-Sha256\r\n";
 
 } // namespace
 
@@ -278,6 +292,7 @@ struct IntendHttpServer::Impl {
                           + "\r\n";
         resp += "Content-Type: application/json; charset=utf-8\r\n";
         resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+        resp += kCorsAllowOrigin;
         resp += "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         resp += body;
         writeAll(sock, resp);
@@ -295,8 +310,20 @@ struct IntendHttpServer::Impl {
                           + "\r\n";
         resp += "Content-Type: " + contentType + "\r\n";
         resp += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+        resp += kCorsAllowOrigin;
         resp += "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         resp += body;
+        writeAll(sock, resp);
+    }
+
+    void sendPreflight(QTcpSocket &sock)
+    {
+        QByteArray resp = "HTTP/1.1 204 No Content\r\n";
+        resp += kCorsAllowOrigin;
+        resp += kCorsAllowMethods;
+        resp += kCorsAllowHeaders;
+        resp += "Access-Control-Max-Age: 600\r\n";
+        resp += "Content-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         writeAll(sock, resp);
     }
 
@@ -304,6 +331,7 @@ struct IntendHttpServer::Impl {
     {
         QByteArray head = "HTTP/1.1 200 OK\r\n";
         head += "Content-Type: application/x-ndjson; charset=utf-8\r\n";
+        head += kCorsAllowOrigin;
         head += "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
         return writeAll(sock, head);
     }
@@ -447,6 +475,14 @@ struct IntendHttpServer::Impl {
     // ---- routing ----------------------------------------------------------
     void route(QTcpSocket &sock, const Request &req)
     {
+        // CORS preflight never carries Authorization (the browser sends
+        // Access-Control-Request-Headers instead), so it must be answered
+        // before the token check and for every path (including /m* and data
+        // routes). The 204 has no body and reveals no data.
+        if (req.method == QLatin1String("OPTIONS")) {
+            sendPreflight(sock);
+            return;
+        }
         if (req.path == QLatin1String("/m") || req.path == QLatin1String("/m.js")
             || req.path == QLatin1String("/m.css")) {
             handleStatic(sock, req);
@@ -1006,7 +1042,10 @@ struct IntendHttpServer::Impl {
         if (range.kind == IntendRange::Result::Kind::Unsatisfiable) {
             QByteArray head = "HTTP/1.1 416 Range Not Satisfiable\r\n";
             head += "Content-Range: bytes */" + QByteArray::number(size) + "\r\n";
-            head += "Content-Length: 0\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n";
+            head += "Content-Length: 0\r\nAccept-Ranges: bytes\r\n";
+            head += kCorsAllowOrigin;
+            head += kCorsExposeHeaders;
+            head += "Cache-Control: no-store\r\n";
             head += "Connection: close\r\n\r\n";
             writeAll(sock, head);
             store.appendAudit(QStringLiteral("download"), QStringLiteral("416"), info.fileName(),
@@ -1022,7 +1061,10 @@ struct IntendHttpServer::Impl {
                           + reasonPhrase(partial ? 206 : 200) + "\r\n";
         head += "Content-Type: " + mimeForName(info.fileName()) + "\r\n";
         head += "Content-Disposition: " + contentDisposition(info.fileName()) + "\r\n";
-        head += "Accept-Ranges: bytes\r\nCache-Control: no-store\r\n";
+        head += "Accept-Ranges: bytes\r\n";
+        head += kCorsAllowOrigin;
+        head += kCorsExposeHeaders;
+        head += "Cache-Control: no-store\r\n";
         if (partial) {
             head += "Content-Range: bytes " + QByteArray::number(start) + '-'
                     + QByteArray::number(end) + '/' + QByteArray::number(size) + "\r\n";
@@ -1107,7 +1149,10 @@ struct IntendHttpServer::Impl {
         if (range.kind == IntendRange::Result::Kind::Unsatisfiable) {
             QByteArray head = "HTTP/1.1 416 Range Not Satisfiable\r\n";
             head += "Content-Range: bytes */" + QByteArray::number(size) + "\r\n";
-            head += "Content-Length: 0\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n";
+            head += "Content-Length: 0\r\nAccept-Ranges: bytes\r\n";
+            head += kCorsAllowOrigin;
+            head += kCorsExposeHeaders;
+            head += "Cache-Control: no-store\r\n";
             head += "Connection: close\r\n\r\n";
             writeAll(sock, head);
             store.appendAudit(QStringLiteral("ticket_download"), QStringLiteral("416"),
@@ -1122,7 +1167,10 @@ struct IntendHttpServer::Impl {
                           + reasonPhrase(partial ? 206 : 200) + "\r\n";
         head += "Content-Type: " + mimeForName(ticket.name) + "\r\n";
         head += "Content-Disposition: " + contentDisposition(ticket.name) + "\r\n";
-        head += "Accept-Ranges: bytes\r\nCache-Control: no-store\r\n";
+        head += "Accept-Ranges: bytes\r\n";
+        head += kCorsAllowOrigin;
+        head += kCorsExposeHeaders;
+        head += "Cache-Control: no-store\r\n";
         if (ticket.sha256Ready)
             head += "X-Intend-Sha256: " + ticket.sha256.toLatin1() + "\r\n";
         if (partial) {

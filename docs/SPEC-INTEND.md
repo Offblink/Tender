@@ -117,6 +117,10 @@
 - 失败形状：`{"ok":false,"error":"<说明>","code":"<机器码>"}`。
 - 状态码约定：`200` 成功；`400` 参数错；`403` 未授权（缺/错 token）；`404` 不存在/未知路由/未知会议；`405` 方法不允许；`409` 忙（requests 已有请求 / sid 与 part 元数据不符）；`410` 票据过期；`413` 窗口过大；`416` Range 越界；`422` sha256 不符；`429` 限流；`500` 内部错。
 - 成功 JSON 响应统一含 `"ok": true`。响应头统一 `Cache-Control: no-store`。
+- **CORS（2027-01-02，修「手机扫码配对显示无法连接」）**：手机端 WebView 页面源是 `http://localhost`（Capacitor `androidScheme:'http'`），请求 `http://<lan_ip>:47658` 是跨源；带 `Authorization` 的请求触发 `OPTIONS` 预检，且浏览器要求每个响应带 `Access-Control-Allow-Origin` 才把结果交给页面 JS（缺了就是 `TypeError: Failed to fetch` → 手机端显示「无法连接」）。
+  - `OPTIONS <任意路径>` → `204 No Content`，**在 token 校验之前处理、不要求 token、不读 body、不返回任何数据**；头：`Access-Control-Allow-Origin: *`、`Access-Control-Allow-Methods: GET, POST, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type, Range, X-Session-Id, X-Intend-Filename, X-Intend-Sha256`、`Access-Control-Max-Age: 600`。
+  - **所有响应**（JSON 成功/错误、403/404/405/413/429、静态 `/m*`、NDJSON 流 `/events`·`/requests`、下载 200/206/416、票据下载）都带 `Access-Control-Allow-Origin: *`；文件类响应另带 `Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, Content-Disposition, X-Intend-Sha256`（客户端读 `Content-Range` 做续传）。
+  - 用 `*` 而非回显 `Origin`：鉴权是显式 `Authorization` 头（Bearer / `?t=`，无 Cookie / credentials 模式），`*` 合法且不改变 token 语义；预检先于鉴权不构成绕过（204 无 body、无数据）。
 - **NDJSON 流式响应**（`/events`、`/requests`）：`Content-Type: application/x-ndjson; charset=utf-8`、`Connection: close`、无 `Content-Length`；每个事件一行 `{"type":"<kind>","content":<any>}\n`（UTF-8，逐行 flush）。流结束关闭连接。**不使用 WebSocket / SSE**（v1）。
 - 线程模型：独立 HTTP 线程（`QThread` + `QTcpServer`，或每连接一个 worker）；磁盘/网络/LLM 阻塞不占 GUI 线程；调用 `AwayService` 经 queued invoke；对 `away.json` 的读写沿用 `awayFileMutex()` 锁内 load-modify-save。
 - 请求体上限：JSON body ≤ 64 KiB（超 413）；窗口上传单窗 ≤ 16 MiB（超 413）。
@@ -365,7 +369,7 @@
 - `intendMessagesAndCourierParity`：`POST /messages` 建会话/追加消息/msgId 幂等；`away.enabled` 关 → 不触发信使且 `courier:false`；开 + 假 LLM → 触发并落 courier 回复；`via=courier` 不自触发；手机配对满足 `setEnabled` 前置。
 - `intendEventsTape`：`/events` 重放 tape + 续流 + `done` 关；`done` 后 60s 内重连可重放；无 tape 立即 done；`/session?after=N` 游标只回新行。
 - `intendRequestsRelay`：`sendRequest` 包装（假 LLM / 无 API fallback 两种路径）；busy 409；结果事件含 summary/error。
-- `intendHttpBasics`：未知路由 404；错方法 405；超大 body 413；`Connection: close`；NDJSON 行可被客户端流式读出（不缓冲整段）。
+- `intendHttpBasics`：未知路由 404；错方法 405；超大 body 413；`Connection: close`；NDJSON 行可被客户端流式读出（不缓冲整段）；CORS：`OPTIONS` 任意路径 204（先于鉴权、不要求 token）+ Allow-Methods/Headers/Max-Age，JSON/静态/403/NDJSON/下载 200·206·416/票据全部带 `Access-Control-Allow-Origin: *`，文件类响应带 `Access-Control-Expose-Headers`（含 `Content-Range`、`X-Intend-Sha256`）。
 
 ### 11.2 HTTP/真机验收（M0–M3）
 
@@ -405,4 +409,5 @@
 - `send_files` 票据与现有 Away `transfers` 字段的统一/去重细节（实现时定；当前实现：票据下载完成时一次性登记到终稿消息 `transfers`，重复下载不重复登记）。
 - 实现说明（2027-01-02，Tender 侧）：`/events` 采用服务端内存 tape + 连接线程每 80ms 轮询（无跨线程信号）；`/requests` 完成状态依赖 GUI 线程 queued invoke，HTTP 测试用 pumped client；票据过期在 `expiresAt` 后即回 410，启动清理只移除过期超过 24h 的条目；二维码编码器为 `src/core/QrCodec.{h,cpp}`（字节模式/ECC M/版本 1-10，已与 python-qrcode 逐掩码比对）；测试 `tests/data/intend_qr_expected.json` 为期望矩阵。
 - 手机端大文件直连下载是否要 Range 断点续传：**已拍板做断点续传**（2027-01-02，用户）；Tender 侧已备 Range 契约，客户端策略待手机端实现时落地。
+- CORS 修复（2027-01-02）：此前 `IntendHttpServer` 无 `OPTIONS` 处理、响应无 `Access-Control-*`，手机 WebView（源 `http://localhost`）跨源 `fetch` 被 Chromium 拦截 → 扫码配对显示「无法连接」（已用 localhost 源无头页面复现 `TypeError: Failed to fetch`）。现 `OPTIONS` 任意路径 204 + 全响应 ACAO + 下载 Expose-Headers，认证语义不变；手机端 `www/` 未改，无需重打 APK。
 - 后续：TLS/ECDH（v2）、每手机令牌与吊销列表、跨网中继、手机端后台推送。
