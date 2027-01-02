@@ -207,7 +207,7 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 
 ## 云服务与远程桌面
 
-目前 Tender 没有云服务器支持：所有功能都在本机运行，Tender 主机之间仅通过局域网 / 热点直连（附近传输、InTend 手机接入）。等到支持云服务器以后，会开发官方网站，以及实现 Tender 主机之间的远程桌面功能（参考 Ophio）。
+目前 Tender 还没有内置云服务支持：现有功能都在本机运行，Tender 主机之间仅通过局域网 / 热点直连（附近传输、InTend 手机接入）。**远程主机**（两台 Tender 主机之间的远程桌面，参考 Ophio，命令优先 + 语义壳层同步 + 按需单帧截图兜底，跨网经 Go 中继）处于规划阶段，规格见 [`docs/SPEC-REMOTE.md`](docs/SPEC-REMOTE.md)，待实现；官网等云服务尚未规划。
 
 ## 已知限制
 
