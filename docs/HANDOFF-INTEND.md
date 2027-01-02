@@ -1,6 +1,39 @@
-# Handoff：InTend（手机接入）— PC 侧与手机端已落地；启动页 Splash + 同源应用图标已完成；**任务 B（扫码配对「无法连接」）已修复并部署（缺 CORS）**
+# Handoff：InTend（手机接入）— PC 侧与手机端已落地；任务 B（CORS）已修；**第四轮：默认地址 = 电脑桌面 + 设置「文件 → 默认地址」复用目录树选目录已完成（InTend `02551622f3`（含 N=5 长目录折叠），Tonight `5d77a918da` + `0ebd40748a` 已推；APK `43,824,824 B / sha256 8a2174b8…`）**；Tender 侧 `GET /fs?path=@desktop` 已上线（Tender `85977f3e…` 已推 origin/main，dist `Tender.exe` sha256 `40ffbf8b…c7ac712f`，build5 exit 0、ctest 2/2、实测 `/fs?path=@desktop` 返回桌面真实路径）；Tender 侧其它待办见 `InTend/docs/TENDER-SIDE-PENDING.md`
 
-- 日期：2027-01-02（本次更新：任务 B 复现并修复 —— IntendHttpServer 加 CORS，已部署 dist 并推送；任务 A 启动页 + 应用图标已完成）
+> **2027-01-02 深夜追加（本会话）**：
+> - **InTend 第五轮（PC 文件浏览 + 称谓）**：`f75315d870` 目录导航 `‹ › ↑`（历史栈 + 上一级/盘符根→电脑）+ 当前文件夹搜索（`filterDirEntries`，只过滤当前目录；`.t-dir-toolbar`/`.t-search` 由 Tonight/web 先出）；`fe19cf3626` 称谓：顶层状态改「离开一下已开启」，「信使」保留为离开一下底下的名词（`对方信使`/`对方信使正在生成…`/`信使出错`）。Node 单测 52 绿；APK 重打 43,824,824 B / sha256 `dbc2b7b507c0e99d7e446db1c640ec2ce05dcbc5a418ade3478295bf8ba4ecad`。
+> - **Tonight**：`d5d5e976a5`（round 5：`.t-dir-toolbar`/`.t-dir-nav__btn`/`.t-search` + 画廊文件页/默认地址画框/输入展台 + README + 截图 1280×10381）+ `7ccd5ab3b5`（称谓），均已推 origin/main。
+> - **Tender（PC）**（本会话同仓处理，build/release/Release/Tender.exe 路径）：文件窗口当前文件夹搜索（`FileListModel` 过滤/`FileManagerService.searchQuery`/`FileWindow.qml` 搜索框 + Ctrl+F/Esc）、称谓「离开一下/信使」+ 附近说明精简、设置 → 个人信息（头像 + 名称，`lock.json` `profile`，`ProfileAvatarProvider`，锁屏封面/卡片显示）、配置默认值对齐用户当前 `config.ini` + 开始屏排布（`defaultStartCardLayout` 等）；详见 `Tender/docs/SPEC-FILE-MANAGER.md` §67–§69、`SPEC-AWAY.md`、`SPEC-IDLE-LOCK.md`。
+
+## 已完成待办（2027-01-02 深夜，Tender commit `db8fd7e393`，已推 origin/main；build exit 0，ctest 2/2；dist SHA256 `b758618eda303862bb40a567220f4a6410bd8fb0cb77c70b937a686ffd4a8bdf`，pid 18272 Responding）
+
+> 原 3 条待办均由用户 2027-01-02「all」点名实现：
+> 1. 手机标识：`AwayPage.qml` 设备行标题取 `name`（非空且非 deviceId），回退「手机」；手机来源 caption 只显示「手机」（不再出现 `phone:owner` 与 `InTend 手机接入（HTTP）`）；设备会话页 subtitle 用 `peerSubtitle()`（手机 → 「手机 · N 个会话」）。
+> 2. 开关旁文案：`AwayPage.qml` 开关行固定四字「离开一下」（状态由 Toggle 表达）。
+> 3. 头像圆形截取窗口：新增 `qml/AvatarCropWindow.qml`（objectName `avatarCropWindow`，520×584 无边框置顶 Tool 窗；仿 Get It `avatar_cropper.py`：图片等比缩放进 440×388 预览区、初始圆 = 短边/3 居中；圆内拖动=移动、圆外 12px 环带拖动/滚轮=缩放（±8px，min 2–20）、`clampPosition`/`clampRadius` 限界；Canvas evenodd 遮罩 + accent 圆环；Esc 取消、Enter/确定确认）。`ShellController::openAvatarCrop/applyAvatarCrop/closeAvatarCrop` + `m_avatarCropWindow/m_avatarCropPath`；`handlePickerResult` 的 `profile.avatar` 改为先开裁剪窗；`LockService::setProfileAvatarFromCrop(path, cxNorm, cyNorm, radiusNorm)`（QImageReader autoTransform，按归一化圆心/半径裁方、512×512 圆形 alpha PNG 写 `<configDir>/profile-avatar.png` 并清旧扩展名、刷新 `profileAvatarUrl`；同文件自裁时先销毁 reader 再写入）。锁屏/关闭页面/关机/Show Desktop/`--avatar-crop <image>` 探针接线；`docs/SPEC-IDLE-LOCK.md` 更新。测试 `lockServiceAvatarCrop`（映射/圆形 alpha/旧扩展名清理/超大半径夹紧/自裁/provider）。
+> 验收：build exit 0；`ctest --preset windows-msvc-release` 2/2 Passed（core 70.6s）；scratch `--show-page settings --settings-section profile --avatar-crop assets/default_wallpaper.png --grab-window avatarCropWindow` 截图正常（无 QML 报错）；`--show-page away` 截图确认开关旁「离开一下」+ 设备行「我的手机 / 手机」。未做 e2e（用户口径）。
+
+## 历史待办记录（以下 3 条曾是 2027-01-02 夜记录、现已全部实现）
+
+> 原始记录（Tender HEAD `fedff7e927` → 现 `db8fd7e393`）：
+
+1. **附近会话里的手机标识「不知所云」**（用户原话「不知所云的说」+ 截图 `手机 · phone:owner · InTend 手机接入（HTTP）`）
+   - 来源：`Tender/qml/pages/AwayPage.qml` ~1170–1178，会话/设备行的 caption 直接拼 `"手机 · " + modelData.deviceId`，非信任手机再加 `" · InTend 手机接入（HTTP）"`；`kPhoneDeviceId = "phone:owner"` 在 `src/core/IntendProtocol.h:27`。用户认为 `phone:owner` 和「InTend 手机接入（HTTP）」这类内部标识出现在 UI 里看不懂。
+   - 待改：手机来源的会话行只显示友好名称（如手机名 / 「手机」），不暴露内部 deviceId 与协议字样；具体友好文案实现前与用户确认或取最小改动。
+
+2. **开关旁文案「离开一下已开」→「离开一下」**（用户原话「大哥你写个离开一下四字不就好啦」+ 截图：`离开一下已开` 紧挨 Toggle）
+   - 来源：`Tender/qml/pages/AwayPage.qml:931` `text: Away.enabled ? "离开一下已开" : "离开一下关闭"`（附近页面开关行标签）。状态已由 Toggle 本身表达，标签固定四字「离开一下」。
+   - 实现时顺带核对 `StartScreen.qml` / `AwayPage.qml` 其它状态行是否需要同步精简（用户只点名开关旁这一处）。
+
+3. **头像圆形截取窗口（可缩放 + 移动）**（用户原话：「效仿我以前开发过的项目，写一个圆形截取，可以缩放和移动位置的窗口，用于截取头像」「至于第三个你需要先遍历，找出实现最成熟的效仿」）
+   - 已遍历（只读）：只有 **Get It** 项目做过头像圆形截取，两份实现：
+     - **最成熟（效仿蓝本）**：`C:\Users\37549\Desktop\Vibe Coding\useful\Get It\get_it_pyqt\源文件\widgets\avatar_cropper.py`（PyQt6，2026-07-20）：`AvatarCropper(QDialog)` + `_CropperPreview(QWidget)`；图片等比缩放进 400px 预览区；半透明遮罩用 `QPainterPath`（整图减圆）+ 红色圆描边；hit-test：圆内拖动=移动、圆边 ±12px=缩放、滚轮 ±5 半径；`_clamp_crop_position` / `_clamp_crop_radius` 限界；确认时按 scale 映射回原图坐标，PIL 生成圆形 alpha 遮罩并缩为 100×100 圆形头像。
+     - 旧版：`get_it_tkinker\源文件\头像截取器.txt`（Tkinter，2026-02-12，同套交互；较旧，不效仿）。
+   - 待实现（Tender）：在「设置 → 个人信息」点「选择头像…」→ 先选图片文件，再弹 Tender QML 自绘圆形裁切窗口（圆形遮罩 + 拖动移动 + 滚轮/边缘缩放，视觉按 Expressive/Tender 风格，不直接搬 Get It 的 PyQt 代码），确认后落盘为 `<configDir>/profile-avatar.<ext>` 并刷新 `Lock.profileAvatarUrl`；替换当前 `ShellControllerPages.cpp` 里 requester `profile.avatar` 直接复制的路径。参考 Get It 的交互与坐标映射公式即可。
+
+- 第四轮（2027-01-02 晚）：用户「将访问PC的默认地址改为桌面，并在设置中提供默认地址设置入口，也是复用树状结构以供用户选择目录」→ 只改 InTend + Tonight/web；详见 §6.5。InTend HEAD `02551622f3`（含 N=5 长目录折叠；本地）；Tonight HEAD `0ebd40748a`（已推 origin/main）；APK 43,824,824 B / sha256 `8a2174b8c9cfa2f6c187085c2fc152955fa14d00b31d893553dbf5c6ffc14e46`；Node 单测 50 绿。Tender 仓库本轮零改动（Tender 侧改动由 23840/26536 提交：`85977f3e…` 已推并部署）。
+
+- 日期：2027-01-02 晚（本次更新：第四轮「默认地址 = 电脑桌面 + 设置里选目录」+ 追加「长目录 N=5 折叠」已完成并全链路上线：InTend `256ce87f9c` → **`02551622f3`**（本地）、Tonight `5d77a918da` + `0ebd40748a` 已推（第 9 画框「默认地址选择」+ 截图 1280×10285）、APK 重打 **43,824,824 B / sha256 `8a2174b8c9cfa2f6c187085c2fc152955fa14d00b31d893553dbf5c6ffc14e46`**、Node 单测 50 绿；Tender `GET /fs?path=@desktop` 已上线（Tender commit `85977f3e…` 已推 origin/main，dist `40ffbf8b…` 已部署；实测 200））
 - Tender 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
 - InTend 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\InTend`（Capacitor 9 工程，已 `assembleDebug` 出 APK；本地 git，无远端）
 - Tonight 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Tonight`（GitHub `Offblink/Tonight`；`web/` = InTend Web 组件库）
@@ -29,15 +62,26 @@
   - 修复：`IntendHttpServer` 在 `/m*` 分支与 token 校验之前拦 `OPTIONS` → 204（`Access-Control-Allow-Origin: *`、`Allow-Methods: GET, POST, OPTIONS`、`Allow-Headers: Authorization, Content-Type, Range, X-Session-Id, X-Intend-Filename, X-Intend-Sha256`、`Max-Age: 600`）；所有响应（JSON 成功/错误、403/404/405/429/416、静态 `/m*`、NDJSON 流、下载 200/206/票据）带 `Access-Control-Allow-Origin: *`，文件类另带 `Access-Control-Expose-Headers`（`Content-Range, Content-Length, Accept-Ranges, Content-Disposition, X-Intend-Sha256`）。认证语义不变（Bearer / `?t=`；loopback 免 token；`/m*` 静态）。文档 `docs/SPEC-INTEND.md` §4/§11.1/§14。
   - 验证：10 组 intend 单测全绿（`TenderTests` 12 passed，新增 preflight/ACAO/Expose 断言）；已部署新版 dist 重启（sha256 `d8543465…`，pid 新起，监听 `0.0.0.0:47658`）；修后同源页面两轮跨源探测：`/ping` 200、`/m` 200、`Range 206` 且 JS 可读 `Content-Range: bytes 0-9/231`、`POST /messages {}` → 400 `invalid_text`（预检后读到 JSON）、`GET /upload` + `X-Intend-Filename` 预检 200、无 token `/ping` → 403 `unauthorized` 可读；`curl OPTIONS` 204 + `/upload|/download|/events|/m` 全 204。
   - 手机端 `www/` 未改、APK 未重打（不在 APK 里）。**真机重试仍待用户确认**；若仍「无法连接」再按 §6.3 备选并查项（QR IP/虚拟网卡、AP 隔离/访客网、`ACCESS_LOCAL_NETWORK` 权限、ZXING 清洗）。任务 A 已完结，不再重做。
+  - **真机结果：连接成功**（用户 2027-01-02 晚贴图确认已连上 `10.1.2.184:47658`），随即提出 10 条反馈 → 已做第二轮改版，见 §6.4。
+- **第二轮改版（2027-01-02 晚，InTend `cfad9b8b52`，本地提交；APK 已重建；Tonight `5cc221e01d` + `92a10a035c` 已推 origin/main）**：
+  - 手机端已完成：分段 droplet 动效（参照 Tender `CaptureOverlay.qml` `DropletBar`；设备页外壳跨标签复用）、会话左滑三按钮（收藏/重命名/删除）+ 标题行/收藏星/溢出修复、聊天思维链置底、去 relay 入口（不调用 `/requests` `/peers`）、上传并入输入栏（右侧圆钮 + 临时托盘；**不传 `X-Session-Id`**；过滤 `kind=upload` 旧行）、文件卡在会话内内联下载（进度/取消/完成分享/重试）、文件页目录树浏览（`GET /fs`）取代输入框、删除上传区/上传记录。
+  - **Tender 侧未做（用户明确：「设计 tender 的地方暂且不做，记进文档，因为现在有别的 agent 在做这个。你只负责 intend」）**：契约 + PC 端 UI 待办全部写在 **`InTend/docs/TENDER-SIDE-PENDING.md`**（会话 `POST /session/favorite|rename|delete` + `/sessions` 字段 `favorite/title`；`GET /fs?path=`；上传不再 `intendAppendUploadLine`；PC 会话卡右侧常驻三按钮 + 悬停 + **注意事件穿透**）。Tender 仓库本轮零改动；`Tender/docs/HANDOFF-INTEND.md` 副本未同步（留给 Tender 侧 agent 合并）。
+  - 详见 §6.4。
+- **第三轮改版（2027-01-02 深夜，用户追加 4 条反馈 + 「下载抽屉/最近下载也改打开」；只改 InTend + Tonight/web，Tender 仍零改动；InTend `d619d3755e` → `26076cb8aa` 本地提交，Tonight `df1fa8177a` → `e0e494a574` 已推 origin/main）**：
+  - ① 思维链改回气泡顶部（头行 → 思维链 → 正文 → 工具卡 → 传输说明 → 文件卡 → 重试；live 同：头行 → 思维链 → 文本/占位 → 工具卡）。
+  - ② 本地上传文件卡：上传成功后当前会话追加自己气泡 + `.t-ticket-card--upload`（`✓ 已上传到电脑 · 大小`，无按钮）；Preferences `intend.uploads.<deviceId>.<sessionKey>`（load/add/move，上限 200），新会话 `'new'` 键首次发送后迁移到真实 sessionId；电脑端仍不写会话记录（不传 `X-Session-Id`），旧 `kind=="upload"` 系统行仍过滤。
+  - ③ 文件卡 done 状态「分享」→「打开」（**随后下载抽屉完成态与最近下载行也统一为「打开」**，InTend `26076cb8aa`）：`.md/.markdown/.mdown/.mkd` 应用内 Markdown 阅读器（底部抽屉 `.t-sheet` + `.t-md`，`readDownloadedText`，>2 MiB 拒绝）；其它文件走新增 Android 插件 `FileOpenPlugin`（`FileProvider` + `ACTION_VIEW`，`file_paths.xml` 加 `<files-path>`，MainActivity 注册，vendor 重打）；抽屉内点打开先 `dismissModalThen` 关抽屉再 `openSavedFile`；最近下载行点打开直接打开文件（整行点击仍开下载抽屉）；`platform.shareDownloaded` 保留但 UI 不再调用。
+  - ④ Markdown 渲染增强（纯 DOM）：h1–h4、粗体/斜体/粗斜体/删除线、行内代码、围栏代码块、有序/无序/嵌套/任务列表、引用块、分隔线、GFM 表格（对齐 + 横滚）、`[文字](https)` 与裸链接（剔除中文句末标点）。
+  - 验证：Node 单测 42 → **48** 全绿（+`isMarkdownName`、+`tests/storage.test.js` 5 项）；无头 Chromium（`http://localhost` 源 + mock Tender，390×844）全链路验收（详见 §6.4.1；追加验证：下载抽屉完成态按钮「打开」「完成」→ 点打开先关抽屉再弹 `.t-md`；最近下载行「打开」→ md 直接弹阅读器、xlsx toast 不支持且不弹抽屉；文件页无「分享」文案）；APK 重打 **43,824,824 B** / sha256 `6f4691d63bd3be7cbf407f526eb5dfa25b246c36fbcbb936b1b9952ef4b1bcfb`（assets 与 www 逐字节一致，dex 含 FileOpenPlugin）。
 
 ## 1. 提交与部署台账（2027-01-02）
 
 | 项 | 值 |
 |---|---|
 | Tender PC 侧提交 | 代码：`78e9702` 首提交 → `7ace999` 逐行复制按钮+token 重试 → `6ac813f` 地址列表默认收起 → `381b78c806` **任务 B：IntendHttpServer 加 CORS（代码+SPEC+测试）**；文档：`fa3ecfc`/`34f1284`/`70a7205` → `90ff4c0`/`0970c31` → `372efdc`（任务 B 取证 handoff）；本次 handoff 更新见 `git log -1`（已推 origin/main） |
-| InTend 提交（本地，无远端） | `ea78208` v0.1.0（Capacitor 9 工程 + 37 单测 + APK）→ `9bd3f39` `docs/DESIGN.md` → `8c5bc5f` UI 按 DESIGN.md/Tonight web 重写 → `e6c0634` 启动页 Splash（DESIGN.md §6.11 + www/splash + SplashActivity + 截图）→ `e61b84d` 应用图标换双 T（adaptive 矢量前景 + 全套 mipmap + 删 Capacitor 默认图标） |
-| Tonight 提交（已推 origin/main） | `f01d866` 重建为 InTend 组件库 → … → `1644078` 补件（`add`/ol/进度错误/骨架气泡/页面转场）→ `c503ed3` 启动页 `.t-splash*` + 画廊第 8 画框 + 重播按钮 + 截图（1280×8905）→ `a82e7a1` 双 T 颜色提前到 10%–32%（避免 accent-on-accent 消失） |
-| APK（当前） | `InTend/android/app/build/outputs/apk/debug/app-debug.apk`，43,824,748 B，sha256 `0ea4caba1e4229934557b504cd68af1c5dbc27297051adf8aa3d97b03c2033be`（含启动页 + 新图标；模拟器上已装但模拟器已关） |
+| InTend 提交（本地，无远端） | `ea78208` v0.1.0（Capacitor 9 工程 + 37 单测 + APK）→ `9bd3f39` `docs/DESIGN.md` → `8c5bc5f` UI 按 DESIGN.md/Tonight web 重写 → `e6c0634` 启动页 Splash（DESIGN.md §6.11 + www/splash + SplashActivity + 截图）→ `e61b84d` 应用图标换双 T（adaptive 矢量前景 + 全套 mipmap + 删 Capacitor 默认图标）→ `cfad9b8b52` 第二轮改版（droplet 动效 / 左滑会话操作 / 文件卡 / 目录浏览 / 上传并入输入栏 / 思维链置底 / 去 relay / 溢出修复；测试 42；docs/DESIGN §13、SPEC §12、新增 TENDER-SIDE-PENDING.md）→ `d619d3755e` 第三轮改版（思维链置顶 / 本地上传文件卡 / 文件卡「打开」+ .md 阅读器 + FileOpen 插件 / Markdown 渲染增强；测试 48；docs/DESIGN §14、SPEC §13）→ `26076cb8aa` 下载抽屉完成态 + 最近下载行也改「打开」→ **`256ce87f9c` 第四轮（默认地址=桌面 @desktop + 设置「文件 → 默认地址」复用目录树选目录；测试 50；docs/DESIGN §15、SPEC §14、TENDER-SIDE-PENDING §2.3）** |
+| Tonight 提交（已推 origin/main） | `f01d866` 重建为 InTend 组件库 → … → `1644078` 补件（`add`/ol/进度错误/骨架气泡/页面转场）→ `c503ed3` 启动页 `.t-splash*` + 画廊第 8 画框 + 重播按钮 + 截图（1280×8905）→ `a82e7a1` 双 T 颜色提前到 10%–32%（避免 accent-on-accent 消失）→ `5cc221e01d` 第二轮（`js/components.js` TonightUI：droplet 指示条 + 左滑行；文件卡/上传钮/上传托盘/目录面包屑；会话卡标题行；移除 relay 卡；画廊新 `#s-sessions`；README + 截图 1280×9074）→ `92a10a035c` components.js `collect()` 修复 → `df1fa8177a` 第三轮（思维链置顶 / 上传文件卡 / done「打开」/ `.t-md` 与 Markdown 排版；README + 截图 1280×9389）→ `e0e494a574` 最近下载/下载抽屉画框也改「打开」+ 截图重出 → **`5d77a918da` 第四轮（设置画框「文件 → 默认地址」行 + 第 9 画框「默认地址选择」+ README）→ `0ebd40748a` 截图重出（1280×10285）** |
+| APK（当前） | `InTend/android/app/build/outputs/apk/debug/app-debug.apk`，**43,824,824 B**，sha256 `2411479dfd7d5eb9bab9f907776aa3daeea7ae79c03c8cb2785d916a5d957040`（第四轮默认地址；`cap sync` 后 `assets/public/` 与 `www/` 逐字节一致（除 Capacitor 生成的 cordova.js/cordova_plugins.js）；`launchable-activity` = `SplashActivity`；`icon=res/mipmap-anydpi-v26/ic_launcher.xml`；dex 含 `FileOpenPlugin`/`LocalNetworkPlugin`；未装模拟器） |
 
 ## 2. PC 侧实现地图（细节与坑全在技能 `intend-feasibility-and-stack`）
 
@@ -168,6 +212,58 @@
   6. **修复与验证**：先修根因（如主 IP 选错网卡 → `primaryLanIp`/QR/地址选择优化；防火墙未添加 → 引导/自动规则；AP 隔离/网络问题 → 文案与引导；权限 → 权限请求/提示；客户端解析 → 修 `parsePairing`/`scanQr` 结果清洗）。也可改进错误区分（`timeout`/`network`/`no_permission`/`unauthorized` 文案/诊断日志，最终用户文案仍按 DESIGN.md §8）。验证用同网段真机/手机必测（用户报告是真实场景；模拟器 `10.0.2.2` 只能验证代码路径）；e2e 仍暂缓，别擅自跑大范围模拟器 e2e。
 - **注意**：本机 `ipconfig`、`netstat`、`netsh advfirewall`、Tender 设置页截图/`--intend-probe` 都可直接取证；涉及改 Tender C++（如 `primaryLanIp`）需按 §7 构建/测试/部署（改 C++ 会触发全量 QML AOT ~10–14 分钟）；改手机端 `www/js/*` 也要重跑 37 单测 + `cap sync` + `assembleDebug`（新 APK 落 `app-debug.apk`，更新 §1 的 size/sha）。
 
+### 6.4 第二轮改版（2027-01-02 晚，真机反馈 10 条；**只改 InTend + Tonight/web**）
+
+> 用户原话（节选）：「动效哪去了？会话、文件和设置那个，你可以参考 tender 的截屏工具设计」「请在移动端和 PC 端都加上会话的收藏、重命名和删除」「移动是左滑抽出三个按钮，PC 是常驻卡片右侧（加悬停效果，注意事件穿透）」「从电脑取文件能不能直接传一个目录树状结构到移动设备？这样我们就可以取代掉输入框」「上传文件功能合并到会话模块里面，输入框右侧按钮」「上传功能合并后，记录就可以省略了」「请求别的电脑那个，融入普通对话中」「回答的思维链不在顶部，而在底部」「会话名称溢出了」「手机上传的文件不要莫名奇妙出现在我的会话里给我下载」「一个会话的文件下载仅通过该会话里的文件卡片」「文件卡片目前未实现」「你可以把设计 tender 的地方暂且不做，记进文档，因为现在有别的 agent 在做这个。你只负责 intend」。
+
+**已完成（InTend `cfad9b8b52`；Tonight `5cc221e01d` + `92a10a035c` 已推）**：
+- **分段 droplet 动效**：参照 Tender `qml/CaptureOverlay.qml` `DropletBar` → `Tonight/web/js/components.js`（`TonightUI.mountSegmented`）：共享指示条 x 260ms OutCubic；宽度 170ms OutCubic 到 1.22×；再 120ms OutBack(1.04) 收回；无 JS 回退填色。InTend 设备页外壳缓存 `app.shell`（切标签只换内容 + `setActiveTab(..., true)`），动效可见。
+- **会话列表**：`.t-swipe-row` 左滑三按钮（收藏/取消收藏 accent、重命名、删除 error）；标题行（`title || peerName` + 收藏星）+ meta + 预览（全部单行省略，修「会话名称溢出」）；收藏置顶 `sortSessions`；`showPrompt` 输入框（留空恢复默认）；删除 danger 确认；调 `POST /session/favorite|rename|delete`（不存在时 toast「电脑端暂不支持…」）。
+- **聊天**：删除 relay 头部按钮/抽屉/卡片/`renderRelays` 等（前端不再调 `/requests` `/peers`）；思维链移到气泡底部（头行→正文→工具卡→传输说明→文件卡→思维链；live 同）——**⚠️ 用户后续更正：思维链应在顶部，见 §6.4.1 第 1 条（待改回，本轮不实现）**；正文/系统行去掉路径下载链接（`inlineTokens` 删 path 类型）；**文件卡**内联下载（`chat.fileCards` 状态机：idle/meta/running/done/error；`ticketMeta` + `downloadResumable` + Range 续传 + 进度条/取消/分享/重试 + 写「最近下载」+ toast）；`appendMessage` 过滤 `via=system && kind=upload`。
+- **输入栏**：输入框右侧 `.t-composer__upload` 圆钮 + 隐藏 `<input type=file multiple>` + `.t-upload-tray` 临时托盘（上传中取消 / 失败重试·关闭 / 完成 1.5s 自动消失 + toast「已上传：name」）；`runUpload` **不再传 `sessionId`（无 `X-Session-Id`）**；文件页删除上传区与上传记录。
+- **文件页**：目录树浏览取代输入框（`client.fsList(path)` → `GET /fs?path=`；面包屑 `pathParts`；目录行进入 / 文件行点击开下载抽屉）；空目录/截断/`unknown_route`→「这台电脑暂不支持文件浏览，请更新电脑端后重试。」/`access_denied`/404 文案；保留「最近下载」。
+- **逻辑/测试**：`api.js` + `sessionFavorite/sessionRename/sessionDelete/fsList`；`protocol.js` + `sortSessions/sessionTitle/pathParts`；Node 单测 37 → **42** 全绿。
+- **无头 Chromium 验收**（`http://localhost` 源 + 临时 mock Tender，390×844；scratch 已删）：配对 → 会话三操作（请求体断言）→ droplet 动画（WAAPI 2 条、宽~1.22×、落位对齐）→ 目录浏览（根→C:\→Users→Public→文件 + 面包屑回退）→ 聊天（无 upload 行、无 relay、路径非 `<a>`、思维链最后子节点、文件卡下载 ✓ 已保存·分享）→ 输入栏上传（`POST /upload` 无 `X-Session-Id`、托盘 ✓→1.5s 消失+toast、会话消息数不变、无 `/requests`）→ 文件页直连下载 + 最近下载；errors 0；会话列表 390 宽 `scrollWidth==clientWidth`。
+- **APK**：43,824,824 B / sha256 `832529a4fee28a59d13faf7d4e877317aca8b38be010102d177fa3864dd6b8fe`（assets 与 www 逐字节一致；`launchable-activity` = SplashActivity；未装模拟器——用户未要求）。
+- **文档**：`InTend/docs/DESIGN.md`（§4.4/§4.15/§5/§6.1/§6.5/§6.6/§6.7/§10/§13）、`InTend/docs/SPEC.md`（§5.2/§5.3/§6/§7/§12）、`InTend/README.md`、**`InTend/docs/TENDER-SIDE-PENDING.md`**（§1 会话管理端点契约 + PC 端 UI 待办 / §2 `/fs` 契约 / §3 上传不落会话 / §4 文件卡保持形状 / §5 中转并入对话 / §6 其它 UI / §7 复测清单）。
+- **Tender 仓库未动**（开工时工作区有另一 agent 的 qml/src 改动）；`Tender/docs/HANDOFF-INTEND.md` 与 `Tender/docs/SPEC-INTEND.md` 未同步本轮（Tender 侧 agent 落地 §6.4 待办时一并更新）。
+
+**下一轮（Tender 侧 agent 或用户点名后）**：按 `InTend/docs/TENDER-SIDE-PENDING.md` 在 Tender 侧实现 `POST /session/favorite|rename|delete`、`GET /fs?path=`、上传不落会话行、PC 会话卡右侧常驻三按钮（hover + 事件穿透）+ 单测；然后真机复测 §7 清单。手机端无需再改（除真机发现的新问题）。
+
+### 6.4.1 用户后续反馈（2027-01-02 晚追加；**✅ 第三轮已完成，InTend `d619d3755e`，2027-01-02 深夜**）
+
+**完成结果（2027-01-02 深夜）**：① 思维链改回气泡顶部（`bubbleNode`/`renderLive` 顺序 meta → reasoning → body → actions → transfers → tickets；live meta → reasoning → text/placeholder → actions；画廊/README 同步）；② 本地上传文件卡（上传成功后自己气泡 + `.t-ticket-card--upload` `✓ 已上传到电脑 · 大小`，无按钮无下载；`storage.js` load/add/moveLocalUploads 持久 `intend.uploads.<deviceId>.<sessionKey>` 上限 200；新会话 `'new'` 键首次发送迁移；`runUpload` 成功后落卡；托盘 1.5s 消失与 toast 不变）；③ 文件卡 done「分享」→「打开」（`openSavedFile`：`isMarkdownName` → `readDownloadedText` → `.t-sheet` + `.t-md` 应用内阅读器；其他 → `openDownloaded` → 新增 `FileOpenPlugin.java`（FileProvider + ACTION_VIEW，`file_paths.xml` 加 `<files-path>`，MainActivity 注册，vendor 重打）；**随后下载抽屉完成态与最近下载行也统一为「打开」（`26076cb8aa`）**）；④ Markdown 渲染增强（`renderMarkdown` 纯 DOM：h1–h4 / strong / em / del / code / pre / 嵌套列表 / 任务列表 / blockquote / hr / GFM 表格对齐+横滚 / link + 裸链剔除中文句末标点）；测试 42→48；无头 Chromium mock 全流程验收通过（见 §1/§6.4 与 DESIGN §14）。
+
+> 原始用户原话（按编号照录）：
+
+> 用户原话 4 条（按编号照录，等下一轮实现时先读这里）：
+> 1. 「思维链的位置就是要在顶部，请修正」
+> 2. 「没看见文件卡片，我上传文件后」
+> 3. 「但是他发过来的文件有卡片，只是我想要分享改为打开」
+> 4. 「md渲染」
+
+**逐条口径 / 落地待办（仅记录，未实现）**：
+1. **思维链置顶（更正第二轮）**：第二轮按「不在顶部，而在底部」把 `.t-reasoning` 放到了气泡最后（`bubbleNode` / `renderLive` 顺序：meta → body → actions → transfers → tickets → reasoning）。用户更正：**思维链就应该在顶部**（气泡顺序改回 meta → **reasoning** → body → actions → transfers → tickets；live 气泡同：meta → reasoning → 文本/占位 → 工具卡）。需同步改：`www/js/main.js` 的 `bubbleNode`/`renderLive`、`InTend/docs/DESIGN.md` §4.15/§13 第 7 行、`InTend/docs/SPEC.md` §5.2/§12、`Tonight/web/index.html` 聊天气泡示例 + README 第二轮说明、重提测试/截图。
+2. **手机上传后没看见文件卡片**：第二轮把上传做成输入栏上方临时托盘（1.5s 后消失、不落会话记录、无文件卡）；用户反馈「没看见文件卡片，我上传文件后」→ 期望上传文件后在会话里能看到对应的**文件卡片**（大概率要区分方向：手机→电脑的上传也应显示一张文件卡/上传凭据，而不是只有一闪而过的托盘；与之前「手机上传的文件不要莫名出现在会话里给我下载」不冲突的口径需下轮向用户确认：上传文件卡应显示但**不给下载入口**（仅状态/文件名/大小/已存到电脑），不是像现在完全过滤不显示）。待实现时：可能需要 Tender 侧提供落行/凭据形状（当前手机端停发 `X-Session-Id` 且过滤 `kind=upload`；若要做「仅展示不可下载」的上传文件卡，改为由手机端本地持久（或 Tender 轻量落行但不带 path/下载）并渲染成 file card 的 upload 变体）。
+3. **文件卡「分享」改「打开」**：PC 发来的文件卡下载完成后（状态 done）当前按钮是「分享」（`shareDownloaded` → 调系统 Share）；用户要求改为「**打开**」（用系统/应用内打开已下载文件，Android 需 `ACTION_VIEW` + FileProvider 或 Capacitor 打开插件；Web/无头环境降级行为待定）。涉及：`main.js` `fileCardNode` done 状态的按钮文案与动作、`platform.js` 新增 `openDownloaded(name)`（或复用 Capacitor 打开能力；注意 Android 7+ FileProvider 配置）、`DESIGN.md` §4.15 文件卡 done 状态、`Tonight/web` 画廊文件卡示例、`SPEC.md` 与 README。注意：下载抽屉（文件页直连下载）里的「分享」是否一起改成「打开」/保留两者，下轮与用户确认。
+4. **md 渲染**：待下轮明确具体所指（用户只写了「md渲染」）。可能方向：① 文件卡片里 `.md` 文件预览/打开渲染；② 聊天气泡的 Markdown 渲染增强（当前 `renderMarkdown` 只支持粗体/行内代码/围栏代码/列表/外链，未支持标题/表格/引用/斜体/删除线等）；③ 下载后的 md 文件打开渲染。实现时先问清是消息正文渲染还是 md 文件卡片「打开」后渲染（与第 3 条「分享改打开」可能相关）。
+
+- 本轮（2027-01-02 晚追加消息）**只记录进 handoff，未改任何代码/文档/APK**；第二轮 InTend 提交仍是 `cfad9b8b52`、APK 仍是 `832529a4…`。
+
+### 6.5 第四轮改版（2027-01-02 晚，默认地址 = 桌面 + 设置选默认目录；**✅ 已完成**）
+
+> 用户原话：「将访问PC的默认地址改为桌面，并在设置中提供默认地址设置入口，也是复用树状结构以供用户选择目录」。只改 InTend + Tonight/web；Tender 仓库零改动。
+
+- **默认地址 = 电脑桌面**：`storage.js` 新增 `DESKTOP_DIR = '@desktop'`、`intend.defaultDir.<deviceId>`（未设置/空串 = `@desktop`）、`normalizeDefaultDir` / `defaultDirLabel`（`@desktop` → `桌面`）/ `getDefaultDir` / `setDefaultDir`（设 `@desktop` 即移除键）/ `resetDefaultDir`。文件页进入时 `load(getDefaultDir(...))` → `GET /fs?path=@desktop`；Tender 需把 `@desktop` 解析为桌面已知文件夹并返回真实绝对路径（见 `InTend/docs/TENDER-SIDE-PENDING.md` §2.3；已与 Tender agent 23840 对齐，其等构建锁释放后落地）。旧版 Tender 返回 `400 invalid_path` 时 `createDirBrowser` 自动静默回退 `GET /fs`（盘符根），不报错。
+- **目录树复用**：`main.js` 抽出 `createDirBrowser({ client, onOpenFile, onPathChange, directoriesOnly })`（面包屑 + 目录/文件行 + 3 条骨架 + 空态 + 错误重试 + `@desktop` 回退；`directoriesOnly` 只列文件夹）。文件页用 `onOpenFile` → 下载抽屉；设置选择抽屉用 `directoriesOnly:true` + `onPathChange` 控制「使用此文件夹」禁用态。
+- **设置入口**：设置页新增「文件」分组 + `.t-link-row`「默认地址」（`folder` 图标 + sub = `桌面` 或自定义路径）。点击 → `openDefaultDirSheet` 底部抽屉「选择默认地址」：当前值起步浏览，动作区「恢复默认（桌面）」「取消」「使用此文件夹」（当前是盘符根列表 / 加载中 / 错误时禁用）；选目录后 `setDefaultDir` + 即时刷新设置行 + Toast，恢复默认 `resetDefaultDir` + `已恢复默认地址：桌面`。
+- **组件库**：Tonight/web 第四轮（提交 `5d77a918da` feat + `0ebd40748a` 截图，已推）：设置画框加「文件 → 默认地址」LinkRow；新增第 9 个画框「默认地址选择」（静态底部抽屉：`.t-crumbs` 5 段 + 仅 3 条 folder `.t-file-row` + 三动作按钮）；README 补第四轮补件/验证/截图尺寸 **1280×10285**；无新 CSS 组件。
+- **验证**：Node 单测 48 → **50** 绿（`tests/storage.test.js` +2）；无头 Chromium（`http://localhost:48731` 源 + 临时 mock Tender，390×844，errors 0）：文件页默认请求 `/fs?path=%40desktop` → 面包屑 电脑 › C: › Users › Blinvo › Desktop，行 文档/截图/报表.xlsx（2.1 MB）；设置「文件 → 默认地址（桌面）」→ 选择抽屉（Desktop 仅列 文档/截图，不列 报表.xlsx；使用此文件夹可用）→ 点「电脑」回盘符根（使用此文件夹禁用，列出 C:\、D:\）→ D:\ → 工作 → 使用此文件夹 → 设置行 `D:\工作`、`CapacitorStorage.intend.defaultDir.d1` = `D:\工作` → 文件页请求 `/fs?path=D%3A%5C工作` 列 资料/readme.txt；再次打开选择抽屉从 `D:\工作` 起步；「恢复默认（桌面）」→ 设置行 `桌面`、键移除、文件页恢复 `@desktop`；`/__alias?enabled=0` 模拟旧 Tender（`@desktop` → 400 invalid_path）→ 自动 `/fs` 回退，面包屑「电脑」列 C:\、D:\，无错误横幅；全程无横向溢出、errors 0。
+- **APK**：`app-debug.apk` **43,824,824 B**，sha256 `2411479dfd7d5eb9bab9f907776aa3daeea7ae79c03c8cb2785d916a5d957040`；`cap sync` + `assembleDebug` 成功；`assets/public/` 与 `www/` 逐字节一致（除 Capacitor 生成的 cordova.js/cordova_plugins.js）；`launchable-activity` = `SplashActivity`、`icon='res/mipmap-anydpi-v26/ic_launcher.xml'`；dex 含 `FileOpenPlugin`/`LocalNetworkPlugin`。
+- **提交**：InTend 本地 `256ce87f9c`（7 文件：storage/main/tests/README/DESIGN §6.7·§6.9·§15/SPEC §5.3·§5.4·§14/TENDER-SIDE-PENDING §2.3）；Tonight `5d77a918da` + `0ebd40748a` 已推 origin/main。**未做真机/模拟器验证**（用户口径 e2e 暂缓）。
+- **Tender 侧 `@desktop` 已上线（2027-01-02 晚，agent 23840）**：`IntendHttpServer.cpp` `handleFs` 支持 `path=@desktop`（`QStandardPaths::DesktopLocation` → 空回退 `%USERPROFILE%\Desktop` → 仍空 400 `invalid_path`；Desktop 不存在 404 `not_found`；响应 `path` = 规范化绝对路径、`entries`/`truncated` 同普通目录）；`intendFsList` 加断言；`docs/SPEC-INTEND.md` §5.6/§4.1 已写。**已推 origin/main：Tender commit `85977f3ed3aa0da434977e35faf913e2aeee6d6d`（32 paths，含 session/fs API + 附近合并）；build5 BUILD_EXIT=0、ctest 2/2 PASS、dist 已部署（`Tender.exe` sha256 `40ffbf8b…c7ac712f`，pid 28248）**；本机实测 `curl -H "Authorization: Bearer <token>" http://127.0.0.1:47658/fs?path=@desktop` → 200，`entries` 为桌面内容。手机端无需再改（旧版回退保留）。
+- **长目录折叠（N = 5，2027-01-02 追加入口）**：用户问「默认桌面后文件多，加高度上限用滚动条还是展开」→ 结论**展开、不做内嵌滚动条**；拍板 N=5：单目录 >5 项先渲染前 5 行 + `.t-btn--text.t-btn--block`「显示全部 N 项」按钮，点击原地展开全部（按钮消失）；进子目录/切换目录重置折叠；≤5 项无按钮。`main.js` `createDirBrowser` 内 `DIR_COLLAPSE_LIMIT = 5` + `renderEntries(entries, expanded)`（文件页与选择抽屉共用；选择抽屉按过滤后的文件夹数计）。无头验收：3 项无按钮；文件页 12 项 → 5 行 + 「显示全部 12 项」→ 12 行无按钮；进子目录再回面包屑 → 恢复 5 行 + 按钮；抽屉 6 个文件夹 → 5 行 + 「显示全部 6 项」→ 6 行；宽度无溢出。Node 单测 50 绿。APK 重打 **43,824,824 B / sha256 `8a2174b8c9cfa2f6c187085c2fc152955fa14d00b31d893553dbf5c6ffc14e46`**。InTend 提交 `02551622f3`（`256ce87f9c` 之后；4 文件：main.js / README / DESIGN / SPEC）；Tonight 无改动。
+
 ## 7. PC 侧测试/构建/部署配方（沿用）
 
 - 构建：`cmake --build --preset windows-msvc-release --target Tender TenderTests --parallel 8`（改 QML ~15s；改 C++ 可能触发全量 QML cache AOT ~10–14 分钟）。
@@ -178,7 +274,10 @@
 
 ## 8. 未决/注意
 
-- **任务 B（§6.3）已修复并部署（2027-01-02，`381b78c806` 已推 origin/main；dist 已换新重启），待用户真机重试确认**；若手机仍显示「无法连接」，再查 §6.3 备选并查项（QR 里的 IP 是否 WLAN `10.1.2.184`、路由器 AP 隔离/访客网、`ACCESS_LOCAL_NETWORK` 权限）。任务 A（启动页/图标）已完结（§6.2）。
+- **任务 B（§6.3）已验证通过**：真机连接成功；第二轮 10 条反馈已改手机端（§6.4，InTend `cfad9b8b52`）。
+- **Tender 侧待办（`InTend/docs/TENDER-SIDE-PENDING.md`）已全部上线（2027-01-02 晚，Tender commit `85977f3e…`，32 paths，已推 origin/main；build5 exit 0 / ctest 2/2 / dist 已部署）**：会话 `POST /session/favorite|rename|delete` + `/sessions.favorite/title`、`GET /fs?path=`（含 `path=@desktop` 别名）、上传不写会话行、PC 会话卡右侧三按钮 + hover + 事件穿透。**待真机复测 PENDING §7 清单**（e2e 用户暂缓）；`Tender/docs/HANDOFF-INTEND.md` 副本未同步。
+- **第四轮（§6.5）已完成并全链路上线（2027-01-02 晚）**：默认地址 = 电脑桌面（按设备偏好 `intend.defaultDir.<deviceId>`，未设置 = `@desktop`）；设置 → 文件 → 默认地址复用目录树选择抽屉；长目录 >5 项折叠「显示全部 N 项」；旧版 Tender 自动回退盘符根。InTend `256ce87f9c` → **`02551622f3`**（N=5 折叠，4 文件，本地）、Tonight `5d77a918da` + `0ebd40748a`（已推）、APK 43,824,824 B / sha256 `8a2174b8c9cfa2f6c187085c2fc152955fa14d00b31d893553dbf5c6ffc14e46`、Node 单测 50 绿。**Tender `85977f3e…` 已合入并部署（`@desktop` 上线，实测 200）**；手机端无需再改。
+- **手机端追加 4 条（§6.4.1）+「下载抽屉/最近下载也改打开」已完成（2027-01-02 深夜，InTend `d619d3755e` → `26076cb8aa`；Tonight `df1fa8177a` → `e0e494a574`）**：① 思维链置顶；② 本地上传文件卡（本地持久、无下载/打开入口）；③ 文件卡、下载抽屉完成态、最近下载行统一「打开」（.md 应用内渲染，其他系统打开；FileOpen 插件，未做真机实测）；④ Markdown 渲染增强。无头 Chromium 补验：抽屉完成态为「打开」「完成」（无「分享」）→ 点打开先关抽屉再弹 `.t-md`；最近下载行「打开」→ md 直接弹阅读器、xlsx toast 不支持且不弹抽屉；文件页无「分享」文案。**未做真机验证**（用户：不用 e2e；FileOpen 的 ACTION_VIEW/FileProvider 仅编译/Web 验证，需真机点一次确认）。`InTend` 本地提交 `d619d3755e` + `26076cb8aa`，APK 已重打（43,824,824 B / sha256 `6f4691d6…`）。
 - e2e 全量 M0–M3 未跑（用户暂缓）；`ACCESS_LOCAL_NETWORK` 真机弹窗/被拒流程未实测（插件逻辑按 Capacitor 权限注解实现，编译通过——这也可能是任务 B 的一环，先取证）。
 - 手机端尚未建 GitHub 远端（InTend 本地 git 提交）；如要推 GitHub 需用户确认仓库名/可见性。
 - 手机端 `files` 页清缓存调用 `fsStore.listDownloadDirs/listDownloadedFiles` 清空 Data；未做后台服务、未做公共 Downloads 导出（设计如此）。
