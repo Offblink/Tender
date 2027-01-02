@@ -435,6 +435,9 @@ int main(int argc, char **argv)
     QCommandLineOption unlockContextActionOpt(QStringLiteral("unlock-action-hint"),
                                               QStringLiteral("Action hint for --unlock-context (move|delete|rename)"),
                                               QStringLiteral("action"));
+    QCommandLineOption avatarCropOpt(QStringLiteral("avatar-crop"),
+                                     QStringLiteral("Open the avatar crop window for an image on launch"),
+                                     QStringLiteral("image"));
     QCommandLineOption unlockScheduleOpt(QStringLiteral("unlock-schedule"),
                                          QStringLiteral("Internal elevated helper: queue manifest entries for reboot"),
                                          QStringLiteral("manifest"));
@@ -683,7 +686,7 @@ int main(int argc, char **argv)
                        unlockScanOpt, unlockScanOutOpt, unlockActionOpt, unlockPathOpt,
                        unlockDestOpt, unlockAllowSystemOpt, unlockScheduleOpt, unlockLogOpt,
                        windowsAutoLockOpt, windowsAutoLockLogOpt,
-                       unlockContextOpt, unlockContextActionOpt,
+                       unlockContextOpt, unlockContextActionOpt, avatarCropOpt,
                        updateApplyOpt, updateOldPidOpt, updateNoRestartOpt, updateProbeOpt,
                        dynApplyOpt, dynCropOpt, dynProbeOpt, dynSecondsOpt,
                        dragOverlayProbeOpt, launchProbeOpt,
@@ -1960,7 +1963,7 @@ int main(int argc, char **argv)
         engine.loadFromModule(QStringLiteral("Tender"), QStringLiteral("ThemeBridge"));
         controller.initWindows(true);
     } else {
-        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "ClipboardPanel", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
+        for (const char *name : {"StartScreen", "Charms", "Switcher", "SnapAssistWindow", "Taskbar", "Flyout", "TrayMenu", "NotificationToast", "NotificationCenter", "RunWindow", "ClipboardPanel", "PageWindow", "LockOverlay", "LockScreenWindow", "UnlockWindow", "AvatarCropWindow", "StandbyWindow", "FilePickerWindow", "TransferWindow", "DesktopLayer", "DragOverlay", "SnapPreview", "CaptureOverlay", "VoiceHud", "MagnifierOverlay"})
             engine.loadFromModule(QStringLiteral("Tender"), QString::fromLatin1(name));
         if (engine.rootObjects().isEmpty()) {
             qWarning("Tender: failed to load QML windows");
@@ -2184,6 +2187,8 @@ int main(int argc, char **argv)
                                          parser.isSet(unlockDestOpt)
                                              ? parser.value(unlockDestOpt)
                                              : QString());
+        if (parser.isSet(avatarCropOpt))
+            controller.openAvatarCrop(parser.value(avatarCropOpt));
 
         if (parser.isSet(captureCountdownMsOpt) && controller.captureService())
             controller.captureService()->setCountdownMs(parser.value(captureCountdownMsOpt).toInt());

@@ -63,6 +63,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QImageReader>
 #include <QStyleHints>
 #include <QIcon>
 #include <QJsonArray>
@@ -114,6 +115,10 @@ void ShellController::openUnlockForPath(const QString &path, const QString &acti
         return;
     if (m_unlockWindow->isVisible())
         m_unlockWindow->hide();
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible()) {
+        m_avatarCropPath.clear();
+        m_avatarCropWindow->hide();
+    }
     closeFlyout();
     hideContextMenu();
     if (m_runWindow && m_runWindow->isVisible())
@@ -146,6 +151,64 @@ void ShellController::closeUnlockWindow(bool ok)
     if (m_transfer)
         m_transfer->handleUnlockResult(path, ok);
     restorePreviousForeground();
+}
+
+void ShellController::openAvatarCrop(const QString &path)
+{
+    if (!m_lock || !m_avatarCropWindow || lockActive())
+        return;
+    const QString source = QDir::toNativeSeparators(path.trimmed());
+    if (source.isEmpty() || !QFileInfo::exists(source))
+        return;
+    QImageReader reader(source);
+    reader.setAutoTransform(true);
+    if (!reader.canRead())
+        return;
+    if (m_unlockWindow && m_unlockWindow->isVisible())
+        m_unlockWindow->hide();
+    m_avatarCropPath = source;
+    rememberForeground();
+    const int w = 520;
+    const int h = 584;
+    QRect avail = primaryGeometry();
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        avail = screen->availableGeometry();
+    const QPoint pos(avail.x() + (avail.width() - w) / 2,
+                     avail.y() + (avail.height() - h) / 2);
+    m_avatarCropWindow->setProperty("imagePath", source);
+    m_avatarCropWindow->setProperty("imageUrl", QUrl::fromLocalFile(source).toString());
+    m_avatarCropWindow->setProperty("cropNonce",
+                                   m_avatarCropWindow->property("cropNonce").toInt() + 1);
+    m_avatarCropWindow->setGeometry(pos.x(), pos.y(), w, h);
+    m_avatarCropWindow->show();
+    forceForeground(m_avatarCropWindow);
+}
+
+bool ShellController::applyAvatarCrop(double cxNorm, double cyNorm, double radiusNorm)
+{
+    if (!m_lock || m_avatarCropPath.isEmpty())
+        return false;
+    if (!m_lock->setProfileAvatarFromCrop(m_avatarCropPath, cxNorm, cyNorm, radiusNorm))
+        return false;
+    m_avatarCropPath.clear();
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible())
+        m_avatarCropWindow->hide();
+    if (m_pageWindow && m_pageWindow->isVisible())
+        forceForeground(m_pageWindow);
+    else
+        restorePreviousForeground();
+    return true;
+}
+
+void ShellController::closeAvatarCrop()
+{
+    m_avatarCropPath.clear();
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible())
+        m_avatarCropWindow->hide();
+    if (m_pageWindow && m_pageWindow->isVisible())
+        forceForeground(m_pageWindow);
+    else
+        restorePreviousForeground();
 }
 
 void ShellController::openPickerInternal(const QString &mode, const QString &filter,
@@ -339,8 +402,8 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
         return;
     }
     if (requester == QStringLiteral("profile.avatar")) {
-        if (accepted && !path.isEmpty() && m_lock)
-            m_lock->setProfileAvatarFromFile(path);
+        if (accepted && !path.isEmpty())
+            openAvatarCrop(path);
         return;
     }
     if (requester == QStringLiteral("feel.openFile")) {
@@ -1315,6 +1378,10 @@ void ShellController::closePageInternal(bool restoreForeground)
 {
     if (!m_pageWindow || !m_pageWindow->isVisible())
         return;
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible()) {
+        m_avatarCropPath.clear();
+        m_avatarCropWindow->hide();
+    }
     m_pageBackPending = false;
     m_pageBackShowStart = false;
     if (m_taskManager)

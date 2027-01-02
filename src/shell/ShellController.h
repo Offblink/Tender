@@ -594,6 +594,9 @@ public:
     void openUnlockForPath(const QString &path, const QString &actionHint = QString(),
                            const QString &dest = QString());
     Q_INVOKABLE void closeUnlockWindow(bool ok);
+    void openAvatarCrop(const QString &path);
+    Q_INVOKABLE bool applyAvatarCrop(double cxNorm, double cyNorm, double radiusNorm);
+    Q_INVOKABLE void closeAvatarCrop();
     void showSwitcher(const QString &mode, bool backward);
     void handleSecondInstance(const QString &command);
     qreal settingsScrollY() const { return m_settingsScrollY; }
@@ -863,6 +866,8 @@ private:
     QQuickWindow *m_unlockWindow = nullptr;
     QPoint m_unlockSavedPos;
     bool m_unlockHasSavedPos = false;
+    QQuickWindow *m_avatarCropWindow = nullptr;
+    QString m_avatarCropPath;
     QQuickWindow *m_pickerWindow = nullptr;
     void *m_dialogShieldHwnd = nullptr;
     QQuickWindow *m_transferWindow = nullptr;
@@ -943,6 +948,7 @@ private:
     bool m_showDesktopPickerVisible = false;
     bool m_showDesktopTransferVisible = false;
     bool m_showDesktopUnlockVisible = false;
+    bool m_showDesktopAvatarCropVisible = false;
     QList<HWND> m_showDesktopMinimized;
     HWND m_showDesktopPrevForeground = nullptr;
     QQuickWindow *m_showDesktopFocusWindow = nullptr;

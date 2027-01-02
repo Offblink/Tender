@@ -80,6 +80,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -339,6 +340,7 @@ private slots:
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
     void lockServiceProfileNameAndAvatar();
+    void lockServiceAvatarCrop();
     void faceTemplatesAndLockPersistence();
     void lockFingerprintSettingsAndIdleDefaults();
     void lockIdleGuardAndResetSemantics();
@@ -3805,6 +3807,95 @@ void TestCore::lockServiceProfileNameAndAvatar()
     {
         LockService cleared;
         QVERIFY(cleared.profileAvatar().isEmpty());
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::lockServiceAvatarCrop()
+{
+    QTemporaryDir dir;
+    QTemporaryDir srcDir;
+    QVERIFY(dir.isValid());
+    QVERIFY(srcDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    const QString sourceImage = QDir(srcDir.path()).filePath(QStringLiteral("wide.png"));
+    {
+        QImage img(200, 100, QImage::Format_RGB32);
+        img.fill(QColor(30, 140, 220));
+        QPainter p(&img);
+        p.fillRect(0, 0, 100, 100, QColor(220, 40, 40));
+        p.fillRect(100, 0, 100, 100, QColor(40, 200, 60));
+        p.end();
+        QVERIFY(img.save(sourceImage));
+    }
+    const QString badFile = QDir(srcDir.path()).filePath(QStringLiteral("bad.txt"));
+    {
+        QFile f(badFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not an image");
+    }
+    {
+        LockService lock;
+        QVERIFY(!lock.setProfileAvatarFromCrop(badFile, 0.5, 0.5, 0.25));
+        QVERIFY(!lock.setProfileAvatarFromCrop(
+            QDir(srcDir.path()).filePath(QStringLiteral("missing.png")), 0.5, 0.5, 0.25));
+        QVERIFY(!lock.setProfileAvatarFromCrop(sourceImage, 0.5, 0.5, 0.0));
+        QVERIFY(!lock.setProfileAvatarFromCrop(sourceImage, 0.5, 0.5, -0.1));
+        QVERIFY(!lock.setProfileAvatarFromCrop(sourceImage, qQNaN(), 0.5, 0.2));
+        QVERIFY(!lock.setProfileAvatarFromCrop(sourceImage, 0.5, 0.5, 0.001));
+        QVERIFY(lock.profileAvatar().isEmpty());
+
+        // Left half: centre (0.25 width, 0.5 height), radius 0.25 width -> [0,0,100,100] red.
+        QVERIFY(lock.setProfileAvatarFromCrop(sourceImage, 0.25, 0.5, 0.25));
+        QVERIFY(!lock.profileAvatar().isEmpty());
+        QCOMPARE(QFileInfo(lock.profileAvatar()).fileName(),
+                 QStringLiteral("profile-avatar.png"));
+        {
+            const QImage stored(lock.profileAvatar());
+            QCOMPARE(stored.size(), QSize(512, 512));
+            QCOMPARE(stored.pixelColor(0, 0).alpha(), 0);
+            QCOMPARE(stored.pixelColor(511, 511).alpha(), 0);
+            const QColor c = stored.pixelColor(256, 256);
+            QVERIFY(c.alpha() > 240);
+            QVERIFY(c.red() > c.green() + 80);
+            QVERIFY(c.red() > c.blue() + 80);
+        }
+        // Saving the cropped PNG clears legacy extension files.
+        const QString oldJpg = QDir(dir.path()).filePath(QStringLiteral("profile-avatar.jpg"));
+        {
+            QFile f(oldJpg);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("old");
+        }
+        // Right half: centre (0.75 width, 0.5 height) -> green.
+        QVERIFY(lock.setProfileAvatarFromCrop(sourceImage, 0.75, 0.5, 0.25));
+        QVERIFY(!QFileInfo::exists(oldJpg));
+        {
+            const QImage stored(lock.profileAvatar());
+            const QColor c = stored.pixelColor(256, 256);
+            QVERIFY(c.green() > c.red() + 80);
+            QVERIFY(c.green() > c.blue() + 80);
+        }
+        // Oversized radius clamps to the image's short side and still yields a square avatar.
+        QVERIFY(lock.setProfileAvatarFromCrop(sourceImage, 0.5, 0.5, 2.0));
+        QCOMPARE(QImage(lock.profileAvatar()).size(), QSize(512, 512));
+        // Cropping from the stored avatar itself is allowed (read fully before rewrite).
+        const QString storedPath = lock.profileAvatar();
+        QVERIFY(lock.setProfileAvatarFromCrop(storedPath, 0.5, 0.5, 0.30));
+        QVERIFY(QFileInfo::exists(storedPath));
+        QCOMPARE(QImage(storedPath).size(), QSize(512, 512));
+        ProfileAvatarProvider provider(&lock);
+        QSize size;
+        const QImage avatar = provider.requestImage(QStringLiteral("0"), &size, QSize(64, 64));
+        QCOMPARE(avatar.size(), QSize(64, 64));
+        QCOMPARE(avatar.pixelColor(0, 0).alpha(), 0);
+        QVERIFY(avatar.pixelColor(32, 32).alpha() > 200);
+    }
+    {
+        LockService reloaded;
+        QCOMPARE(QFileInfo(reloaded.profileAvatar()).fileName(),
+                 QStringLiteral("profile-avatar.png"));
+        QVERIFY(QFileInfo::exists(reloaded.profileAvatar()));
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }

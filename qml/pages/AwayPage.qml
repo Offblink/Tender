@@ -267,6 +267,11 @@ Rectangle {
         return id
     }
 
+    function peerSubtitle(id, sessionCount) {
+        var label = id && id.indexOf("phone:") === 0 ? "手机" : (id || "")
+        return label + " · " + sessionCount + " 个会话"
+    }
+
     function isTrustedPeer(id) {
         var list = Away.trustedPeers || []
         for (var i = 0; i < list.length; ++i) {
@@ -928,7 +933,7 @@ Rectangle {
                                     TenderText {
                                         role: "caption"
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: Away.enabled ? "离开一下已开" : "离开一下关闭"
+                                        text: "离开一下"
                                         color: Expressive.contentVariantLight
                                     }
                                     Toggle {
@@ -1126,7 +1131,10 @@ Rectangle {
                                             TenderText {
                                                 role: "bodyMedium"
                                                 text: modelData.name && modelData.name.length > 0
-                                                      ? modelData.name : modelData.deviceId
+                                                      && modelData.name !== modelData.deviceId
+                                                      ? modelData.name
+                                                      : (modelData.deviceId.indexOf("phone:") === 0
+                                                         ? "手机" : modelData.deviceId)
                                                 color: Expressive.contentLight
                                                 font.weight: 500
                                             }
@@ -1167,14 +1175,13 @@ Rectangle {
                                         }
                                         TenderText {
                                             role: "caption"
-                                            text: (modelData.deviceId.indexOf("phone:") === 0 ? "手机 · " : "")
-                                                   + modelData.deviceId
-                                                   + (modelData.trusted ? ""
-                                                       : (modelData.discovered === true
-                                                           ? " · 附近的设备（收发一次后自动信任）"
-                                                           : (modelData.deviceId.indexOf("phone:") === 0
-                                                               ? " · InTend 手机接入（HTTP）"
-                                                               : " · 仅历史（已不在信任设备）")))
+                                            text: modelData.deviceId.indexOf("phone:") === 0
+                                                  ? "手机"
+                                                  : modelData.deviceId
+                                                    + (modelData.trusted ? ""
+                                                        : (modelData.discovered === true
+                                                            ? " · 附近的设备（收发一次后自动信任）"
+                                                            : " · 仅历史（已不在信任设备）"))
                                             color: Expressive.contentVariantLight
                                         }
                                         Text {
@@ -1437,7 +1444,7 @@ Rectangle {
                     PageHeader {
                         width: parent.width
                         title: page.peerLabel(page.selectedPeerId)
-                        subtitle: page.selectedPeerId + " · " + page.selectedSessions.length + " 个会话"
+                        subtitle: page.peerSubtitle(page.selectedPeerId, page.selectedSessions.length)
                         showBack: true
                         onBackClicked: page.handleBack()
                     }

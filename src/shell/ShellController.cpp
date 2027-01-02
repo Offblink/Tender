@@ -1152,6 +1152,7 @@ void ShellController::initWindows(bool galleryOnly)
         }
     }
     m_unlockWindow = findWindow(QStringLiteral("unlockWindow"));
+    m_avatarCropWindow = findWindow(QStringLiteral("avatarCropWindow"));
     if (m_magnifier) {
         QQuickWindow *magnifierWindow = findWindow(QStringLiteral("magnifierOverlayWindow"));
         if (magnifierWindow) {
@@ -1416,6 +1417,10 @@ void ShellController::updateLockWindowState()
             hideClipboardPanelInternal(false);
         if (m_unlockWindow && m_unlockWindow->isVisible())
             m_unlockWindow->hide();
+        if (m_avatarCropWindow && m_avatarCropWindow->isVisible()) {
+            m_avatarCropPath.clear();
+            m_avatarCropWindow->hide();
+        }
         abortExternalDialogTakeover();
         if (m_pickerWindow && m_pickerWindow->isVisible()) {
             if (m_picker)
@@ -1581,6 +1586,8 @@ void ShellController::shutdown()
     unregisterSnapAssistThumbnails();
     if (m_unlockWindow && m_unlockWindow->isVisible())
         m_unlockWindow->hide();
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible())
+        m_avatarCropWindow->hide();
     if (m_feelWindow) {
         const HWND fh = reinterpret_cast<HWND>(m_feelWindow->winId());
         if (m_tracker && fh)
@@ -1640,7 +1647,7 @@ void ShellController::shutdown()
         m_tray = nullptr;
     }
     step("tray");
-    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_clipboardWindow, m_unlockWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow}) {
+    for (QQuickWindow *w : {m_startWindow, m_charmsWindow, m_switcherWindow, m_pageWindow, m_taskbarWindow, m_flyoutWindow, m_trayMenuWindow, m_notifyWindow, m_notificationCenterWindow, m_runWindow, m_clipboardWindow, m_unlockWindow, m_avatarCropWindow, m_desktopWindow, m_dragOverlayWindow, m_snapPreviewWindow}) {
         if (w && w->isVisible())
             w->hide();
     }

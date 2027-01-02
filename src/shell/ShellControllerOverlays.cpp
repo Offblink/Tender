@@ -1088,6 +1088,7 @@ void ShellController::onHotkeyShowDesktop()
             QQuickWindow *managed[] = {m_startWindow, m_charmsWindow, m_switcherWindow,
                                        m_pageWindow, m_flyoutWindow, m_trayMenuWindow,
                                        m_notificationCenterWindow, m_runWindow, m_unlockWindow,
+                                       m_avatarCropWindow,
                                        m_pickerWindow, m_transferWindow, m_feelWindow};
             for (QQuickWindow *w : managed) {
                 if (!w || !w->isVisible())
@@ -1189,6 +1190,10 @@ void ShellController::enterShowDesktop()
         m_showDesktopUnlockVisible = true;
         m_unlockWindow->hide();
     }
+    if (m_avatarCropWindow && m_avatarCropWindow->isVisible()) {
+        m_showDesktopAvatarCropVisible = true;
+        m_avatarCropWindow->hide();
+    }
 
     // Minimize every open app window; FileWindow is registered with the
     // tracker, so it participates like a regular window.
@@ -1227,6 +1232,8 @@ void ShellController::leaveShowDesktop()
     m_showDesktopTransferVisible = false;
     const bool unlock = m_showDesktopUnlockVisible;
     m_showDesktopUnlockVisible = false;
+    const bool avatarCrop = m_showDesktopAvatarCropVisible;
+    m_showDesktopAvatarCropVisible = false;
 
     for (HWND hwnd : toRestore) {
         if (hwnd && IsWindow(hwnd) && IsIconic(hwnd))
@@ -1246,6 +1253,10 @@ void ShellController::leaveShowDesktop()
     if (unlock && m_unlockWindow) {
         m_unlockWindow->show();
         forceForeground(m_unlockWindow);
+    }
+    if (avatarCrop && m_avatarCropWindow) {
+        m_avatarCropWindow->show();
+        forceForeground(m_avatarCropWindow);
     }
 
     HWND target = nullptr;

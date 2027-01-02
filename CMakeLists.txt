@@ -267,6 +267,7 @@ set(QML_FILES
     qml/RunWindow.qml
     qml/ClipboardPanel.qml
     qml/UnlockWindow.qml
+    qml/AvatarCropWindow.qml
     qml/StandbyWindow.qml
     qml/CaptureOverlay.qml
     qml/CaptureFrameOverlay.qml

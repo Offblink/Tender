@@ -257,6 +257,10 @@ public:
     Q_INVOKABLE void setIdleLockEnabled(bool enabled);
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
     Q_INVOKABLE bool setProfileAvatarFromFile(const QString &sourcePath);
+    /// Save a circular avatar cropped from sourcePath. Center and radius are
+    /// normalised to the source image (cx/width, cy/height, radius/width).
+    Q_INVOKABLE bool setProfileAvatarFromCrop(const QString &sourcePath, double cxNorm,
+                                              double cyNorm, double radiusNorm);
     Q_INVOKABLE void clearProfileAvatar();
     Q_INVOKABLE bool showIdleLock();
     Q_INVOKABLE void hideIdleLock();

@@ -23,6 +23,8 @@
 #include <QJsonValue>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QPainter>
+#include <QPainterPath>
 #include <QRandomGenerator>
 #include <QSaveFile>
 #include <QScreen>
@@ -30,6 +32,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -105,6 +108,86 @@ bool LockService::setProfileAvatarFromFile(const QString &sourcePath)
         const QString oldPath = dir.filePath(QStringLiteral("profile-avatar.") + oldExt);
         if (oldPath.compare(dest, Qt::CaseInsensitive) != 0)
             QFile::remove(oldPath);
+    }
+    const QString normalized = QDir::toNativeSeparators(dest);
+    if (m_profileAvatar != normalized) {
+        m_profileAvatar = normalized;
+        saveSettings();
+    }
+    ++m_profileAvatarRevision;
+    emit profileChanged();
+    emit overlayChanged();
+    return true;
+}
+
+bool LockService::setProfileAvatarFromCrop(const QString &sourcePath, double cxNorm,
+                                           double cyNorm, double radiusNorm)
+{
+    const QString source = QDir::toNativeSeparators(sourcePath.trimmed());
+    if (source.isEmpty() || !QFileInfo::exists(source))
+        return false;
+    const QString suffix = QFileInfo(source).suffix().toLower();
+    static const QStringList allowed = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("webp"), QStringLiteral("bmp")
+    };
+    if (!allowed.contains(suffix))
+        return false;
+    if (!std::isfinite(cxNorm) || !std::isfinite(cyNorm) || !std::isfinite(radiusNorm))
+        return false;
+    QImage image;
+    {
+        // Scope the reader so its file handle is closed before we may
+        // overwrite the destination (source can be the stored avatar itself).
+        QImageReader reader(source);
+        reader.setAutoTransform(true);
+        if (!reader.canRead())
+            return false;
+        image = reader.read();
+    }
+    if (image.isNull() || image.width() < 8 || image.height() < 8)
+        return false;
+    const double width = image.width();
+    const double height = image.height();
+    const double radiusPx = radiusNorm * width;
+    if (radiusPx < 2.0)
+        return false;
+    const double cxPx = std::clamp(cxNorm, 0.0, 1.0) * width;
+    const double cyPx = std::clamp(cyNorm, 0.0, 1.0) * height;
+    // Square crop centred on the circle, clamped inside the image.
+    const double side = std::min({radiusPx * 2.0, width, height});
+    if (side < 4.0)
+        return false;
+    const double left = std::clamp(cxPx - side / 2.0, 0.0, width - side);
+    const double top = std::clamp(cyPx - side / 2.0, 0.0, height - side);
+    const QRect cropRect(qRound(left), qRound(top), qRound(side), qRound(side));
+    if (cropRect.width() < 4 || cropRect.height() < 4)
+        return false;
+    const QImage cropped = image.copy(cropRect);
+    const int outputSide = 512;
+    QImage out(outputSide, outputSide, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    QPainterPath clip;
+    clip.addEllipse(QRectF(0.0, 0.0, outputSide, outputSide));
+    painter.setClipPath(clip);
+    painter.drawImage(QRectF(0.0, 0.0, outputSide, outputSide), cropped);
+    painter.end();
+    const QDir dir(Settings::configDir());
+    dir.mkpath(QStringLiteral("."));
+    const QString dest = dir.filePath(QStringLiteral("profile-avatar.png"));
+    QSaveFile file(dest);
+    if (!file.open(QIODevice::WriteOnly) || !out.save(&file, "PNG")) {
+        file.cancelWriting();
+        return false;
+    }
+    if (!file.commit())
+        return false;
+    for (const QString &oldExt : {QStringLiteral("jpg"), QStringLiteral("jpeg"),
+                                  QStringLiteral("webp"), QStringLiteral("bmp")}) {
+        QFile::remove(dir.filePath(QStringLiteral("profile-avatar.") + oldExt));
     }
     const QString normalized = QDir::toNativeSeparators(dest);
     if (m_profileAvatar != normalized) {
