@@ -22,7 +22,7 @@
 - **`Tonight/web/` 已补件并推送**（2027-01-02，Offblink/Tonight，最新 commit `1644078`）：在组件库补了 InTend 重写需要的 `add` 图标、`.t-bubble__body ol`、`.t-progress__fill.is-error`、`.t-ticket-card` 左对齐、`.t-skeleton--bubble`、`.t-page-enter-forward/back`（先补 HTML 再拷进 InTend）；画廊验证 errors 0，截图重出（1280×8861）。
 - **`InTend` 新 APK**：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`，42,135,524 B，sha256 `d6fb16cd22dc7fa59db618ee20d91907d60d446d3c7d04d6b289642f9e3cb65a`（新版 UI；包含 `assets/public/css/{expressive,intend,app}.css`、`js/icons.js`、`main.js` 98,316 B）。
 - **e2e 全量验收（M0–M3）未做、仍暂缓**（用户 2027-01-02：不用 e2e）；重写后只做构建级验证（37 单测 + assembleDebug + APK 内容核验 + 模拟器安装启动看首页）与无头 Chromium 页面冒烟（临时 mock 服务，非仓内）。详见 §6.1。
-- **下一轮任务（用户 2027-01-02 追加，本轮只写 handoff、下轮实现；按顺序，详见 §6.2）**：① **先做** InTend **启动界面**（效仿 Spore-Mobile 的 SplashActivity + WebView splash：字标/飞点/打字 tagline，深浅主题防白闪）；② 排查**真机扫描 PC 二维码显示「无法连接」**（Tender 已开启 InTend 且同一 Wi-Fi；按 §6.2 的证据链查 QR IP/防火墙/监听/权限/路由器隔离，不盲改）。
+- **下一轮任务（用户 2027-01-02 追加，本轮只写 handoff、下轮实现；按顺序，详见 §6.2）**：① **先做** InTend **启动界面**（效仿 Spore-Mobile：独立 SplashActivity + WebView splash；视觉按用户定稿「**两个 T 动画变换成图标样式，底部显示 InTend**」；深浅主题防白闪）；② 排查**真机扫描 PC 二维码显示「无法连接」**（Tender 已开启 InTend 且同一 Wi-Fi；按 §6.2 的证据链查 QR IP/防火墙/监听/权限/路由器隔离，不盲改）。
 
 ## 1. 提交与部署台账（2027-01-02）
 
@@ -151,7 +151,7 @@
   - 切页防白闪经验（`spore-mobile-theme-and-icon`）：原生窗口背景 = 启动页底色（values + values-night 双值），WebView 构造后 `setBackgroundColor(...)`，页面 `html,body{background:var(--bg)}`；启动页无桥 → 原生把 resolved 主题拼 hash `#t=light|dark`，页面先读 hash 再回退 `prefers-color-scheme`
 - **InTend 落点建议（下轮定稿）**：
   - 设计与文件：`InTend/docs/DESIGN.md` 新增启动页章节；页面实现放 `www/splash.html`（+ `www/css/splash.css` + `www/js/splash.js` 或合并进现有令牌/组件；`cap sync` 会把 `www/**` 拷到 `android/app/src/main/assets/public/`，SplashActivity 可加载 `file:///android_asset/public/splash.html`；注意不引 `gallery.css/js`，只用 `expressive.css`/`intend.css` 令牌与内嵌 SVG）。
-  - 视觉：InTend 字标（`InTend` 或 `InTend.` + accent 圆点）+ 圆点/连线意象（手机↔电脑 / inter-tender 连接）；tagline 待设计（面向用户中文短句，例如「手机与电脑，一步相连」之类；按 `DESIGN.md` §8 文案口径，不写技术词/免责声明）；深浅色跟随系统（`--t-surface` `#141218`/`#FEF7FF`，accent `#AA00FF`/`#FFFFFF`）。
+  - **视觉（用户 2027-01-02 已定方向，照此设计）**：**两个「T」经过动画变换成图标的样式，然后底部显示「InTend」**。即：开场是两枚 T 字母（accent 色 / 线性或圆体字形，位置可在画面中央左右/上下错落），经过位移、靠近/重叠、旋转/形变或线条合并等动画，最终收束成一个图标样式（App icon 感的圆角容器/圆形徽标 + 双 T 单色字标，`InTend` 应用图标同源）；随后画面底部出现/淡入/上移「InTend」字标。动效时间线与 Spore-Mobile 对齐（总动画 ~1.1–1.4s，onPageFinished 后 ~2.2s 跳主页、5s 死线；reduced-motion 直接摆终态）；深浅色跟随系统（`--t-surface` `#141218`/`#FEF7FF`，accent `#AA00FF`/`#FFFFFF`）；零外部资源/内嵌 SVG 或 DOM/CSS 绘制。具体细节（两 T 如何变形/是否做共享笔画、图标容器形状与圆角、背景色、是否保留 tagline 打字）在设计文档里定稿后实现；**tagline 不是必须**（用户已指定底部只显示 InTend）。
   - 原生：新增 `SplashActivity`（LAUNCHER intent-filter 从 `MainActivity` 移交；`MainActivity` 仍保留 `registerPlugin(LocalNetworkPlugin.class)` 在 `super.onCreate` 前）；`AndroidManifest.xml` 主题改为启动主题（窗口背景=`@color/intend_splash_bg`，values/values-night 两值），API31+ `windowSplashScreenAnimatedIcon` 用空白 drawable 防系统图标闪现；Splash 定时跳 `MainActivity`（时长参考 Spore：动画 ~1.4s + 停留，总 ~2.2s；5s 死线兜底）；**先确认 Capacitor 9 模板工程是否带 AppCompat / Material 主题依赖**（`MainActivity` 继承 `BridgeActivity`；若没有 AppCompat 主题，用 `Activity`+WebView 或沿用 Capacitor 模板主题，不新增重依赖）。
   - 主题传递：InTend v1 跟随系统深浅（无应用内主题设置）；SplashActivity 读 `Configuration.uiMode & UI_MODE_NIGHT_MASK` 得 light/dark 拼 `#t=` 传给 splash.html，页面先读 hash 再回退 matchMedia（同 Spore），确保首帧正确。
   - 行为：启动页纯展示无桥；不改变现有路由/主页逻辑；`boot()` 仍照旧（设备加载/主题切换）；`prefers-reduced-motion` 直接终态；不要新增外部资源。
