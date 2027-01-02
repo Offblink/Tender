@@ -1,10 +1,11 @@
-# Handoff：InTend（手机接入）— PC 侧 + 手机端代码/APK 均已落地，下一步 e2e（用户暂缓）
+# Handoff：InTend（手机接入）— PC 侧 + 手机端 v0.1.0 已落地；下一步按 Tonight/web 组件库重写 InTend UI（本轮只记需求，不实现）
 
-- 日期：2027-01-02
+- 日期：2027-01-02（更新：合并 Tonight web 组件库落地 + InTend UI 重写的新口径）
 - Tender 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
 - InTend 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\InTend`（Capacitor 9 工程，已 `assembleDebug` 出 APK）
-- 权威规格：`Tender/docs/SPEC-INTEND.md`（线协议权威） + `InTend/docs/SPEC.md`（手机端行为 + §11 实现说明）
-- 相关技能：`intend-feasibility-and-stack`（含手机端实现地图/构建环境/Capacitor 9 事实）、`tender-shell-integration`、`fungi-transfer`、`fungi-webui-and-sessions`、`windows-network`、`android-gradle-build-via-bash-this-box`
+- Tonight 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Tonight`（GitHub `Offblink/Tonight`；`web/` = InTend Web 组件库）
+- 权威规格：`Tender/docs/SPEC-INTEND.md`（线协议权威） + `InTend/docs/SPEC.md`（手机端行为 + §11 实现说明） + `InTend/docs/DESIGN.md`（InTend UI/UX 设计规范，HTML 组件库按它实现）
+- 相关技能：`intend-feasibility-and-stack`（含手机端实现地图/构建环境/Capacitor 9 事实）、`tonight-web-port-and-tender-sync`（Tonight `web/` 结构、组件/令牌对照与坑）、`tender-shell-integration`、`fungi-transfer`、`fungi-webui-and-sessions`、`windows-network`、`android-gradle-build-via-bash-this-box`
 - 本文件副本：`Tender/docs/HANDOFF-INTEND.md` ↔ `C:\Users\37549\Tools\handoffs\handoff-tender-intend.md`
 
 ---
@@ -17,16 +18,19 @@
   - 功能：扫码/手输配对（`/ping` 校验）、设备列表、会话列表/聊天（`/events` NDJSON 流 + `/session?after=N` 3s 轮询 + msgId 幂等 + live 气泡 + 系统行/票据卡/路径 linkify）、中转请求 `/requests`+`/peers`、窗口上传（4MiB×4 并发×3 tries×3 轮缺失修复+sid 持久续传+落行）、**直连下载断点续传**（4MiB 分块 Range + Data 分块落盘 + 组装 + sha256≤64MiB + 200/416 处理）、票据下载、设置页、令牌失效 rescan overlay。
   - Web 层 Node 单测 **37 项全绿**（`tests/*.test.js`）。
   - APK：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`（42.1 MB，`com.offblink.intend`，targetSdk 37，sha256 `2d7907fce99473a57e13430719b098a02a465e990d07d245a6ed53ef5cfbd516`；已验证 APK 内含 `assets/public/*`、权限 `ACCESS_LOCAL_NETWORK`、dex 含 `LocalNetworkPlugin`）。
-- **用户 2027-01-02 要求：暂时不做 e2e（要用电脑）**。所以模拟器/真机 M0–M3 验收、PC 端联调、截图都还没跑——这是下一轮唯一待办。
-- **用户 2027-01-02 新要求（最高优先，待办、未实现）**：手机端 **UI/UX 必须效仿 Tender（PC 外壳）的 UI/UX** 来设计。执行顺序固定：**先写 `InTend/docs/DESIGN.md`（设计文档），再「彻头彻尾」重写 InTend 手机端 UI/UX**（不是小修小补）。当前 `www/` 的通用卡片/蓝色按钮风格按用户判断不合格，需整体推倒重做。详见 §6。
+- **`InTend/docs/DESIGN.md` 已写**（2027-01-02，InTend commit `9bd3f39a2e`）：效仿 Tender 的 UI/UX 设计规范（令牌 / 组件 §4 / 页面 §6 / 重写边界 §10）。**InTend 的 UI 界面还没按它改**——`www/` 仍是 v0.1.0 旧蓝白 UI；2027-01-02 在模拟器 `Small_Phone` 上装旧 APK 启动确认过（旧「配对电脑」界面，无崩溃）。
+- **`Tonight/web/` 已完成**（2027-01-02，Offblink/Tonight，已推 origin/main，最新 commit `ac40c0f`）：按 `InTend/docs/DESIGN.md` §4/§6 实现的 **InTend Web 组件库**（HTML/CSS/JS，零构建、file:// 可开）：`css/expressive.css` + `css/intend.css` + `js/icons.js` + 画廊（7 个 390×844 手机屏幕预览 + 组件展台）+ `gallery.css/js` 演示 + `web/README.md`；细节与台账见 §6.0。
+- **用户 2027-01-02 最新指令（最高优先，待办、本轮不实现，仅记录）**：**按 `Tonight/web/` 的 HTML 组件库改写 InTend**；InTend 需要而 HTML 里没有的组件，**先自行写进 HTML（Tonight/web）再写进 InTend**；随后用户说「你把我的需求写进 Handoff 吧，不实现了本轮」→ 本轮只更新文档，未动 InTend 代码/APK。详见 §6.0。
+- **e2e 全量验收（M0–M3）仍暂缓**（用户 2027-01-02：要用电脑）；本轮只在模拟器上启动了旧 APK 看效果。详见 §6.1。
 
 ## 1. 提交与部署台账（2027-01-02）
 
 | 项 | 值 |
 |---|---|
-| Tender PC 侧提交 | `78e9702` 首提交 → `7ace999` 逐行复制按钮+token 重试 → `6ac813f` 地址列表默认收起（已推 origin/main） |
-| Tender 本轮文档提交 | 更新 `docs/HANDOFF-INTEND.md`（下一次 `git log -1` 为准） |
-| InTend | 新建工程（`www/`、`android/`、`tests/`、`vendor/`、`README.md`、`docs/SPEC.md`）；未建 GitHub 远端（本地 git 提交） |
+| Tender PC 侧提交 | `78e9702` 首提交 → `7ace999` 逐行复制按钮+token 重试 → `6ac813f` 地址列表默认收起 → `fa3ecfc` handoff → `34f1284` 记录 UI 重写要求（已推 origin/main）；本轮再更新 `docs/HANDOFF-INTEND.md`（下一次 `git log -1` 为准） |
+| InTend 提交 | `ea78208` v0.1.0（Capacitor 9 工程 + 37 单测 + APK）→ `9bd3f39a2e` `docs/DESIGN.md`；**UI 尚未重写**；未建 GitHub 远端 |
+| Tonight 提交 | `875f6ce`+`f2ab00f` 旧 PC 端口（已弃）→ `f01d866` 重建为 InTend 组件库 → `30fbae3`/`c0b0a4a`/`4075b63`/`64cb68d`/`ac40c0f`（最新，已推 origin/main） |
+| APK（当前已装模拟器） | `InTend/android/app/build/outputs/apk/debug/app-debug.apk`，42,127,781 B，sha256 `2d7907fce99473a57e13430719b098a02a465e990d07d245a6ed53ef5cfbd516`（v0.1.0 旧 UI） |
 
 ## 2. PC 侧实现地图（细节与坑全在技能 `intend-feasibility-and-stack`）
 
@@ -83,23 +87,43 @@
 
 ## 6. 下一轮（按顺序）
 
-### 6.0 用户 2027-01-02 新要求：效仿 Tender 的 UI/UX（先 design.md，再彻底重写）—— **未实现，用户点名待办**
+### 6.0 用户 2027-01-02 最新要求：按 Tonight/web 的 HTML 组件库重写 InTend UI —— **本轮不实现，只记需求**
 
-> 用户原话：「我意识到一个问题 —— 你应该效仿 tender 的 UI/UX 来设计的。先写 design.md，再彻头彻尾改写 UI/UX。请将上述要求记入 handoff，不实现。」
+> 用户原话（最终口径）：「是还没改 intend 对吧？行，按着 htmll 改，有需要增加的先自行写进 html，再写进 intend」「诶算了，你把我的需求写进 Handoff 吧，不实现了本轮」
 
-- **结论**：手机端 `www/`（`index.html` + `css/app.css` + `js/main.js` 的 DOM 渲染）现在是通用移动端卡片风格（白卡片、蓝色圆角按钮、系统字体），**不符合用户预期**；要照 Tender（PC Qt6/QML 外壳）的设计语言重做。
-- **两步硬顺序**（先文档后代码，不可跳过/合并）：
-  1. **先写设计文档**：`InTend/docs/DESIGN.md`。内容至少覆盖：
-     - 设计语言来源与对照：Tender 的色板/材质/圆角/阴影/模糊/透明度、字体层级（`TenderText` 排版角色）、组件形态（卡片、按钮、列表项、搜索框、确认框、开关、折叠/展开、Toast、弹层）、动效（时长/缓动/揭示/位移/淡入淡出）、图标体系（`TenderGlyph` 动态矢量/线性图标）、明暗主题（TenderTheme 单例 + ThemeBridge 的深浅切换与强调色）；
-     - 手机端如何把 Tender 的桌面密度/交互**翻译**成触屏：底部抽屉/页面转场、顶栏、列表、聊天气泡、文件卡、进度、权限提示、配对屏（二维码/地址/复制），以及安全区/单手可用性；
-     - design tokens（CSS 变量：颜色/间距/圆角/字号/动效曲线）与组件清单、每个页面的线框/状态（空态/加载/错误/离线/401 rescan）；
-     - 与现有实现的关系：协议层与引擎（`api.js`/`protocol.js`/`ndjson.js`/`upload.js`/`download.js`/`storage.js`/`platform.js`）逻辑不动，UI 层（`index.html`/`app.css`/`main.js` 或拆出的 `ui/*` 组件）彻底重写。
-  2. **再「彻头彻尾」重写 UI/UX**：按 `DESIGN.md` 重写全部页面（配对/设备、会话列表、聊天、文件、设置、rescan overlay、弹层/抽屉/Toast），不复用旧 `app.css` 的样式结构（可重命名/重写组件类名），保持现有功能闭环与 37 项 Web 层单测不回归（纯逻辑模块无 UI 依赖）；改完 `cap sync android` + `assembleDebug` 重新验证（命令见 §5），已打开的模拟器可装新 APK 查看。
-- **参考资料（先读）**：
-  - Tender 源码：`Tender/qml/`（主题单例/组件/各页面，尤其 `SettingsPage.qml`、`AwayPage.qml`、`SettingsIntendPage.qml`、`StartScreen.qml`、通用组件目录与 `TenderText`、`StateLayer`、`TenderGlyph` 等）；
-  - 技能：`tender-ui-component-library`（TenderTheme/TenderText/StateLayer/组件库与窗口原语）、`tender-ui-copy-and-preview-sidebar`（界面文案口径：不暴露实现限制/免责声明）、`tender-glyph-and-hover-ui`、`tender-page-nav-and-flyout-layout`、`tender-settings-page-modules`（设置页左导航/模块页/全设置搜索）、`tender-away-reasoning-tool-cards`（聊天气泡：思维链折叠、工具调用卡片、Markdown→RichText）；
-  - 现有手机端：`InTend/www/`、`InTend/README.md`、`InTend/docs/SPEC.md` §11。
-- **状态**：**未实现**（用户明确「请将上述要求记入 handoff，不实现」）；开工前不要再动 UI，等用户发话。
+- **现状核对**：`InTend/docs/DESIGN.md` 已写（commit `9bd3f39a2e`）；HTML 组件库已在 `Tonight/web/` 落地（见下）；**InTend 自己的 UI 还没改**——`www/` 与 APK 仍是 v0.1.0 旧蓝白界面（2027-01-02 在模拟器 `Small_Phone` 上装旧 APK 启动确认过，前台是旧「配对电脑」页，无崩溃）。
+- **固定顺序（不可颠倒）**：
+  1. **组件源 = `Tonight/web/`**（`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Tonight\web`）：
+     - 引 `css/expressive.css`（令牌：深浅色/形状/排版/动效/玻璃；默认跟随系统、强调色 `#AA00FF` 白 ink）+ `css/intend.css`（按 `InTend/docs/DESIGN.md` §4 的 InTend 组件，类名 `.t-*`）+ `js/icons.js`（`TonightIcon.icon` / `mountIcons`，内嵌 24×24 SVG；无图标字体/无 CDN）。
+     - **不要直接引 `gallery.css` / `gallery.js`**（仅画廊演示）；交互接线可参考/拷贝 `gallery.js`（主题/强调色/动效、dialog/sheet/rescan、toggle/chip/segmented、reasoning/tool 展开、composer 自增高+发送追加气泡、Toast、Esc）。
+     - 类名对照表、令牌对照、已知差异见 `Tonight/web/README.md`；设计规范见 `InTend/docs/DESIGN.md`（§4 组件、§6 页面、§7 交互、§8 文案、§10 重写边界）。
+  2. **缺件先补 `Tonight/web/`，再写进 InTend**（用户明确要求）：重写 InTend 过程中若需要 HTML 组件库没有的组件/图标/变体：
+     - 先改 `Tonight/web/css/intend.css`（新组件/变体，`.t-*` 命名）与 `web/js/icons.js`（新 SVG 图标）；
+     - 在 `Tonight/web/index.html` 画廊加对应展示/交互（必要时补 `web/js/gallery.js` 行为），更新 `web/README.md` 对照表与验证记录；
+     - 无头 Chromium 验收：`browser.open({app:'chromium', url:'file:///C:/Users/37549/Desktop/Vibe%20Coding/useful/Design/Tonight/web/index.html'})` → DOM 断言/交互放 `tab.evaluate`（`tab.run` 是 Bun 运行时没有 document）→ `tab.errors()` / `tab.console({level:'error'})` 必须空；重出 `docs/screenshots/intend-gallery-{dark,light}.png`（`tab.run` + `page.screenshot({path, fullPage:true})`）；
+     - 提交推送 Tonight（`git push ssh://git@ssh.github.com:443/Offblink/Tonight.git main:main` → `git fetch ... main:refs/remotes/origin/main`；二进制截图提交用 eval `commit.draft(repo=...)` + `d.take(path, [1])`）。
+     - 改完 Tonight 后再把组件样式/结构/行为写进 InTend（`InTend/www/` 内自带一份 CSS/JS/HTML，**不依赖 Tonight 仓相对路径**——Capacitor 只打包 `www/`；直接拷贝 `expressive.css`/`intend.css`/`icons.js` 或按需裁剪，`--t-*` 令牌保持一致）。
+  3. **重写 InTend 呈现层**（只换 DOM/样式，逻辑层不动）：
+     - 改：`InTend/www/index.html`、`www/css/`（废除旧 `app.css` 样式结构）、`www/js/main.js` 的 DOM 渲染/路由（可拆 `js/ui/*`）。
+     - **不改**：`www/js/api.js`、`protocol.js`、`ndjson.js`、`upload.js`、`download.js`、`storage.js`、`platform.js`、`www/js/vendor/**`、`android/**`、`tests/*.test.js`（37 项）。
+     - 必须保留的行为契约（`InTend/docs/DESIGN.md` §10.2）：路由 `#/`、`#/d/<id>/sessions|chat/<sid>|files|settings`；`history.replaceState` 新会话；`/session?after=N` 只 append（无新行零 DOM 变更，MutationObserver 可验）；`/events` NDJSON 1.2s 重连；`msgId` 幂等重试；`X-Session-Id` 取最近会话；rescan 触发仅 401 或 `403 code=unauthorized`（`access_denied` 不触发，走下载错误文案）；`stale_meta` 自动重取 meta 一次；上传 sid 持久化与 404/409 换 sid；`<input type=file>` 多选保留；`shareDownloaded`（Cache 拷贝再 Share）；`ensureLocalNetwork` 配对/进设备前调用；`onNetworkChange` 离线横幅；`onAppResume` 会话补拉。
+     - 页面结构按 DESIGN.md §6：首页（设备/配对 + 手动输入地址抽屉）、设备页外壳（PageHeader + SegmentedControl 会话/文件/设置）、会话列表、聊天（气泡/思维链/工具卡/票据卡/系统行/live/流错误/composer/中转卡）、文件（上传任务卡/直连路径/最近下载）、设置、下载抽屉、rescan 覆盖层、Toast、确认对话框；状态齐全（空态/加载骨架/错误/离线/401）。
+     - 文案口径按 DESIGN.md §8：面向用户、简洁；不出现实现限制/免责声明/技术标识（token 全文、sid、inbox 等不入界面）。
+  4. **验收（重写后）**：
+     - `"/c/Users/37549/Tools/node-v24.24.0-win-x64/node.exe" --test tests/*.test.js` → 37 绿（Node 24 必须全路径 + glob）；
+     - `node node_modules/@capacitor/cli/bin/capacitor sync android` → `assembleDebug`（命令见 §5；`JAVA_HOME`=JDK 21、`ANDROID_HOME/ANDROID_SDK_ROOT=C:\Android\AndroidSDK`、`cmd /c gradle.bat assembleDebug --console=plain -I gradle-mirrors.init.gradle`）；
+     - 检查 APK 内 `assets/public/` 含新 css/js/html（`unzip -l`）；
+     - 模拟器 `Small_Phone` 上 `adb install -r` 覆盖装并启动 `com.offblink.intend/.MainActivity` 看效果（adb 全路径 `C:/Android/AndroidSDK/platform-tools/adb.exe`）；全量 e2e M0–M3 仍按 §6.1 / 用户发话。
+- **`Tonight/web/` 现状（2027-01-02 已落地；细节见 `Tonight/web/README.md` 与技能 `tonight-web-port-and-tender-sync`）**：
+  - 目录：`web/index.html`（**7 个 390×844 手机画框**：首页 / 会话列表 / 聊天 / 文件 / 设置 / 下载抽屉 / 配对失效覆盖层 + 组件展台：按钮、顶栏 PageHeader、分段、设备卡与 Setting 分组、输入与 Switch、横幅、反馈、Toast、对话框、抽屉、聊天全套、rescan、图标）；`web/css/expressive.css`、`web/css/intend.css`、`web/css/gallery.css`（仅画廊）、`web/js/icons.js`、`web/js/gallery.js`、`web/README.md`。
+  - 组件覆盖 DESIGN.md §4 全项：`.t-btn`(+roles/sm/xs/danger/block)、`.t-icon-btn`、`.t-page-header`(back/titles/actions/is-glass)、`.t-segmented`(+`--sm`)、`.t-section`/`.t-setting-row`/`.t-link-row`/`.t-kv-row`/`.t-info-card`/`.t-device-card`/`.t-status-dot`、`.t-input`(+area/composer/error)/`.t-field`/`.t-field-row`、`.t-toggle`、`.t-banner`(+error/warning/info)/`.t-offline-banner`、`.t-progress`(+indeterminate)/`.t-skeleton`/`.t-badge`/`.t-chip`/`.t-empty`、`.t-toast-card`+`.t-toast-host`/`.t-toast`、`.t-dialog`、`.t-sheet`、聊天（`.t-chat`/`.t-msg--self|other`/`.t-bubble--self|other`/`.t-reasoning`/`.t-tool-card`/`.t-ticket-card`/`.t-system-line`/`.t-live-bubble`/`.t-stream-error`/`.t-composer`/`.t-send-btn`/`.t-relay-card`）、`.t-session-card`、`.t-upload-card`、`.t-file-row`、`.t-rescan`、`.t-spinner`。
+  - 默认：主题跟随系统（无偏好深色；`:root` 深色 + `[data-theme="light"]`）；强调色 `#AA00FF` / `#FFFFFF`（Tender 出厂 violet；ink 按 WCAG 亮度阈值 0.36 推导）；`?theme=dark|light&accent=%23AA00FF&motion=reduced`；reduced-motion 全部动画/过渡折 1ms。
+  - 已踩坑并修（重写别回退）：① Qt 8 位色 `#AARRGGBB` → CSS `rgba()`（`expressive.css` 已换算；CSS 里不留 8 位 hex）；② Switch 开态 knob 必须同时 `width:24px; height:24px`（只设宽会成 24×16 椭圆）；③ base `button{padding:0}` 会抹掉组件 padding → 所有自定义 button 组件显式写 padding；segmented item 定 `padding:0 18px; min-width:max-content; white-space:nowrap`，`.t-segmented` 必须 `align-items:center`（否则 grid item 贴顶）；④ **原生滚动条全局隐藏**（用户要求）：`* { scrollbar-width:none; -ms-overflow-style:none } *::-webkit-scrollbar{display:none}`（覆盖 textarea/页面/手机画框；覆盖 DESIGN.md §7.9 的细滚动条口径，README 已记）。
+  - 验证（无头 Chromium，errors 0）：7 画框、45 图标、50 个 data-icon；主题/强调色/动效、dialog/sheet/rescan 开关+Toast、分段、思维链/工具卡展开、composer 空禁用→输入启用→发送追加并清空、Ticket 演示、开关几何（24×24 右 4 top 4）、segmented 实测（顶栏 124×38 / 项 56×30；展台 390×44 / 项 124×36；手机 342×44 / 项 108×36）、scrollbarWidth none、页面 scrollWidth-clientWidth=0。
+  - 截图：`Tonight/docs/screenshots/intend-gallery-dark.png` / `intend-gallery-light.png`（1280×8747）。
+  - QML 快照（顺带同步，非 InTend 用）：Tender `qml/components` → Tonight 84 个逐字节一致（新 `SettingsLinkRow`、`PreviewSidebar`、`PreviewToggleButton`；更新 `FileHoverTip`/`FilePreviewPane`/`StartAwayCard`/`StartNearbyCard`/`Tooltip`）；QML `Gallery.qml` 未重编译（新组件只在 web 画廊展示）。
+  - Tonight 提交台账：`875f6ce`+`f2ab00f`（旧 PC QML→HTML 端口，已从工作树移除，可 `git show 875f6ce` 找回）→ `f01d866` 重建为 InTend 组件库 → `30fbae3` → `c0b0a4a` → `4075b63` → `64cb68d` → `ac40c0f`（最新，已推 origin/main）。现工作树无 `tonight.css`，组件样式是 `intend.css`。
+- **状态**：**待办、未实现**（用户 2027-01-02：「不实现了本轮」）。开工前按本 §6.0 执行；不要跳过「先 HTML 再 InTend」的顺序。
 
 ### 6.1 e2e（用户发话再做，暂缓）
 
@@ -121,8 +145,11 @@
 
 ## 8. 未决/注意
 
-- e2e 全部未跑（用户暂缓）；`ACCESS_LOCAL_NETWORK` 真机弹窗/被拒流程未实测（插件逻辑按 Capacitor 权限注解实现，编译通过）。
+- **InTend UI 尚未重写**：模拟器上装的是旧 APK（v0.1.0，旧蓝白 UI）。2027-01-02 本会话已启动 AVD `Small_Phone`（`C:/Android/AndroidSDK/emulator/emulator.exe -avd Small_Phone`；`adb` 全路径 `C:/Android/AndroidSDK/platform-tools/adb.exe`；设备 `emulator-5554`，`adb install -r` 过旧 APK，`am start -W -n com.offblink.intend/.MainActivity` 前台运行、无崩溃）。重写后可直接覆盖安装看效果。
+- **Tonight web 组件库已完成并推送**（Tonight `ac40c0f`）：下一步按 §6.0「先 Tonight/web（缺件先补 HTML）→ 再 InTend」重写 InTend UI；本轮用户明确不实现。
+- e2e 全量 M0–M3 未跑（用户暂缓）；`ACCESS_LOCAL_NETWORK` 真机弹窗/被拒流程未实测（插件逻辑按 Capacitor 权限注解实现，编译通过）。
 - 手机端尚未建 GitHub 远端（InTend 目录本地 git 提交）；如要推 GitHub 需用户确认仓库名/可见性。
 - 手机端 `files` 页清缓存调用 `fsStore.listDownloadDirs/listDownloadedFiles` 清空 Data；未做后台服务、未做公共 Downloads 导出（设计如此）。
 - 路径 linkify 不支持含空格路径（聊天文本里截断；文件页粘贴完整路径可用）。
 - PC 端 `--intend-port` 仅测试用；正式固定 47658。
+- 模拟器注意：关窗后先看 `adb devices` 是否还有 `emulator-5554`（快照要写 ~20s，别立刻重启撞 multiple emulators）；别 `adb unroot`（会挂死 adbd）；`/c/...` 形式执行 adb/emulator 在 git-bash 报 command not found，用 `C:/...`。
