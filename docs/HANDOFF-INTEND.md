@@ -156,7 +156,9 @@
   - 主题传递：InTend v1 跟随系统深浅（无应用内主题设置）；SplashActivity 读 `Configuration.uiMode & UI_MODE_NIGHT_MASK` 得 light/dark 拼 `#t=` 传给 splash.html，页面先读 hash 再回退 matchMedia（同 Spore），确保首帧正确。
   - 行为：启动页纯展示无桥；不改变现有路由/主页逻辑；`boot()` 仍照旧（设备加载/主题切换）；`prefers-reduced-motion` 直接终态；不要新增外部资源。
   - 验收（下轮）：设计与实现分别提交/推送？InTend 无远端 → 本地 commit；`node --test tests/*.test.js` 37 绿；`cap sync android` + `assembleDebug`；APK `assets/public/splash.html` 等存在 + `aapt2 dump badging`/`unzip -p AndroidManifest` 确认 LAUNCHER 为 SplashActivity；无头 Chromium 打开 `splash.html?t`/`#t=dark|light` 检查构图/动效终态/errors 0；模拟器冷启动看启动页（若用户未反对；不做 M0–M3 e2e）。
-- **需要用户确认的设计点（如实现前仍无明确口径，可按保守默认并告知）**：字标文案（`InTend` / `InTend.` / 图形化字标）、tagline 文案、启动页底色（浅色 `#FEF7FF`/深色 `#141218` vs 纯色）、是否沿用 Spore 的「圆点沿弧线飞过字标」动效还是做「手机↔电脑连线」意象。
+- **已定 / 待定设计点**：
+  - 已定（用户 2027-01-02）：视觉叙事 = **两个 T → 动画变换成图标样式 → 底部显示 InTend**；启动页效仿 Spore-Mobile 的 WebView Splash + 独立 SplashActivity 形态；深浅跟随系统；reduced-motion 直接终态。
+  - 待定（设计稿里定，不必再问）：两个 T 的具体字形/动画路径（靠近合并/旋转/笔画共享等）、图标容器（圆形/圆角方/无底）、启动页底色（浅 `#FEF7FF`/深 `#141218` 或纯色）、动画时长与曲线（对齐 `DESIGN.md` §5 的 `--t-ease-*` / OutBack）、是否给图标补一个极简 tagline（默认不加）。
 
 #### 任务 B：排查真机扫码配对显示「无法连接」（Tender 已开启 InTend，且手机与 PC 在同一 Wi-Fi）
 
