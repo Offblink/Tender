@@ -419,6 +419,7 @@ private slots:
     void intendRequestsRelay();
     void intendSessionManage();
     void intendFsList();
+    void intendLockBridge();
     void markdownRendererBasics();
     void hotkeyWinComboConsumedByWheel();
     void feelServiceMediaKindsAndSort();
@@ -16338,10 +16339,12 @@ struct IntendFixture {
     EnvGuard firewallEnv{"TENDER_INTEND_NO_FIREWALL"};
     std::unique_ptr<Settings> settings;
     std::unique_ptr<AwayService> away;
+    std::unique_ptr<LockService> lock;
     std::unique_ptr<IntendHttpServer> server;
     quint16 port = 0;
 
-    bool init(bool awayEnabled, bool createAway, bool startServer = true)
+    bool init(bool awayEnabled, bool createAway, bool startServer = true,
+              bool createLock = false)
     {
         if (!root.isValid())
             return false;
@@ -16354,6 +16357,8 @@ struct IntendFixture {
         firewallEnv.set("1");
         writeConfig(awayEnabled);
         settings = std::make_unique<Settings>();
+        if (createLock)
+            lock = std::make_unique<LockService>();
         if (createAway) {
             away = std::make_unique<AwayService>(settings.get());
             QTest::qWait(150); // let the constructor's queued start run
@@ -16361,11 +16366,23 @@ struct IntendFixture {
         port = intendFreePort();
         if (port == 0)
             return false;
-        server = std::make_unique<IntendHttpServer>(settings.get(), away.get());
+        server = makeServer();
         server->setPortOverride(int(port));
         if (startServer)
             server->start();
         return !startServer || server->isRunning();
+    }
+
+    std::unique_ptr<IntendHttpServer> makeServer()
+    {
+        // /lock* handlers run on LockService's thread; in tests that is the
+        // test thread (pumped by intendRequestPumped) and the lock action just
+        // enters the idle lock screen directly (no ShellController needed).
+        std::function<void()> lockNow;
+        if (lock)
+            lockNow = [this]() { lock->showIdleLock(); };
+        return std::make_unique<IntendHttpServer>(settings.get(), away.get(), lock.get(),
+                                                  std::move(lockNow));
     }
 
     void writeConfig(bool awayEnabled)
@@ -16392,7 +16409,7 @@ struct IntendFixture {
         port = intendFreePort();
         if (port == 0)
             return false;
-        server = std::make_unique<IntendHttpServer>(settings.get(), away.get());
+        server = makeServer();
         server->setPortOverride(int(port));
         server->start();
         return server->isRunning();
@@ -16432,6 +16449,7 @@ struct IntendFixture {
         if (server)
             server->stop();
         server.reset();
+        lock.reset();
         away.reset();
         settings.reset();
     }
@@ -17439,6 +17457,10 @@ void TestCore::intendTickets()
         QCOMPARE(r.status, 200);
         QCOMPARE(r.body, payload);
         QCOMPARE(r.headers.value("content-length").toLongLong(), qint64(payload.size()));
+        // The server books the ticket download + transfer after streaming the
+        // body, so the very next request can race the write; wait for it.
+        if (round == 0)
+            intendWaitFor([&]() { return transferCount() == 1; }, 3000);
         QCOMPARE(transferCount(), 1);
         if (round == 0) {
             const IntendResp sr = intendRequest(
@@ -18461,6 +18483,437 @@ void TestCore::intendFsList()
         }
         QVERIFY(saw);
     }
+}
+
+void TestCore::intendLockBridge()
+{
+    // No LockService wired (CLI probe / legacy fixtures): every /lock* route
+    // degrades to 500 unavailable instead of crashing.
+    {
+        IntendFixture fx;
+        QVERIFY(fx.init(false, false));
+        const IntendResp state = intendRequest(fx.port, "GET", "/lock/state");
+        QCOMPARE(state.status, 500);
+        QCOMPARE(intendJson(state).value("code").toString(), QStringLiteral("unavailable"));
+        const IntendResp lockNowResp = intendRequest(
+            fx.port, "POST", "/lock", {{"Content-Type", "application/json"}}, "{}");
+        QCOMPARE(lockNowResp.status, 500);
+        QCOMPARE(intendJson(lockNowResp).value("code").toString(),
+                 QStringLiteral("unavailable"));
+    }
+
+    IntendFixture fx;
+    QVERIFY(fx.init(false, false, true, true));
+    const quint16 port = fx.port;
+    LockService &lock = *fx.lock;
+    const QString mainPin = QStringLiteral("Ab3dE9");
+    const QString wrongPin = QStringLiteral("Wp2Lm7");
+    const QString ownPin = QStringLiteral("Zx9Qw4");
+
+    // The handlers hop to the lock's (GUI) thread with a blocking queued
+    // invocation, so requests must run on a worker thread while the test
+    // thread keeps pumping its event loop.
+    auto getState = [&]() { return intendRequestPumped(port, "GET", "/lock/state"); };
+    auto post = [&](const char *path, const QJsonObject &body) {
+        return intendRequestPumped(port, "POST", path,
+                                   {{"Content-Type", "application/json"}},
+                                   QJsonDocument(body).toJson(QJsonDocument::Compact));
+    };
+    auto rawPost = [&](const char *path, const QByteArray &raw) {
+        return intendRequestPumped(port, "POST", path,
+                                   {{"Content-Type", "application/json"}}, raw);
+    };
+    auto readLockJson = [&]() -> QJsonObject {
+        QFile file(QDir(fx.cfgDir).filePath(QStringLiteral("lock.json")));
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    auto diskRule = [&](const QString &id) -> QJsonObject {
+        for (const QJsonValue &value : readLockJson().value("rules").toArray()) {
+            if (value.toObject().value("id").toString() == id)
+                return value.toObject();
+        }
+        return {};
+    };
+    const QStringList stateRuleKeys{QStringLiteral("enabled"), QStringLiteral("hasOwnPin"),
+                                    QStringLiteral("id"), QStringLiteral("kind"),
+                                    QStringLiteral("match"), QStringLiteral("name")};
+
+    // Unconfigured: configured=false, default Taskmgr rule still listed with
+    // exactly the six public fields; /lock is a no-op (locked=false).
+    {
+        const IntendResp r = getState();
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("configured").toBool(), false);
+        const QJsonArray rules = o.value("rules").toArray();
+        QVERIFY(!rules.isEmpty());
+        for (const QJsonValue &value : rules)
+            QCOMPARE(value.toObject().keys(), stateRuleKeys);
+        const IntendResp lockResp = post("/lock", QJsonObject{});
+        QCOMPARE(lockResp.status, 200);
+        const QJsonObject lockO = intendJson(lockResp);
+        QVERIFY(lockO.value("ok").toBool());
+        QCOMPARE(lockO.value("locked").toBool(), false);
+        QVERIFY(!lock.idleLockVisible());
+    }
+
+    // Configure master PIN + two rules (one disabled, neither has its own PIN).
+    QVERIFY(lock.completeSetup(mainPin, mainPin, LockService::matrixQuestion(),
+                               QStringLiteral("9/4")));
+    QVERIFY(lock.addRule(QStringLiteral("exe"),
+                         QStringLiteral("C:\\Windows\\System32\\notepad.exe"),
+                         QStringLiteral("记事本")));
+    QVERIFY(lock.addRule(QStringLiteral("package"), QStringLiteral("Contoso.App_123!App"),
+                         QStringLiteral("商店应用")));
+    QString ruleA;
+    QString ruleB;
+    for (const QVariant &value : lock.rules()) {
+        const QVariantMap map = value.toMap();
+        if (map.value(QStringLiteral("match")).toString().contains(
+                QStringLiteral("notepad.exe"), Qt::CaseInsensitive))
+            ruleA = map.value(QStringLiteral("id")).toString();
+        else if (map.value(QStringLiteral("kind")).toString() == QLatin1String("package"))
+            ruleB = map.value(QStringLiteral("id")).toString();
+    }
+    QVERIFY(!ruleA.isEmpty());
+    QVERIFY(!ruleB.isEmpty());
+    QVERIFY(lock.setRuleEnabled(ruleB, false));
+
+    // GET /lock/state: configured=true, rules in LockService order with only
+    // the six public fields (no pin/hash/face* leak).
+    {
+        const IntendResp r = getState();
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("configured").toBool(), true);
+        const QJsonArray rules = o.value("rules").toArray();
+        QCOMPARE(rules.size(), 3); // default Taskmgr + 记事本 + 商店应用
+        bool sawA = false;
+        bool sawB = false;
+        for (const QJsonValue &value : rules) {
+            const QJsonObject rule = value.toObject();
+            QCOMPARE(rule.keys(), stateRuleKeys);
+            const QString id = rule.value(QStringLiteral("id")).toString();
+            if (id == ruleA) {
+                sawA = true;
+                QCOMPARE(rule.value(QStringLiteral("kind")).toString(), QStringLiteral("exe"));
+                QVERIFY(rule.value(QStringLiteral("match")).toString().endsWith(
+                    QStringLiteral("notepad.exe"), Qt::CaseInsensitive));
+                QCOMPARE(rule.value(QStringLiteral("name")).toString(),
+                         QStringLiteral("记事本"));
+                QCOMPARE(rule.value(QStringLiteral("enabled")).toBool(), true);
+                QCOMPARE(rule.value(QStringLiteral("hasOwnPin")).toBool(), false);
+            } else if (id == ruleB) {
+                sawB = true;
+                QCOMPARE(rule.value(QStringLiteral("kind")).toString(),
+                         QStringLiteral("package"));
+                QCOMPARE(rule.value(QStringLiteral("match")).toString(),
+                         QStringLiteral("Contoso.App_123!App"));
+                QCOMPARE(rule.value(QStringLiteral("name")).toString(),
+                         QStringLiteral("商店应用"));
+                QCOMPARE(rule.value(QStringLiteral("enabled")).toBool(), false);
+                QCOMPARE(rule.value(QStringLiteral("hasOwnPin")).toBool(), false);
+            }
+        }
+        QVERIFY(sawA);
+        QVERIFY(sawB);
+        QVERIFY(!r.body.contains("\"pin\""));
+        QVERIFY(!r.body.contains("\"face"));
+        QVERIFY(!r.body.contains("salt"));
+        QVERIFY(!r.body.contains("hash"));
+    }
+
+    // Wrong methods -> 405 method_not_allowed.
+    QCOMPARE(intendRequestPumped(port, "POST", "/lock/state",
+                                 {{"Content-Type", "application/json"}}, "{}")
+                 .status,
+             405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock").status, 405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/enabled").status, 405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/pin").status, 405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/delete").status, 405);
+
+    // POST /lock: configured -> enters the idle lock screen, locked=true.
+    {
+        const IntendResp r = post("/lock", QJsonObject{});
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("locked").toBool(), true);
+        QVERIFY(lock.idleLockVisible());
+        lock.hideIdleLock();
+        QVERIFY(!lock.idleLockVisible());
+        // Empty body is accepted too (request body is ignored).
+        const IntendResp empty = intendRequestPumped(port, "POST", "/lock");
+        QCOMPARE(empty.status, 200);
+        QCOMPARE(intendJson(empty).value("locked").toBool(), true);
+        lock.hideIdleLock();
+    }
+
+    // POST /lock/rule/enabled: enabling needs no PIN at all; disabling needs
+    // the master PIN; unknown rules 404 before PIN verification.
+    {
+        const IntendResp missingId = post("/lock/rule/enabled", QJsonObject{});
+        QCOMPARE(missingId.status, 400);
+        QCOMPARE(intendJson(missingId).value("code").toString(), QStringLiteral("invalid_rule"));
+        QCOMPARE(intendJson(post("/lock/rule/enabled",
+                                 QJsonObject{{"id", 7}, {"enabled", true}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_rule"));
+        QCOMPARE(intendJson(post("/lock/rule/enabled",
+                                 QJsonObject{{"id", ruleA}, {"enabled", QStringLiteral("true")}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_rule"));
+        const IntendResp badJson = rawPost("/lock/rule/enabled", "not-json");
+        QCOMPARE(badJson.status, 400);
+        QCOMPARE(intendJson(badJson).value("code").toString(), QStringLiteral("invalid_json"));
+
+        const IntendResp unknown = post(
+            "/lock/rule/enabled",
+            QJsonObject{{"id", QStringLiteral("0000000000000000")},
+                        {"enabled", false},
+                        {"pin", mainPin}});
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(intendJson(unknown).value("code").toString(), QStringLiteral("unknown_rule"));
+        QCOMPARE(intendJson(unknown).value("error").toString(), QStringLiteral("规则不存在"));
+
+        // Disabling without a PIN is rejected before any LockService call.
+        const IntendResp noPin =
+            post("/lock/rule/enabled", QJsonObject{{"id", ruleA}, {"enabled", false}});
+        QCOMPARE(noPin.status, 400);
+        QCOMPARE(intendJson(noPin).value("code").toString(), QStringLiteral("invalid_pin"));
+        QCOMPARE(diskRule(ruleA).value(QStringLiteral("enabled")).toBool(), true);
+
+        // Wrong master PIN -> 403 bad_pin with LockService's own message.
+        const IntendResp bad =
+            post("/lock/rule/enabled",
+                 QJsonObject{{"id", ruleA}, {"enabled", false}, {"pin", wrongPin}});
+        QCOMPARE(bad.status, 403);
+        const QJsonObject badO = intendJson(bad);
+        QCOMPARE(badO.value("code").toString(), QStringLiteral("bad_pin"));
+        QVERIFY(badO.value("error").toString().contains(QStringLiteral("PIN")));
+        QCOMPARE(diskRule(ruleA).value(QStringLiteral("enabled")).toBool(), true);
+
+        // Correct master PIN -> disabled, persisted in lock.json.
+        const IntendResp off =
+            post("/lock/rule/enabled",
+                 QJsonObject{{"id", ruleA}, {"enabled", false}, {"pin", mainPin}});
+        QCOMPARE(off.status, 200);
+        const QJsonObject offO = intendJson(off);
+        QVERIFY(offO.value("ok").toBool());
+        QCOMPARE(offO.value("id").toString(), ruleA);
+        QCOMPARE(offO.value("enabled").toBool(), false);
+        QVERIFY(!offO.contains(QStringLiteral("pin")));
+        QCOMPARE(diskRule(ruleA).value(QStringLiteral("enabled")).toBool(), false);
+
+        // Enabling requires no PIN (and ignores any pin sent).
+        const IntendResp on =
+            post("/lock/rule/enabled", QJsonObject{{"id", ruleA}, {"enabled", true}});
+        QCOMPARE(on.status, 200);
+        QCOMPARE(intendJson(on).value("enabled").toBool(), true);
+        QCOMPARE(diskRule(ruleA).value(QStringLiteral("enabled")).toBool(), true);
+        const IntendResp onIdempotent =
+            post("/lock/rule/enabled", QJsonObject{{"id", ruleA}, {"enabled", true}});
+        QCOMPARE(onIdempotent.status, 200);
+        const IntendResp onIgnoredPin =
+            post("/lock/rule/enabled",
+                 QJsonObject{{"id", ruleB}, {"enabled", true}, {"pin", wrongPin}});
+        QCOMPARE(onIgnoredPin.status, 200);
+        QCOMPARE(intendJson(onIgnoredPin).value("enabled").toBool(), true);
+        QCOMPARE(diskRule(ruleB).value(QStringLiteral("enabled")).toBool(), true);
+    }
+
+    // POST /lock/rule/pin: master PIN gate, 6-char alnum own PIN, "" clears.
+    {
+        const IntendResp bad =
+            post("/lock/rule/pin",
+                 QJsonObject{{"id", ruleA}, {"pin", wrongPin}, {"value", ownPin}});
+        QCOMPARE(bad.status, 403);
+        QCOMPARE(intendJson(bad).value("code").toString(), QStringLiteral("bad_pin"));
+        QVERIFY(!diskRule(ruleA).contains(QStringLiteral("pin")));
+
+        const IntendResp shortPin =
+            post("/lock/rule/pin",
+                 QJsonObject{{"id", ruleA}, {"pin", mainPin}, {"value", QStringLiteral("12345")}});
+        QCOMPARE(shortPin.status, 400);
+        const QJsonObject shortO = intendJson(shortPin);
+        QCOMPARE(shortO.value("code").toString(), QStringLiteral("invalid_pin"));
+        QCOMPARE(shortO.value("error").toString(),
+                 QStringLiteral("独立 PIN 需为 6 位数字或英文字母"));
+        QVERIFY(!diskRule(ruleA).contains(QStringLiteral("pin")));
+
+        const IntendResp setPin =
+            post("/lock/rule/pin",
+                 QJsonObject{{"id", ruleA}, {"pin", mainPin}, {"value", ownPin}});
+        QCOMPARE(setPin.status, 200);
+        const QJsonObject setO = intendJson(setPin);
+        QVERIFY(setO.value("ok").toBool());
+        QCOMPARE(setO.value("id").toString(), ruleA);
+        QCOMPARE(setO.value("hasOwnPin").toBool(), true);
+        QVERIFY(diskRule(ruleA).contains(QStringLiteral("pin")));
+        QVERIFY(!QJsonDocument(readLockJson()).toJson().contains(ownPin.toUtf8()));
+        {
+            const IntendResp r = getState();
+            QCOMPARE(r.status, 200);
+            bool saw = false;
+            for (const QJsonValue &value : intendJson(r).value("rules").toArray()) {
+                const QJsonObject rule = value.toObject();
+                if (rule.value("id").toString() == ruleA) {
+                    saw = true;
+                    QCOMPARE(rule.value("hasOwnPin").toBool(), true);
+                }
+            }
+            QVERIFY(saw);
+        }
+
+        // Empty value clears the rule's own PIN.
+        const IntendResp clear =
+            post("/lock/rule/pin",
+                 QJsonObject{{"id", ruleA}, {"pin", mainPin}, {"value", QString()}});
+        QCOMPARE(clear.status, 200);
+        QCOMPARE(intendJson(clear).value("hasOwnPin").toBool(), false);
+        QVERIFY(!diskRule(ruleA).contains(QStringLiteral("pin")));
+
+        // Field validation.
+        const IntendResp missingValue =
+            post("/lock/rule/pin", QJsonObject{{"id", ruleA}, {"pin", mainPin}});
+        QCOMPARE(missingValue.status, 400);
+        QCOMPARE(intendJson(missingValue).value("code").toString(), QStringLiteral("invalid_pin"));
+        QCOMPARE(intendJson(post("/lock/rule/pin",
+                                 QJsonObject{{"id", ruleA}, {"pin", mainPin}, {"value", 123}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_pin"));
+        QCOMPARE(intendJson(post("/lock/rule/pin",
+                                 QJsonObject{{"value", ownPin}, {"pin", mainPin}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_rule"));
+        QCOMPARE(intendJson(post("/lock/rule/pin",
+                                 QJsonObject{{"id", ruleA}, {"value", ownPin}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_pin"));
+
+        // Unknown rule -> 404 even with a valid master PIN.
+        const IntendResp unknown =
+            post("/lock/rule/pin",
+                 QJsonObject{{"id", QStringLiteral("0000000000000000")},
+                             {"pin", mainPin},
+                             {"value", ownPin}});
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(intendJson(unknown).value("code").toString(), QStringLiteral("unknown_rule"));
+    }
+
+    // POST /lock/rule/delete: master PIN gate, rule disappears, /lock still works.
+    {
+        const IntendResp bad =
+            post("/lock/rule/delete", QJsonObject{{"id", ruleB}, {"pin", wrongPin}});
+        QCOMPARE(bad.status, 403);
+        QCOMPARE(intendJson(bad).value("code").toString(), QStringLiteral("bad_pin"));
+        QVERIFY(!diskRule(ruleB).isEmpty());
+        QCOMPARE(intendJson(post("/lock/rule/delete", QJsonObject{{"id", ruleB}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_pin"));
+        QCOMPARE(intendJson(post("/lock/rule/delete", QJsonObject{{"pin", mainPin}}))
+                     .value("code").toString(),
+                 QStringLiteral("invalid_rule"));
+
+        const IntendResp del =
+            post("/lock/rule/delete", QJsonObject{{"id", ruleB}, {"pin", mainPin}});
+        QCOMPARE(del.status, 200);
+        const QJsonObject delO = intendJson(del);
+        QVERIFY(delO.value("ok").toBool());
+        QCOMPARE(delO.value("id").toString(), ruleB);
+        QVERIFY(diskRule(ruleB).isEmpty());
+
+        const IntendResp state = getState();
+        QCOMPARE(state.status, 200);
+        for (const QJsonValue &value : intendJson(state).value("rules").toArray()) {
+            QVERIFY(value.toObject().value("id").toString() != ruleB);
+        }
+
+        const IntendResp again =
+            post("/lock/rule/delete", QJsonObject{{"id", ruleB}, {"pin", mainPin}});
+        QCOMPARE(again.status, 404);
+        QCOMPARE(intendJson(again).value("code").toString(), QStringLiteral("unknown_rule"));
+
+        const IntendResp lockResp = post("/lock", QJsonObject{});
+        QCOMPARE(lockResp.status, 200);
+        QCOMPARE(intendJson(lockResp).value("locked").toBool(), true);
+        lock.hideIdleLock();
+    }
+
+    // Audit: all four mutation ops recorded, bad_pin status recorded, and no
+    // PIN plaintext / hash / salt ever lands in inten-audit.jsonl.
+    {
+        const QList<QJsonObject> lines = fx.auditLines();
+        bool sawLock = false;
+        bool sawEnabled = false;
+        bool sawEnabledBadPin = false;
+        bool sawPin = false;
+        bool sawDelete = false;
+        for (const QJsonObject &line : lines) {
+            const QString op = line.value(QStringLiteral("op")).toString();
+            const QString status = line.value(QStringLiteral("status")).toString();
+            if (op == QLatin1String("lock"))
+                sawLock = true;
+            else if (op == QLatin1String("lock_rule_enabled")) {
+                sawEnabled = true;
+                if (status == QLatin1String("bad_pin"))
+                    sawEnabledBadPin = true;
+            } else if (op == QLatin1String("lock_rule_pin"))
+                sawPin = true;
+            else if (op == QLatin1String("lock_rule_delete"))
+                sawDelete = true;
+        }
+        QVERIFY(sawLock);
+        QVERIFY(sawEnabled);
+        QVERIFY(sawEnabledBadPin);
+        QVERIFY(sawPin);
+        QVERIFY(sawDelete);
+
+        QFile audit(fx.auditPath());
+        QVERIFY(audit.open(QIODevice::ReadOnly));
+        const QByteArray raw = audit.readAll();
+        QVERIFY(!raw.contains(mainPin.toUtf8()));
+        QVERIFY(!raw.contains(wrongPin.toUtf8()));
+        QVERIFY(!raw.contains(ownPin.toUtf8()));
+        QVERIFY(!raw.contains("salt"));
+        QVERIFY(!raw.contains("hash"));
+    }
+
+    // Auth + CORS regression: token enforcement happens before the lock
+    // handlers (403 unauthorized, never bad_pin); responses stay cross-origin
+    // readable with Cache-Control: no-store + Connection: close.
+    fx.server->setRequireTokenForTests(true);
+    {
+        const IntendResp noToken = intendRequestPumped(port, "GET", "/lock/state");
+        QCOMPARE(noToken.status, 403);
+        QCOMPARE(intendJson(noToken).value("code").toString(), QStringLiteral("unauthorized"));
+        QCOMPARE(noToken.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        const IntendResp noTokenWrite = intendRequestPumped(
+            port, "POST", "/lock/rule/enabled", {{"Content-Type", "application/json"}}, "{}");
+        QCOMPARE(noTokenWrite.status, 403);
+        QCOMPARE(intendJson(noTokenWrite).value("code").toString(),
+                 QStringLiteral("unauthorized"));
+        const IntendResp withToken =
+            intendRequestPumped(port, "GET", "/lock/state", fx.auth());
+        QCOMPARE(withToken.status, 200);
+        QVERIFY(intendJson(withToken).value("ok").toBool());
+        QCOMPARE(withToken.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+        QCOMPARE(withToken.headers.value("cache-control"), QStringLiteral("no-store"));
+        QCOMPARE(withToken.headers.value("connection"), QStringLiteral("close"));
+        const IntendResp preflight = intendRequestPumped(
+            port, "OPTIONS", "/lock/state",
+            {{"Origin", "http://localhost"},
+             {"Access-Control-Request-Method", "POST"},
+             {"Access-Control-Request-Headers", "authorization, content-type"}});
+        QCOMPARE(preflight.status, 204);
+        QCOMPARE(preflight.headers.value("access-control-allow-origin"), QStringLiteral("*"));
+    }
+    fx.server->setRequireTokenForTests(false);
 }
 
 void TestCore::awayFileTransferMessages()

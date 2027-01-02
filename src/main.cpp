@@ -1823,7 +1823,8 @@ int main(int argc, char **argv)
         hook.setProbeFile(parser.value(probeOpt));
 
     ShellController controller(&settings, &registry, &tracker, &hook, icons);
-    IntendHttpServer intendServer(&settings, controller.awayService());
+    IntendHttpServer intendServer(&settings, controller.awayService(), controller.lockService(),
+                                  [&controller]() { controller.lockNow(); });
     if (parser.isSet(intendPortOpt)) {
         bool portOk = false;
         const int parsedPort = parser.value(intendPortOpt).toInt(&portOk);

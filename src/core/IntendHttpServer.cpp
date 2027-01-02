@@ -11,6 +11,7 @@
 #include "core/AwayTools.h"
 #include "core/IntendNet.h"
 #include "core/IntendRange.h"
+#include "core/LockService.h"
 #include "core/NearbyStore.h"
 #include "core/QrCodec.h"
 #include "core/Settings.h"
@@ -28,6 +29,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTcpSocket>
+#include <QThread>
 #include <QUrl>
 
 #include <algorithm>
@@ -170,10 +172,13 @@ struct IntendHttpServer::Impl {
         QByteArray body;
     };
 
-    Impl(IntendHttpServer *q, Settings *settings, AwayService *away)
+    Impl(IntendHttpServer *q, Settings *settings, AwayService *away, LockService *lock,
+         std::function<void()> lockNow)
         : q(q)
         , settings(settings)
         , away(away)
+        , lock(lock)
+        , lockNow(std::move(lockNow))
         , store(Settings::configDir())
     {
     }
@@ -181,6 +186,8 @@ struct IntendHttpServer::Impl {
     IntendHttpServer *q = nullptr;
     Settings *settings = nullptr;
     AwayService *away = nullptr;
+    LockService *lock = nullptr;
+    std::function<void()> lockNow;
     IntendStore store;
     IntendUploads uploads;
 
@@ -715,6 +722,26 @@ struct IntendHttpServer::Impl {
                 return;
             }
             handleTicketDownload(sock, req, path.mid(7));
+            return;
+        }
+        if (path == QLatin1String("/lock/state")) {
+            handleLockState(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/lock")) {
+            handleLockNow(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/lock/rule/enabled")) {
+            handleLockRuleEnabled(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/lock/rule/pin")) {
+            handleLockRulePin(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/lock/rule/delete")) {
+            handleLockRuleDelete(sock, req);
             return;
         }
         sendErrorJson(sock, 404, QStringLiteral("unknown_route"), QStringLiteral("unknown route"));
@@ -1387,6 +1414,378 @@ struct IntendHttpServer::Impl {
         }
     }
 
+    // ---- 铜雀 app lock bridge (/lock*) ------------------------------------
+    // LockService is a GUI-thread object; HTTP connection threads must never
+    // touch it directly. Each request runs in ONE lambda on the lock object's
+    // thread via a blocking queued invocation, so rule check -> verifyPin ->
+    // mutation -> actionError() is atomic relative to the GUI thread (and a
+    // failed request never writes lock.json).
+
+    struct LockCallResult {
+        bool invoked = false;
+        int status = 500;
+        QString code;
+        QString error;
+        QString auditStatus;
+        QJsonObject payload;
+    };
+
+    bool requireLock(QTcpSocket &sock)
+    {
+        if (lock)
+            return true;
+        sendErrorJson(sock, 500, QStringLiteral("unavailable"),
+                      QStringLiteral("Lock service unavailable"));
+        return false;
+    }
+
+    bool runOnLockThread(const std::function<void()> &fn)
+    {
+        if (!lock)
+            return false;
+        if (QThread::currentThread() == lock->thread()) {
+            fn();
+            return true;
+        }
+        return QMetaObject::invokeMethod(lock, [&fn]() { fn(); }, Qt::BlockingQueuedConnection);
+    }
+
+    static bool parseJsonBodyObject(const QByteArray &raw, QJsonObject *out)
+    {
+        QJsonParseError parseError{};
+        const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+            return false;
+        *out = doc.object();
+        return true;
+    }
+
+    // GUI thread only.
+    bool lockRuleExists(const QString &id) const
+    {
+        for (const QVariant &value : lock->rules()) {
+            if (value.toMap().value(QStringLiteral("id")).toString() == id)
+                return true;
+        }
+        return false;
+    }
+
+    // GUI thread only.
+    bool lockRuleHasOwnPin(const QString &id) const
+    {
+        for (const QVariant &value : lock->rules()) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == id)
+                return map.value(QStringLiteral("hasOwnPin")).toBool();
+        }
+        return false;
+    }
+
+    void auditLock(const QString &op, const LockCallResult &result, const QString &name)
+    {
+        if (!result.invoked) {
+            store.appendAudit(op, QStringLiteral("error"), name, QString(), -1, QString(),
+                              QStringLiteral("unavailable"));
+            return;
+        }
+        store.appendAudit(op, result.auditStatus, name, QString(), -1, QString(), result.error);
+    }
+
+    void sendLockResult(QTcpSocket &sock, const LockCallResult &result)
+    {
+        if (!result.invoked) {
+            sendErrorJson(sock, 500, QStringLiteral("unavailable"),
+                          QStringLiteral("Lock service unavailable"));
+            return;
+        }
+        if (result.status == 200)
+            sendJson(sock, 200, result.payload);
+        else
+            sendJson(sock, result.status, jsonError(result.code, result.error));
+    }
+
+    void sendLockMethodNotAllowed(QTcpSocket &sock)
+    {
+        sendErrorJson(sock, 405, QStringLiteral("method_not_allowed"),
+                      QStringLiteral("method not allowed"));
+    }
+
+    void rejectLockRequest(QTcpSocket &sock, const QString &op, int status, const QString &code,
+                           const QString &message, const QString &name)
+    {
+        store.appendAudit(op, QStringLiteral("error"), name, QString(), -1, QString(), code);
+        sendErrorJson(sock, status, code, message);
+    }
+
+    void handleLockState(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("GET")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        QJsonObject out;
+        const bool ok = runOnLockThread([&]() {
+            QJsonArray rules;
+            for (const QVariant &value : lock->rules()) {
+                const QVariantMap map = value.toMap();
+                QJsonObject item;
+                item.insert(QStringLiteral("id"), map.value(QStringLiteral("id")).toString());
+                item.insert(QStringLiteral("kind"), map.value(QStringLiteral("kind")).toString());
+                item.insert(QStringLiteral("match"), map.value(QStringLiteral("match")).toString());
+                item.insert(QStringLiteral("name"), map.value(QStringLiteral("name")).toString());
+                item.insert(QStringLiteral("enabled"), map.value(QStringLiteral("enabled")).toBool());
+                item.insert(QStringLiteral("hasOwnPin"),
+                            map.value(QStringLiteral("hasOwnPin")).toBool());
+                rules.append(item);
+            }
+            out.insert(QStringLiteral("ok"), true);
+            out.insert(QStringLiteral("configured"), lock->configured());
+            out.insert(QStringLiteral("rules"), rules);
+        });
+        if (!ok) {
+            sendErrorJson(sock, 500, QStringLiteral("unavailable"),
+                          QStringLiteral("Lock service unavailable"));
+            return;
+        }
+        sendJson(sock, 200, out);
+    }
+
+    void handleLockNow(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        if (!lockNow) {
+            sendErrorJson(sock, 500, QStringLiteral("unavailable"),
+                          QStringLiteral("Lock service unavailable"));
+            store.appendAudit(QStringLiteral("lock"), QStringLiteral("error"), QString(),
+                              QString(), -1, QString(), QStringLiteral("unavailable"));
+            return;
+        }
+        bool locked = false;
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            lockNow();
+            locked = lock->idleLockVisible();
+        });
+        result.status = 200;
+        result.auditStatus = QStringLiteral("ok");
+        result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                     {QStringLiteral("locked"), locked}};
+        auditLock(QStringLiteral("lock"), result, QString());
+        sendLockResult(sock, result);
+    }
+
+    void handleLockRuleEnabled(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        const QString op = QStringLiteral("lock_rule_enabled");
+        QJsonObject body;
+        if (!parseJsonBodyObject(req.body, &body)) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_json"),
+                              QStringLiteral("invalid json body"), QString());
+            return;
+        }
+        const QJsonValue idValue = body.value(QStringLiteral("id"));
+        if (!idValue.isString() || idValue.toString().trimmed().isEmpty()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_rule"),
+                              QStringLiteral("invalid rule id"), QString());
+            return;
+        }
+        const QString id = idValue.toString();
+        const QJsonValue enabledValue = body.value(QStringLiteral("enabled"));
+        if (!enabledValue.isBool()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_rule"),
+                              QStringLiteral("enabled must be a boolean"), id);
+            return;
+        }
+        const bool enabled = enabledValue.toBool();
+        QString pin;
+        if (!enabled) {
+            // Disabling requires the master PIN; enabling never checks it
+            // (mirrors qml/pages/LockPage.qml). Empty PIN is rejected here:
+            // LockService::verifyPin("") would consume a biometric grant.
+            const QJsonValue pinValue = body.value(QStringLiteral("pin"));
+            if (!pinValue.isString() || pinValue.toString().isEmpty()) {
+                rejectLockRequest(sock, op, 400, QStringLiteral("invalid_pin"),
+                                  QStringLiteral("missing pin"), id);
+                return;
+            }
+            pin = pinValue.toString();
+        }
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            if (!lockRuleExists(id)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = QStringLiteral("规则不存在");
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            if (!enabled && !lock->verifyPin(pin)) {
+                result.status = 403;
+                result.code = QStringLiteral("bad_pin");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("bad_pin");
+                return;
+            }
+            if (!lock->setRuleEnabled(id, enabled)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            result.status = 200;
+            result.auditStatus = QStringLiteral("ok");
+            result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("id"), id},
+                                         {QStringLiteral("enabled"), enabled}};
+        });
+        auditLock(op, result, id);
+        sendLockResult(sock, result);
+    }
+
+    void handleLockRulePin(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        const QString op = QStringLiteral("lock_rule_pin");
+        QJsonObject body;
+        if (!parseJsonBodyObject(req.body, &body)) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_json"),
+                              QStringLiteral("invalid json body"), QString());
+            return;
+        }
+        const QJsonValue idValue = body.value(QStringLiteral("id"));
+        if (!idValue.isString() || idValue.toString().trimmed().isEmpty()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_rule"),
+                              QStringLiteral("invalid rule id"), QString());
+            return;
+        }
+        const QString id = idValue.toString();
+        const QJsonValue pinValue = body.value(QStringLiteral("pin"));
+        if (!pinValue.isString() || pinValue.toString().isEmpty()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_pin"),
+                              QStringLiteral("missing pin"), id);
+            return;
+        }
+        const QString pin = pinValue.toString();
+        const QJsonValue valueField = body.value(QStringLiteral("value"));
+        if (!valueField.isString()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_pin"),
+                              QStringLiteral("value must be a string"), id);
+            return;
+        }
+        const QString value = valueField.toString();
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            if (!lockRuleExists(id)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = QStringLiteral("规则不存在");
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            if (!lock->verifyPin(pin)) {
+                result.status = 403;
+                result.code = QStringLiteral("bad_pin");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("bad_pin");
+                return;
+            }
+            if (!lock->setRulePin(id, value)) {
+                result.status = 400;
+                result.code = QStringLiteral("invalid_pin");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            result.status = 200;
+            result.auditStatus = QStringLiteral("ok");
+            result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("id"), id},
+                                         {QStringLiteral("hasOwnPin"), lockRuleHasOwnPin(id)}};
+        });
+        auditLock(op, result, id);
+        sendLockResult(sock, result);
+    }
+
+    void handleLockRuleDelete(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        const QString op = QStringLiteral("lock_rule_delete");
+        QJsonObject body;
+        if (!parseJsonBodyObject(req.body, &body)) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_json"),
+                              QStringLiteral("invalid json body"), QString());
+            return;
+        }
+        const QJsonValue idValue = body.value(QStringLiteral("id"));
+        if (!idValue.isString() || idValue.toString().trimmed().isEmpty()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_rule"),
+                              QStringLiteral("invalid rule id"), QString());
+            return;
+        }
+        const QString id = idValue.toString();
+        const QJsonValue pinValue = body.value(QStringLiteral("pin"));
+        if (!pinValue.isString() || pinValue.toString().isEmpty()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_pin"),
+                              QStringLiteral("missing pin"), id);
+            return;
+        }
+        const QString pin = pinValue.toString();
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            if (!lockRuleExists(id)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = QStringLiteral("规则不存在");
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            if (!lock->verifyPin(pin)) {
+                result.status = 403;
+                result.code = QStringLiteral("bad_pin");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("bad_pin");
+                return;
+            }
+            if (!lock->removeRule(id)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            result.status = 200;
+            result.auditStatus = QStringLiteral("ok");
+            result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("id"), id}};
+        });
+        auditLock(op, result, id);
+        sendLockResult(sock, result);
+    }
+
     // ---- server loop ------------------------------------------------------
     void runAcceptLoop()
     {
@@ -1506,9 +1905,10 @@ struct IntendHttpServer::Impl {
 
 // ---------------------------------------------------------------------------
 
-IntendHttpServer::IntendHttpServer(Settings *settings, AwayService *away, QObject *parent)
+IntendHttpServer::IntendHttpServer(Settings *settings, AwayService *away, LockService *lock,
+                                   std::function<void()> lockNow, QObject *parent)
     : QObject(parent)
-    , m_impl(new Impl(this, settings, away))
+    , m_impl(new Impl(this, settings, away, lock, std::move(lockNow)))
 {
     m_impl->refreshLan();
 }

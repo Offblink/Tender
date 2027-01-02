@@ -146,6 +146,11 @@
 | `GET /download?path=<path>[&meta=1]` | **直连文件通道（只读）** | 200/206/416 文件体；meta JSON |
 | `GET /files/{ticketId}[?meta=1]` | **Agent 票据下载** | 同 Range 契约；meta JSON |
 | `GET /fs[?path=<dir>]` | **电脑目录浏览（只读单层）**；空 path=盘符根；`path=@desktop`=桌面 | `{ok, path, entries:[{name,path,dir,size?,mtimeMs?}], truncated}` |
+| `GET /lock/state` | 铜雀应用锁状态（规则列表，只下发 6 个公开字段） | `{ok, configured, rules:[{id,kind,match,name,enabled,hasOwnPin}]}` |
+| `POST /lock` | 立即锁定电脑（等价 `Win+Shift+P`） | `{ok, locked}` |
+| `POST /lock/rule/enabled` | 开关一条铜雀规则（关需主 PIN，开不验） | `{ok, id, enabled}` |
+| `POST /lock/rule/pin` | 设置/修改/清除规则独立 PIN（先验主 PIN；`value:""` 清除） | `{ok, id, hasOwnPin}` |
+| `POST /lock/rule/delete` | 删除一条铜雀规则（需主 PIN） | `{ok, id}` |
 
 ---
 
@@ -432,3 +437,33 @@
 - CORS 修复（2027-01-02）：此前 `IntendHttpServer` 无 `OPTIONS` 处理、响应无 `Access-Control-*`，手机 WebView（源 `http://localhost`）跨源 `fetch` 被 Chromium 拦截 → 扫码配对显示「无法连接」（已用 localhost 源无头页面复现 `TypeError: Failed to fetch`）。现 `OPTIONS` 任意路径 204 + 全响应 ACAO + 下载 Expose-Headers，认证语义不变；手机端 `www/` 未改，无需重打 APK。
 - 第二轮 PC 侧落地（2027-01-02）：`POST /session/favorite|rename|delete` + `/sessions` `favorite/title` + `away.json` 持久化；`GET /fs[?path=]`（含 `@desktop` 别名）；上传不再写会话行（移除 `intendAppendUploadLine`）；PC 会话卡右侧常驻收藏/重命名/删除（hover + 点击不吃卡片）；测试新增 `intendSessionManage`、`intendFsList`。契约来源 `InTend/docs/TENDER-SIDE-PENDING.md`。
 - 后续：TLS/ECDH（v2）、每手机令牌与吊销列表、跨网中继、手机端后台推送。
+
+---
+
+## 15. 铜雀管理（`/lock*`，2027-01-02 落地）
+
+手机端（InTend 铜雀标签页）通过本组 5 个端点读写 PC 的铜雀应用锁（`LockService` / `<configDir>/lock.json`）。**手机端契约镜像：`InTend/docs/TENDER-SIDE-PENDING.md` §8（`POST /lock`）与 §9（规则端点）**；两边字段/错误码/状态码必须一致。鉴权、CORS、`Cache-Control: no-store`、`Connection: close` 沿用 §4；旧版 Tender 没有这些路由 → 404 `unknown_route`（手机端据此提示更新电脑端）。
+
+### 15.1 契约
+
+所有成功 JSON 含 `"ok": true`；失败 `{"ok":false,"code":"<机器码>","error":"<中文说明>"}`。错误码：`invalid_json`/`invalid_rule`/`invalid_pin`（400）、`bad_pin`（403）、`unknown_rule`（404）、`method_not_allowed`（405）、`unauthorized`（403，鉴权失败，先于路由处理）、`unavailable`（500，未接 LockService，如 `--intend-probe` 与旧测试夹具）。
+
+- `GET /lock/state` → 200 `{ok:true, configured:<bool>, rules:[{id,kind,match,name,enabled,hasOwnPin}]}`。`configured = LockService::configured()`（主 PIN 是否已设置）；`rules` 按 `LockService::rules()` 原顺序（含默认的「任务管理器」规则），只下发上述 6 个字段——**不下发 `pin`/`face`/`face*`/`hasFace`**。非 GET → 405。
+- `POST /lock`（立即锁定，等价 PC `Win+Shift+P` / 托盘「锁定屏幕」；body 空或 `{}` 忽略）→ GUI 线程调 `ShellController::lockNow()`，调用后读 `LockService::idleLockVisible()` 作为 `locked`：已锁屏 `true`；未设主 PIN / 应用锁遮罩显示中 / 已在锁屏 / 未接 `lockNow` 不可用（500）→ `false` 或不可用。200 `{ok:true, locked:<bool>}`。非 POST → 405。审计 `op:"lock"`。
+- `POST /lock/rule/enabled` — body `{id, enabled:<bool>, pin?}`：
+  - `enabled:true`：**不验 PIN**（镜像 PC `LockPage`；带 `pin` 也忽略）→ `setRuleEnabled(id,true)` → 200 `{ok:true, id, enabled:true}`。
+  - `enabled:false`：必须带非空 `pin`（缺失/空/非字符串 → 400 `invalid_pin`，绝不调 `verifyPin("")`）；`verifyPin(pin)` 失败 → 403 `bad_pin`，`error` 原样取 `LockService::actionError()`（含冷却秒数）；成功 → `setRuleEnabled(id,false)` → 200 `{ok:true, id, enabled:false}`。
+  - 缺/非字符串 id、`enabled` 非 bool → 400 `invalid_rule`；非 JSON → 400 `invalid_json`；规则不存在 → 404 `unknown_rule`（`error:"规则不存在"`，在 PIN 校验之前判定）。审计 `op:"lock_rule_enabled"`，`status:"ok"|"bad_pin"|"error"`。
+- `POST /lock/rule/pin` — body `{id, pin, value}`（`pin` = 主 PIN；`value` = 新独立 PIN，空串/纯空白 = 清除）：
+  - 先验主 PIN：失败 → 403 `bad_pin`（`error` 取 `actionError()` 原文）；成功 → `setRulePin(id, value)`：`value` 去首尾空白为空 → 清除（`hasOwnPin:false`）；否则必须 6 位 ASCII 字母数字，不合法 → 400 `invalid_pin`（`error` 原文「独立 PIN 需为 6 位数字或英文字母」），且**不写 `lock.json`**；成功 → 200 `{ok:true, id, hasOwnPin:<bool>}`（按规则当前 `pin.has_value()`）。
+  - 缺字段/类型错 → 400 `invalid_json`/`invalid_rule`/`invalid_pin`（`value` 必须出现且为 string）；规则不存在 → 404 `unknown_rule`（先于 PIN 校验）。审计 `op:"lock_rule_pin"`（**不记 pin/value/哈希/salt**）。
+- `POST /lock/rule/delete` — body `{id, pin}`：验证主 PIN → `removeRule(id)` → 200 `{ok:true, id}`；错/缺 `pin` 同上 403 `bad_pin`/400 `invalid_pin`；规则不存在 404 `unknown_rule`。审计 `op:"lock_rule_delete"`（不记 pin）。
+
+### 15.2 实现与安全口径
+
+- **线程模型**：`IntendHttpServer` 构造新增 `LockService *lock = nullptr, std::function<void()> lockNow = {}`（`main.cpp` 传 `controller.lockService()` 与 `[&controller]{ controller.lockNow(); }`）。HTTP 连接线程不得直接碰 `LockService`（GUI 线程对象）：每个请求在 `lock` 对象线程上用**一次** `QMetaObject::invokeMethod(..., Qt::BlockingQueuedConnection)` 完成「规则存在性 → `verifyPin` → 变更 → 读 `actionError()`」整段，避免竞态；同线程（单测主线程）直接同步执行。`lockNow` 也在同一 GUI 线程调用后读 `idleLockVisible()`。
+- **服务端强制主 PIN**：`LockService::setRuleEnabled/setRulePin/removeRule` 自身不验 PIN（PC 端靠 `LockPage.qml` 弹 `askPin`），HTTP 端点必须在服务端先 `verifyPin`；空 `pin` 一律 400 拒绝（`verifyPin("")` 在有人脸/指纹 grant 时会放行并消费 grant，绝不能传进去）。
+- 失败计数沿用 `LockService` 全局 guard（与 PC PIN 弹窗共享）：连续 5 次错 → 冷却 30s，10 次 → 300s；成功验证清零；错误文案直接用 `actionError()`。手机输错 PIN 也会让 PC 端 PIN 弹窗进入冷却（预期）。
+- **不下发敏感数据**：响应与审计行均不含 PIN 明文、PIN 哈希/salt、人脸模板；`/lock/state` 只给 6 个公开字段；审计 `name` 记规则 id（或空），`error` 记中文错误说明。
+- 不提供人脸/指纹端点、添加规则、运行中应用枚举、暂停/恢复、改主 PIN、密保/恢复码的 HTTP 入口（写/删/改名仍只经 PC Agent 或本机 GUI）。
+- 单测：`tests/test_core.cpp::intendLockBridge`（未接 LockService → 500；`/lock/state` 字段子集与无敏感泄漏；`/lock` 未配置 false / 已配置 true；enabled 开不验/关验 PIN/错 PIN 403/未知规则 404/写盘；rule/pin 错主 PIN、非法格式 400、设置与清除、`lock.json` 无明文；delete 错 PIN/成功/未知；审计四类 op 且无 PIN/salt/hash；鉴权 403 `unauthorized` 与 CORS 回归）。

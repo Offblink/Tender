@@ -12,10 +12,12 @@
 #include <QStringList>
 #include <QVariantList>
 
+#include <functional>
 #include <memory>
 
 class Settings;
 class AwayService;
+class LockService;
 
 /// InTend phone bridge (docs/SPEC-INTEND.md): HTTP/1.1 server on the fixed
 /// LAN port 47658. Owns its worker/connection threads; QML binds to the
@@ -39,7 +41,13 @@ class IntendHttpServer : public QObject
     Q_PROPERTY(QString permissionNotice READ permissionNotice CONSTANT)
 
 public:
+    /// `lock` + `lockNow` back the 铜雀 app-lock bridge (GET /lock/state and
+    /// the POST /lock* mutations). `lockNow` runs on the GUI thread and is
+    /// ShellController::lockNow() in the app; both default to null so CLI
+    /// probes and legacy tests get 500 `unavailable` on /lock* routes.
     explicit IntendHttpServer(Settings *settings = nullptr, AwayService *away = nullptr,
+                              LockService *lock = nullptr,
+                              std::function<void()> lockNow = {},
                               QObject *parent = nullptr);
     ~IntendHttpServer() override;
 
