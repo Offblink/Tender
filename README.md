@@ -203,6 +203,11 @@ powershell -NoProfile -File tools/install.ps1 -Target <dir>    # 覆盖安装路
 | 项目 | 简介 |
 |---|---|
 | [Tonight](https://github.com/Offblink/Tonight) | 从 Tender 抽出的独立 UI/UX 组件库（C++ / Qt 6 QML）：M3 Expressive tokens、主题单例、交互层、手绘 glyph、窗口动效原语与 81 个可复用 QML 组件，附 Gallery 组件画廊 |
+| [InTend](https://github.com/Offblink/InTend) | Tender 的 Android 局域网伴侣（Capacitor 9 / WebView）：扫码配对后与 Tender 主机聊天、收发文件、浏览并下载电脑文件（默认地址、断点续传、Markdown 阅读），桌面端通过内嵌 HTTP 桥（端口 47658）提供能力 |
+
+## 云服务与远程桌面
+
+目前 Tender 没有云服务器支持：所有功能都在本机运行，Tender 主机之间仅通过局域网 / 热点直连（附近传输、InTend 手机接入）。等到支持云服务器以后，会开发官方网站，以及实现 Tender 主机之间的远程桌面功能（参考 Ophio）。
 
 ## 已知限制
 
