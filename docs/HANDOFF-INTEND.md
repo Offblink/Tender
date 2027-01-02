@@ -24,7 +24,7 @@
     - 产物：`InTend/docs/screenshots/{splash-dark,splash-light,splash-motion,splash-device-light,splash-device-dark,app-icon-device}.png`。
   - **APK（当前）**：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`，**43,824,748 B**，sha256 `0ea4caba1e4229934557b504cd68af1c5dbc27297051adf8aa3d97b03c2033be`；`launchable-activity: com.offblink.intend.SplashActivity`；`application: icon='res/mipmap-anydpi-v26/ic_launcher.xml'`。
   - 已验证：37 单测绿；`cap sync android` + `assembleDebug` 成功；无头 Chromium 启动页深浅终态/确定性动效帧/`prefers-reduced-motion` errors 0；模拟器 `Small_Phone` 冷启动浅/深两套主题均正确渲染启动页并自动进 `MainActivity`（无 FATAL）、设置→应用详情页显示新图标。**e2e（M0–M3）仍暂缓**（用户 2027-01-02：不用 e2e）。
-- **下一轮唯一任务 = §6.2 任务 B：排查真机扫码配对显示「无法连接」**（用户报告：Tender 已开启 InTend、手机与 PC 同一 Wi-Fi；未取到现场证据前不要盲改）。任务 A 已完结，不再重做。
+- **下一轮唯一任务 = §6.3 任务 B：排查真机扫码配对显示「无法连接」**（用户报告：Tender 已开启 InTend、手机与 PC 同一 Wi-Fi；未取到现场证据前不要盲改）。任务 A 已完结，不再重做。**本轮只读取证已找到高置信疑似根因**：Tender `IntendHttpServer` 无 CORS/OPTIONS 处理，而 InTend WebView 源是 `http://localhost`、跨源带 `Authorization` 的 `/ping` 被浏览器 CORS 拦截（实测 `OPTIONS /ping` 403 且响应无 `Access-Control-Allow-*`）→ 下轮先复现确认再修，详见 §6.3 开头（含 emu↔PC 联调可行性）。
 
 ## 1. 提交与部署台账（2027-01-02）
 
@@ -119,6 +119,26 @@
 
 > 用户原话：「目前手机端扫描PC二维码显示无法连接，但是显然tender已开启，而且都位于同一wifi下」
 
+**本轮（2027-01-02，用户只要求写 handoff）只读取证，未改任何代码；高置信度疑似根因 = Tender HTTP 桥缺 CORS（WebView 跨源 fetch 被拦）**：
+- **主机取证（实测）**：
+  - Tender.exe 正在运行（pid 22188），监听 `0.0.0.0:47658`；`inten.json`：`enabled=true`、`port=47658`、`token` 有效。
+  - 防火墙规则 `Tender InTend` 存在且已启用：入站、TCP 本地端口 47658、远程 IP `LocalSubnet`、配置文件 `域,专用,公用` → 不是防火墙缺规则。
+  - 网卡：WLAN `10.1.2.184`（GW 10.1.2.1，默认路由 metric 胜利）；Radmin VPN `26.239.252.87`；VMnet1/VMnet8/VBox 为 `192.168.*`。`IntendNet::primaryLanIp()`（UDP connect 8.8.8.8 路由法）应取到 WLAN `10.1.2.184`（`looksVirtual` 还会把 `26.*` 标虚拟，仅备选）。**QR 里的 IP 待下轮从设置页/探针再核一次**（确认不是旧缓存或 Radmin）。
+  - `curl -H "Authorization: Bearer <token>" http://10.1.2.184:47658/ping` → **200 OK**（`apiConfigured:true, listening:true, port:47658`）；不带认证 → 403 `code=unauthorized`。说明服务端本身通、token 对。
+  - **关键**：`curl -X OPTIONS http://10.1.2.184:47658/ping -H "Origin: http://localhost" -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: authorization"` → **403 unauthorized，响应无任何 `Access-Control-Allow-*` 头**。grep `src/core/IntendHttpServer.{h,cpp}` / `IntendProtocol.*`：**零 `Access-Control`、零 `OPTIONS` 处理**。
+- **机理（疑似根因 #1，高置信）**：InTend WebView 源是 `http://localhost`（Capacitor `androidScheme:'http'`），请求 `http://10.1.2.184:47658` 是**跨源**；`IntendClient.authHeaders` 带 `Authorization: Bearer` → 触发浏览器 CORS 预检 `OPTIONS /ping`（无 Authorization 的简单 GET 也要读响应，同样需要 `Access-Control-Allow-Origin`）。服务端对 OPTIONS 返回 403 JSON 且无 ACAO → Chromium WebView 拦截响应 → `fetch` reject TypeError → `api.js` → `IntendError{code:'network'}`（或 8s 超时 `timeout`）→ `main.js mapPairError` 显示「无法连接电脑。请确认手机和电脑在同一 Wi-Fi、电脑上的 InTend 已开启。」——与用户现象完全吻合。之前从未做过真机/模拟器配对（e2e 暂缓），mock 冒烟跑在同一/browser 环境下未覆盖 WebView 跨源。**下轮第一步应先复现确认（localhost 源页面 fetch 10.1.2.184:47658 的 CORS 报错 + 修后 200）再改**。
+- **修复方向（待下轮确认后动手）**：在 `IntendHttpServer` 统一加 CORS：
+  - `OPTIONS` 任意路径（或预检路径）直接回 `204`，带 `Access-Control-Allow-Origin: *`、`Access-Control-Allow-Methods: GET, POST, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type, Range, X-Session-Id`、`Access-Control-Max-Age: 600`；
+  - 所有响应（`sendJson`/`sendErrorJson`/403 unauthorized/下载 200·206·416/NDJSON 流 `/events`·`/requests`/`/m` 静态）统一带 `Access-Control-Allow-Origin: *`（或回显 Origin），下载响应加 `Access-Control-Expose-Headers: Content-Range, Content-Length`（客户端读 Content-Range 做续传）；
+  - 不改认证语义（token 仍 Bearer / `?t=`；loopback 免 token 不变）；注意 403/405 等错误响应也必须带 ACAO，否则前端仍显示网络错误。
+  - 改 C++ 后按 §7 构建/测试（会触发 QML AOT ~10–14 分钟）/部署 dist 重启 Tender；手机端 `www/` 无需改（若顺便拆 `timeout`/`network` 文案与诊断日志再动 `main.js`，重跑 37 单测 + `cap sync` + `assembleDebug` 并更新 §1 APK size/sha）。
+- **备选/并查项**（修 CORS 后若仍失败）：`primaryLanIp` 是否选中虚拟网卡（若 QR 显示 26.x 或 192.168.* 虚拟网卡则改）；路由器 AP 隔离/访客网络（10.1.2.x 疑似热点/校园网，需真机浏览器直开 `http://10.1.2.184:47658/m` 验证）；Android 17 手机上的 `ACCESS_LOCAL_NETWORK` 运行时权限（`LocalNetworkPlugin` 请求/回调；未授权目前会显示「需要本地网络权限…」而非「无法连接」）；ZXING 扫码结果清洗。
+- **emu↔PC 联调可行性（回答用户 2027-01-02 提问）**：
+  - **可行**：Android 模拟器 `Small_Phone`（API 37）可直连本机 Tender：① `http://10.0.2.2:47658`（模拟器 NAT 的宿主机 loopback 映射；免防火墙入站路径，验 WebView/逻辑/CORS）；② `http://10.1.2.184:47658`（宿主机 WLAN IP，经 qemu NAT 出去，可验 QR 里的 LAN IP 可达性——但仍是宿主机本机发起回环，不经过真实 Wi-Fi 入站与路由器隔离判定）。
+  - **覆盖**：WebView 跨源 CORS、配对 `/ping`+token、权限弹窗（API 37 真弹 `ACCESS_LOCAL_NETWORK`）、聊天/上传/下载全流程。**不覆盖**：真实手机相机 ZXING 扫码（模拟器需把手输 URL 当扫码文本喂 `parsePairing`/手输路径，或相机出图测试）、路由器 AP 隔离/访客网、真实 Wi-Fi 入站防火墙路径。
+  - **不需要腾电脑/不需要真机**：无头 Chromium（localhost 源）可复现 CORS；模拟器可装 APK 用手输完整 URL（把 Tender 设置页 QR 文本从 `inten.json` token + IP 拼出）跑通配对；只有重启/部署 Tender 时需要本机运行（可恢复）。
+  - 用户 2027-01-02 指示：**本轮只写进 handoff，不开始修**；下一轮按上面顺序先确认（CORS 复现）再修。
+
 - **现象**：手机端 InTend 扫描 PC 上 Tender 设置页的 InTend 二维码 → 界面显示「无法连接」（当前对应 `main.js` `mapPairError` 的 timeout/network 文案：「无法连接电脑。请确认手机和电脑在同一 Wi-Fi、电脑上的 InTend 已开启。」）；但 Tender 已开启 InTend、两者在同一 Wi-Fi。**未取到现场证据前不要盲改**（先分清是：二维码 IP 不可达 / 防火墙或路由器隔离 / 未监听 / 本地网络权限 / 扫码内容/解析问题 / 客户端 fetch 限制）。
 - **下轮排查顺序与证据（先做）**：
   1. **确认 QR 内容与失败阶段**：临时加诊断（开发版 UI 或 logcat，注意最终 UI 不展示技术细节）：`scanQr()` 返回的原始字符串（应为 `http://<lan_ip>:47658/m?t=<token>`，是否有多余空白/换行/被截断/URL 编码问题）；`parsePairing` 后的 `baseUrl`、token 是否合法；失败时 `IntendError{code,status}` 到底是什么（`timeout`=8s Abort；`network`=fetch TypeError；403=令牌；`no_permission`=权限）。当前 `mapPairError` 把 timeout/network 合并同一句，需拆分定位；可在 `pairWith`/`pingWithTimeout` 临时 `console.log` 并用 `adb logcat` / WebView debugging 查看。
@@ -142,7 +162,7 @@
 
 ## 8. 未决/注意
 
-- **下一轮：任务 B（§6.3）**；启动页/图标已完结（§6.2）。用户已明确「连接不上的修复下轮再干」。
+- **下一轮：任务 B（§6.3）**；启动页/图标已完结（§6.2）。用户已明确「连接不上的修复下轮再干」。本轮只读线索：疑似根因 #1 = Tender HTTP 桥缺 CORS（OPTIONS /ping 实测 403 无 ACAO、`IntendHttpServer` 零 Access-Control/OPTIONS），另见 §6.3 的 emu↔PC 联调可行性与不覆盖范围；**先复现确认再改，本轮未改任何代码/未重启 Tender**。
 - e2e 全量 M0–M3 未跑（用户暂缓）；`ACCESS_LOCAL_NETWORK` 真机弹窗/被拒流程未实测（插件逻辑按 Capacitor 权限注解实现，编译通过——这也可能是任务 B 的一环，先取证）。
 - 手机端尚未建 GitHub 远端（InTend 本地 git 提交）；如要推 GitHub 需用户确认仓库名/可见性。
 - 手机端 `files` 页清缓存调用 `fsStore.listDownloadDirs/listDownloadedFiles` 清空 Data；未做后台服务、未做公共 Downloads 导出（设计如此）。
