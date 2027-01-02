@@ -2101,3 +2101,38 @@
   - 隐藏时机：离开卡片、点击/双击卡片、右键或空白按下、开始拖拽、重命名、打开任意菜单、导航（`pathChanged`）、排序（`sortChanged`）、GridView `contentY` 变化/`countChanged`、窗口 resize 导致网格重排（`countChanged`/`contentY`）。
   - scratch 验证（`--show-file-window` + scratch 配置，悬停「短名.txt」）：浮层显示「创建时间：2026-12-21 11:01 / 修改时间：2026-12-19 11:01」两行，宽度贴合内容、随光标定位，无 QML 告警。
 - **测试/部署**：`ctest --preset windows-msvc-release` core **95 passed / 1 failed**（既有日期敏感 `routineServiceRecurrenceCompletionAndSnooze`）+ tokens 通过；`dist\Tender.exe` = build = `%LOCALAPPDATA%\Programs\Tender\Tender.exe`，SHA256 `6E4C22F4155C4D4C0D466F516D297C7D70240A9CB9C0A6AA3CD6EC6499A562D6`，部署后 pid 21288 Responding=True。
+
+## 67. 2027-01-02 第四十七轮：文件窗口当前文件夹搜索（工具栏搜索框 + 过滤）
+
+- **用户需求**：「我注意到 tender 也没有搜索框（资源管理器），请先后完善……搜索框只匹配当前目录下的文件即可」。
+- **模型过滤（`src/core/FileListModel.{h,cpp}`）**：新增 `m_filter` / `m_visible`（可见行 → 条目下标映射）；`Q_PROPERTY(int totalCount)`、`Q_PROPERTY(QString filter)`、`setFilter(query)`（trim 后大小写不敏感子串匹配 `name`，含目录与文件；非递归，只过滤已加载的当前目录条目）；`rowCount/data/entryAt/count/emitSelectionDiff/selectRange/selectAll/selectPaths/applyMarquee/setCutPaths/restoreSelection` 全部按可见行工作；`selectAll` 只选可见项；`setFilter` 重置模型并剪除被隐藏条目的选中态（避免对不可见项执行复制/删除/拖拽）；`setEntries` 重建可见行（保留过滤）；`setIconKeyForPath` 对隐藏条目也更新 `iconKey`。
+- **服务（`src/core/FileManagerService.{h,cpp}`）**：`Q_PROPERTY(QString searchQuery)` + `Q_INVOKABLE setSearchQuery(query)` + `searchQueryChanged` 信号；目录切换（`loadDirectory` 且 `target != previous`，含进入/后退/前进/上一级/面包屑）清空过滤并 emit `searchQueryChanged`；同目录 `refresh()` 保留过滤；`statusText()` 过滤时显示 `N 项（共 M 项）`；`applyScanResult` 的 reveal 行按可见行计算。
+- **UI（`qml/FileWindow.qml`）**：工具栏新增 `SearchBox`（宽 220、高 40、占位「搜索当前文件夹」，位于面包屑与右侧按钮之间；面包屑右锚定到搜索框）；`onEdited → File.setSearchQuery`；`Connections.onSearchQueryChanged` 同步输入框（导航清空时 `fileSearch.setText("")`）；`shortcutsBlocked` 增加 `fileSearch.inputActiveFocus`（搜索框聚焦时 Backspace/Ctrl+A/Return/Delete/F2 等窗口快捷键不抢键）；新增 `Ctrl+F` 聚焦搜索框；`Esc` 优先清空搜索并把焦点还给网格，再清选择/关菜单；空态文案：过滤生效且 0 行时显示「没有匹配的文件」（否则「此文件夹为空」/「回收站为空」）。
+- **测试**：`tests/test_core.cpp` 新增 `fileListModelSearchFilter`（大小写/trim/映射行/选择剪除/selectAll 只选可见/范围与框选/restoreSelection 可见校验/隐藏条目 iconKey 与 cut/无匹配/新条目保留过滤）与 `fileManagerSearchFilter`（过滤计数与 statusText、selectAll 仅可见、无匹配 selection 剪除、清空恢复、refresh 保留过滤、导航切换目录清空并 emit）。
+- **验证**：`ctest --preset windows-msvc-release` **2/2 全绿**（core Passed 64.31s + tokens Passed）；新增测试单跑 10 passed（含本轮 2 项与下文个人信息/默认值相关项）。
+
+## 68. 2027-01-02：文案称谓调整（离开一下 / 信使）、附近说明精简、设置 → 个人信息（锁屏头像与名称）
+
+- **称谓（用户口径）**：顶层功能/开关/设置/状态/对话框统一称「离开一下」（开启离开一下？、离开一下已开启 / 离开一下关闭、离开一下 API 地址/模型/API Key/测试连接/接收目录、离开一下与安全、离开一下可读写删除本机文件等）；「信使」（`via=courier` 自动回复角色）保留为离开一下底下的名词：消息角色「我的信使 / 对方信使」、开启后的处理描述「由本机信使自动处理」、通知 appName「附近 · 对方信使」、`/m` 调试页 courier 标记、会话历史提示「对方信使……」（详见 `docs/SPEC-AWAY.md` 顶部备注）。
+- **附近页面说明精简（`qml/pages/AwayPage.qml`）**：顶部说明由长段精简为：「附近传输始终开启：靠近的设备会自动出现，点进会话即可聊天或点右侧「发送文件」收发大文件（对方无需确认）。消息接收仅限已信任设备；开启离开一下后，消息由信使自动处理并回复。」
+- **设置 → 个人信息（新页 `SettingsProfilePage.qml`）**：
+  - 设置侧栏「设置」分组新增「个人信息」（id `profile`，副标题「锁屏显示的头像与名称」）；`SettingsPage.sourceFor("profile") → SettingsProfilePage.qml`；搜索条目「头像」「名称」。
+  - 页面：个人信息卡（72dp 圆形头像预览 + 「选择头像…」（`App.openPicker("pickImage", …, "profile.avatar")`）+ 「移除头像」+ 状态说明）；「显示名称」卡（`InputField`，maxLength 32，留空回退默认 `Blinvo`）。
+  - 持久化（`lock.json` 新增 `profile: {name, avatar}`）：`LockService` 新增 `profileName`（WRITE `setProfileName`）、`profileAvatar`、`profileAvatarUrl`、`Q_INVOKABLE setProfileAvatarFromFile(path)` / `clearProfileAvatar()` 与 `profileChanged` 信号；`lockScreenUserName()` = `profileName` 非空则用之，否则回退 `Blinvo`（`kLockScreenName`）；`lockScreenUserInitial()` 取显示名首字符大写。
+  - 头像文件：`ShellController::handlePickerResult` 处理 requester `profile.avatar` → `LockService::setProfileAvatarFromFile`（`QImageReader::canRead` 校验，复制为 `<configDir>/profile-avatar.<ext>`，旧扩展名清理；无效图片忽略）；`clearProfileAvatar` 删除文件并清空路径。
+  - 图像提供器：`ProfileAvatarProvider`（`image://profileavatar/<revision>`，注册于 `main.cpp`）：读取头像、居中裁方、圆角/圆形 alpha 遮罩（按 `sourceSize` 输出 32–512px）；`LockScreenWindow.qml` 封面大头像（104dp）与解锁卡片头像（56dp）在有头像时显示图片，未设置/加载失败回退首字母。
+- **测试**：`tests/test_core.cpp` 新增 `lockServiceProfileNameAndAvatar`（默认 Blinvo/首字母 B、名称 trim/空回退/信号去重、无效文件拒绝、头像复制/存储路径/URL、provider 圆形遮罩与尺寸、重复选择自身不删文件、重载持久化、清除删除文件；配合原 `fileListModelSearchFilter`/`fileManagerSearchFilter`）。
+
+## 69. 2027-01-02：配置默认值以用户当前设置与开始屏排布为准
+
+- **用户需求**：「以我目前的设置和启动界面排布为准设置为配置默认值」。
+- **默认值更新（`src/core/Settings.{h,cpp}` 与相关）**：
+  - 开始屏排布：`defaultStartCardLayout()` = `clock:0:0, weather:264:0, usage:590:0, lock:869:0, reminder:0:264, state:264:264, away:516:264, help:800:264`（`start.cardOrder` 默认序已与当前一致：clock/weather/state/reminder/lock/usage/away/help）。
+  - `taskbar.pinned` 默认 = `path:<home>/Desktop/Breezer.lnk`、`path:<home>/Desktop/Microsoft Edge.lnk`；`start.pinned` 默认 = Office Word/Excel/PowerPoint（ProgramData 开始菜单）+ `<home>/AppData/Roaming/.../Programs/Hermes.lnk`；`seedPinnedDefaults()` 在已有非空默认（或配置键已写）时不再覆盖。
+  - 文件管理快速访问默认（`FileManagerService` 首次种子）= Downloads、Videos/屏幕录制、Pictures/Screenshots、Pictures/Camera Roll（存在才加入，全不存在回退旧已知文件夹）；`fileManager.sortKey=modified` / `sortOrder=desc` 本就一致。
+  - 离开一下：`away.enabled` 默认 `true`，`away.apiUrl` 默认 `https://api.deepseek.com/chat/completions`，`away.model` 默认 `deepseek-flash`；`nearby.deviceName` 缺省回退 `Blinvo`。
+  - 截屏：`captureColor("pen")` 默认 `#ff5a5f`（text/arrow 已是）；`capture.recordDir` 默认 `<home>/Videos/屏幕录制`。
+  - 锁屏：`LockService` 闲置锁屏超时默认 `300` 秒（5 分钟；`loadSettings` 缺省与回退值、`ShellControllerSystem.cpp` 兜底同步 300）；LockPage/HelpPage 文案「默认 5 分钟」。
+  - 其余（accent=violet、theme=system、taskbar=metro、hotkey.*、switcher.*、notify/battery takeover、dyn.active、desktopIcons.*、cursor.*、feel.*、capture 颜色/录屏、nearby.*、fileManager 视图项）经核对已与用户当前 `config.ini` 一致，未改动；密钥/历史/几何/缓存等易变项不写入默认值。
+- **测试**：`settingsDefaultsAndPersistence` / `settingsCaptureDefaultsAndPersistence` / `lockFingerprintSettingsAndIdleDefaults` 断言同步新默认值。
+- **构建/测试/部署（§67–§69 合计）**：`Tender` + `TenderTests` Release 构建成功；`ctest --preset windows-msvc-release` **2/2 Passed**（core 64.31s + tokens）；新增单测 `fileListModelSearchFilter` / `fileManagerSearchFilter` / `lockServiceProfileNameAndAvatar` 与更新后的默认值断言全通过；部署 `dist\Tender.exe` = `%LOCALAPPDATA%\Programs\Tender\Tender.exe` = build，SHA256 `e216fb41ddf19dc01a8ae48d2e029c0801730d5637f6f5b57916bfb6b1348933`，重启后 pid 3620 Responding=True（无 e2e，用户口径）。

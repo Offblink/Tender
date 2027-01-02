@@ -338,6 +338,11 @@ void ShellController::handlePickerResult(bool accepted, const QString &path)
             m_away->setReceiveDir(QDir::toNativeSeparators(path));
         return;
     }
+    if (requester == QStringLiteral("profile.avatar")) {
+        if (accepted && !path.isEmpty() && m_lock)
+            m_lock->setProfileAvatarFromFile(path);
+        return;
+    }
     if (requester == QStringLiteral("feel.openFile")) {
         if (accepted && !path.isEmpty() && m_feel)
             m_feel->openPath(path);

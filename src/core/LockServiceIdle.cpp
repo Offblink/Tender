@@ -16,6 +16,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -37,12 +39,97 @@ extern "C" __declspec(dllimport) BOOL WINAPI EndTask(HWND hWnd, BOOL fShutDown, 
 
 using namespace lockservice;
 
+QString LockService::lockScreenUserName() const
+{
+    const QString name = m_profileName.trimmed();
+    return name.isEmpty() ? QString::fromUtf8(kLockScreenName) : name;
+}
+
 QString LockService::lockScreenUserInitial() const
 {
-    const QString name = m_lockScreenUserName.trimmed();
+    const QString name = lockScreenUserName().trimmed();
     if (name.isEmpty())
         return QStringLiteral("T");
     return name.left(1).toUpper();
+}
+
+void LockService::setProfileName(const QString &name)
+{
+    const QString next = name.trimmed().left(64);
+    if (m_profileName == next)
+        return;
+    m_profileName = next;
+    saveSettings();
+    emit profileChanged();
+    emit overlayChanged();
+}
+
+QString LockService::profileAvatarUrl() const
+{
+    if (m_profileAvatar.isEmpty())
+        return QString();
+    return QStringLiteral("image://profileavatar/%1").arg(m_profileAvatarRevision);
+}
+
+bool LockService::setProfileAvatarFromFile(const QString &sourcePath)
+{
+    const QString source = QDir::toNativeSeparators(sourcePath.trimmed());
+    if (source.isEmpty() || !QFileInfo::exists(source))
+        return false;
+    QImageReader reader(source);
+    if (!reader.canRead())
+        return false;
+    const QString suffix = QFileInfo(source).suffix().toLower();
+    static const QStringList allowed = {
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+        QStringLiteral("webp"), QStringLiteral("bmp")
+    };
+    if (!allowed.contains(suffix))
+        return false;
+    const QString ext = suffix == QStringLiteral("jpeg") ? QStringLiteral("jpg") : suffix;
+    const QDir dir(Settings::configDir());
+    dir.mkpath(QStringLiteral("."));
+    const QString dest = dir.filePath(QStringLiteral("profile-avatar.") + ext);
+    const bool sameFile = QFileInfo(source).absoluteFilePath().compare(
+                              QFileInfo(dest).absoluteFilePath(), Qt::CaseInsensitive) == 0;
+    if (!sameFile) {
+        QFile::remove(dest);
+        if (!QFile::copy(source, dest)) {
+            const QImage image(source);
+            if (image.isNull() || !image.save(dest))
+                return false;
+        }
+    }
+    for (const QString &oldExt : {QStringLiteral("png"), QStringLiteral("jpg"),
+                                  QStringLiteral("webp"), QStringLiteral("bmp")}) {
+        const QString oldPath = dir.filePath(QStringLiteral("profile-avatar.") + oldExt);
+        if (oldPath.compare(dest, Qt::CaseInsensitive) != 0)
+            QFile::remove(oldPath);
+    }
+    const QString normalized = QDir::toNativeSeparators(dest);
+    if (m_profileAvatar != normalized) {
+        m_profileAvatar = normalized;
+        saveSettings();
+    }
+    ++m_profileAvatarRevision;
+    emit profileChanged();
+    emit overlayChanged();
+    return true;
+}
+
+void LockService::clearProfileAvatar()
+{
+    const QDir dir(Settings::configDir());
+    for (const QString &ext : {QStringLiteral("png"), QStringLiteral("jpg"),
+                               QStringLiteral("webp"), QStringLiteral("bmp")})
+        QFile::remove(dir.filePath(QStringLiteral("profile-avatar.") + ext));
+    if (m_profileAvatar.isEmpty())
+        return;
+    m_profileAvatar.clear();
+    ++m_profileAvatarRevision;
+    saveSettings();
+    emit profileChanged();
+    emit overlayChanged();
 }
 
 void LockService::setIdleLockEnabled(bool enabled)
@@ -115,7 +202,6 @@ bool LockService::showIdleLockInternal(bool requireConfigured)
         return false;
     if (m_lockScreenWindow)
         updateSurfaceGeometry(m_lockScreenWindow);
-    m_lockScreenUserName = QString::fromUtf8(kLockScreenName);
     m_stage = Stage::Pin;
     m_pinBuffer.clear();
     m_overlayError.clear();

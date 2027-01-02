@@ -709,8 +709,8 @@ Rectangle {
             App.openPage("settings")
             return
         }
-        awayEnableDialog.show("开启信使？",
-            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时关闭。",
+        awayEnableDialog.show("开启离开一下？",
+            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭离开一下后仍可正常收发消息，但不会自动处理或回复。可随时关闭。",
             "开启", "取消")
     }
 
@@ -928,7 +928,7 @@ Rectangle {
                                     TenderText {
                                         role: "caption"
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: Away.enabled ? "信使已开" : "信使关闭"
+                                        text: Away.enabled ? "离开一下已开" : "离开一下关闭"
                                         color: Expressive.contentVariantLight
                                     }
                                     Toggle {
@@ -958,17 +958,17 @@ Rectangle {
                                         return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
                                     if (Away.enabled) {
                                         if (!Away.apiConfigured)
-                                            return "信使已开启但未配置 API：请到设置填写 API 地址、模型和 API Key。消息收发不受影响。"
+                                            return "离开一下已开启但未配置 API：请到设置填写 API 地址、模型和 API Key。消息收发不受影响。"
                                         if (Away.listening)
                                             return (Away.hotspotActive && Away.hotspotSsid.length > 0)
-                                                    ? "信使已开启 · 热点 " + Away.hotspotSsid + " · 可接收消息"
-                                                    : "信使已开启 · 等待已信任设备消息"
+                                                    ? "离开一下已开启 · 热点 " + Away.hotspotSsid + " · 可接收消息"
+                                                    : "离开一下已开启 · 等待已信任设备消息"
                                         return Away.statusText.length > 0 ? Away.statusText : "正在启动消息接收…"
                                     }
                                     if (Away.listening)
                                         return (Away.hotspotActive && Away.hotspotSsid.length > 0)
-                                                ? "仅聊天（信使关闭）· 热点 " + Away.hotspotSsid + " · 可接收消息"
-                                                : "仅聊天（信使关闭）· 可接收消息，信使不会自动回复"
+                                                ? "仅聊天（离开一下关闭）· 热点 " + Away.hotspotSsid + " · 可接收消息"
+                                                : "仅聊天（离开一下关闭）· 可接收消息，信使不会自动回复"
                                     return Away.statusText.length > 0 ? Away.statusText : "正在启动消息接收…"
                                 }
                                 color: Expressive.contentLight
@@ -978,7 +978,7 @@ Rectangle {
                                 role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "附近传输始终开启：靠近的设备会自动出现在下方，点进会话即可聊天或点聊天框右侧「发送文件」收发大文件（对方无需确认）。消息接收在 Tender 运行期间始终开启，仅接受已信任设备，不需要配置 API。开启信使后，收到的消息会由本机信使自动处理并回复。"
+                                text: "附近传输始终开启：靠近的设备会自动出现，点进会话即可聊天或点右侧「发送文件」收发大文件（对方无需确认）。消息接收仅限已信任设备；开启离开一下后，消息由信使自动处理并回复。"
                                 color: Expressive.contentVariantLight
                             }
 
@@ -1001,7 +1001,7 @@ Rectangle {
                                         role: "bodyMedium"
                                         width: parent.width
                                         wrapMode: Text.Wrap
-                                        text: "信使可读写删除本机文件"
+                                        text: "离开一下可读写删除本机文件"
                                         color: Expressive.error
                                         font.weight: 500
                                     }
@@ -1009,7 +1009,7 @@ Rectangle {
                                         role: "caption"
                                         width: parent.width
                                         wrapMode: Text.Wrap
-                                        text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计。关闭信使后仍可正常收发消息。"
+                                        text: "默认删除进回收站、覆盖/追加/永久删除前先写前备份，全部操作记录到审计。关闭离开一下后仍可正常收发消息。"
                                         color: Expressive.contentVariantLight
                                     }
                                 }
@@ -1018,7 +1018,7 @@ Rectangle {
                             Row {
                                 spacing: 8
                                 Button {
-                                    text: "配置信使 API…"
+                                    text: "配置离开一下 API…"
                                     buttonRole: 1
                                     visible: !Away.apiConfigured
                                     onClicked: {
@@ -1394,7 +1394,7 @@ Rectangle {
                         role: "caption"
                         width: peersCol.width
                         wrapMode: Text.Wrap
-                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网。聊天与文件传输不需要 API；打开信使后，收到的消息会由设置中配置的模型端点处理（可填本地端点完全离线），每次文件操作都会写入审计日志。"
+                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网。聊天与文件传输不需要 API；开启离开一下后，信使会把收到的消息交给设置里配置的模型端点处理（可填本地端点完全离线），每次文件操作都会写入审计日志。"
                         color: Expressive.muted
                     }
                 }

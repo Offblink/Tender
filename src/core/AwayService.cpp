@@ -996,7 +996,7 @@ void AwayService::setEnabled(bool value)
     }
     if (value) {
         if (isLocked()) {
-            m_error = QStringLiteral("锁定时不能开启信使");
+            m_error = QStringLiteral("锁定时不能开启离开一下");
             emit stateChanged();
             return;
         }

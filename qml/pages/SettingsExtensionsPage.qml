@@ -50,7 +50,7 @@ Column {
             objectName: "awayConfig"
             title: "附近 · 聊天与文件传输"
             iconName: "\uE724"
-            subtitle: "聊天、文件传输与信使 · 已信任 " + (Nearby.trustedPeers || []).length + " 台"
+            subtitle: "聊天、文件传输与离开一下 · 已信任 " + (Nearby.trustedPeers || []).length + " 台"
             onClicked: root.sectionRequested("away")
         }
     }

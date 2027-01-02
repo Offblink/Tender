@@ -127,6 +127,8 @@ set(APP_SOURCES
     src/core/FingerprintService.cpp
     src/core/LockBackgroundProvider.h
     src/core/LockBackgroundProvider.cpp
+    src/core/ProfileAvatarProvider.h
+    src/core/ProfileAvatarProvider.cpp
     src/core/IdleLockPolicy.h
     src/core/WallpaperService.h
     src/core/WallpaperService.cpp
@@ -326,6 +328,7 @@ set(QML_FILES
     qml/LockOverlay.qml
     qml/LockScreenWindow.qml
     qml/pages/SettingsPage.qml
+    qml/pages/SettingsProfilePage.qml
     qml/pages/SettingsAppearancePage.qml
     qml/pages/SettingsNotifyPage.qml
     qml/pages/SettingsHotkeyPage.qml
@@ -518,6 +521,7 @@ if(BUILD_TESTING)
         src/core/FaceService.h src/core/FaceService.cpp
         src/core/FingerprintService.h src/core/FingerprintService.cpp
         src/core/LockBackgroundProvider.h src/core/LockBackgroundProvider.cpp
+        src/core/ProfileAvatarProvider.h src/core/ProfileAvatarProvider.cpp
         src/core/IdleLockPolicy.h
         src/core/UnlockService.h src/core/UnlockService.cpp
         src/core/UsageService.h src/core/UsageService.cpp

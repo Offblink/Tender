@@ -28,6 +28,7 @@
 #include "core/IconProvider.h"
 #include "core/FingerprintService.h"
 #include "core/LockBackgroundProvider.h"
+#include "core/ProfileAvatarProvider.h"
 #include "core/LockService.h"
 #include "core/NearbyTransferService.h"
 #include "core/AwayService.h"
@@ -1870,6 +1871,8 @@ int main(int argc, char **argv)
     engine.addImageProvider(QStringLiteral("intendqr"), new IntendQrProvider(&intendServer));
     engine.addImageProvider(QStringLiteral("feelthumb"), new FeelThumbProvider(256));
     engine.addImageProvider(QStringLiteral("lockbackground"), new LockBackgroundProvider());
+    engine.addImageProvider(QStringLiteral("profileavatar"),
+                            new ProfileAvatarProvider(controller.lockService()));
     engine.addImageProvider(QStringLiteral("capture"),
                             new CaptureImageProvider(controller.captureService()));
     engine.rootContext()->setContextProperty(QStringLiteral("App"), &controller);

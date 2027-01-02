@@ -35,6 +35,7 @@
 #include "core/FingerprintService.h"
 #include "core/IdleLockPolicy.h"
 #include "core/LockService.h"
+#include "core/ProfileAvatarProvider.h"
 #include "core/NearbyCrypto.h"
 #include "core/NearbyProtocol.h"
 #include "core/NearbyStore.h"
@@ -286,6 +287,7 @@ private slots:
     void hotkeyExtendedKeyClassification();
     void hotkeyWinArrowSnapForFileWindow();
     void fileListModelAndFormatting();
+    void fileListModelSearchFilter();
     void fileIconThemeAndDropFiles();
     void fileManagerPathUtils();
     void winUtilShortcutTarget();
@@ -294,6 +296,7 @@ private slots:
     void appRegistryLockTargetPath();
     void fileManagerRecycleProbe();
     void fileManagerServiceSortingSidebarAndMenus();
+    void fileManagerSearchFilter();
     void fileManagerHiddenIconAndAdminRun();
     void fileManagerOpenWithAndIconPicker();
     void filePickerFiltersAndProbe();
@@ -335,6 +338,7 @@ private slots:
     void iconStoreBoundsMemoryWithLru();
     void lockCryptoAndMatching();
     void lockServiceSetupRulesAndPersistence();
+    void lockServiceProfileNameAndAvatar();
     void faceTemplatesAndLockPersistence();
     void lockFingerprintSettingsAndIdleDefaults();
     void lockIdleGuardAndResetSemantics();
@@ -676,10 +680,19 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.usageEnabled(), true);
         QCOMPARE(s.startCardLayout(),
                  (QStringList{QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
-                              QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
-                              QStringLiteral("help:1119:0"), QStringLiteral("away:0:264"),
-                              QStringLiteral("usage:264:264"), QStringLiteral("lock:548:264")}));
+                              QStringLiteral("usage:590:0"), QStringLiteral("lock:869:0"),
+                              QStringLiteral("reminder:0:264"), QStringLiteral("state:264:264"),
+                              QStringLiteral("away:516:264"), QStringLiteral("help:800:264")}));
         QCOMPARE(s.startAppOrder(), QStringList());
+        QCOMPARE(s.nearbyDeviceName(), QStringLiteral("Blinvo"));
+        const QStringList pinnedDefaults = s.pinnedAppIds();
+        QCOMPARE(pinnedDefaults.size(), 2);
+        QVERIFY(pinnedDefaults.at(0).endsWith(QStringLiteral("Breezer.lnk")));
+        QVERIFY(pinnedDefaults.at(1).endsWith(QStringLiteral("Microsoft Edge.lnk")));
+        const QStringList startPinnedDefaults = s.startPinnedAppIds();
+        QCOMPARE(startPinnedDefaults.size(), 4);
+        QVERIFY(startPinnedDefaults.at(0).endsWith(QStringLiteral("Word.lnk")));
+        QVERIFY(startPinnedDefaults.at(3).endsWith(QStringLiteral("Hermes.lnk")));
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("weather"),
                                                   QStringLiteral("state"),
@@ -714,9 +727,9 @@ void TestCore::settingsDefaultsAndPersistence()
         s.setSwitcherThumbnails(false);
         s.setPinnedAppIds({QStringLiteral("taskbar:1")});
         s.setStartPinnedAppIds({QStringLiteral("start:1"), QStringLiteral("start:2")});
-        QCOMPARE(s.awayEnabled(), false);
-        QCOMPARE(s.awayApiUrl(), QString());
-        QCOMPARE(s.awayModel(), QString());
+        QCOMPARE(s.awayEnabled(), true);
+        QCOMPARE(s.awayApiUrl(), QStringLiteral("https://api.deepseek.com/chat/completions"));
+        QCOMPARE(s.awayModel(), QStringLiteral("deepseek-flash"));
         QCOMPARE(s.awayBackupBeforeWrite(), true);
         QCOMPARE(s.awayHotspotFallback(), true);
         QCOMPARE(s.awayReceiveDir(), QString());
@@ -1949,6 +1962,106 @@ void TestCore::fileListModelAndFormatting()
     QCOMPARE(model.selectedCount(), 3);
 }
 
+void TestCore::fileListModelSearchFilter()
+{
+    FileListModel model;
+    FileEntry a;
+    a.name = QStringLiteral("alpha.txt");
+    a.path = QStringLiteral("C:\\d\\alpha.txt");
+    a.size = 10;
+    FileEntry b;
+    b.name = QStringLiteral("Beta.log");
+    b.path = QStringLiteral("C:\\d\\Beta.log");
+    b.size = 20;
+    FileEntry c;
+    c.name = QStringLiteral("gamma.txt");
+    c.path = QStringLiteral("C:\\d\\gamma.txt");
+    c.size = 30;
+    const QVector<FileEntry> entries{a, b, c};
+    model.setEntries(entries);
+    QCOMPARE(model.count(), 3);
+    QCOMPARE(model.totalCount(), 3);
+    QVERIFY(model.filter().isEmpty());
+
+    QSignalSpy filterSpy(&model, &FileListModel::filterChanged);
+    QSignalSpy countSpy(&model, &FileListModel::countChanged);
+
+    // Case-insensitive substring, trimmed.
+    model.setFilter(QStringLiteral("  TXT "));
+    QCOMPARE(model.filter(), QStringLiteral("TXT"));
+    QCOMPARE(model.count(), 2);
+    QCOMPARE(model.totalCount(), 3);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(filterSpy.count(), 1);
+    QCOMPARE(countSpy.count(), 1);
+    QCOMPARE(model.entryAt(0)->path, QStringLiteral("C:\\d\\alpha.txt"));
+    QCOMPARE(model.entryAt(1)->path, QStringLiteral("C:\\d\\gamma.txt"));
+    QVERIFY(model.entryAt(2) == nullptr);
+    QCOMPARE(model.index(0, 0).data(FileListModel::NameRole).toString(), QStringLiteral("alpha.txt"));
+    QCOMPARE(model.index(1, 0).data(FileListModel::PathRole).toString(), QStringLiteral("C:\\d\\gamma.txt"));
+
+    // Same filter again is a no-op.
+    model.setFilter(QStringLiteral("TXT"));
+    QCOMPARE(filterSpy.count(), 1);
+
+    // Selection is pruned to visible rows; selectAll only selects visible ones.
+    model.setFilter(QString());
+    QCOMPARE(model.count(), 3);
+    model.selectAll();
+    QCOMPARE(model.selectedCount(), 3);
+    model.setFilter(QStringLiteral("beta"));
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(model.isSelected(0));
+    QVERIFY(model.selectedPaths().contains(QStringLiteral("C:\\d\\Beta.log")));
+    QVERIFY(!model.selectedPaths().contains(QStringLiteral("C:\\d\\alpha.txt")));
+    model.selectAll();
+    QCOMPARE(model.selectedCount(), 1);
+
+    // Range / marquee / restoreSelection operate on visible rows.
+    model.setFilter(QStringLiteral(".txt"));
+    QCOMPARE(model.count(), 2);
+    model.selectRange(0, 1, false);
+    QCOMPARE(model.selectedCount(), 2);
+    model.applyMarquee({1}, false);
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(model.isSelected(1));
+    QVERIFY(model.selectedPaths().contains(QStringLiteral("C:\\d\\gamma.txt")));
+    model.restoreSelection({QStringLiteral("C:\\d\\alpha.txt"), QStringLiteral("C:\\d\\Beta.log")});
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(model.selectedPaths().contains(QStringLiteral("C:\\d\\alpha.txt")));
+
+    // Icon key / cut marks survive hidden rows and reappear unfiltered.
+    model.setFilter(QStringLiteral("alpha"));
+    QVERIFY(model.setIconKeyForPath(QStringLiteral("C:\\d\\gamma.txt"), QStringLiteral("fresh")));
+    QVERIFY(model.setIconKeyForPath(QStringLiteral("C:\\d\\alpha.txt"), QStringLiteral("fresh")));
+    QCOMPARE(model.index(0, 0).data(FileListModel::IconKeyRole).toString(), QStringLiteral("fresh"));
+    model.setCutPaths({QStringLiteral("C:\\d\\Beta.log")});
+    model.setFilter(QString());
+    QCOMPARE(model.count(), 3);
+    QCOMPARE(model.index(2, 0).data(FileListModel::IconKeyRole).toString(), QStringLiteral("fresh"));
+    QVERIFY(model.index(1, 0).data(FileListModel::CutRole).toBool());
+
+    // No match → zero rows, selection cleared.
+    model.setFilter(QStringLiteral("zzz"));
+    QCOMPARE(model.count(), 0);
+    QCOMPARE(model.totalCount(), 3);
+    QCOMPARE(model.selectedCount(), 0);
+
+    // New entries keep the active filter applied.
+    FileEntry n;
+    n.name = QStringLiteral("new.txt");
+    n.path = QStringLiteral("C:\\d\\new.txt");
+    model.setFilter(QStringLiteral("new"));
+    model.setEntries({a, n});
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.totalCount(), 2);
+    QCOMPARE(model.entryAt(0)->path, QStringLiteral("C:\\d\\new.txt"));
+    model.clear();
+    QCOMPARE(model.count(), 0);
+    QCOMPARE(model.totalCount(), 0);
+}
+
 void TestCore::fileIconThemeAndDropFiles()
 {
     QCOMPARE(FileIconTheme::kindFor(QStringLiteral("dir"), true), QStringLiteral("folder"));
@@ -2531,6 +2644,99 @@ void TestCore::fileManagerServiceSortingSidebarAndMenus()
         QCOMPARE(QFileInfo(model->selectedPaths().values().value(0)).fileName(),
                  QStringLiteral("app.exe"));
     }
+    if (SUCCEEDED(comHr))
+        CoUninitialize();
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::fileManagerSearchFilter()
+{
+    QTemporaryDir configDir;
+    QTemporaryDir dataDir;
+    QVERIFY(configDir.isValid());
+    QVERIFY(dataDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", configDir.path().toUtf8());
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    QDir d(dataDir.path());
+    QVERIFY(d.mkdir(QStringLiteral("docs")));
+    for (const QString &name : {QStringLiteral("alpha.txt"), QStringLiteral("beta.txt"),
+                                QStringLiteral("gamma.log")}) {
+        QFile f(d.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(4, 'x'));
+        f.close();
+    }
+
+    Settings s;
+    IconStore icons;
+    FileManagerService svc(&icons, &s);
+    svc.setSortKey(QStringLiteral("name"));
+    svc.setSortDescending(false);
+    const QString dir = FileManagerService::normalizeInputPath(dataDir.path());
+    QVERIFY(svc.navigate(dir));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+    auto *model = qobject_cast<FileListModel *>(svc.model());
+    QVERIFY(model);
+    QCOMPARE(model->count(), 4);
+
+    QSignalSpy querySpy(&svc, &FileManagerService::searchQueryChanged);
+
+    // Current-folder filter: case-insensitive substring over the loaded entries.
+    svc.setSearchQuery(QStringLiteral("txt"));
+    QCOMPARE(svc.searchQuery(), QStringLiteral("txt"));
+    QCOMPARE(querySpy.count(), 1);
+    QCOMPARE(model->count(), 2);
+    QCOMPARE(model->totalCount(), 4);
+    QCOMPARE(model->index(0, 0).data(FileListModel::NameRole).toString(), QStringLiteral("alpha.txt"));
+    QCOMPARE(model->index(1, 0).data(FileListModel::NameRole).toString(), QStringLiteral("beta.txt"));
+    QVERIFY(svc.statusText().contains(QStringLiteral("2 项")));
+    QVERIFY(svc.statusText().contains(QStringLiteral("共 4 项")));
+    QCOMPARE(QFileInfo(svc.rowPath(0)).fileName(), QStringLiteral("alpha.txt"));
+
+    // Select-all only picks visible rows.
+    svc.selectAll();
+    QCOMPARE(svc.selectedCount(), 2);
+    QVERIFY(svc.selectedPaths().contains(model->entryAt(0)->path));
+    QVERIFY(svc.selectedPaths().contains(model->entryAt(1)->path));
+
+    // No match: empty view, selection pruned, status shows 0 of total.
+    svc.setSearchQuery(QStringLiteral("zzz"));
+    QCOMPARE(querySpy.count(), 2);
+    QCOMPARE(model->count(), 0);
+    QCOMPARE(model->totalCount(), 4);
+    QCOMPARE(svc.selectedCount(), 0);
+    QVERIFY(svc.statusText().startsWith(QStringLiteral("0 项（共 4 项）")));
+
+    // Clearing restores every entry.
+    svc.setSearchQuery(QStringLiteral(""));
+    QCOMPARE(querySpy.count(), 3);
+    QCOMPARE(model->count(), 4);
+    QVERIFY(svc.statusText().startsWith(QStringLiteral("4 项")));
+
+    // Refresh in place keeps the active filter.
+    svc.setSearchQuery(QStringLiteral("gamma"));
+    QCOMPARE(model->count(), 1);
+    svc.refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading(), 5000);
+    QCOMPARE(svc.searchQuery(), QStringLiteral("gamma"));
+    QCOMPARE(model->count(), 1);
+    QCOMPARE(model->index(0, 0).data(FileListModel::NameRole).toString(), QStringLiteral("gamma.log"));
+
+    // Navigating to another directory clears the filter and emits the change.
+    const int beforeNav = querySpy.count();
+    const QString subDir = FileManagerService::normalizeInputPath(d.filePath(QStringLiteral("docs")));
+    QVERIFY(svc.navigate(subDir));
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == subDir, 5000);
+    QVERIFY(svc.searchQuery().isEmpty());
+    QCOMPARE(querySpy.count(), beforeNav + 1);
+    QCOMPARE(model->count(), 0);
+
+    svc.back();
+    QTRY_VERIFY_WITH_TIMEOUT(!svc.loading() && svc.path() == dir, 5000);
+    QVERIFY(svc.searchQuery().isEmpty());
+    QCOMPARE(model->count(), 4);
+
     if (SUCCEEDED(comHr))
         CoUninitialize();
     qunsetenv("TENDER_CONFIG_DIR");
@@ -3514,6 +3720,91 @@ void TestCore::lockServiceSetupRulesAndPersistence()
         }
         QVERIFY(hasOwnPin);
         QVERIFY(reloaded.verifyPin(QStringLiteral("123456")));
+    }
+    qunsetenv("TENDER_CONFIG_DIR");
+}
+
+void TestCore::lockServiceProfileNameAndAvatar()
+{
+    QTemporaryDir dir;
+    QTemporaryDir srcDir;
+    QVERIFY(dir.isValid());
+    QVERIFY(srcDir.isValid());
+    qputenv("TENDER_CONFIG_DIR", dir.path().toUtf8());
+    const QString sourceImage = QDir(srcDir.path()).filePath(QStringLiteral("me.png"));
+    {
+        QImage img(64, 32, QImage::Format_RGB32);
+        img.fill(QColor(200, 80, 60));
+        QVERIFY(img.save(sourceImage));
+    }
+    const QString badFile = QDir(srcDir.path()).filePath(QStringLiteral("bad.txt"));
+    {
+        QFile f(badFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not an image");
+    }
+    {
+        LockService lock;
+        // Defaults: unset name falls back to "Blinvo" and initial "B".
+        QCOMPARE(lock.profileName(), QString());
+        QCOMPARE(lock.lockScreenUserName(), QStringLiteral("Blinvo"));
+        QCOMPARE(lock.lockScreenUserInitial(), QStringLiteral("B"));
+        QVERIFY(lock.profileAvatar().isEmpty());
+        QVERIFY(lock.profileAvatarUrl().isEmpty());
+
+        QSignalSpy profileSpy(&lock, &LockService::profileChanged);
+        lock.setProfileName(QStringLiteral("  小明  "));
+        QCOMPARE(lock.profileName(), QStringLiteral("小明"));
+        QCOMPARE(lock.lockScreenUserName(), QStringLiteral("小明"));
+        QCOMPARE(lock.lockScreenUserInitial(), QStringLiteral("小"));
+        QCOMPARE(profileSpy.count(), 1);
+        lock.setProfileName(QStringLiteral("小明"));
+        QCOMPARE(profileSpy.count(), 1);
+        lock.setProfileName(QStringLiteral("   "));
+        QCOMPARE(lock.profileName(), QString());
+        QCOMPARE(lock.lockScreenUserName(), QStringLiteral("Blinvo"));
+
+        QVERIFY(!lock.setProfileAvatarFromFile(badFile));
+        QVERIFY(!lock.setProfileAvatarFromFile(
+            QDir(srcDir.path()).filePath(QStringLiteral("missing.png"))));
+        QVERIFY(lock.profileAvatar().isEmpty());
+
+        QVERIFY(lock.setProfileAvatarFromFile(sourceImage));
+        QVERIFY(!lock.profileAvatar().isEmpty());
+        QVERIFY(QFileInfo::exists(lock.profileAvatar()));
+        QCOMPARE(QFileInfo(lock.profileAvatar()).fileName(),
+                 QStringLiteral("profile-avatar.png"));
+        QVERIFY(lock.profileAvatarUrl().startsWith(QStringLiteral("image://profileavatar/")));
+
+        ProfileAvatarProvider provider(&lock);
+        QSize size;
+        const QImage avatar = provider.requestImage(QStringLiteral("0"), &size, QSize(64, 64));
+        QVERIFY(!avatar.isNull());
+        QCOMPARE(avatar.size(), QSize(64, 64));
+        QCOMPARE(avatar.pixelColor(0, 0).alpha(), 0);
+        QVERIFY(avatar.pixelColor(32, 32).alpha() > 200);
+
+        // Picking the stored avatar again must not delete the destination.
+        const QString stored = lock.profileAvatar();
+        QVERIFY(lock.setProfileAvatarFromFile(stored));
+        QVERIFY(QFileInfo::exists(stored));
+        lock.setProfileName(QStringLiteral("Alice"));
+    }
+    {
+        LockService reloaded;
+        QCOMPARE(reloaded.profileName(), QStringLiteral("Alice"));
+        QCOMPARE(reloaded.lockScreenUserName(), QStringLiteral("Alice"));
+        QVERIFY(!reloaded.profileAvatar().isEmpty());
+        QVERIFY(QFileInfo::exists(reloaded.profileAvatar()));
+        reloaded.clearProfileAvatar();
+        QVERIFY(reloaded.profileAvatar().isEmpty());
+        QVERIFY(reloaded.profileAvatarUrl().isEmpty());
+        QVERIFY(!QFileInfo::exists(
+            QDir(dir.path()).filePath(QStringLiteral("profile-avatar.png"))));
+    }
+    {
+        LockService cleared;
+        QVERIFY(cleared.profileAvatar().isEmpty());
     }
     qunsetenv("TENDER_CONFIG_DIR");
 }
@@ -8066,14 +8357,16 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureLastMode(), QStringLiteral("screenshot"));
         QCOMPARE(s.captureLastSelect(), QStringLiteral("rect"));
         QCOMPARE(s.captureScreenshotDir(), QString());
-        QCOMPARE(s.captureRecordDir(), QString());
+        QCOMPARE(s.captureRecordDir(),
+                 QDir::toNativeSeparators(
+                     QDir(QDir::homePath()).filePath(QStringLiteral("Videos/屏幕录制"))));
         QCOMPARE(s.captureRecordFps(), 30);
         QCOMPARE(s.captureRecordSystemAudio(), true);
         QCOMPARE(s.captureRecordMic(), true);
         QCOMPARE(s.captureOcrLanguage(), QStringLiteral("auto"));
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#ff5a5f"));
         QCOMPARE(s.captureColor(QStringLiteral("arrow")), QStringLiteral("#ff5a5f"));
-        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#4c8df6"));
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#ff5a5f"));
         QVERIFY(s.captureRecBarPos().x() < -90000);
         QVERIFY(s.captureTopBarPos().x() < -90000);
 
@@ -8104,7 +8397,7 @@ void TestCore::settingsCaptureDefaultsAndPersistence()
         QCOMPARE(s.captureRecordMic(), true);
         QCOMPARE(s.captureOcrLanguage(), QStringLiteral("zh-Hans-CN"));
         QCOMPARE(s.captureColor(QStringLiteral("text")), QStringLiteral("#123456"));
-        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#4c8df6"));
+        QCOMPARE(s.captureColor(QStringLiteral("pen")), QStringLiteral("#ff5a5f"));
         QCOMPARE(s.captureRecBarPos(), QPoint(320, 48));
         QCOMPARE(s.captureTopBarPos(), QPoint(140, 260));
     }
@@ -14710,7 +15003,7 @@ void TestCore::lockFingerprintSettingsAndIdleDefaults()
         LockService lock;
         QVERIFY(lock.fingerprintEnabled());
         QVERIFY(lock.idleLockEnabled());
-        QCOMPARE(lock.idleLockTimeoutSec(), 600);
+        QCOMPARE(lock.idleLockTimeoutSec(), 300);
         QVERIFY(lock.completeSetup(QStringLiteral("123456"), QStringLiteral("123456"),
                                    LockService::matrixQuestion(), QStringLiteral("9/4")));
         QVERIFY(lock.addRule(QStringLiteral("exe"),
@@ -14756,7 +15049,7 @@ void TestCore::lockFingerprintSettingsAndIdleDefaults()
         QVERIFY(legacy.configured());
         QVERIFY(legacy.fingerprintEnabled());
         QVERIFY(legacy.idleLockEnabled());
-        QCOMPARE(legacy.idleLockTimeoutSec(), 600);
+        QCOMPARE(legacy.idleLockTimeoutSec(), 300);
         QCOMPARE(legacy.ruleCount(), 2);
         QVERIFY(legacy.verifyPin(QStringLiteral("123456")));
         legacy.setIdleLockTimeoutSec(120);

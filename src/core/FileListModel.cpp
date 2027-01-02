@@ -13,7 +13,56 @@ int FileListModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;
-    return m_entries.size();
+    return m_visible.size();
+}
+
+void FileListModel::rebuildVisible()
+{
+    m_visible.clear();
+    m_visible.reserve(m_entries.size());
+    const QString query = m_filter.trimmed();
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (query.isEmpty() || m_entries.at(i).name.contains(query, Qt::CaseInsensitive))
+            m_visible.append(i);
+    }
+}
+
+int FileListModel::visibleRowForEntry(int entryIndex) const
+{
+    for (int r = 0; r < m_visible.size(); ++r) {
+        if (m_visible.at(r) == entryIndex)
+            return r;
+    }
+    return -1;
+}
+
+void FileListModel::setFilter(const QString &query)
+{
+    const QString next = query.trimmed();
+    if (m_filter == next)
+        return;
+    m_filter = next;
+    beginResetModel();
+    rebuildVisible();
+    endResetModel();
+
+    // Hidden rows must not stay selected: operations on the selection (copy /
+    // delete / drag) would otherwise touch items the user cannot see.
+    QSet<QString> visiblePaths;
+    visiblePaths.reserve(m_visible.size());
+    for (int r = 0; r < m_visible.size(); ++r)
+        visiblePaths.insert(m_entries.at(m_visible.at(r)).path);
+    const QSet<QString> before = m_selected;
+    for (auto it = m_selected.begin(); it != m_selected.end();) {
+        if (visiblePaths.contains(*it))
+            ++it;
+        else
+            it = m_selected.erase(it);
+    }
+    emit countChanged();
+    emit filterChanged();
+    if (before != m_selected)
+        emit selectionChanged();
 }
 
 QString FileListModel::formatSize(qint64 bytes)
@@ -41,9 +90,9 @@ QString FileListModel::formatModified(qint64 ms)
 
 QVariant FileListModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_entries.size())
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_visible.size())
         return {};
-    const FileEntry &e = m_entries.at(index.row());
+    const FileEntry &e = m_entries.at(m_visible.at(index.row()));
     switch (role) {
     case NameRole:
         return e.name;
@@ -118,9 +167,9 @@ QHash<int, QByteArray> FileListModel::roleNames() const
 
 const FileEntry *FileListModel::entryAt(int row) const
 {
-    if (row < 0 || row >= m_entries.size())
+    if (row < 0 || row >= m_visible.size())
         return nullptr;
-    return &m_entries.at(row);
+    return &m_entries.at(m_visible.at(row));
 }
 
 void FileListModel::setEntries(QVector<FileEntry> entries)
@@ -142,6 +191,7 @@ void FileListModel::setEntries(QVector<FileEntry> entries)
 
     beginResetModel();
     m_entries = std::move(entries);
+    rebuildVisible();
     endResetModel();
     emit countChanged();
     if (selectionChangedNow)
@@ -153,6 +203,7 @@ void FileListModel::clear()
     const bool hadSelection = !m_selected.isEmpty();
     beginResetModel();
     m_entries.clear();
+    m_visible.clear();
     m_selected.clear();
     endResetModel();
     emit countChanged();
@@ -164,15 +215,18 @@ bool FileListModel::setIconKeyForPath(const QString &path, const QString &key)
 {
     if (path.isEmpty() || key.isEmpty())
         return false;
-    for (int r = 0; r < m_entries.size(); ++r) {
-        FileEntry &e = m_entries[r];
+    for (int i = 0; i < m_entries.size(); ++i) {
+        FileEntry &e = m_entries[i];
         if (e.path.compare(path, Qt::CaseInsensitive) != 0)
             continue;
         if (e.iconKey == key)
             return true;
         e.iconKey = key;
-        const QModelIndex idx = createIndex(r, 0);
-        emit dataChanged(idx, idx, {IconKeyRole});
+        const int row = visibleRowForEntry(i);
+        if (row >= 0) {
+            const QModelIndex idx = createIndex(row, 0);
+            emit dataChanged(idx, idx, {IconKeyRole});
+        }
         return true;
     }
     return false;
@@ -186,8 +240,8 @@ bool FileListModel::isSelected(int row) const
 
 void FileListModel::emitSelectionDiff(const QSet<QString> &before)
 {
-    for (int r = 0; r < m_entries.size(); ++r) {
-        const QString &path = m_entries.at(r).path;
+    for (int r = 0; r < m_visible.size(); ++r) {
+        const QString &path = m_entries.at(m_visible.at(r)).path;
         const bool was = before.contains(path);
         const bool now = m_selected.contains(path);
         if (was != now) {
@@ -243,26 +297,26 @@ void FileListModel::addSelection(int row)
 
 void FileListModel::selectRange(int fromRow, int toRow, bool add)
 {
-    if (m_entries.isEmpty())
+    if (m_visible.isEmpty())
         return;
-    const int lo = qBound(0, qMin(fromRow, toRow), m_entries.size() - 1);
-    const int hi = qBound(0, qMax(fromRow, toRow), m_entries.size() - 1);
+    const int lo = qBound(0, qMin(fromRow, toRow), m_visible.size() - 1);
+    const int hi = qBound(0, qMax(fromRow, toRow), m_visible.size() - 1);
     const QSet<QString> before = m_selected;
     if (!add)
         m_selected.clear();
     for (int r = lo; r <= hi; ++r)
-        m_selected.insert(m_entries.at(r).path);
+        m_selected.insert(m_entries.at(m_visible.at(r)).path);
     emitSelectionDiff(before);
 }
 
 void FileListModel::selectAll()
 {
-    if (m_entries.isEmpty())
+    if (m_visible.isEmpty())
         return;
     const QSet<QString> before = m_selected;
-    m_selected.reserve(m_entries.size());
-    for (const FileEntry &e : m_entries)
-        m_selected.insert(e.path);
+    m_selected.reserve(m_visible.size());
+    for (int r = 0; r < m_visible.size(); ++r)
+        m_selected.insert(m_entries.at(m_visible.at(r)).path);
     emitSelectionDiff(before);
 }
 
@@ -272,7 +326,8 @@ void FileListModel::selectPaths(const QStringList &names)
         return;
     const QSet<QString> before = m_selected;
     m_selected.clear();
-    for (const FileEntry &e : m_entries) {
+    for (int r = 0; r < m_visible.size(); ++r) {
+        const FileEntry &e = m_entries.at(m_visible.at(r));
         const QString fileName = QFileInfo(e.path).fileName();
         for (const QString &name : names) {
             // Shell display names hide .lnk extensions, so match the real
@@ -294,8 +349,8 @@ void FileListModel::applyMarquee(const QVector<int> &rows, bool add)
     if (!add)
         m_selected.clear();
     for (int row : rows) {
-        if (row >= 0 && row < m_entries.size())
-            m_selected.insert(m_entries.at(row).path);
+        if (row >= 0 && row < m_visible.size())
+            m_selected.insert(m_entries.at(m_visible.at(row)).path);
     }
     emitSelectionDiff(before);
 }
@@ -306,8 +361,8 @@ void FileListModel::setCutPaths(const QSet<QString> &paths)
         return;
     const QSet<QString> before = m_cutPaths;
     m_cutPaths = paths;
-    for (int r = 0; r < m_entries.size(); ++r) {
-        const QString &path = m_entries.at(r).path;
+    for (int r = 0; r < m_visible.size(); ++r) {
+        const QString &path = m_entries.at(m_visible.at(r)).path;
         if (before.contains(path) != m_cutPaths.contains(path)) {
             const QModelIndex idx = createIndex(r, 0);
             emit dataChanged(idx, idx, {CutRole});
@@ -321,7 +376,8 @@ void FileListModel::restoreSelection(const QSet<QString> &paths)
         return;
     const QSet<QString> before = m_selected;
     QSet<QString> valid;
-    for (const FileEntry &e : m_entries) {
+    for (int r = 0; r < m_visible.size(); ++r) {
+        const FileEntry &e = m_entries.at(m_visible.at(r));
         if (paths.contains(e.path))
             valid.insert(e.path);
     }

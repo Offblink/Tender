@@ -87,6 +87,9 @@ class LockService : public QObject
     Q_PROPERTY(bool lockScreenFaceUsable READ lockScreenFaceUsable NOTIFY faceChanged)
     Q_PROPERTY(QString lockScreenUserName READ lockScreenUserName NOTIFY overlayChanged)
     Q_PROPERTY(QString lockScreenUserInitial READ lockScreenUserInitial NOTIFY overlayChanged)
+    Q_PROPERTY(QString profileName READ profileName WRITE setProfileName NOTIFY profileChanged)
+    Q_PROPERTY(QString profileAvatar READ profileAvatar NOTIFY profileChanged)
+    Q_PROPERTY(QString profileAvatarUrl READ profileAvatarUrl NOTIFY profileChanged)
     Q_PROPERTY(int lockScreenOriginX READ lockScreenOriginX NOTIFY overlayChanged)
     Q_PROPERTY(int lockScreenOriginY READ lockScreenOriginY NOTIFY overlayChanged)
     Q_PROPERTY(int lockScreenPrimaryWidth READ lockScreenPrimaryWidth NOTIFY overlayChanged)
@@ -165,8 +168,13 @@ public:
     int idleLockTimeoutSec() const { return m_idleLockTimeoutSec; }
     bool lockScreenFaceUsable() const;
     bool lockScreenFingerprintUsable() const;
-    QString lockScreenUserName() const { return m_lockScreenUserName; }
+    QString lockScreenUserName() const;
     QString lockScreenUserInitial() const;
+    /// 设置 → 个人信息：锁屏显示的名称（空 = 默认 Blinvo）与头像文件。
+    QString profileName() const { return m_profileName; }
+    void setProfileName(const QString &name);
+    QString profileAvatar() const { return m_profileAvatar; }
+    QString profileAvatarUrl() const;
     int lockScreenOriginX() const { return m_lockScreenOriginX; }
     int lockScreenOriginY() const { return m_lockScreenOriginY; }
     int lockScreenPrimaryWidth() const { return m_lockScreenPrimaryWidth; }
@@ -248,6 +256,8 @@ public:
     Q_INVOKABLE void clearFingerprintGrant();
     Q_INVOKABLE void setIdleLockEnabled(bool enabled);
     Q_INVOKABLE void setIdleLockTimeoutSec(int seconds);
+    Q_INVOKABLE bool setProfileAvatarFromFile(const QString &sourcePath);
+    Q_INVOKABLE void clearProfileAvatar();
     Q_INVOKABLE bool showIdleLock();
     Q_INVOKABLE void hideIdleLock();
     /// Idle lock cover page: reveal the unlock panel (click / swipe up / any key);
@@ -302,6 +312,7 @@ signals:
     void overlayChanged();
     void pickerRequested(const QString &mode, const QString &filter, const QString &startDir,
                          const QString &requester);
+    void profileChanged();
     void faceChanged();
     void faceGranted();
     void fingerprintChanged();
@@ -420,8 +431,10 @@ private:
     bool m_lockScreenRevealed = false;
     bool m_idleLockStandbyCovered = false;
     bool m_idleLockEnabled = true;
-    int m_idleLockTimeoutSec = 600;
-    QString m_lockScreenUserName;
+    int m_idleLockTimeoutSec = 300;
+    QString m_profileName;
+    QString m_profileAvatar;
+    int m_profileAvatarRevision = 0;
     int m_lockScreenOriginX = 0;
     int m_lockScreenOriginY = 0;
     int m_lockScreenPrimaryWidth = 1920;

@@ -55,7 +55,7 @@ Column {
             role: "caption"
             width: parent.width
             wrapMode: Text.Wrap
-            text: "手机（InTend）通过同一局域网的 HTTP 服务连接本机：扫码配对后可以聊天（由「附近」信使代答）、互传文件、让本机联系另一台已信任的 PC。服务固定监听 TCP " + Intend.port + "，仅限同一局域网。"
+            text: "手机（InTend）通过同一局域网的 HTTP 服务连接本机：扫码配对后可以聊天（由「离开一下」的信使代答）、互传文件、让本机联系另一台已信任的 PC。服务固定监听 TCP " + Intend.port + "，仅限同一局域网。"
             color: Expressive.contentVariantLight
         }
 

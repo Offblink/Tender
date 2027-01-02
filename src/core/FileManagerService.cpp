@@ -679,22 +679,35 @@ FileManagerService::FileManagerService(IconStore *icons, Settings *settings, QOb
     m_pollTimer->setInterval(450);
     connect(m_pollTimer, &QTimer::timeout, this, &FileManagerService::pollWatch);
 
-    // Seed the default quick-access folders once (Windows Quick Access defaults).
+    // Seed the default quick-access folders once. Defaults follow the user's
+    // current arrangement (Downloads, Videos/屏幕录制, Pictures/Screenshots,
+    // Pictures/Camera Roll); fall back to the known folders when none exist.
     if (m_settings && !m_settings->hasFileManagerQuickAccess()) {
+        const QDir home(QDir::homePath());
         QStringList defaults;
-        auto addKnown = [&defaults](const KNOWNFOLDERID &id) {
-            PWSTR raw = nullptr;
-            if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) || !raw)
-                return;
-            const QString path = QDir::toNativeSeparators(QString::fromWCharArray(raw));
-            CoTaskMemFree(raw);
+        for (const QString &rel : {QStringLiteral("Downloads"),
+                                   QStringLiteral("Videos/屏幕录制"),
+                                   QStringLiteral("Pictures/Screenshots"),
+                                   QStringLiteral("Pictures/Camera Roll")}) {
+            const QString path = QDir::toNativeSeparators(home.filePath(rel));
             if (QFileInfo(path).isDir())
                 defaults.append(path);
-        };
-        addKnown(FOLDERID_Desktop);
-        addKnown(FOLDERID_Downloads);
-        addKnown(FOLDERID_Pictures);
-        addKnown(FOLDERID_Videos);
+        }
+        if (defaults.isEmpty()) {
+            auto addKnown = [&defaults](const KNOWNFOLDERID &id) {
+                PWSTR raw = nullptr;
+                if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) || !raw)
+                    return;
+                const QString path = QDir::toNativeSeparators(QString::fromWCharArray(raw));
+                CoTaskMemFree(raw);
+                if (QFileInfo(path).isDir())
+                    defaults.append(path);
+            };
+            addKnown(FOLDERID_Desktop);
+            addKnown(FOLDERID_Downloads);
+            addKnown(FOLDERID_Pictures);
+            addKnown(FOLDERID_Videos);
+        }
         m_settings->setFileManagerQuickAccess(defaults);
     }
 
@@ -1735,7 +1748,9 @@ QString FileManagerService::statusText() const
 {
     if (m_loading)
         return QStringLiteral("正在加载…");
-    QString text = QStringLiteral("%1 项").arg(m_model.count());
+    QString text = m_model.filter().isEmpty()
+        ? QStringLiteral("%1 项").arg(m_model.count())
+        : QStringLiteral("%1 项（共 %2 项）").arg(m_model.count()).arg(m_model.totalCount());
     if (m_model.selectedCount() > 0) {
         text += QStringLiteral(" · 已选 %1 项").arg(m_model.selectedCount());
         if (!m_selectedSizeText.isEmpty())
@@ -1895,6 +1910,11 @@ void FileManagerService::loadDirectory(const QString &target, HistoryMode mode,
 
     if (target != previous) {
         m_path = target;
+        if (!m_model.filter().isEmpty()) {
+            // Current-folder search applies only to the directory it was typed in.
+            m_model.setFilter(QString());
+            emit searchQueryChanged();
+        }
         m_model.clear();
         updatePreview();
         m_lastSelectedRow = -1;
@@ -2096,9 +2116,9 @@ void FileManagerService::applyScanResult(int requestId, const QString &path,
     if (!selectNames.isEmpty()) {
         m_model.selectPaths(selectNames);
         const QSet<QString> selected = m_model.selectedPaths();
-        const QVector<FileEntry> &rows = m_model.entries();
-        for (int r = 0; r < rows.size(); ++r) {
-            if (selected.contains(rows.at(r).path)) {
+        for (int r = 0; r < m_model.count(); ++r) {
+            const FileEntry *rowEntry = m_model.entryAt(r);
+            if (rowEntry && selected.contains(rowEntry->path)) {
                 revealRow = r;
                 break;
             }
@@ -2914,6 +2934,19 @@ void FileManagerService::setSortDescending(bool descending)
     sortEntries(entries);
     m_model.setEntries(std::move(entries));
     emit sortChanged();
+}
+
+QString FileManagerService::searchQuery() const
+{
+    return m_model.filter();
+}
+
+void FileManagerService::setSearchQuery(const QString &query)
+{
+    if (m_model.filter() == query.trimmed())
+        return;
+    m_model.setFilter(query);
+    emit searchQueryChanged();
 }
 
 void FileManagerService::setPreviewVisible(bool visible)

@@ -76,6 +76,7 @@ Window {
                                  || sortMenu.open || sortMenu.closing
     readonly property bool shortcutsBlocked: breadcrumb.editing || menuOpen || confirmDialog.open
                                  || sideMenu.open || sideMenu.closing
+                                 || fileSearch.inputActiveFocus
                                  || renamePath.length > 0 || marqueePressed || marqueeActive
     readonly property string hoverCardCreatedLabel: "创建时间："
         + (hoverCardCreated.length > 0 ? hoverCardCreated : "—")
@@ -1306,11 +1307,22 @@ Window {
                 }
             }
 
+            SearchBox {
+                id: fileSearch
+                anchors.right: rightRow.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 220
+                height: 40
+                placeholderText: "搜索当前文件夹"
+                onEdited: (value) => File.setSearchQuery(value)
+            }
+
             FileBreadcrumb {
                 id: breadcrumb
                 anchors.left: navRow.right
                 anchors.leftMargin: 8
-                anchors.right: rightRow.left
+                anchors.right: fileSearch.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 height: 38
@@ -1707,7 +1719,9 @@ Window {
                                 ? "正在加载…"
                                 : (File.error.length > 0
                                     ? File.error
-                                    : (win.recycleView ? "回收站为空" : "此文件夹为空"))
+                                    : (win.recycleView
+                                        ? (File.searchQuery.length > 0 ? "没有匹配的文件" : "回收站为空")
+                                        : (File.searchQuery.length > 0 ? "没有匹配的文件" : "此文件夹为空")))
                             color: File.error.length > 0 ? Expressive.error : Expressive.contentVariant
                             font.family: Expressive.fontFamily
                             font.pixelSize: Expressive.type.bodyMedium.size
@@ -1860,6 +1874,10 @@ Window {
         function onSortChanged() {
             win.hideCardTooltip()
         }
+        function onSearchQueryChanged() {
+            if (fileSearch.text !== File.searchQuery)
+                fileSearch.setText(File.searchQuery)
+        }
         function onSelectionChanged() {
             if (win.pendingNewFolderRename && File.selectedCount === 1
                     && !win.recycleView && win.renamePath.length === 0) {
@@ -1882,6 +1900,11 @@ Window {
         sequence: "Ctrl+L"
         enabled: !confirmDialog.open
         onActivated: breadcrumb.startEdit()
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !confirmDialog.open
+        onActivated: fileSearch.forceFocus()
     }
     Shortcut {
         sequence: "F5"
@@ -1935,7 +1958,11 @@ Window {
                 contextMenu.close()
             else if (sortMenu.open || sortMenu.closing)
                 sortMenu.close()
-            else if (!sidebar.cancelQuickDrag())
+            else if (File.searchQuery.length > 0 || fileSearch.inputActiveFocus) {
+                File.setSearchQuery("")
+                fileSearch.clear()
+                grid.forceActiveFocus()
+            } else if (!sidebar.cancelQuickDrag())
                 File.clearSelection()
         }
     }

@@ -1639,7 +1639,7 @@ QString IntendHttpServer::permissionNotice() const
 {
     return QStringLiteral(
         "开启后，持有配对令牌的设备可以读取本机当前用户可读的任意文件（直连只读通道），"
-        "并可经信使读写删本机文件（需信使开启且已配置 API）。可随时关闭开关或重置令牌。");
+        "并可经信使读写删本机文件（需开启离开一下且已配置 API）。可随时关闭开关或重置令牌。");
 }
 
 void IntendHttpServer::start()

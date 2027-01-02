@@ -263,8 +263,19 @@ Window {
                 border.width: 1
                 border.color: "#99FFFFFF"
 
+                Image {
+                    id: coverAvatarImage
+                    anchors.fill: parent
+                    source: Lock.profileAvatarUrl
+                    sourceSize: Qt.size(208, 208)
+                    fillMode: Image.PreserveAspectCrop
+                    cache: false
+                    smooth: true
+                    visible: status === Image.Ready
+                }
                 Text {
                     anchors.centerIn: parent
+                    visible: coverAvatarImage.status !== Image.Ready
                     text: Lock.lockScreenUserInitial
                     color: win.coverInk
                     font.family: Expressive.fontFamily
@@ -354,8 +365,19 @@ Window {
                         border.width: 1
                         border.color: "#66FFFFFF"
 
+                        Image {
+                            id: cardAvatarImage
+                            anchors.fill: parent
+                            source: Lock.profileAvatarUrl
+                            sourceSize: Qt.size(112, 112)
+                            fillMode: Image.PreserveAspectCrop
+                            cache: false
+                            smooth: true
+                            visible: status === Image.Ready
+                        }
                         Text {
                             anchors.centerIn: parent
+                            visible: cardAvatarImage.status !== Image.Ready
                             text: Lock.lockScreenUserInitial
                             color: win.ink
                             font.family: Expressive.fontFamily

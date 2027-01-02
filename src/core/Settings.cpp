@@ -12,7 +12,6 @@
 #include <QJsonObject>
 #include <QSet>
 #include <QStandardPaths>
-#include <QSysInfo>
 
 namespace {
 const QString kAccent = QStringLiteral("violet");
@@ -43,11 +42,13 @@ QStringList normalizeStartCardOrder(const QStringList &input)
 
 QStringList defaultStartCardLayout()
 {
+    // User's current Start screen card arrangement (2027-01-02): top row
+    // clock / weather / usage / lock, second row reminder / state / away / help.
     return {
         QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
-        QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
-        QStringLiteral("help:1119:0"), QStringLiteral("away:0:264"),
-        QStringLiteral("usage:264:264"), QStringLiteral("lock:548:264")
+        QStringLiteral("usage:590:0"), QStringLiteral("lock:869:0"),
+        QStringLiteral("reminder:0:264"), QStringLiteral("state:264:264"),
+        QStringLiteral("away:516:264"), QStringLiteral("help:800:264")
     };
 }
 
@@ -878,7 +879,14 @@ void Settings::setAutostart(bool value)
 
 QStringList Settings::pinnedAppIds() const
 {
-    return m_settings.value(QStringLiteral("taskbar.pinned")).toStringList();
+    const QDir home(QDir::homePath());
+    const QStringList defaults = {
+        QStringLiteral("path:")
+            + QDir::toNativeSeparators(home.filePath(QStringLiteral("Desktop/Breezer.lnk"))),
+        QStringLiteral("path:")
+            + QDir::toNativeSeparators(home.filePath(QStringLiteral("Desktop/Microsoft Edge.lnk")))
+    };
+    return m_settings.value(QStringLiteral("taskbar.pinned"), defaults).toStringList();
 }
 
 void Settings::setPinnedAppIds(const QStringList &ids)
@@ -897,7 +905,14 @@ bool Settings::hasPinnedKey() const
 
 QStringList Settings::startPinnedAppIds() const
 {
-    return m_settings.value(QStringLiteral("start.pinned")).toStringList();
+    const QStringList defaults = {
+        QStringLiteral("lnk:C:/ProgramData/Microsoft/Windows/Start Menu/Programs/Word.lnk"),
+        QStringLiteral("lnk:C:/ProgramData/Microsoft/Windows/Start Menu/Programs/Excel.lnk"),
+        QStringLiteral("lnk:C:/ProgramData/Microsoft/Windows/Start Menu/Programs/PowerPoint.lnk"),
+        QStringLiteral("lnk:") + QDir::homePath()
+            + QStringLiteral("/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Hermes.lnk")
+    };
+    return m_settings.value(QStringLiteral("start.pinned"), defaults).toStringList();
 }
 
 void Settings::setStartPinnedAppIds(const QStringList &ids)
@@ -1344,7 +1359,11 @@ void Settings::setCaptureScreenshotDir(const QString &value)
 
 QString Settings::captureRecordDir() const
 {
-    return m_settings.value(QStringLiteral("capture.recordDir"), QString()).toString();
+    return m_settings
+        .value(QStringLiteral("capture.recordDir"),
+               QDir::toNativeSeparators(
+                   QDir(QDir::homePath()).filePath(QStringLiteral("Videos/屏幕录制"))))
+        .toString();
 }
 
 void Settings::setCaptureRecordDir(const QString &value)
@@ -1417,9 +1436,9 @@ void Settings::setCaptureOcrLanguage(const QString &value)
 QString Settings::captureColor(const QString &tool) const
 {
     const QString key = QStringLiteral("capture.color.") + tool;
-    const QString fallback = tool == QStringLiteral("pen") ? QStringLiteral("#4c8df6")
-                         : (tool == QStringLiteral("text") || tool == QStringLiteral("arrow")
-                                ? QStringLiteral("#ff5a5f") : QString());
+    const QString fallback = (tool == QStringLiteral("pen") || tool == QStringLiteral("text")
+                              || tool == QStringLiteral("arrow"))
+        ? QStringLiteral("#ff5a5f") : QString();
     return m_settings.value(key, fallback).toString();
 }
 
@@ -1485,8 +1504,7 @@ QString Settings::nearbyDeviceName() const
     const QString configured = m_settings.value(QStringLiteral("nearby.deviceName"), QString()).toString().trimmed();
     if (!configured.isEmpty())
         return configured;
-    const QString host = QSysInfo::machineHostName().trimmed();
-    return host.isEmpty() ? QStringLiteral("Tender PC") : host;
+    return QStringLiteral("Blinvo");
 }
 
 void Settings::setNearbyDeviceName(const QString &value)
@@ -1556,7 +1574,7 @@ void Settings::setIntendEnabled(bool value)
 
 bool Settings::awayEnabled() const
 {
-    return m_settings.value(QStringLiteral("away.enabled"), false).toBool();
+    return m_settings.value(QStringLiteral("away.enabled"), true).toBool();
 }
 
 void Settings::setAwayEnabled(bool value)
@@ -1570,7 +1588,10 @@ void Settings::setAwayEnabled(bool value)
 
 QString Settings::awayApiUrl() const
 {
-    return m_settings.value(QStringLiteral("away.apiUrl"), QString()).toString();
+    return m_settings
+        .value(QStringLiteral("away.apiUrl"),
+               QStringLiteral("https://api.deepseek.com/chat/completions"))
+        .toString();
 }
 
 void Settings::setAwayApiUrl(const QString &value)
@@ -1585,7 +1606,8 @@ void Settings::setAwayApiUrl(const QString &value)
 
 QString Settings::awayModel() const
 {
-    return m_settings.value(QStringLiteral("away.model"), QString()).toString();
+    return m_settings.value(QStringLiteral("away.model"), QStringLiteral("deepseek-flash"))
+        .toString();
 }
 
 void Settings::setAwayModel(const QString &value)

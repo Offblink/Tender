@@ -34,6 +34,8 @@ class FileListModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int totalCount READ totalCount NOTIFY countChanged)
+    Q_PROPERTY(QString filter READ filter NOTIFY filterChanged)
 
 public:
     enum Roles {
@@ -68,11 +70,16 @@ public:
     static QString formatSize(qint64 bytes);
     static QString formatModified(qint64 ms);
 
-    int count() const { return m_entries.size(); }
+    int count() const { return m_visible.size(); }       // visible (filtered) rows
+    int totalCount() const { return m_entries.size(); }  // unfiltered entry count
     const QVector<FileEntry> &entries() const { return m_entries; }
-    const FileEntry *entryAt(int row) const;
+    const FileEntry *entryAt(int row) const;             // row = visible row
     void setEntries(QVector<FileEntry> entries);
     void clear();
+    /// Current-folder name filter (case-insensitive substring; empty = show all).
+    /// Rows outside the filter are hidden and dropped from the selection.
+    const QString &filter() const { return m_filter; }
+    void setFilter(const QString &query);
 
     QSet<QString> selectedPaths() const { return m_selected; }
     int selectedCount() const { return m_selected.size(); }
@@ -96,11 +103,16 @@ public:
 signals:
     void countChanged();
     void selectionChanged();
+    void filterChanged();
 
 private:
     void emitSelectionDiff(const QSet<QString> &before);
+    void rebuildVisible();
+    int visibleRowForEntry(int entryIndex) const;
 
     QVector<FileEntry> m_entries;
+    QVector<int> m_visible; // visible row -> index into m_entries
+    QString m_filter;
     QSet<QString> m_selected;
     QSet<QString> m_cutPaths;
 };

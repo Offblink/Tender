@@ -561,7 +561,7 @@
     try { localStorage.setItem('intend.token', token); } catch (e) {}
     api('/ping').then(function (data) {
       show('pingOut', data);
-      updateNet((data.name || 'PC') + ' · ' + (data.awayEnabled ? '信使开' : '信使关') +
+      updateNet((data.name || 'PC') + ' · ' + (data.awayEnabled ? '离开一下开' : '离开一下关') +
         (data.apiConfigured ? '' : ' · 未配 API') + ' · 端口 ' + data.port);
       refreshSessions();
       refreshPeers();

@@ -537,7 +537,7 @@ bool ShellController::powerAction(const QString &action)
 
 void ShellController::seedPinnedDefaults()
 {
-    if (m_settings->hasPinnedKey())
+    if (m_settings->hasPinnedKey() || !m_settings->pinnedAppIds().isEmpty())
         return;
     const QVariantList apps = m_registry->apps();
     if (apps.isEmpty())

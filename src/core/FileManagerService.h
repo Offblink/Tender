@@ -49,6 +49,7 @@ class FileManagerService : public QObject
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(QVariantMap preview READ preview NOTIFY previewChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible
                NOTIFY previewVisibleChanged)
@@ -186,6 +187,8 @@ public:
     bool canUndo() const { return !m_undoStack.isEmpty(); }
     QString sortKey() const { return m_sortKey; }
     bool sortDescending() const { return m_sortDescending; }
+    /// Current-folder name filter ("" = show all). Cleared on directory change.
+    QString searchQuery() const;
     QVariantMap preview() const { return m_preview; }
     bool previewVisible() const { return m_previewVisible; }
     Q_INVOKABLE void setPreviewVisible(bool visible);
@@ -212,6 +215,7 @@ public:
     Q_INVOKABLE void setSort(const QString &key);
     Q_INVOKABLE void setSortKey(const QString &key);
     Q_INVOKABLE void setSortDescending(bool descending);
+    Q_INVOKABLE void setSearchQuery(const QString &query);
     Q_INVOKABLE void moveQuickAccess(int from, int to);
 
     Q_INVOKABLE QVariantList contextMenuItems(const QString &path, bool backdrop);
@@ -258,6 +262,7 @@ signals:
     void selectionChanged();
     void statusChanged();
     void sortChanged();
+    void searchQueryChanged();
     void previewChanged();
     void previewVisibleChanged();
     void locationsChanged();

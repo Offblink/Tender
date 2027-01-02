@@ -164,7 +164,7 @@
 | FR-06 | 闲置锁屏界面 | 新窗口 `lockScreenWindow`：全虚拟桌面几何、Frameless + StaysOnTop + Tool、可接受焦点；内置固定插画背景（封面清晰；上滑拖动过程中按进度渐进模糊，揭示后完全模糊）+ 时钟日期；**初始为安静封面页**（头像 + 名字 + 「已锁定」 + 底部「点击、上滑或按任意键解锁」提示，无玻璃卡片 / PIN 圆点 / 生物识别图标），点击、上滑、滚轮上滚、方向上键或任意键（空格 / 回车 / 数字字母 / 修饰键等，`LockService::revealLockScreen()` / `lockScreenRevealed`）才淡入解锁面板（头像 + 半透明玻璃卡片）；面板揭示后自动开始可用的人脸 / 指纹识别（与铜雀应用锁一致）；Esc、下滑（位移 > 48px）、滚轮下滚或方向下键（`LockService::collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 重置状态、stage 回 pin）；滚轮上/下与方向键上/下分别只对应上滑/下滑，反方向在对应状态为无操作（不可上下混用），封面态 Esc / 下滑保持封面不揭示不启动识别；与 `LockOverlay` 视觉明确不同；`reducedMotion` 生效；多屏/150% DPI 正常 |
 | FR-07 | 闲置锁屏三种解锁 | 主 PIN（复用 `verifyPin` 记录与 `global` guard）、主人脸（复用 `FaceService`）、Windows 指纹（WinBio）；进入锁屏的封面页**不自动启动**生物识别（不碰摄像头/指纹传感器）；揭示解锁面板后**自动**开始可用因子——与铜雀应用锁一致（`revealLockScreen()` 内部调 `beginLockScreenVerify()`；直接键入 PIN 字符 / 退格揭示时不启动）；点击生物识别图标或按空格键可重新开始；PIN 输入取消生物识别；匹配成功解锁并隐藏锁屏 |
 | FR-08 | 锁屏重置流程 | 锁屏可「忘记 PIN」→ 密保 / 恢复码 → 设新主 PIN，成功后解锁；失败退避与现有流程一致；无密保时提示不可重置 |
-| FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：锁屏开关、待机开关、时长选项（5/10/15/30 分钟/自定义，默认 10 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
+| FR-09 | 闲置锁屏设置 | `LockPage` 新增「闲置锁屏」区：锁屏开关、待机开关、时长选项（5/10/15/30 分钟/自定义，默认 5 分钟）、状态与安全边界说明；无 PIN 时提示先设 PIN；支持立即锁定入口 |
 | FR-10 | 立即锁定入口 | 托盘菜单「锁定屏幕」与全局热键 `Win+Shift+P`（`HotkeyState` → `HotkeyHook::lockScreenTapped` → `ShellController::lockNow()`）立即显示闲置锁屏（应用锁遮罩显示中 / 未配置 PIN 时不动作）；`Win+L` 为 Windows 保留无法接管；便于用户与验收 |
 | FR-11 | 锁屏/应用锁输入隔离 | 锁屏期间：隐藏 Tender 自己的窗口/任务栏/待机窗；低层钩子吞掉会绕过锁屏的系统组合键（Win 及 Win 组合、Alt+Tab/Alt+Esc/Alt+F4、Ctrl+Esc、Win+L、Win+Shift+L），**普通字符/退格/回车必须送达锁屏窗口**；`Ctrl+Alt+Del` 不可拦（文档说明） |
 | FR-12 | 应用锁与锁屏互斥 | 锁屏显示期间不弹应用锁遮罩；锁屏关闭后重新评估当前前台（若命中规则应及时上锁）；锁屏解锁不改变应用锁解锁会话 |
@@ -418,7 +418,7 @@ signals:
 - 背景：内置固定插画 4 级模糊栈（`image://lockbackground/0..3`，相邻级按 `revealProgress` 交叉淡化）；封面清晰 → 拖动上滑 0→1 渐进模糊 → 揭示后完全模糊；不得整屏纯黑（图缺失由浅色渐变兜底）；时钟/日期用 `Expressive.fontFamily`、深色 ink（`#1B1A22`）。
 - 顶部：日期（如「2026年12月26日 星期六」）+ 大号时间 `HH:mm`（每秒更新）；位置左上留白 64/72px（参考 Win11 锁屏但用 Expressive）。
 - 封面页与解锁面板两态：初始（`lockScreenRevealed == false`）只显示背景 + 左上时钟日期 + 主屏居中大头像（首字母）+ 显示名 + 「已锁定」+ 底部提示「点击、上滑或按任意键解锁」，不渲染（且禁用）玻璃卡片、PIN 圆点、生物识别图标、忘记 PIN；整屏点击、上滑（位移 > 48px）、滚轮上滚、方向上键或任意键（`LockService::handlePinKeyPress` 先揭示面板再按原语义处理该键）：空格 / 回车 / 修饰键等揭示并自动开始可用的人脸 / 指纹识别（`revealLockScreen()` → `beginLockScreenVerify()`；封面态空缓冲按回车只揭示、不报「未输完 PIN」错误），数字 / 字母 / 退格仅揭示不启动识别 → `lockScreenRevealed=true`，封面淡出（200ms）同时现有解锁面板淡入上浮（220ms）；面板下按 Esc、下滑（位移 > 48px）、滚轮下滚或方向下键（与封面上滑互为反向）（`collapseLockScreen()`）回到封面页（停止识别、清空 PIN / 错误 / 重置状态回 pin）；封面态 Esc / 下滑不揭示；待机黑幕覆盖、隐藏锁屏、重新显示锁屏均复位回封面页。
-- 用户区：圆形头像占位（首字母或 Tender 头像，不新增图片资源依赖）+ 当前 Windows 显示名（`GetUserNameW`/`GetUserNameExW(NameDisplay)`，回退 `USERNAME`）。
+- 用户区：圆形头像（未设置头像时为首字母；2027-01-02 起可在「设置 → 个人信息」选择头像图片，`image://profileavatar/<rev>` 由 `ProfileAvatarProvider` 居中裁方并圆形遮罩）+ 显示名（默认 `Blinvo`，可在「设置 → 个人信息」修改；`lock.json` 的 `profile: {name, avatar}`，见 §68 `SPEC-FILE-MANAGER.md`）。
 - 玻璃卡片：居中下方或右下；圆角 `Expressive.shapeXl`；底色约 `#D91F1D26`（85% 暗色，亮背景上保证白字可读）+ 细边框 `#33FFFFFF`；内含：
   - 生物识别行：单一加载图标（一个 `TenderGlyph` 圆环 + 扫光），内部图标区分当前识别方式：`face` 或 `fingerprint`，成功态 `check`；扫描态 accent 高亮，失败态抖动；封面页不自动开始识别（图标静止）；揭示解锁面板后自动启动所有可用因子并并行识别（与铜雀应用锁一致；封面直接键入 PIN 不启动）；点击图标或按空格键可重新开始；选择规则：匹配 > 最近点击重试(3s) > 失败待处理 > 扫描中（都扫描优先人脸）> 上次活动/人脸；再次点击图标重试。
   - PIN 圆点（`●/○`，accent 已填充）+ 「输入 6 位 PIN 自动解锁」提示；
@@ -441,7 +441,7 @@ signals:
 2. **闲置锁屏**（放在安全设置区/规则区上方或下方，保持现有页面风格）
    - 标题 + 状态徽标（`已启用` / `已关闭` / `未设置 PIN`）。
    - Toggle「闲置后自动锁屏」。
-   - 时长选项 chips：5 / 10 / 15 / 30 分钟 + 自定义（InputField 数字，范围 1–1440 分钟，保存为秒 60–86400）；默认 10 分钟。
+   - 时长选项 chips：5 / 10 / 15 / 30 分钟 + 自定义（InputField 数字，范围 1–1440 分钟，保存为秒 60–86400）；默认 5 分钟。
    - 说明：「无操作达到该时间进入 Tender 锁屏；待机（默认 3 分钟）后可继续到锁屏。全屏应用、录屏/截屏、离开一下、铜雀应用锁激活时跳过。」
    - 安全提示：「自绘锁屏只遮挡屏幕，按 Ctrl+Alt+Del 可打开 Windows 安全界面；不会替代 Windows 登录锁屏。」
    - 按钮「立即锁定」→ `App.lockNow()`。
@@ -517,7 +517,7 @@ signals:
 新增单测（不依赖真实 WinBio 硬件）：
 
 1. `lockFingerprintSettingsAndIdleDefaults`：
-   - 新 `lock.json` 默认 `fingerprintEnabled == true`、`idleLockEnabled == true`、`idleLockTimeoutSec == 600`；
+   - 新 `lock.json` 默认 `fingerprintEnabled == true`、`idleLockEnabled == true`、`idleLockTimeoutSec == 300`；
    - 保存后重新加载保留；旧 JSON 缺字段读取默认值；`setIdleLockTimeoutSec` 越界被 clamp 到 60–86400；
    - `saveSettings()` 不破坏 `pin/face/rules`。
 2. `lockIdleGuardAndResetSemantics`（可拆出纯逻辑 helper）：
@@ -561,7 +561,7 @@ signals:
 | 项 | 本 spec 取值 | 说明 |
 |---|---|---|
 | 闲置锁屏默认开关 | 开（`idleLock.enabled=true`） | 升级后已配主 PIN 的用户会开始自动锁屏；设置页可关 |
-| 闲置锁屏默认时长 | 600 秒（10 分钟，自上次输入起算） | 待机仍 180 秒；到达 600s 从待机转锁屏 |
+| 闲置锁屏默认时长 | 300 秒（5 分钟，自上次输入起算） | 待机仍 180 秒；到达 300s 从待机转锁屏 |
 | 指纹对独立 PIN 规则 | 生效（全局 Windows 身份） | 与主人脸继承同级；如需按规则禁用另加字段 |
 | 敏感操作弹窗指纹 | 支持（与主人脸同级，15s 一次性 grant） | 用户要求「两种锁三种方式」；弹窗是锁的配套 owner 验证 |
 | 待机界面`StandbyWindow` | 保持纯黑现状 | 只有锁屏「不再纯黑」 |
@@ -574,7 +574,7 @@ signals:
 ## 18. 实现与验证记录（2026-12-26）
 
 - 实现 commit `658d2ac`：`FingerprintService`（WinBio worker + probe）、`LockBackgroundProvider`、`IdleLockPolicy`、`LockService` 双 Surface + 指纹 + 闲置锁屏配置、`qml/LockScreenWindow.qml`、`ShellController` 闲置状态机 + 托盘「锁定屏幕」+ `lockNow()`、`HotkeyState/HotkeyHook` 锁定态、`LockPage` 指纹区 + 闲置锁屏区、`UsageService`（凤辣子）待机/锁屏期间暂停统计、CLI `--fingerprint-probe`/`--fingerprint-verify`/`--lock-screen-preview` 与 `--grab-window lockScreenWindow`。
-- 锁屏显示名固定为 `Blinvo`（用户 2026-12-26 要求，不读取 Windows 账户显示名）。
+- 锁屏显示名默认 `Blinvo`（用户 2026-12-26 要求，不读取 Windows 账户显示名；2027-01-02 起可在「设置 → 个人信息」修改名称与头像，默认仍为 `Blinvo` 与首字母头像）。
 - 实测（scratch `TENDER_CONFIG_DIR` + dist 副本，未改动真实 `%APPDATA%\Tender\lock.json`）：
   - `--fingerprint-probe`：`serviceRunning=true, devicePresent=true, enrolled=true, factorMask=8, unitCount=1, openSessionHr=0, verifyProbeHr=0x80098004 (WINBIO_E_CANCELED)`。
   - `--lock-preview`：遮罩显示指纹 glyph（扫描弧）+ PIN 圆点 + 「输入 6 位 PIN，或使用人脸 / 指纹解锁」；无 QML 告警。

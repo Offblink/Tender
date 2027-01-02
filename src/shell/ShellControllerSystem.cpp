@@ -591,7 +591,7 @@ void ShellController::onStandbyIdleTick()
         static_cast<qint64>(m_settings ? m_settings->standbyTimeoutSec() : 180) * 1000;
     inputs.standbyEnabled = m_settings && m_settings->standbyEnabled();
     inputs.idleLockTimeoutMs =
-        static_cast<qint64>(m_lock ? m_lock->idleLockTimeoutSec() : 600) * 1000;
+        static_cast<qint64>(m_lock ? m_lock->idleLockTimeoutSec() : 300) * 1000;
     inputs.idleLockEnabled = m_lock && m_lock->idleLockEnabled();
     inputs.configured = m_lock && m_lock->configured();
     inputs.standbyActive = m_standbyVisible;

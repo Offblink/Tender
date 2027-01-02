@@ -18,6 +18,7 @@ Rectangle {
     property string pendingLocateKey: ""
 
     readonly property var sections: [
+        { id: "profile", title: "个人信息", subtitle: "锁屏显示的头像与名称", group: "设置", icon: "\uE77B" },
         { id: "appearance", title: "外观", subtitle: "主题、强调色与启动行为", group: "设置", icon: "\uE790" },
         { id: "notify", title: "通知与提醒", subtitle: "系统通知接管、铃声与低电量提醒", group: "设置", icon: "\uE7ED" },
         { id: "hotkeys", title: "热键与切换器", subtitle: "Win 键热键、媒体键与 Alt+Tab / Win+Tab", group: "设置", icon: "\uE765" },
@@ -25,12 +26,14 @@ Rectangle {
         { id: "desktop", title: "桌面与鼠标", subtitle: "任务栏、桌面图标与 Tender 光标", group: "设置", icon: "\uE7F4" },
         { id: "files", title: "文件与媒体", subtitle: "文件管理器接管与 Feel 媒体关联", group: "设置", icon: "folder" },
         { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子与铜雀", group: "扩展", icon: "\uE71B" },
-        { id: "away", title: "附近", subtitle: "附近传输、聊天与信使模型 API", group: "扩展", icon: "\uE724" },
+        { id: "away", title: "附近", subtitle: "附近传输、聊天与离开一下模型 API", group: "扩展", icon: "\uE724" },
         { id: "intend", title: "InTend 手机接入", subtitle: "手机扫码配对、聊天与文件互传（HTTP 47658）", group: "扩展", icon: "\uE8EA" },
         { id: "about", title: "关于", subtitle: "版本、更新与许可信息", group: "其他", icon: "\uE946" }
     ]
 
     readonly property var searchEntries: [
+        { section: "profile", key: "profileAvatar", title: "头像", detail: "锁屏显示的头像图片", keywords: "个人信息 头像 图片 锁屏 avatar picture profile" },
+        { section: "profile", key: "profileName", title: "名称", detail: "锁屏显示的名字", keywords: "个人信息 名称 昵称 用户名 锁屏 profile name" },
         { section: "appearance", key: "theme", title: "主题模式", detail: "跟随系统 / 浅色 / 深色", keywords: "主题 深色 浅色 跟随系统 theme mode dark light appearance" },
         { section: "appearance", key: "accent", title: "强调色", detail: "选择 Tender 的强调色与配色", keywords: "强调色 主题色 配色 accent color palette" },
         { section: "appearance", key: "reducedMotion", title: "减少动效", detail: "缩短或关闭界面动画", keywords: "减少动效 动画 过渡 reduced motion animation" },
@@ -95,13 +98,13 @@ Rectangle {
         { section: "away", key: "nearbyAutoAccept", title: "已信任设备自动接受", detail: "自动接受已信任设备的传输", keywords: "附近 附近传输 已信任 设备 自动接受 auto accept" },
         { section: "away", key: "awayPeers", title: "已信任设备管理", detail: "配对或忘记附近设备", keywords: "附近 附近传输 已信任设备 配对 忘记 nearby peers trusted" },
         { section: "away", key: "nearbyReceiveDir", title: "附近接收目录", detail: "附近设备发来的文件保存到此", keywords: "附近 附近传输 接收 目录 receive folder" },
-        { section: "away", key: "awayApiUrl", title: "信使 API 地址", detail: "OpenAI 兼容完整端点", keywords: "附近 信使 Away API 地址 端点 url endpoint" },
-        { section: "away", key: "awayModel", title: "信使模型", detail: "例如 deepseek-chat / local-model", keywords: "附近 信使 Away 模型 model" },
-        { section: "away", key: "awayApiKey", title: "信使 API Key", detail: "使用 Windows DPAPI 加密保存", keywords: "附近 信使 Away API Key 密钥 口令" },
-        { section: "away", key: "awayTest", title: "信使测试连接", detail: "发送一次最小请求验证 API 配置", keywords: "附近 信使 Away 测试 连接 test connection" },
-        { section: "away", key: "awayBackup", title: "写前备份", detail: "覆盖、追加、永久删除前先备份", keywords: "附近 信使 Away 写前备份 备份 backup" },
-        { section: "away", key: "awayHotspot", title: "移动热点兜底", detail: "双方不在同一局域网时由本机提供热点", keywords: "附近 信使 Away 热点 hotspot" },
-        { section: "away", key: "awayReceiveDir", title: "信使接收目录", detail: "信使收发的文件保存到此", keywords: "附近 信使 Away 接收 目录 receive folder" },
+        { section: "away", key: "awayApiUrl", title: "离开一下 API 地址", detail: "OpenAI 兼容完整端点", keywords: "附近 离开一下 Away API 地址 端点 url endpoint" },
+        { section: "away", key: "awayModel", title: "离开一下模型", detail: "例如 deepseek-chat / local-model", keywords: "附近 离开一下 Away 模型 model" },
+        { section: "away", key: "awayApiKey", title: "离开一下 API Key", detail: "使用 Windows DPAPI 加密保存", keywords: "附近 离开一下 Away API Key 密钥 口令" },
+        { section: "away", key: "awayTest", title: "离开一下测试连接", detail: "发送一次最小请求验证 API 配置", keywords: "附近 离开一下 Away 测试 连接 test connection" },
+        { section: "away", key: "awayBackup", title: "写前备份", detail: "覆盖、追加、永久删除前先备份", keywords: "附近 离开一下 Away 写前备份 备份 backup" },
+        { section: "away", key: "awayHotspot", title: "移动热点兜底", detail: "双方不在同一局域网时由本机提供热点", keywords: "附近 离开一下 Away 热点 hotspot" },
+        { section: "away", key: "awayReceiveDir", title: "离开一下接收目录", detail: "离开一下收发的文件保存到此", keywords: "附近 离开一下 Away 接收 目录 receive folder" },
         { section: "away", key: "awayClear", title: "清空附近对话记录", detail: "清空所有附近会话记录", keywords: "附近 清空 对话 记录 clear history" },
 
         { section: "intend", key: "intendEnabled", title: "启用 InTend 手机接入", detail: "手机通过局域网 HTTP 连接本机", keywords: "InTend 手机 配对 HTTP 47658 接入 intend phone" },
@@ -147,6 +150,8 @@ Rectangle {
     }
 
     function sourceFor(id) {
+        if (id === "profile")
+            return "SettingsProfilePage.qml"
         if (id === "appearance")
             return "SettingsAppearancePage.qml"
         if (id === "notify")

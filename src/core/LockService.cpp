@@ -176,7 +176,9 @@ void LockService::loadSettings()
     m_faceInheritMain = true;
     m_fingerprintEnabled = true;
     m_idleLockEnabled = true;
-    m_idleLockTimeoutSec = 600;
+    m_idleLockTimeoutSec = 300;
+    m_profileName.clear();
+    m_profileAvatar.clear();
 
     const QString path = QDir(Settings::configDir()).filePath(QStringLiteral("lock.json"));
     const bool usingOverride = !qEnvironmentVariable("TENDER_CONFIG_DIR").isEmpty()
@@ -238,7 +240,14 @@ void LockService::loadSettings()
     if (idleLockValue.isObject()) {
         const QJsonObject il = idleLockValue.toObject();
         m_idleLockEnabled = il.value(QStringLiteral("enabled")).toBool(true);
-        m_idleLockTimeoutSec = qBound(60, il.value(QStringLiteral("timeoutSec")).toInt(600), 86400);
+        m_idleLockTimeoutSec = qBound(60, il.value(QStringLiteral("timeoutSec")).toInt(300), 86400);
+    }
+    const QJsonValue profileValue = root.value(QStringLiteral("profile"));
+    if (profileValue.isObject()) {
+        const QJsonObject po = profileValue.toObject();
+        m_profileName = po.value(QStringLiteral("name")).toString().trimmed().left(64);
+        m_profileAvatar = QDir::toNativeSeparators(
+            po.value(QStringLiteral("avatar")).toString().trimmed());
     }
     const QJsonArray rules = root.value(QStringLiteral("rules")).toArray();
     for (const QJsonValue &rv : rules) {
@@ -315,6 +324,12 @@ void LockService::saveSettings() const
         idle.insert(QStringLiteral("enabled"), m_idleLockEnabled);
         idle.insert(QStringLiteral("timeoutSec"), m_idleLockTimeoutSec);
         root.insert(QStringLiteral("idleLock"), idle);
+    }
+    {
+        QJsonObject profile;
+        profile.insert(QStringLiteral("name"), m_profileName);
+        profile.insert(QStringLiteral("avatar"), m_profileAvatar);
+        root.insert(QStringLiteral("profile"), profile);
     }
     QJsonArray rules;
     for (const LockRule &rule : m_rules) {

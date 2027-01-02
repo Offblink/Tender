@@ -741,7 +741,7 @@ void NearbyTransferService::startReceive(const QString &directory)
         return;
     }
     if (m_hotspotBusyChecker && m_hotspotBusyChecker()) {
-        m_error = QStringLiteral("信使正在使用移动热点，请稍后再接收");
+        m_error = QStringLiteral("离开一下正在使用移动热点，请稍后再接收");
         m_state = QStringLiteral("error");
         emit stateChanged();
         return;
