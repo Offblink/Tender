@@ -18,6 +18,7 @@
   - Web 层 Node 单测 **37 项全绿**（`tests/*.test.js`）。
   - APK：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`（42.1 MB，`com.offblink.intend`，targetSdk 37，sha256 `2d7907fce99473a57e13430719b098a02a465e990d07d245a6ed53ef5cfbd516`；已验证 APK 内含 `assets/public/*`、权限 `ACCESS_LOCAL_NETWORK`、dex 含 `LocalNetworkPlugin`）。
 - **用户 2027-01-02 要求：暂时不做 e2e（要用电脑）**。所以模拟器/真机 M0–M3 验收、PC 端联调、截图都还没跑——这是下一轮唯一待办。
+- **用户 2027-01-02 新要求（最高优先，待办、未实现）**：手机端 **UI/UX 必须效仿 Tender（PC 外壳）的 UI/UX** 来设计。执行顺序固定：**先写 `InTend/docs/DESIGN.md`（设计文档），再「彻头彻尾」重写 InTend 手机端 UI/UX**（不是小修小补）。当前 `www/` 的通用卡片/蓝色按钮风格按用户判断不合格，需整体推倒重做。详见 §6。
 
 ## 1. 提交与部署台账（2027-01-02）
 
@@ -80,7 +81,27 @@
 - 单测：`"/c/Users/37549/Tools/node-v24.24.0-win-x64/node.exe" --test tests/*.test.js`（37 通过，~2s）。注意 Node 24 不接受 `--test tests/` 目录参数（会被当模块解析报错），要用通配。
 - 打包产物校验：`aapt2 dump badging app-debug.apk`（permissions/package/targetSdk）；`unzip -l` 确认 `assets/public/js/main.js` 等；dex `strings | grep LocalNetworkPlugin`。
 
-## 6. 下一轮：e2e（用户发话再做，暂缓）
+## 6. 下一轮（按顺序）
+
+### 6.0 用户 2027-01-02 新要求：效仿 Tender 的 UI/UX（先 design.md，再彻底重写）—— **未实现，用户点名待办**
+
+> 用户原话：「我意识到一个问题 —— 你应该效仿 tender 的 UI/UX 来设计的。先写 design.md，再彻头彻尾改写 UI/UX。请将上述要求记入 handoff，不实现。」
+
+- **结论**：手机端 `www/`（`index.html` + `css/app.css` + `js/main.js` 的 DOM 渲染）现在是通用移动端卡片风格（白卡片、蓝色圆角按钮、系统字体），**不符合用户预期**；要照 Tender（PC Qt6/QML 外壳）的设计语言重做。
+- **两步硬顺序**（先文档后代码，不可跳过/合并）：
+  1. **先写设计文档**：`InTend/docs/DESIGN.md`。内容至少覆盖：
+     - 设计语言来源与对照：Tender 的色板/材质/圆角/阴影/模糊/透明度、字体层级（`TenderText` 排版角色）、组件形态（卡片、按钮、列表项、搜索框、确认框、开关、折叠/展开、Toast、弹层）、动效（时长/缓动/揭示/位移/淡入淡出）、图标体系（`TenderGlyph` 动态矢量/线性图标）、明暗主题（TenderTheme 单例 + ThemeBridge 的深浅切换与强调色）；
+     - 手机端如何把 Tender 的桌面密度/交互**翻译**成触屏：底部抽屉/页面转场、顶栏、列表、聊天气泡、文件卡、进度、权限提示、配对屏（二维码/地址/复制），以及安全区/单手可用性；
+     - design tokens（CSS 变量：颜色/间距/圆角/字号/动效曲线）与组件清单、每个页面的线框/状态（空态/加载/错误/离线/401 rescan）；
+     - 与现有实现的关系：协议层与引擎（`api.js`/`protocol.js`/`ndjson.js`/`upload.js`/`download.js`/`storage.js`/`platform.js`）逻辑不动，UI 层（`index.html`/`app.css`/`main.js` 或拆出的 `ui/*` 组件）彻底重写。
+  2. **再「彻头彻尾」重写 UI/UX**：按 `DESIGN.md` 重写全部页面（配对/设备、会话列表、聊天、文件、设置、rescan overlay、弹层/抽屉/Toast），不复用旧 `app.css` 的样式结构（可重命名/重写组件类名），保持现有功能闭环与 37 项 Web 层单测不回归（纯逻辑模块无 UI 依赖）；改完 `cap sync android` + `assembleDebug` 重新验证（命令见 §5），已打开的模拟器可装新 APK 查看。
+- **参考资料（先读）**：
+  - Tender 源码：`Tender/qml/`（主题单例/组件/各页面，尤其 `SettingsPage.qml`、`AwayPage.qml`、`SettingsIntendPage.qml`、`StartScreen.qml`、通用组件目录与 `TenderText`、`StateLayer`、`TenderGlyph` 等）；
+  - 技能：`tender-ui-component-library`（TenderTheme/TenderText/StateLayer/组件库与窗口原语）、`tender-ui-copy-and-preview-sidebar`（界面文案口径：不暴露实现限制/免责声明）、`tender-glyph-and-hover-ui`、`tender-page-nav-and-flyout-layout`、`tender-settings-page-modules`（设置页左导航/模块页/全设置搜索）、`tender-away-reasoning-tool-cards`（聊天气泡：思维链折叠、工具调用卡片、Markdown→RichText）；
+  - 现有手机端：`InTend/www/`、`InTend/README.md`、`InTend/docs/SPEC.md` §11。
+- **状态**：**未实现**（用户明确「请将上述要求记入 handoff，不实现」）；开工前不要再动 UI，等用户发话。
+
+### 6.1 e2e（用户发话再做，暂缓）
 
 1. 起 PC Tender scratch 实例（见 Tender 侧配方 §7）：`TENDER_CONFIG_DIR=<scratch>/cfg`、`TENDER_INTEND_NO_FIREWALL=1`、`--allow-multiple --no-hook --no-desktop-layer --show-page settings --settings-section intend --intend-port 47699 --quit-after 12000`（注意 scratch 写 cfg/inten.json 要用 Python 写，别用 MSYS bash 重定向，否则 QSaveFile 改名失败）。
 2. 模拟器 `Small_Phone`（android-37.1，4GB）：`emulator -avd Small_Phone`；`adb install -r android/app/build/outputs/apk/debug/app-debug.apk`；模拟器访问主机 `10.0.2.2:47699`（手输地址 + 从 PC 设置页/`inten.json` 拿 token，或把 QR 文本喂给模拟器——扫码需相机，模拟器可用手输兜底）。
