@@ -744,6 +744,14 @@ struct IntendHttpServer::Impl {
             handleLockRuleDelete(sock, req);
             return;
         }
+        if (path == QLatin1String("/lock/face/enabled")) {
+            handleLockFaceEnabled(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/lock/face/delete")) {
+            handleLockFaceDelete(sock, req);
+            return;
+        }
         sendErrorJson(sock, 404, QStringLiteral("unknown_route"), QStringLiteral("unknown route"));
     }
 
@@ -1481,6 +1489,17 @@ struct IntendHttpServer::Impl {
         return false;
     }
 
+    // GUI thread only.
+    bool lockRuleHasOwnFace(const QString &id) const
+    {
+        for (const QVariant &value : lock->rules()) {
+            const QVariantMap map = value.toMap();
+            if (map.value(QStringLiteral("id")).toString() == id)
+                return map.value(QStringLiteral("hasFace")).toBool();
+        }
+        return false;
+    }
+
     void auditLock(const QString &op, const LockCallResult &result, const QString &name)
     {
         if (!result.invoked) {
@@ -1538,10 +1557,18 @@ struct IntendHttpServer::Impl {
                 item.insert(QStringLiteral("enabled"), map.value(QStringLiteral("enabled")).toBool());
                 item.insert(QStringLiteral("hasOwnPin"),
                             map.value(QStringLiteral("hasOwnPin")).toBool());
+                item.insert(QStringLiteral("hasFace"),
+                            map.value(QStringLiteral("hasFace")).toBool());
                 rules.append(item);
             }
+            QJsonObject face;
+            face.insert(QStringLiteral("enabled"), lock->faceEnabled());
+            face.insert(QStringLiteral("mainEnrolled"), lock->faceMainEnrolled());
+            face.insert(QStringLiteral("cameraAvailable"), lock->faceCameraAvailable());
+            face.insert(QStringLiteral("modelReady"), lock->faceModelReady());
             out.insert(QStringLiteral("ok"), true);
             out.insert(QStringLiteral("configured"), lock->configured());
+            out.insert(QStringLiteral("face"), face);
             out.insert(QStringLiteral("rules"), rules);
         });
         if (!ok) {
@@ -1783,6 +1810,112 @@ struct IntendHttpServer::Impl {
                                          {QStringLiteral("id"), id}};
         });
         auditLock(op, result, id);
+        sendLockResult(sock, result);
+    }
+
+    void handleLockFaceEnabled(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        const QString op = QStringLiteral("lock_face_enabled");
+        QJsonObject body;
+        if (!parseJsonBodyObject(req.body, &body)) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_json"),
+                              QStringLiteral("invalid json body"), QString());
+            return;
+        }
+        const QJsonValue enabledValue = body.value(QStringLiteral("enabled"));
+        if (!enabledValue.isBool()) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_face"),
+                              QStringLiteral("enabled must be a boolean"), QString());
+            return;
+        }
+        const bool enabled = enabledValue.toBool();
+        // Neither direction checks the master PIN (mirrors PC LockPage); any
+        // pin sent is ignored. Disabling stops an in-flight verification;
+        // enabling with a template present may trigger the model download.
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            lock->setFaceEnabled(enabled);
+            result.status = 200;
+            result.auditStatus = QStringLiteral("ok");
+            result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                         {QStringLiteral("enabled"), lock->faceEnabled()}};
+        });
+        auditLock(op, result, QString());
+        sendLockResult(sock, result);
+    }
+
+    void handleLockFaceDelete(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("POST")) {
+            sendLockMethodNotAllowed(sock);
+            return;
+        }
+        if (!requireLock(sock))
+            return;
+        const QString op = QStringLiteral("lock_face_delete");
+        QJsonObject body;
+        if (!parseJsonBodyObject(req.body, &body)) {
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_json"),
+                              QStringLiteral("invalid json body"), QString());
+            return;
+        }
+        const QJsonValue targetValue = body.value(QStringLiteral("target"));
+        QString target;
+        if (!targetValue.isUndefined() && !targetValue.isNull()) {
+            if (!targetValue.isString()) {
+                rejectLockRequest(sock, op, 400, QStringLiteral("invalid_face"),
+                                  QStringLiteral("target must be a string"), QString());
+                return;
+            }
+            target = targetValue.toString();
+        }
+        const QString auditName = target.isEmpty() ? QStringLiteral("main") : target;
+        const QJsonValue pinValue = body.value(QStringLiteral("pin"));
+        if (!pinValue.isString() || pinValue.toString().isEmpty()) {
+            // Never call verifyPin("") — it would consume a biometric grant.
+            rejectLockRequest(sock, op, 400, QStringLiteral("invalid_pin"),
+                              QStringLiteral("missing pin"), auditName);
+            return;
+        }
+        const QString pin = pinValue.toString();
+        LockCallResult result;
+        result.invoked = runOnLockThread([&]() {
+            if (!target.isEmpty() && !lockRuleExists(target)) {
+                result.status = 404;
+                result.code = QStringLiteral("unknown_rule");
+                result.error = QStringLiteral("规则不存在");
+                result.auditStatus = QStringLiteral("error");
+                return;
+            }
+            if (!lock->verifyPin(pin)) {
+                result.status = 403;
+                result.code = QStringLiteral("bad_pin");
+                result.error = lock->actionError();
+                result.auditStatus = QStringLiteral("bad_pin");
+                return;
+            }
+            lock->deleteFace(target);
+            result.status = 200;
+            result.auditStatus = QStringLiteral("ok");
+            if (target.isEmpty()) {
+                result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                             {QStringLiteral("target"), QLatin1String("")},
+                                             {QStringLiteral("mainEnrolled"),
+                                              lock->faceMainEnrolled()}};
+            } else {
+                result.payload = QJsonObject{{QStringLiteral("ok"), true},
+                                             {QStringLiteral("target"), target},
+                                             {QStringLiteral("hasFace"),
+                                              lockRuleHasOwnFace(target)}};
+            }
+        });
+        auditLock(op, result, auditName);
         sendLockResult(sock, result);
     }
 

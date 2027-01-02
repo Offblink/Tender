@@ -18536,12 +18536,15 @@ void TestCore::intendLockBridge()
         }
         return {};
     };
-    const QStringList stateRuleKeys{QStringLiteral("enabled"), QStringLiteral("hasOwnPin"),
-                                    QStringLiteral("id"), QStringLiteral("kind"),
-                                    QStringLiteral("match"), QStringLiteral("name")};
+    const QStringList stateRuleKeys{QStringLiteral("enabled"), QStringLiteral("hasFace"),
+                                    QStringLiteral("hasOwnPin"), QStringLiteral("id"),
+                                    QStringLiteral("kind"), QStringLiteral("match"),
+                                    QStringLiteral("name")};
+    const QStringList stateFaceKeys{QStringLiteral("cameraAvailable"), QStringLiteral("enabled"),
+                                    QStringLiteral("mainEnrolled"), QStringLiteral("modelReady")};
 
     // Unconfigured: configured=false, default Taskmgr rule still listed with
-    // exactly the six public fields; /lock is a no-op (locked=false).
+    // exactly the seven public fields; /lock is a no-op (locked=false).
     {
         const IntendResp r = getState();
         QCOMPARE(r.status, 200);
@@ -18552,6 +18555,12 @@ void TestCore::intendLockBridge()
         QVERIFY(!rules.isEmpty());
         for (const QJsonValue &value : rules)
             QCOMPARE(value.toObject().keys(), stateRuleKeys);
+        const QJsonObject face = o.value("face").toObject();
+        QCOMPARE(face.keys(), stateFaceKeys);
+        QCOMPARE(face.value("enabled").toBool(), lock.faceEnabled());
+        QCOMPARE(face.value("mainEnrolled").toBool(), false);
+        QCOMPARE(face.value("cameraAvailable").toBool(), lock.faceCameraAvailable());
+        QCOMPARE(face.value("modelReady").toBool(), lock.faceModelReady());
         const IntendResp lockResp = post("/lock", QJsonObject{});
         QCOMPARE(lockResp.status, 200);
         const QJsonObject lockO = intendJson(lockResp);
@@ -18583,13 +18592,20 @@ void TestCore::intendLockBridge()
     QVERIFY(lock.setRuleEnabled(ruleB, false));
 
     // GET /lock/state: configured=true, rules in LockService order with only
-    // the six public fields (no pin/hash/face* leak).
+    // the seven public fields plus the face block (no pin/hash/blob/template
+    // or derived face* leak).
     {
         const IntendResp r = getState();
         QCOMPARE(r.status, 200);
         const QJsonObject o = intendJson(r);
         QVERIFY(o.value("ok").toBool());
         QCOMPARE(o.value("configured").toBool(), true);
+        const QJsonObject face = o.value("face").toObject();
+        QCOMPARE(face.keys(), stateFaceKeys);
+        QCOMPARE(face.value("enabled").toBool(), true);
+        QCOMPARE(face.value("mainEnrolled").toBool(), false);
+        QCOMPARE(face.value("cameraAvailable").toBool(), lock.faceCameraAvailable());
+        QCOMPARE(face.value("modelReady").toBool(), lock.faceModelReady());
         const QJsonArray rules = o.value("rules").toArray();
         QCOMPARE(rules.size(), 3); // default Taskmgr + 记事本 + 商店应用
         bool sawA = false;
@@ -18607,6 +18623,7 @@ void TestCore::intendLockBridge()
                          QStringLiteral("记事本"));
                 QCOMPARE(rule.value(QStringLiteral("enabled")).toBool(), true);
                 QCOMPARE(rule.value(QStringLiteral("hasOwnPin")).toBool(), false);
+                QCOMPARE(rule.value(QStringLiteral("hasFace")).toBool(), false);
             } else if (id == ruleB) {
                 sawB = true;
                 QCOMPARE(rule.value(QStringLiteral("kind")).toString(),
@@ -18617,12 +18634,16 @@ void TestCore::intendLockBridge()
                          QStringLiteral("商店应用"));
                 QCOMPARE(rule.value(QStringLiteral("enabled")).toBool(), false);
                 QCOMPARE(rule.value(QStringLiteral("hasOwnPin")).toBool(), false);
+                QCOMPARE(rule.value(QStringLiteral("hasFace")).toBool(), false);
             }
         }
         QVERIFY(sawA);
         QVERIFY(sawB);
         QVERIFY(!r.body.contains("\"pin\""));
-        QVERIFY(!r.body.contains("\"face"));
+        QVERIFY(!r.body.contains("blob"));
+        QVERIFY(!r.body.contains("templates"));
+        QVERIFY(!r.body.contains("faceUsable"));
+        QVERIFY(!r.body.contains("faceInherited"));
         QVERIFY(!r.body.contains("salt"));
         QVERIFY(!r.body.contains("hash"));
     }
@@ -18636,6 +18657,8 @@ void TestCore::intendLockBridge()
     QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/enabled").status, 405);
     QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/pin").status, 405);
     QCOMPARE(intendRequestPumped(port, "GET", "/lock/rule/delete").status, 405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock/face/enabled").status, 405);
+    QCOMPARE(intendRequestPumped(port, "GET", "/lock/face/delete").status, 405);
 
     // POST /lock: configured -> enters the idle lock screen, locked=true.
     {
@@ -18845,8 +18868,151 @@ void TestCore::intendLockBridge()
         lock.hideIdleLock();
     }
 
-    // Audit: all four mutation ops recorded, bad_pin status recorded, and no
-    // PIN plaintext / hash / salt ever lands in inten-audit.jsonl.
+    // POST /lock/face/enabled: neither direction checks the master PIN
+    // (mirrors PC LockPage); any pin sent is ignored.
+    {
+        QCOMPARE(intendJson(rawPost("/lock/face/enabled", "not-json")).value("code").toString(),
+                 QStringLiteral("invalid_json"));
+        const IntendResp missing = post("/lock/face/enabled", QJsonObject{});
+        QCOMPARE(missing.status, 400);
+        QCOMPARE(intendJson(missing).value("code").toString(), QStringLiteral("invalid_face"));
+        const IntendResp wrongType =
+            post("/lock/face/enabled", QJsonObject{{"enabled", QStringLiteral("false")}});
+        QCOMPARE(wrongType.status, 400);
+        QCOMPARE(intendJson(wrongType).value("code").toString(), QStringLiteral("invalid_face"));
+
+        const IntendResp off = post("/lock/face/enabled", QJsonObject{{"enabled", false}});
+        QCOMPARE(off.status, 200);
+        const QJsonObject offO = intendJson(off);
+        QVERIFY(offO.value("ok").toBool());
+        QCOMPARE(offO.value("enabled").toBool(), false);
+        QVERIFY(!lock.faceEnabled());
+        QCOMPARE(readLockJson().value("face").toObject().value("enabled").toBool(), false);
+
+        const IntendResp on = post(
+            "/lock/face/enabled", QJsonObject{{"enabled", true}, {"pin", wrongPin}});
+        QCOMPARE(on.status, 200);
+        QCOMPARE(intendJson(on).value("enabled").toBool(), true);
+        QVERIFY(lock.faceEnabled());
+        QCOMPARE(readLockJson().value("face").toObject().value("enabled").toBool(), true);
+    }
+
+    // POST /lock/face/delete: master PIN gate; omitted/"" target clears the
+    // main face, a rule id clears that rule's own face; idempotent.
+    {
+        QVector<float> e1(128, 0.0f);
+        e1[0] = 1.0f;
+        QVector<float> e2(128, 0.0f);
+        e2[1] = 1.0f;
+        QVERIFY(lock.setFaceTemplates(QString(), {e1}));
+        QVERIFY(lock.setFaceTemplates(ruleA, {e2}));
+        QVERIFY(lock.faceMainEnrolled());
+        {
+            const IntendResp r = getState();
+            QCOMPARE(r.status, 200);
+            const QJsonObject o = intendJson(r);
+            QCOMPARE(o.value("face").toObject().value("mainEnrolled").toBool(), true);
+            for (const QJsonValue &value : o.value("rules").toArray()) {
+                const QJsonObject rule = value.toObject();
+                QCOMPARE(rule.keys(), stateRuleKeys);
+                if (rule.value("id").toString() == ruleA)
+                    QCOMPARE(rule.value("hasFace").toBool(), true);
+                else
+                    QCOMPARE(rule.value("hasFace").toBool(), false);
+            }
+            QVERIFY(!r.body.contains("blob"));
+            QVERIFY(!r.body.contains("templates"));
+            QVERIFY(!r.body.contains("faceUsable"));
+            QVERIFY(!r.body.contains("faceInherited"));
+        }
+        QVERIFY(readLockJson().value("face").toObject().contains("blob"));
+        QVERIFY(!diskRule(ruleA).value(QStringLiteral("face")).toString().isEmpty());
+
+        QCOMPARE(intendJson(rawPost("/lock/face/delete", "not-json")).value("code").toString(),
+                 QStringLiteral("invalid_json"));
+        const IntendResp noPin = post("/lock/face/delete", QJsonObject{{"target", ruleA}});
+        QCOMPARE(noPin.status, 400);
+        QCOMPARE(intendJson(noPin).value("code").toString(), QStringLiteral("invalid_pin"));
+        const IntendResp emptyPin =
+            post("/lock/face/delete", QJsonObject{{"target", ruleA}, {"pin", QString()}});
+        QCOMPARE(emptyPin.status, 400);
+        QCOMPARE(intendJson(emptyPin).value("code").toString(), QStringLiteral("invalid_pin"));
+        const IntendResp badTarget =
+            post("/lock/face/delete", QJsonObject{{"target", 7}, {"pin", mainPin}});
+        QCOMPARE(badTarget.status, 400);
+        QCOMPARE(intendJson(badTarget).value("code").toString(), QStringLiteral("invalid_face"));
+
+        // Unknown rule -> 404 before PIN verification.
+        const IntendResp unknown = post(
+            "/lock/face/delete",
+            QJsonObject{{"target", QStringLiteral("0000000000000000")}, {"pin", wrongPin}});
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(intendJson(unknown).value("code").toString(), QStringLiteral("unknown_rule"));
+        QCOMPARE(intendJson(unknown).value("error").toString(), QStringLiteral("规则不存在"));
+
+        // Wrong master PIN -> 403 bad_pin with LockService's own message; the
+        // rule's face stays on disk.
+        const IntendResp bad =
+            post("/lock/face/delete", QJsonObject{{"target", ruleA}, {"pin", wrongPin}});
+        QCOMPARE(bad.status, 403);
+        QCOMPARE(intendJson(bad).value("code").toString(), QStringLiteral("bad_pin"));
+        QVERIFY(intendJson(bad).value("error").toString().contains(QStringLiteral("PIN")));
+        QVERIFY(!diskRule(ruleA).value(QStringLiteral("face")).toString().isEmpty());
+
+        // Delete the rule's own face: main face untouched.
+        const IntendResp delRule =
+            post("/lock/face/delete", QJsonObject{{"target", ruleA}, {"pin", mainPin}});
+        QCOMPARE(delRule.status, 200);
+        const QJsonObject delRuleO = intendJson(delRule);
+        QVERIFY(delRuleO.value("ok").toBool());
+        QCOMPARE(delRuleO.value("target").toString(), ruleA);
+        QCOMPARE(delRuleO.value("hasFace").toBool(), false);
+        QVERIFY(diskRule(ruleA).value(QStringLiteral("face")).toString().isEmpty());
+        QVERIFY(readLockJson().value("face").toObject().contains("blob"));
+        QVERIFY(lock.faceMainEnrolled());
+        {
+            const IntendResp r = getState();
+            const QJsonObject o = intendJson(r);
+            QCOMPARE(o.value("face").toObject().value("mainEnrolled").toBool(), true);
+            for (const QJsonValue &value : o.value("rules").toArray()) {
+                const QJsonObject rule = value.toObject();
+                if (rule.value("id").toString() == ruleA)
+                    QCOMPARE(rule.value("hasFace").toBool(), false);
+            }
+        }
+
+        // Delete the main face with target omitted; the response carries "".
+        const IntendResp delMain = post("/lock/face/delete", QJsonObject{{"pin", mainPin}});
+        QCOMPARE(delMain.status, 200);
+        const QJsonObject delMainO = intendJson(delMain);
+        QVERIFY(delMainO.value("ok").toBool());
+        QVERIFY(delMainO.value("target").isString());
+        QCOMPARE(delMainO.value("target").toString(), QString());
+        QCOMPARE(delMainO.value("mainEnrolled").toBool(), false);
+        QVERIFY(!readLockJson().value("face").toObject().contains("blob"));
+        QVERIFY(!lock.faceMainEnrolled());
+        {
+            const IntendResp r = getState();
+            QCOMPARE(intendJson(r).value("face").toObject().value("mainEnrolled").toBool(),
+                     false);
+        }
+
+        // Idempotent: deleting an already-absent face is still 200; null
+        // target is equivalent to the main face.
+        const IntendResp delMainAgain = post(
+            "/lock/face/delete", QJsonObject{{"target", QString()}, {"pin", mainPin}});
+        QCOMPARE(delMainAgain.status, 200);
+        QCOMPARE(intendJson(delMainAgain).value("target").toString(), QString());
+        QCOMPARE(intendJson(delMainAgain).value("mainEnrolled").toBool(), false);
+        const IntendResp delRuleAgain =
+            post("/lock/face/delete", QJsonObject{{"target", ruleA}, {"pin", mainPin}});
+        QCOMPARE(delRuleAgain.status, 200);
+        QCOMPARE(intendJson(delRuleAgain).value("hasFace").toBool(), false);
+    }
+
+    // Audit: all six mutation ops recorded, bad_pin status recorded, and no
+    // PIN plaintext / hash / salt / blob / templates ever lands in
+    // inten-audit.jsonl.
     {
         const QList<QJsonObject> lines = fx.auditLines();
         bool sawLock = false;
@@ -18854,6 +19020,10 @@ void TestCore::intendLockBridge()
         bool sawEnabledBadPin = false;
         bool sawPin = false;
         bool sawDelete = false;
+        bool sawFaceEnabled = false;
+        bool sawFaceDelete = false;
+        bool sawFaceDeleteBadPin = false;
+        bool sawFaceDeleteMain = false;
         for (const QJsonObject &line : lines) {
             const QString op = line.value(QStringLiteral("op")).toString();
             const QString status = line.value(QStringLiteral("status")).toString();
@@ -18867,12 +19037,25 @@ void TestCore::intendLockBridge()
                 sawPin = true;
             else if (op == QLatin1String("lock_rule_delete"))
                 sawDelete = true;
+            else if (op == QLatin1String("lock_face_enabled"))
+                sawFaceEnabled = true;
+            else if (op == QLatin1String("lock_face_delete")) {
+                sawFaceDelete = true;
+                if (status == QLatin1String("bad_pin"))
+                    sawFaceDeleteBadPin = true;
+                if (line.value(QStringLiteral("name")).toString() == QLatin1String("main"))
+                    sawFaceDeleteMain = true;
+            }
         }
         QVERIFY(sawLock);
         QVERIFY(sawEnabled);
         QVERIFY(sawEnabledBadPin);
         QVERIFY(sawPin);
         QVERIFY(sawDelete);
+        QVERIFY(sawFaceEnabled);
+        QVERIFY(sawFaceDelete);
+        QVERIFY(sawFaceDeleteBadPin);
+        QVERIFY(sawFaceDeleteMain);
 
         QFile audit(fx.auditPath());
         QVERIFY(audit.open(QIODevice::ReadOnly));
@@ -18882,6 +19065,8 @@ void TestCore::intendLockBridge()
         QVERIFY(!raw.contains(ownPin.toUtf8()));
         QVERIFY(!raw.contains("salt"));
         QVERIFY(!raw.contains("hash"));
+        QVERIFY(!raw.contains("blob"));
+        QVERIFY(!raw.contains("templates"));
     }
 
     // Auth + CORS regression: token enforcement happens before the lock
@@ -18897,6 +19082,11 @@ void TestCore::intendLockBridge()
             port, "POST", "/lock/rule/enabled", {{"Content-Type", "application/json"}}, "{}");
         QCOMPARE(noTokenWrite.status, 403);
         QCOMPARE(intendJson(noTokenWrite).value("code").toString(),
+                 QStringLiteral("unauthorized"));
+        const IntendResp noTokenFace = intendRequestPumped(
+            port, "POST", "/lock/face/enabled", {{"Content-Type", "application/json"}}, "{}");
+        QCOMPARE(noTokenFace.status, 403);
+        QCOMPARE(intendJson(noTokenFace).value("code").toString(),
                  QStringLiteral("unauthorized"));
         const IntendResp withToken =
             intendRequestPumped(port, "GET", "/lock/state", fx.auth());
