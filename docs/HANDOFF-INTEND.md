@@ -1,6 +1,6 @@
-# Handoff：InTend（手机接入）— PC 侧与手机端已落地；启动页 Splash + 同源应用图标已完成；**下一轮：排查扫码配对「无法连接」**
+# Handoff：InTend（手机接入）— PC 侧与手机端已落地；启动页 Splash + 同源应用图标已完成；**任务 B（扫码配对「无法连接」）已修复并部署（缺 CORS）**
 
-- 日期：2027-01-02（本次更新：任务 A 启动页 + 应用图标落地；任务 B 留给下一轮）
+- 日期：2027-01-02（本次更新：任务 B 复现并修复 —— IntendHttpServer 加 CORS，已部署 dist 并推送；任务 A 启动页 + 应用图标已完成）
 - Tender 仓库：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`（GitHub `Offblink/Tender`）
 - InTend 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\InTend`（Capacitor 9 工程，已 `assembleDebug` 出 APK；本地 git，无远端）
 - Tonight 仓库目录：`C:\Users\37549\Desktop\Vibe Coding\useful\Design\Tonight`（GitHub `Offblink/Tonight`；`web/` = InTend Web 组件库）
@@ -24,13 +24,17 @@
     - 产物：`InTend/docs/screenshots/{splash-dark,splash-light,splash-motion,splash-device-light,splash-device-dark,app-icon-device}.png`。
   - **APK（当前）**：`InTend/android/app/build/outputs/apk/debug/app-debug.apk`，**43,824,748 B**，sha256 `0ea4caba1e4229934557b504cd68af1c5dbc27297051adf8aa3d97b03c2033be`；`launchable-activity: com.offblink.intend.SplashActivity`；`application: icon='res/mipmap-anydpi-v26/ic_launcher.xml'`。
   - 已验证：37 单测绿；`cap sync android` + `assembleDebug` 成功；无头 Chromium 启动页深浅终态/确定性动效帧/`prefers-reduced-motion` errors 0；模拟器 `Small_Phone` 冷启动浅/深两套主题均正确渲染启动页并自动进 `MainActivity`（无 FATAL）、设置→应用详情页显示新图标。**e2e（M0–M3）仍暂缓**（用户 2027-01-02：不用 e2e）。
-- **下一轮唯一任务 = §6.3 任务 B：排查真机扫码配对显示「无法连接」**（用户报告：Tender 已开启 InTend、手机与 PC 同一 Wi-Fi；未取到现场证据前不要盲改）。任务 A 已完结，不再重做。**本轮只读取证已找到高置信疑似根因**：Tender `IntendHttpServer` 无 CORS/OPTIONS 处理，而 InTend WebView 源是 `http://localhost`、跨源带 `Authorization` 的 `/ping` 被浏览器 CORS 拦截（实测 `OPTIONS /ping` 403 且响应无 `Access-Control-Allow-*`）→ 下轮先复现确认再修，详见 §6.3 开头（含 emu↔PC 联调可行性）。
+- **任务 B（§6.3）已修复并部署（2027-01-02，commit `381b78c806`，已推 origin/main）：Tender HTTP 桥缺 CORS**。
+  - 复现（修前）：以 `http://localhost:47999` 源的无头 Chromium 页面 `fetch http://10.1.2.184:47658/ping`（带 Bearer）与 `/m` 均 13ms 内 `TypeError: Failed to fetch`；`curl -X OPTIONS .../ping` → 403 无 `Access-Control-*`。
+  - 修复：`IntendHttpServer` 在 `/m*` 分支与 token 校验之前拦 `OPTIONS` → 204（`Access-Control-Allow-Origin: *`、`Allow-Methods: GET, POST, OPTIONS`、`Allow-Headers: Authorization, Content-Type, Range, X-Session-Id, X-Intend-Filename, X-Intend-Sha256`、`Max-Age: 600`）；所有响应（JSON 成功/错误、403/404/405/429/416、静态 `/m*`、NDJSON 流、下载 200/206/票据）带 `Access-Control-Allow-Origin: *`，文件类另带 `Access-Control-Expose-Headers`（`Content-Range, Content-Length, Accept-Ranges, Content-Disposition, X-Intend-Sha256`）。认证语义不变（Bearer / `?t=`；loopback 免 token；`/m*` 静态）。文档 `docs/SPEC-INTEND.md` §4/§11.1/§14。
+  - 验证：10 组 intend 单测全绿（`TenderTests` 12 passed，新增 preflight/ACAO/Expose 断言）；已部署新版 dist 重启（sha256 `d8543465…`，pid 新起，监听 `0.0.0.0:47658`）；修后同源页面两轮跨源探测：`/ping` 200、`/m` 200、`Range 206` 且 JS 可读 `Content-Range: bytes 0-9/231`、`POST /messages {}` → 400 `invalid_text`（预检后读到 JSON）、`GET /upload` + `X-Intend-Filename` 预检 200、无 token `/ping` → 403 `unauthorized` 可读；`curl OPTIONS` 204 + `/upload|/download|/events|/m` 全 204。
+  - 手机端 `www/` 未改、APK 未重打（不在 APK 里）。**真机重试仍待用户确认**；若仍「无法连接」再按 §6.3 备选并查项（QR IP/虚拟网卡、AP 隔离/访客网、`ACCESS_LOCAL_NETWORK` 权限、ZXING 清洗）。任务 A 已完结，不再重做。
 
 ## 1. 提交与部署台账（2027-01-02）
 
 | 项 | 值 |
 |---|---|
-| Tender PC 侧提交 | 代码：`78e9702` 首提交 → `7ace999` 逐行复制按钮+token 重试 → `6ac813f` 地址列表默认收起；文档：`fa3ecfc`/`34f1284`/`70a7205` → `90ff4c0`/`0970c31`（记录启动页设计方向与已定设计点）；本次 handoff 更新见 `git log -1`（已推 origin/main） |
+| Tender PC 侧提交 | 代码：`78e9702` 首提交 → `7ace999` 逐行复制按钮+token 重试 → `6ac813f` 地址列表默认收起 → `381b78c806` **任务 B：IntendHttpServer 加 CORS（代码+SPEC+测试）**；文档：`fa3ecfc`/`34f1284`/`70a7205` → `90ff4c0`/`0970c31` → `372efdc`（任务 B 取证 handoff）；本次 handoff 更新见 `git log -1`（已推 origin/main） |
 | InTend 提交（本地，无远端） | `ea78208` v0.1.0（Capacitor 9 工程 + 37 单测 + APK）→ `9bd3f39` `docs/DESIGN.md` → `8c5bc5f` UI 按 DESIGN.md/Tonight web 重写 → `e6c0634` 启动页 Splash（DESIGN.md §6.11 + www/splash + SplashActivity + 截图）→ `e61b84d` 应用图标换双 T（adaptive 矢量前景 + 全套 mipmap + 删 Capacitor 默认图标） |
 | Tonight 提交（已推 origin/main） | `f01d866` 重建为 InTend 组件库 → … → `1644078` 补件（`add`/ol/进度错误/骨架气泡/页面转场）→ `c503ed3` 启动页 `.t-splash*` + 画廊第 8 画框 + 重播按钮 + 截图（1280×8905）→ `a82e7a1` 双 T 颜色提前到 10%–32%（避免 accent-on-accent 消失） |
 | APK（当前） | `InTend/android/app/build/outputs/apk/debug/app-debug.apk`，43,824,748 B，sha256 `0ea4caba1e4229934557b504cd68af1c5dbc27297051adf8aa3d97b03c2033be`（含启动页 + 新图标；模拟器上已装但模拟器已关） |
@@ -115,9 +119,21 @@
 - 结果：DESIGN.md §6.11；Tonight/web `.t-splash*` + 画廊第 8 画框（`c503ed3`/`a82e7a1`，已推）；InTend `www/splash.html`/`css/splash.css`/`SplashActivity`/launcher icon（`e6c0634`/`e61b84d`，本地）；APK 43,824,748 B / sha256 `0ea4caba…c2033be`；`InTend/docs/screenshots/` 6 张产物。
 - 细节、动画时间线、图标几何、Gradle `--rerun-tasks` 坑、模拟器抓帧配方：见技能 `intend-splash-and-launcher-icon`。
 
-### 6.3 任务 B（**下一轮做**）：排查真机扫码配对显示「无法连接」（Tender 已开启 InTend，且手机与 PC 在同一 Wi-Fi）
+### 6.3 任务 B（**已修复 2027-01-02**）：排查真机扫码配对显示「无法连接」（根因 = Tender HTTP 桥缺 CORS）
 
 > 用户原话：「目前手机端扫描PC二维码显示无法连接，但是显然tender已开启，而且都位于同一wifi下」
+
+**已修复（2027-01-02）——根因确认 = 缺 CORS；提交 `381b78c806`（已推 origin/main），dist 已部署重启**：
+- 修前复现：无头 Chromium 打开 `http://localhost:47999` 源页面（复刻 Capacitor WebView 源 `http://localhost`），`fetch http://10.1.2.184:47658/ping`（`Authorization: Bearer <token>`）与 `fetch /m` 均 13ms 内 `TypeError: Failed to fetch`；`curl -X OPTIONS .../ping` → 403 `unauthorized` 无 `Access-Control-*`。
+- 修复（`src/core/IntendHttpServer.cpp`）：`route()` 在 `/m*` 分支与 token 校验**之前**拦 `OPTIONS` → `sendPreflight()` 204 + `Access-Control-Allow-Origin: *` + `Allow-Methods: GET, POST, OPTIONS` + `Allow-Headers: Authorization, Content-Type, Range, X-Session-Id, X-Intend-Filename, X-Intend-Sha256` + `Max-Age: 600`；`sendJson`/`sendBytes`/`sendNdjsonHeaders`、下载 200·206·416（`/download` 与 `/files/{id}` 两处）统一带 `Access-Control-Allow-Origin: *`，文件类另带 `Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, Content-Disposition, X-Intend-Sha256`。认证语义不变（Bearer / `?t=`；loopback 免 token；`/m*` 免 token）。SPEC：`docs/SPEC-INTEND.md` §4/§11.1/§14。
+- 验证：
+  - 单测：`TenderTests` 10 组 intend 全绿（12 passed / 10.1s；`intendHttpBasics` 新增 OPTIONS 204×7 路径 + 403/静态/NDJSON ACAO，`intendDownloadDirect` 200/206/416 ACAO+Expose，`intendTickets` 206 ACAO+Expose）。
+  - 部署：`dist/Tender.exe` 换新（sha256 `d8543465c7f6bfdebe90be3749c7059d4d4dfe30a69c12d092a05454dc49e3b9`），重启后监听 `0.0.0.0:47658`、Responding。
+  - `curl`（部署后）：`OPTIONS /ping` → 204 + 全套 Allow-*；`OPTIONS /upload|/download|/events|/m` 全 204（均不带 token）；带 Bearer `/ping` → 200 + ACAO；无 token → 403 + ACAO；`Range: bytes=0-9` → 206 + ACAO + Expose-Headers。
+  - 浏览器（`http://localhost:47999` 源，连跑两轮）：`/ping` 200 `ok:true`；`/m` 200；`/download` Range → 206 且 JS 读到 `Content-Range: bytes 0-9/231`；`POST /messages {}` → 400 `invalid_text`（通过预检并读到 JSON）；`GET /upload` + `X-Intend-Filename` → 200 `parts:true`；无 token `/ping` → 403 `unauthorized`。全部不再是 `Failed to fetch`。
+- 手机端 `www/` 未改、APK 未重打（服务端修复，不在 APK 里）。**真机重试仍待用户**；若仍失败，按下面备选/并查项（QR IP/虚拟网卡、AP 隔离/访客网、`ACCESS_LOCAL_NETWORK` 权限、ZXING 清洗）。
+
+**以下为修前只读取证记录（2027-01-02 早先，供回溯）**：
 
 **本轮（2027-01-02，用户只要求写 handoff）只读取证，未改任何代码；高置信度疑似根因 = Tender HTTP 桥缺 CORS（WebView 跨源 fetch 被拦）**：
 - **主机取证（实测）**：
@@ -162,7 +178,7 @@
 
 ## 8. 未决/注意
 
-- **下一轮：任务 B（§6.3）**；启动页/图标已完结（§6.2）。用户已明确「连接不上的修复下轮再干」。本轮只读线索：疑似根因 #1 = Tender HTTP 桥缺 CORS（OPTIONS /ping 实测 403 无 ACAO、`IntendHttpServer` 零 Access-Control/OPTIONS），另见 §6.3 的 emu↔PC 联调可行性与不覆盖范围；**先复现确认再改，本轮未改任何代码/未重启 Tender**。
+- **任务 B（§6.3）已修复并部署（2027-01-02，`381b78c806` 已推 origin/main；dist 已换新重启），待用户真机重试确认**；若手机仍显示「无法连接」，再查 §6.3 备选并查项（QR 里的 IP 是否 WLAN `10.1.2.184`、路由器 AP 隔离/访客网、`ACCESS_LOCAL_NETWORK` 权限）。任务 A（启动页/图标）已完结（§6.2）。
 - e2e 全量 M0–M3 未跑（用户暂缓）；`ACCESS_LOCAL_NETWORK` 真机弹窗/被拒流程未实测（插件逻辑按 Capacitor 权限注解实现，编译通过——这也可能是任务 B 的一环，先取证）。
 - 手机端尚未建 GitHub 远端（InTend 本地 git 提交）；如要推 GitHub 需用户确认仓库名/可见性。
 - 手机端 `files` 页清缓存调用 `fsStore.listDownloadDirs/listDownloadedFiles` 清空 Data；未做后台服务、未做公共 Downloads 导出（设计如此）。
