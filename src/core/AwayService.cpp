@@ -1002,7 +1002,7 @@ void AwayService::setEnabled(bool value)
         }
         if (trustedPeers().isEmpty()
             && !IntendStore(Settings::configDir()).hasPairedPhone()) {
-            m_error = QStringLiteral("需要先通过附近传输配对至少一个信任设备，或完成 InTend 手机配对");
+            m_error = QStringLiteral("需要先通过「附近」配对至少一个信任设备，或完成 InTend 手机配对");
             emit stateChanged();
             return;
         }
@@ -1234,6 +1234,8 @@ QVariantList AwayService::sessions() const
         map.insert(QStringLiteral("id"), session.id);
         map.insert(QStringLiteral("peerDeviceId"), session.peerDeviceId);
         map.insert(QStringLiteral("peerName"), session.peerName);
+        map.insert(QStringLiteral("favorite"), session.favorite);
+        map.insert(QStringLiteral("title"), session.title);
         map.insert(QStringLiteral("createdAt"), session.createdAt);
         map.insert(QStringLiteral("updatedAt"), session.updatedAt);
         QVariantList messages;
@@ -1266,6 +1268,8 @@ QVariantList AwayService::sessions() const
                 tm.insert(QStringLiteral("sha256"), transfer.sha256);
                 tm.insert(QStringLiteral("path"), transfer.path);
                 tm.insert(QStringLiteral("status"), transfer.status);
+                tm.insert(QStringLiteral("error"),
+                          transfer.extra.value(QStringLiteral("error")).toString());
                 transfers.push_back(tm);
             }
             mm.insert(QStringLiteral("transfers"), transfers);
@@ -1273,6 +1277,16 @@ QVariantList AwayService::sessions() const
             if (message.unread)
                 ++unreadCount;
             lastText = message.text;
+            if (lastText.isEmpty() && !message.transfers.isEmpty()) {
+                const QString first = message.transfers.first().name;
+                lastText = (message.sender == QLatin1String("me")
+                                ? QStringLiteral("发送文件：")
+                                : QStringLiteral("发来文件："))
+                           + first
+                           + (message.transfers.size() > 1
+                                  ? QStringLiteral(" 等 %1 个").arg(message.transfers.size())
+                                  : QString());
+            }
             lastAt = message.at;
             lastSender = message.sender;
             lastVia = message.via;
@@ -1344,6 +1358,7 @@ void AwayService::clearHistory()
         m_store.load(&warning);
         m_store.clearExchanges();
         m_store.clearSessions();
+        m_pendingFileSends.clear();
         m_store.save();
     }
     m_unreadExchangeIds.clear();
@@ -1376,6 +1391,10 @@ void AwayService::clearHistoryForPeer(const QString &peerDeviceId)
         }
         if (m_store.removeSessionsForPeer(target) > 0)
             changed = true;
+        for (int i = m_pendingFileSends.size() - 1; i >= 0; --i) {
+            if (m_pendingFileSends.at(i).peerDeviceId == target)
+                m_pendingFileSends.removeAt(i);
+        }
         if (changed) {
             m_store.save();
             m_unread = chatUnreadCount(m_store);
@@ -1498,6 +1517,334 @@ void AwayService::retryMessage(const QString &sessionId, const QString &messageI
     enqueueSend(sessionId, messageId);
 }
 
+QString AwayService::beginFileSend(const QString &peerDeviceId, const QString &sessionId,
+                                   const QStringList &paths)
+{
+    const QString targetPeer = peerDeviceId.trimmed();
+    if (targetPeer.isEmpty() || paths.isEmpty())
+        return QString();
+    if (IntendProtocol::isPhonePeerId(targetPeer)) {
+        m_error = QStringLiteral("手机会话暂不支持发送文件");
+        emit stateChanged();
+        return QString();
+    }
+
+    QVector<AwayProtocol::AwayTransfer> transfers;
+    QStringList absolutePaths;
+    for (const QString &path : paths) {
+        const QFileInfo info(path);
+        if (!info.exists() || !info.isFile()) {
+            m_error = QStringLiteral("文件不存在：%1").arg(path);
+            emit stateChanged();
+            return QString();
+        }
+        AwayProtocol::AwayTransfer transfer;
+        transfer.direction = QStringLiteral("out");
+        transfer.name = info.fileName();
+        transfer.size = quint64(info.size());
+        transfer.path = QDir::toNativeSeparators(info.absoluteFilePath());
+        transfer.status = QStringLiteral("sending");
+        transfers.push_back(transfer);
+        absolutePaths.push_back(info.absoluteFilePath());
+    }
+
+    QString peerName;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        m_nearbyStore.load(nullptr);
+        bool trusted = false;
+        for (const NearbyPeer &peer : m_nearbyStore.trustedPeers()) {
+            if (peer.deviceId == targetPeer) {
+                trusted = true;
+                peerName = peer.name;
+                break;
+            }
+        }
+        if (!trusted) {
+            m_error = QStringLiteral("目标设备不在信任列表中，无法发送文件");
+            emit stateChanged();
+            return QString();
+        }
+    }
+
+    const QString now = isoNowUtc();
+    const QString messageId = AwayProtocol::generateId();
+    QString resolvedSessionId = sessionId.trimmed();
+    if (!AwayProtocol::isValidId(resolvedSessionId))
+        resolvedSessionId = AwayProtocol::generateId();
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(resolvedSessionId);
+        if (!session) {
+            AwayChatSession created;
+            created.id = resolvedSessionId;
+            created.peerDeviceId = targetPeer;
+            created.peerName = peerName;
+            created.createdAt = now;
+            created.updatedAt = now;
+            m_store.upsertSession(created);
+            session = m_store.findSessionMutable(resolvedSessionId);
+        }
+        if (session) {
+            if (session->peerName.isEmpty())
+                session->peerName = peerName;
+            AwayChatMessage message;
+            message.id = messageId;
+            message.sender = QStringLiteral("me");
+            message.via = QStringLiteral("human");
+            message.text = QString();
+            message.at = now;
+            message.status = QStringLiteral("sending");
+            message.unread = false;
+            message.transfers = transfers;
+            session->messages.push_back(message);
+            session->updatedAt = now;
+        }
+        m_store.save();
+        m_unread = chatUnreadCount(m_store);
+        m_pendingFileSends.append(PendingFileSend{resolvedSessionId, messageId, targetPeer});
+    }
+    m_error.clear();
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    emit fileSendRequested(resolvedSessionId, messageId, targetPeer, peerName, absolutePaths);
+    return resolvedSessionId;
+}
+
+void AwayService::retryFileSend(const QString &sessionId, const QString &messageId)
+{
+    if (sessionId.isEmpty() || messageId.isEmpty())
+        return;
+    QString peerId;
+    QString peerName;
+    QStringList paths;
+    bool queued = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(sessionId);
+        AwayChatMessage *message = findMutableMessage(session, messageId);
+        if (!session || !message || message->sender != QLatin1String("me"))
+            return;
+        if (message->status == QLatin1String("sending"))
+            return;
+        for (AwayProtocol::AwayTransfer &transfer : message->transfers) {
+            if (transfer.status == QLatin1String("done"))
+                continue;
+            const QFileInfo info(transfer.path);
+            if (!info.exists() || !info.isFile()) {
+                m_error = QStringLiteral("原文件已不存在：%1").arg(transfer.path);
+                emit stateChanged();
+                return;
+            }
+            transfer.status = QStringLiteral("sending");
+            transfer.extra.remove(QStringLiteral("error"));
+            paths.push_back(info.absoluteFilePath());
+        }
+        if (paths.isEmpty())
+            return;
+        message->status = QStringLiteral("sending");
+        session->updatedAt = isoNowUtc();
+        peerId = session->peerDeviceId;
+        peerName = session->peerName;
+        m_store.save();
+        m_pendingFileSends.append(PendingFileSend{sessionId, messageId, peerId});
+        queued = true;
+    }
+    if (!queued)
+        return;
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    emit fileSendRequested(sessionId, messageId, peerId, peerName, paths);
+}
+
+void AwayService::finishFileSend(const QString &peerDeviceId, const QVariantList &results,
+                                 const QString &errorText)
+{
+    PendingFileSend pending;
+    bool found = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        for (int i = 0; i < m_pendingFileSends.size(); ++i) {
+            if (m_pendingFileSends.at(i).peerDeviceId == peerDeviceId) {
+                pending = m_pendingFileSends.takeAt(i);
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
+        return;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(pending.sessionId);
+        AwayChatMessage *message = findMutableMessage(session, pending.messageId);
+        if (!session || !message)
+            return;
+        bool anyError = false;
+        bool anyPending = false;
+        for (const QVariant &value : results) {
+            const QVariantMap result = value.toMap();
+            const QString name = result.value(QStringLiteral("name")).toString();
+            const bool ok = result.value(QStringLiteral("ok")).toBool();
+            for (AwayProtocol::AwayTransfer &transfer : message->transfers) {
+                if (transfer.direction != QLatin1String("out") || transfer.name != name)
+                    continue;
+                if (transfer.status == QLatin1String("done"))
+                    continue;
+                transfer.status = ok ? QStringLiteral("done") : QStringLiteral("error");
+                const QString sha = result.value(QStringLiteral("sha256")).toString();
+                if (!sha.isEmpty())
+                    transfer.sha256 = sha;
+                if (!ok) {
+                    const QString err = result.value(QStringLiteral("error")).toString();
+                    transfer.extra.insert(QStringLiteral("error"),
+                                          err.isEmpty() ? QStringLiteral("发送失败") : err);
+                }
+                break;
+            }
+        }
+        if (!errorText.isEmpty()) {
+            for (AwayProtocol::AwayTransfer &transfer : message->transfers) {
+                if (transfer.direction != QLatin1String("out"))
+                    continue;
+                if (transfer.status != QLatin1String("done")) {
+                    transfer.status = QStringLiteral("error");
+                    if (!transfer.extra.contains(QStringLiteral("error")))
+                        transfer.extra.insert(QStringLiteral("error"), errorText);
+                }
+            }
+        }
+        for (AwayProtocol::AwayTransfer &transfer : message->transfers) {
+            if (transfer.status == QLatin1String("done"))
+                continue;
+            if (transfer.status == QLatin1String("error")) {
+                anyError = true;
+            } else if (transfer.status == QLatin1String("sending")) {
+                // No result mentioned this file: treat as failed so it never
+                // stays stuck in "sending" after the session finished.
+                transfer.extra.insert(QStringLiteral("error"),
+                                      errorText.isEmpty() ? QStringLiteral("未完成") : errorText);
+                transfer.status = QStringLiteral("error");
+                anyError = true;
+            } else {
+                anyPending = true;
+            }
+        }
+        message->status = anyError ? QStringLiteral("failed")
+                                   : (anyPending ? QStringLiteral("sending")
+                                                 : QStringLiteral("delivered"));
+        session->updatedAt = isoNowUtc();
+        m_store.save();
+        m_unread = chatUnreadCount(m_store);
+    }
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+}
+
+void AwayService::failFileSend(const QString &peerDeviceId, const QString &errorText)
+{
+    finishFileSend(peerDeviceId, QVariantList(), errorText);
+}
+
+void AwayService::recordIncomingFiles(const QString &peerDeviceId, const QString &peerName,
+                                      const QVariantList &results)
+{
+    if (results.isEmpty())
+        return;
+    QVector<AwayProtocol::AwayTransfer> transfers;
+    QStringList names;
+    for (const QVariant &value : results) {
+        const QVariantMap result = value.toMap();
+        AwayProtocol::AwayTransfer transfer;
+        transfer.direction = QStringLiteral("in");
+        transfer.name = result.value(QStringLiteral("name")).toString();
+        transfer.size = quint64(result.value(QStringLiteral("size")).toDouble());
+        transfer.sha256 = result.value(QStringLiteral("sha256")).toString();
+        transfer.path = QDir::toNativeSeparators(result.value(QStringLiteral("path")).toString());
+        transfer.status = result.value(QStringLiteral("ok")).toBool() ? QStringLiteral("done")
+                                                                      : QStringLiteral("error");
+        if (transfer.status == QLatin1String("error")) {
+            QString err = result.value(QStringLiteral("error")).toString();
+            if (err.isEmpty())
+                err = QStringLiteral("接收失败");
+            transfer.extra.insert(QStringLiteral("error"), err);
+        }
+        if (!transfer.name.isEmpty())
+            names.push_back(transfer.name);
+        transfers.push_back(transfer);
+    }
+    if (transfers.isEmpty())
+        return;
+    const QString now = isoNowUtc();
+    const QString messageId = AwayProtocol::generateId();
+    QString sessionId;
+    QString resolvedPeerName = peerName;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        QString targetId;
+        QString latestUpdated;
+        for (const AwayChatSession &session : m_store.sessions()) {
+            if (session.peerDeviceId != peerDeviceId)
+                continue;
+            if (targetId.isEmpty() || session.updatedAt > latestUpdated) {
+                targetId = session.id;
+                latestUpdated = session.updatedAt;
+            }
+        }
+        AwayChatSession *target = targetId.isEmpty() ? nullptr
+                                                     : m_store.findSessionMutable(targetId);
+        if (!target) {
+            AwayChatSession created;
+            created.id = AwayProtocol::generateId();
+            created.peerDeviceId = peerDeviceId;
+            created.peerName = resolvedPeerName;
+            created.createdAt = now;
+            created.updatedAt = now;
+            m_store.upsertSession(created);
+            target = m_store.findSessionMutable(created.id);
+        }
+        if (!target)
+            return;
+        sessionId = target->id;
+        if (resolvedPeerName.isEmpty())
+            resolvedPeerName = target->peerName;
+        if (target->peerName.isEmpty())
+            target->peerName = resolvedPeerName;
+        AwayChatMessage message;
+        message.id = messageId;
+        message.sender = QStringLiteral("peer");
+        message.via = QStringLiteral("human");
+        message.text = QString();
+        message.at = now;
+        message.status = QStringLiteral("delivered");
+        message.unread = true;
+        message.transfers = transfers;
+        target->messages.push_back(message);
+        target->updatedAt = now;
+        m_store.save();
+        m_unread = chatUnreadCount(m_store);
+    }
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    QString preview = QStringLiteral("发来文件：%1").arg(names.first());
+    if (names.size() > 1)
+        preview += QStringLiteral(" 等 %1 个文件").arg(names.size());
+    emit peerMessageReceived(sessionId, messageId, peerDeviceId, resolvedPeerName, preview,
+                             QStringLiteral("file"));
+}
+
 void AwayService::markSessionRead(const QString &sessionId)
 {
     if (sessionId.isEmpty())
@@ -1561,6 +1908,10 @@ void AwayService::clearSessionsForPeer(const QString &peerDeviceId)
         if (m_store.removeSessionsForPeer(target) > 0) {
             changed = true;
         }
+        for (int i = m_pendingFileSends.size() - 1; i >= 0; --i) {
+            if (m_pendingFileSends.at(i).peerDeviceId == target)
+                m_pendingFileSends.removeAt(i);
+        }
         // Legacy request/result records for the same device are cleared too.
         QVector<QString> removedIds;
         for (const AwayExchange &exchange : m_store.exchanges()) {
@@ -1582,6 +1933,83 @@ void AwayService::clearSessionsForPeer(const QString &peerDeviceId)
     emit sessionsChanged();
     emit exchangesChanged();
     emit stateChanged();
+}
+
+bool AwayService::setSessionFavorite(const QString &sessionId, bool favorite)
+{
+    if (sessionId.isEmpty())
+        return false;
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(sessionId);
+        if (!session)
+            return false;
+        if (session->favorite != favorite) {
+            session->favorite = favorite;
+            changed = m_store.save();
+        }
+    }
+    if (changed) {
+        emit sessionsChanged();
+        emit exchangesChanged();
+        emit stateChanged();
+    }
+    return changed;
+}
+
+bool AwayService::renameSession(const QString &sessionId, const QString &title)
+{
+    if (sessionId.isEmpty())
+        return false;
+    const QString normalized = title.trimmed().left(64);
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        AwayChatSession *session = m_store.findSessionMutable(sessionId);
+        if (!session)
+            return false;
+        if (session->title != normalized) {
+            session->title = normalized;
+            changed = m_store.save();
+        }
+    }
+    if (changed) {
+        emit sessionsChanged();
+        emit exchangesChanged();
+        emit stateChanged();
+    }
+    return changed;
+}
+
+bool AwayService::deleteSession(const QString &sessionId)
+{
+    if (sessionId.isEmpty())
+        return false;
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        QString warning;
+        m_store.load(&warning);
+        if (m_store.removeSession(sessionId)) {
+            for (int i = m_pendingFileSends.size() - 1; i >= 0; --i) {
+                if (m_pendingFileSends.at(i).sessionId == sessionId)
+                    m_pendingFileSends.removeAt(i);
+            }
+            changed = m_store.save();
+            m_unread = chatUnreadCount(m_store);
+        }
+    }
+    if (!changed)
+        return false;
+    emit sessionsChanged();
+    emit exchangesChanged();
+    emit stateChanged();
+    return true;
 }
 
 void AwayService::markExchangeRead(const QString &exchangeId)
@@ -3959,6 +4387,8 @@ QJsonObject AwayService::intendSessionsJson()
         item.insert(QStringLiteral("id"), session.id);
         item.insert(QStringLiteral("peerDeviceId"), session.peerDeviceId);
         item.insert(QStringLiteral("peerName"), session.peerName);
+        item.insert(QStringLiteral("favorite"), session.favorite);
+        item.insert(QStringLiteral("title"), session.title);
         item.insert(QStringLiteral("createdAt"), session.createdAt);
         item.insert(QStringLiteral("updatedAt"), session.updatedAt);
         item.insert(QStringLiteral("unreadCount"), unreadCount);
@@ -4219,40 +4649,104 @@ QJsonObject AwayService::intendRequestPoll(const QString &jobId, int sinceStatus
     return out;
 }
 
-void AwayService::intendAppendUploadLine(const QString &sessionId, const QString &name,
-                                         const QString &path, qint64 size)
+QJsonObject AwayService::intendSetSessionFavoriteJson(const QJsonObject &body)
 {
-    if (sessionId.isEmpty())
-        return;
-    bool saved = false;
+    auto fail = [](const QString &code, const QString &error) {
+        return QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("code"), code},
+                           {QStringLiteral("error"), error}};
+    };
+    const QString id = body.value(QStringLiteral("id")).toString().trimmed();
+    if (id.isEmpty())
+        return fail(QStringLiteral("invalid_session"), QStringLiteral("invalid session"));
+    const QJsonValue favoriteValue = body.value(QStringLiteral("favorite"));
+    if (!favoriteValue.isBool())
+        return fail(QStringLiteral("invalid_favorite"),
+                    QStringLiteral("favorite must be a boolean"));
+    const bool favorite = favoriteValue.toBool();
+    bool changed = false;
     {
         QMutexLocker lock(&awayFileMutex());
         AwayStore store(Settings::configDir());
         QString warning;
         store.load(&warning);
-        AwayChatSession *session = store.findSessionMutable(sessionId);
+        AwayChatSession *session = store.findSessionMutable(id);
         if (!session || !IntendProtocol::isPhonePeerId(session->peerDeviceId))
-            return;
-        const QString now = isoNowUtc();
-        AwayChatMessage message;
-        message.id = AwayProtocol::generateId();
-        message.sender = QStringLiteral("peer");
-        message.via = QStringLiteral("system");
-        message.text = QStringLiteral("手机上传：%1（%2）").arg(name).arg(size);
-        message.at = now;
-        message.status = QStringLiteral("delivered");
-        message.unread = false;
-        message.extra.insert(QStringLiteral("kind"), QStringLiteral("upload"));
-        message.extra.insert(QStringLiteral("path"), path);
-        message.extra.insert(QStringLiteral("name"), name);
-        message.extra.insert(QStringLiteral("size"), double(size));
-        message.extra.insert(QStringLiteral("channel"), QStringLiteral("http"));
-        session->messages.push_back(message);
-        session->updatedAt = now;
-        saved = store.save();
+            return fail(QStringLiteral("unknown_session"), QStringLiteral("unknown session"));
+        if (session->favorite != favorite) {
+            session->favorite = favorite;
+            changed = store.save();
+        }
     }
-    if (saved)
+    if (changed)
         emitChatUpdated();
+    return QJsonObject{{QStringLiteral("ok"), true},
+                       {QStringLiteral("id"), id},
+                       {QStringLiteral("favorite"), favorite}};
+}
+
+QJsonObject AwayService::intendSetSessionRenameJson(const QJsonObject &body)
+{
+    auto fail = [](const QString &code, const QString &error) {
+        return QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("code"), code},
+                           {QStringLiteral("error"), error}};
+    };
+    const QString id = body.value(QStringLiteral("id")).toString().trimmed();
+    if (id.isEmpty())
+        return fail(QStringLiteral("invalid_session"), QStringLiteral("invalid session"));
+    const QJsonValue titleValue = body.value(QStringLiteral("title"));
+    if (!titleValue.isString())
+        return fail(QStringLiteral("invalid_title"), QStringLiteral("title must be a string"));
+    const QString title = titleValue.toString().trimmed().left(64);
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(Settings::configDir());
+        QString warning;
+        store.load(&warning);
+        AwayChatSession *session = store.findSessionMutable(id);
+        if (!session || !IntendProtocol::isPhonePeerId(session->peerDeviceId))
+            return fail(QStringLiteral("unknown_session"), QStringLiteral("unknown session"));
+        if (session->title != title) {
+            session->title = title;
+            changed = store.save();
+        }
+    }
+    if (changed)
+        emitChatUpdated();
+    return QJsonObject{{QStringLiteral("ok"), true},
+                       {QStringLiteral("id"), id},
+                       {QStringLiteral("title"), title}};
+}
+
+QJsonObject AwayService::intendDeleteSessionJson(const QJsonObject &body)
+{
+    auto fail = [](const QString &code, const QString &error) {
+        return QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("code"), code},
+                           {QStringLiteral("error"), error}};
+    };
+    const QString id = body.value(QStringLiteral("id")).toString().trimmed();
+    if (id.isEmpty())
+        return fail(QStringLiteral("invalid_session"), QStringLiteral("invalid session"));
+    bool changed = false;
+    {
+        QMutexLocker lock(&awayFileMutex());
+        AwayStore store(Settings::configDir());
+        QString warning;
+        store.load(&warning);
+        const AwayChatSession *session = store.findSession(id);
+        if (!session || !IntendProtocol::isPhonePeerId(session->peerDeviceId))
+            return fail(QStringLiteral("unknown_session"), QStringLiteral("unknown session"));
+        changed = store.removeSession(id);
+        if (changed)
+            store.save();
+    }
+    if (!changed)
+        return fail(QStringLiteral("unknown_session"), QStringLiteral("unknown session"));
+    emitChatUpdated();
+    return QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("id"), id}};
 }
 
 void AwayService::intendRecordTicketDownload(const QString &sessionId, const QString &messageId,

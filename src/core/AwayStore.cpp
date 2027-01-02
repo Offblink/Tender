@@ -705,6 +705,8 @@ QJsonObject AwayStore::chatSessionToJson(const AwayChatSession &session)
     object.insert(QStringLiteral("peerName"), session.peerName);
     object.insert(QStringLiteral("createdAt"), session.createdAt);
     object.insert(QStringLiteral("updatedAt"), session.updatedAt);
+    object.insert(QStringLiteral("favorite"), session.favorite);
+    object.insert(QStringLiteral("title"), session.title);
     QJsonArray messages;
     for (const AwayChatMessage &message : session.messages)
         messages.append(chatMessageToJson(message));
@@ -720,10 +722,13 @@ AwayChatSession AwayStore::chatSessionFromJson(const QJsonObject &object)
     session.peerName = object.value(QStringLiteral("peerName")).toString();
     session.createdAt = object.value(QStringLiteral("createdAt")).toString();
     session.updatedAt = object.value(QStringLiteral("updatedAt")).toString();
+    session.favorite = object.value(QStringLiteral("favorite")).toBool();
+    session.title = object.value(QStringLiteral("title")).toString();
     session.extra = takeExtra(
         object, {QStringLiteral("id"), QStringLiteral("peerDeviceId"),
                  QStringLiteral("peerName"), QStringLiteral("createdAt"),
-                 QStringLiteral("updatedAt"), QStringLiteral("messages")});
+                 QStringLiteral("updatedAt"), QStringLiteral("favorite"),
+                 QStringLiteral("title"), QStringLiteral("messages")});
     for (const QJsonValue &value : object.value(QStringLiteral("messages")).toArray()) {
         if (!value.isObject())
             continue;

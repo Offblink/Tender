@@ -709,7 +709,7 @@ bool AwayAgent::isConfigured(const AwayAgentConfig &config, QString *error)
 QString AwayAgent::executorSystemPrompt()
 {
     return QStringLiteral(
-        "你是 Tender「离开一下」的文件操作执行者（executor）。\n"
+        "你是 Tender「附近」的文件操作执行者（executor）。\n"
         "你只能通过提供的文件工具完成已信任设备发来的请求；不要假装执行没有调用工具的操作，"
         "不要编造文件路径、内容或执行结果。\n"
         "你没有也不能获得 shell、命令执行、进程/服务/注册表、屏幕或键鼠控制能力，这些不在工具中。\n"
@@ -725,7 +725,7 @@ QString AwayAgent::executorSystemPrompt()
 QString AwayAgent::requesterSystemPrompt()
 {
     return QStringLiteral(
-        "你是 Tender「离开一下」的请求方助手（requester）。用户会给你一条自然语言消息和目标设备名。\n"
+        "你是 Tender「附近」的请求方助手（requester）。用户会给你一条自然语言消息和目标设备名。\n"
         "你的任务：把用户意图整理成适合远端文件 Agent 执行的请求文本，并调用 ask_peer 工具"
         "（peer 填目标设备，text 填清晰、具体的请求）。\n"
         "一次用户发言最多调用一次 ask_peer；调用后收到结果，用简洁中文向用户解释结果"

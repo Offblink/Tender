@@ -214,16 +214,13 @@ void NearbyTransferService::setDeviceName(const QString &name)
 
 bool NearbyTransferService::enabled() const
 {
-    return m_settings && m_settings->nearbyEnabled();
+    // 附近文件传输始终有效：没有总开关，只受锁定/传输中/热点占用限制。
+    return true;
 }
 
 void NearbyTransferService::setEnabled(bool value)
 {
-    if (!m_settings || m_settings->nearbyEnabled() == value)
-        return;
-    m_settings->setNearbyEnabled(value);
-    emit configChanged();
-    syncPresence();
+    Q_UNUSED(value);
 }
 
 bool NearbyTransferService::bleRendezvous() const
@@ -426,6 +423,7 @@ void NearbyTransferService::resetSessionUi()
     m_summary.clear();
     m_status.clear();
     m_peerName.clear();
+    m_peerId.clear();
     m_sasCode.clear();
     m_sasPending = false;
     m_offerPending = false;
@@ -522,9 +520,10 @@ void NearbyTransferService::postProgress(quint32 fileId, const QString &name, qu
 }
 
 void NearbyTransferService::postResults(const QVector<NearbyFileResult> &results, bool senderSide,
-                                        const QString &errorText)
+                                        const QString &errorText, const QString &peerId,
+                                        const QString &peerName)
 {
-    QMetaObject::invokeMethod(this, [this, results, senderSide, errorText]() {
+    QMetaObject::invokeMethod(this, [this, results, senderSide, errorText, peerId, peerName]() {
         QVariantList list = m_transfers;
         int okCount = 0;
         quint64 okBytes = 0;
@@ -598,8 +597,29 @@ void NearbyTransferService::postResults(const QVector<NearbyFileResult> &results
         } else if (!errorText.isEmpty()) {
             m_summary = errorText;
         }
+        QVariantList finished;
+        for (const NearbyFileResult &result : results) {
+            QVariantMap map;
+            map.insert(QStringLiteral("name"), result.name);
+            map.insert(QStringLiteral("size"), double(result.size));
+            map.insert(QStringLiteral("done"), result.ok ? double(result.size) : 0.0);
+            map.insert(QStringLiteral("ok"), result.ok);
+            map.insert(QStringLiteral("status"), result.ok ? QStringLiteral("done")
+                                                          : QStringLiteral("error"));
+            map.insert(QStringLiteral("path"), result.path);
+            map.insert(QStringLiteral("sha256"), result.sha256);
+            map.insert(QStringLiteral("error"), result.error.isEmpty() ? errorText : result.error);
+            finished.append(map);
+        }
+        const QString resolvedPeerId = peerId.isEmpty() ? m_peerId : peerId;
+        const QString resolvedPeerName = peerName.isEmpty() ? m_peerName : peerName;
+        if (!resolvedPeerId.isEmpty() && m_peerId.isEmpty())
+            m_peerId = resolvedPeerId;
         emit transfersChanged();
         emit stateChanged();
+        if (!finished.isEmpty() || !errorText.isEmpty())
+            emit transferFinished(senderSide, resolvedPeerId, resolvedPeerName, finished,
+                                  errorText);
     }, Qt::QueuedConnection);
 }
 
@@ -710,7 +730,7 @@ void NearbyTransferService::startReceive(const QString &directory)
     if (!m_settings)
         return;
     if (!m_settings->nearbyEnabled()) {
-        m_error = QStringLiteral("请先启用附近传输");
+        m_error = QStringLiteral("附近传输当前不可用");
         m_state = QStringLiteral("error");
         emit stateChanged();
         return;
@@ -721,7 +741,7 @@ void NearbyTransferService::startReceive(const QString &directory)
         return;
     }
     if (m_hotspotBusyChecker && m_hotspotBusyChecker()) {
-        m_error = QStringLiteral("离开一下正在使用移动热点，请先关闭离开一下或等待其结束后再接收");
+        m_error = QStringLiteral("信使正在使用移动热点，请稍后再接收");
         m_state = QStringLiteral("error");
         emit stateChanged();
         return;
@@ -777,7 +797,7 @@ void NearbyTransferService::startSend(const QStringList &files)
     if (!m_settings)
         return;
     if (!m_settings->nearbyEnabled()) {
-        m_error = QStringLiteral("请先启用附近传输");
+        m_error = QStringLiteral("附近传输当前不可用");
         m_state = QStringLiteral("error");
         emit stateChanged();
         return;
@@ -1173,6 +1193,8 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
     const int idleLimit = listenSeconds > 0 ? listenSeconds * 1000 : NearbyProtocol::kListenIdleTimeoutMs;
     bool cleanDone = false;
     QString lastError;
+    QString sessionPeerId;
+    QString sessionPeerName;
     while (!m_cancel.load() && idleTimer.elapsed() < idleLimit
            && (listenSeconds <= 0 || totalTimer.elapsed() < listenSeconds * 1000)) {
         if (!server.waitForNewConnection(250))
@@ -1190,7 +1212,10 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
         callbacks.onPeer = [&](const QString &deviceId, const QString &name,
                                const QByteArray &identityPub, bool trusted,
                                const QString &sas) -> bool {
-            QMetaObject::invokeMethod(this, [this, name]() {
+            sessionPeerId = deviceId;
+            sessionPeerName = name;
+            QMetaObject::invokeMethod(this, [this, deviceId, name]() {
+                m_peerId = deviceId;
                 m_peerName = name;
                 emit stateChanged();
             }, Qt::QueuedConnection);
@@ -1247,11 +1272,12 @@ void NearbyTransferService::receiveWorker(QString dir, const QString &localName,
         socket->close();
         if (ok) {
             cleanDone = true;
-            postResults(results, false, QString());
+            postResults(results, false, QString(), sessionPeerId, sessionPeerName);
             break;
         }
         lastError = sessionError;
-        postResults(QVector<NearbyFileResult>(), false, sessionError);
+        postResults(QVector<NearbyFileResult>(), false, sessionError, sessionPeerId,
+                    sessionPeerName);
         if (m_cancel.load())
             break;
         const bool stopNow = sessionError.contains(QStringLiteral("拒绝"))
@@ -1288,6 +1314,8 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
     const NearbyWifiSaved savedWifi = NearbyDiscovery::captureCurrentWifi();
     bool wifiSwitched = false;
     bool wifiRestored = true;
+    QString sessionPeerId = targetId;
+    QString sessionPeerName = m_sendTargetName;
     auto restoreWifi = [&]() {
         if (!wifiSwitched)
             return;
@@ -1517,7 +1545,13 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
     callbacks.onPeer = [&](const QString &deviceId, const QString &name,
                            const QByteArray &identityPub, bool trusted,
                            const QString &sas) -> bool {
-        QMetaObject::invokeMethod(this, [this, name]() {
+        if (!deviceId.isEmpty()) {
+            sessionPeerId = deviceId;
+            sessionPeerName = name;
+        }
+        QMetaObject::invokeMethod(this, [this, deviceId, name]() {
+            if (!deviceId.isEmpty())
+                m_peerId = deviceId;
             m_peerName = name;
             emit stateChanged();
         }, Qt::QueuedConnection);
@@ -1549,10 +1583,10 @@ void NearbyTransferService::sendWorker(QStringList files, bool bleEnabled, bool 
                                                &m_cancel);
     restoreWifi();
     if (ok) {
-        postResults(results, true, QString());
+        postResults(results, true, QString(), sessionPeerId, sessionPeerName);
         postState(QStringLiteral("done"), QStringLiteral("发送完成"));
     } else {
-        postResults(results, true, sendError);
+        postResults(results, true, sendError, sessionPeerId, sessionPeerName);
         if (m_cancel.load())
             postState(QStringLiteral("idle"), QStringLiteral("已停止"));
         else

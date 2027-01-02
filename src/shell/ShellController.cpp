@@ -285,6 +285,43 @@ ShellController::ShellController(Settings *settings, AppRegistry *registry, Wind
         if (m_away)
             m_away->refresh();
     });
+    // 「附近」聊天框的文件按钮：会话文件消息 -> 附近传输服务发送。
+    connect(m_away, &AwayService::fileSendRequested, this,
+            [this](const QString &, const QString &, const QString &peerDeviceId,
+                   const QString &peerName, const QStringList &files) {
+                if (!m_nearby || !m_away)
+                    return;
+                if (!m_nearby->enabled()) {
+                    m_away->failFileSend(peerDeviceId, QStringLiteral("请先开启附近传输"));
+                    return;
+                }
+                if (m_nearby->busy()) {
+                    m_away->failFileSend(peerDeviceId,
+                                         QStringLiteral("附近正在传输其他文件，请稍后重试"));
+                    return;
+                }
+                m_nearby->clearSendFiles();
+                m_nearby->setSendTarget(peerDeviceId, peerName);
+                for (const QString &path : files)
+                    m_nearby->addSendFile(path);
+                m_nearby->startSendQueue();
+                if (!m_nearby->busy()) {
+                    const QString err = m_nearby->error();
+                    m_away->failFileSend(peerDeviceId,
+                                         err.isEmpty() ? QStringLiteral("无法启动附近传输") : err);
+                }
+            });
+    // 附近传输完成 -> 回填会话里的文件卡片；接收完成 -> 记为对方发来的文件消息。
+    connect(m_nearby, &NearbyTransferService::transferFinished, this,
+            [this](bool senderSide, const QString &peerId, const QString &peerName,
+                   const QVariantList &results, const QString &errorText) {
+                if (!m_away)
+                    return;
+                if (senderSide)
+                    m_away->finishFileSend(peerId, results, errorText);
+                else
+                    m_away->recordIncomingFiles(peerId, peerName, results);
+            });
     connect(m_capture, &CaptureService::overlayShowRequested, this,
             &ShellController::showCaptureOverlays);
     connect(m_capture, &CaptureService::overlayHideRequested, this,

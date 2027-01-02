@@ -28,7 +28,7 @@ Column {
             role: "caption"
             width: parent.width
             wrapMode: Text.Wrap
-            text: "设备链路只走局域网 / 热点直连，不跨互联网。消息接收在 Tender 运行期间始终开启（仅限已信任设备），聊天不需要 API。下面的 API 只供「信使」使用：开启信使后，收到的消息由模型自动处理并回复，可读写、删除本机文件（默认写前备份、删除进回收站并记录审计）；模型请求会发往这里填写的 API 端点（可填本地端点完全离线）。开关、对话在开始页「离开一下」卡片和「离开一下」页面中。"
+            text: "「附近」= 聊天 + 文件传输 + 可选信使。设备链路只走局域网 / 热点直连，不跨互联网。消息接收在 Tender 运行期间始终开启（仅限已信任设备），聊天和文件传输不需要 API。下面的 API 只供「信使」使用：开启信使后，收到的消息由模型自动处理并回复，可读写、删除本机文件（默认写前备份、删除进回收站并记录审计）；模型请求会发往这里填写的 API 端点（可填本地端点完全离线）。开关、对话与文件卡片在开始页「附近」卡片和「附近」页面中。"
             color: Expressive.contentVariantLight
         }
 
@@ -157,7 +157,50 @@ Column {
     }
 
     SettingSection {
-        title: "传输与安全"
+        title: "附近传输与设备"
+
+        TenderText {
+            role: "caption"
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: "附近文件传输始终开启（无需开关）：靠近的设备会自动发现，聊天框「发送文件」直接发给对方，对方自动接收。"
+            color: Expressive.contentVariantLight
+        }
+
+        SettingRow {
+            objectName: "nearbyBle"
+            label: "蓝牙辅助发现（不可用时自动降级为 Wi-Fi 扫描）"
+            checked: Nearby.bleRendezvous
+            onToggled: (c) => Nearby.bleRendezvous = c
+        }
+
+        SettingRow {
+            objectName: "nearbyAutoAccept"
+            label: "已信任设备自动接受"
+            checked: Nearby.autoAcceptTrusted
+            onToggled: (c) => Nearby.autoAcceptTrusted = c
+        }
+
+        PathRow {
+            objectName: "nearbyReceiveDir"
+            label: "附近接收目录（附近设备发来的文件保存到此）"
+            value: Nearby.receiveDir
+            placeholder: "Downloads\\TenderNearby"
+            onBrowse: App.openPicker("pickFolder", "", Nearby.receiveDir, "nearby.dir")
+        }
+
+        SettingsLinkRow {
+            objectName: "awayPeers"
+            title: "已信任设备管理"
+            iconName: "\uE774"
+            subtitle: "已信任 " + (Away.trustedPeers || []).length
+                + " 台 · 去「附近」页配对 / 忘记设备"
+            onClicked: root.subpageRequested("away")
+        }
+    }
+
+    SettingSection {
+        title: "信使与安全"
 
         SettingRow {
             objectName: "awayBackup"
@@ -168,26 +211,17 @@ Column {
 
         SettingRow {
             objectName: "awayHotspot"
-            label: "移动热点兜底（双方不在同一局域网时由本机提供 Tender-XXXXXX 热点；开启 Away 期间保持，关闭后恢复原热点）"
+            label: "移动热点兜底（双方不在同一局域网时由本机提供 Tender-XXXXXX 热点；开启信使期间保持，关闭后恢复原热点）"
             checked: Away.hotspotFallback
             onToggled: (c) => Away.hotspotFallback = c
         }
 
         PathRow {
             objectName: "awayReceiveDir"
-            label: "接收目录（已信任设备发来的文件保存到此）"
+            label: "信使接收目录（信使自动收发与请求发来的文件保存到此）"
             value: Away.receiveDir
             placeholder: "Downloads\\TenderAway"
             onBrowse: App.openPicker("pickFolder", "", Away.receiveDir, "away.dir")
-        }
-
-        SettingsLinkRow {
-            objectName: "awayPeers"
-            title: "已信任设备管理"
-            iconName: "\uE774"
-            subtitle: "已信任 " + (Away.trustedPeers || []).length
-                + " 台 · 去「附近传输」页配对 / 忘记设备"
-            onClicked: root.subpageRequested("nearby")
         }
     }
 

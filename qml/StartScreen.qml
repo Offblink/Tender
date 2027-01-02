@@ -34,10 +34,19 @@ Window {
     }
 
     function awayStatusText() {
+        if (Nearby.busy)
+            return (Nearby.role === "send" ? "正在发送文件 · " : "正在接收文件 · ")
+                    + (Nearby.statusText.length > 0 ? Nearby.statusText : "传输中")
+        if (Nearby.error.length > 0 && !Nearby.busy && Nearby.role.length > 0)
+            return Nearby.error
         if (Away.error.length > 0 && !Away.busy)
             return Away.error
+        if (Nearby.presenceActive)
+            return (Away.trustedPeers || []).length > 0
+                    ? "附近 · 发现附近设备"
+                    : "附近 · 等待设备靠近"
         if ((Away.trustedPeers || []).length === 0)
-            return "需要先配对信任设备"
+            return "尚未配对设备 · 点击打开附近"
         if (Away.busy || Away.activePeer.length > 0)
             return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
         if (!Away.enabled)
@@ -62,11 +71,11 @@ Window {
             return
         }
         if ((Away.trustedPeers || []).length === 0) {
-            App.openPage("nearby")
+            App.openPage("away")
             return
         }
         awayEnableDialog.show("开启信使？",
-            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时在卡片或「离开一下」页面中关闭。",
+            "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时在卡片或「附近」页面中关闭。",
             "开启", "取消")
     }
 
@@ -1078,7 +1087,7 @@ Window {
 
                     readonly property var order: {
                         var raw = App.startCardOrder || []
-                        var defaults = ["clock", "weather", "state", "reminder", "lock", "usage", "nearby", "away", "help"]
+                        var defaults = ["clock", "weather", "state", "reminder", "lock", "usage", "away", "help"]
                         var out = []
                         for (var i = 0; i < raw.length; ++i) {
                             if (defaults.indexOf(raw[i]) >= 0 && out.indexOf(raw[i]) < 0)
@@ -1112,8 +1121,6 @@ Window {
                             return Expressive.grid.tileLarge
                         if (id === "reminder")
                             return Expressive.grid.tileWide
-                        if (id === "nearby")
-                            return nearbyCard.naturalWidth
                         if (id === "away")
                             return awayCard.naturalWidth
                         if (id === "weather")
@@ -1461,11 +1468,6 @@ Window {
                     }
                     StartUsageCard {
                         id: usageCard
-                        dragRoot: startCards
-                        host: win
-                    }
-                    StartNearbyCard {
-                        id: nearbyCard
                         dragRoot: startCards
                         host: win
                     }

@@ -1,5 +1,7 @@
 # Tender 附近传输（Nearby Transfer）规格
 
+> 2027-01-02：附近传输页面已并入「附近」（原离开一下）页面；会话聊天框右侧「发送文件」按钮调用本服务发送，收发结果以文件卡片写入会话消息（`AwayService::beginFileSend/finishFileSend/recordIncomingFiles`）。原独立 NearbyPage 已删除。
+
 - 日期：2026-12-21
 - 状态：待实现（探针已完成，双机事实见 §2）
 - 适用代码：`C:\Users\37549\Desktop\Vibe Coding\useful\Tender`

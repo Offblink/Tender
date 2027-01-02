@@ -125,12 +125,23 @@ public:
     Q_INVOKABLE QString sendMessage(const QString &peerDeviceId, const QString &sessionId,
                                     const QString &text);
     Q_INVOKABLE void markSessionRead(const QString &sessionId);
+    /// Session list actions (PC cards + phone HTTP bridge share these rules:
+    /// never touch updatedAt, title trimmed and capped at 64 chars).
+    Q_INVOKABLE bool setSessionFavorite(const QString &sessionId, bool favorite);
+    Q_INVOKABLE bool renameSession(const QString &sessionId, const QString &title);
+    Q_INVOKABLE bool deleteSession(const QString &sessionId);
     /// Ask AwayPage (currently loaded or loaded later) to open this session's
     /// chat detail view. Emits openRequestChanged; AwayPage clears it.
     Q_INVOKABLE void requestOpenSession(const QString &sessionId, const QString &peerDeviceId);
     Q_INVOKABLE void clearOpenRequest();
     Q_INVOKABLE void clearSessionsForPeer(const QString &peerDeviceId);
     Q_INVOKABLE void retryMessage(const QString &sessionId, const QString &messageId);
+    /// Records an outgoing file message in the session and asks the nearby
+    /// transfer service (via fileSendRequested) to deliver the files to the
+    /// trusted peer. Returns the session id, or empty on failure.
+    Q_INVOKABLE QString beginFileSend(const QString &peerDeviceId, const QString &sessionId,
+                                      const QStringList &paths);
+    Q_INVOKABLE void retryFileSend(const QString &sessionId, const QString &messageId);
     Q_INVOKABLE void sendRequest(const QString &peerIdOrName, const QString &text);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
@@ -166,13 +177,27 @@ public:
     QJsonObject intendStartRequest(const QString &peer, const QString &text);
     /// Poll a relay request started by intendStartRequest.
     QJsonObject intendRequestPoll(const QString &jobId, int sinceStatus);
-    /// Appends the "手机上传：..." system line to a phone session (no courier).
-    void intendAppendUploadLine(const QString &sessionId, const QString &name,
-                                const QString &path, qint64 size);
+    /// POST /session/favorite: {id, favorite} -> {ok, id, favorite}.
+    QJsonObject intendSetSessionFavoriteJson(const QJsonObject &body);
+    /// POST /session/rename: {id, title} -> {ok, id, title} (trimmed, max 64; empty clears).
+    QJsonObject intendSetSessionRenameJson(const QJsonObject &body);
+    /// POST /session/delete: {id} -> {ok, id}; deletes the session and its messages.
+    QJsonObject intendDeleteSessionJson(const QJsonObject &body);
     /// Records a completed ticket download into its source message transfers (once).
     void intendRecordTicketDownload(const QString &sessionId, const QString &messageId,
                                     const QString &name, qint64 size, const QString &sha256,
                                     const QString &path);
+
+    /// Called by ShellController when a nearby send session finishes: updates
+    /// the pending outgoing file message for `peerDeviceId` with the results.
+    void finishFileSend(const QString &peerDeviceId, const QVariantList &results,
+                        const QString &errorText = QString());
+    /// Marks the pending outgoing file message failed (e.g. nearby disabled).
+    void failFileSend(const QString &peerDeviceId, const QString &errorText);
+    /// Called when a nearby receive session finishes: records the incoming
+    /// files as a message in the peer's latest session (or a new session).
+    void recordIncomingFiles(const QString &peerDeviceId, const QString &peerName,
+                             const QVariantList &results);
 
     static QString defaultReceiveDir();
     static QJsonObject probeJson(Settings &settings);
@@ -208,6 +233,10 @@ signals:
     void peerMessageReceived(const QString &sessionId, const QString &messageId,
                              const QString &peerDeviceId, const QString &peerName,
                              const QString &text, const QString &via);
+    /// Asks ShellController to hand the files to NearbyTransferService.
+    void fileSendRequested(const QString &sessionId, const QString &messageId,
+                           const QString &peerDeviceId, const QString &peerName,
+                           const QStringList &files);
 
 private:
     struct CourierTask {
@@ -216,6 +245,12 @@ private:
         QString peerDeviceId;
         QString peerName;
         QString text;
+    };
+
+    struct PendingFileSend {
+        QString sessionId;
+        QString messageId;
+        QString peerDeviceId;
     };
 
     void persistEnabled(bool value);
@@ -278,6 +313,7 @@ private:
     QString m_hotspotSsid;
     QVariantMap m_openRequest;
     int m_openRequestSerial = 0;
+    QVector<PendingFileSend> m_pendingFileSends;
     int m_unread = 0;
     QSet<QString> m_unreadExchangeIds;
     bool m_listening = false;

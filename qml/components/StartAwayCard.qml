@@ -13,6 +13,10 @@ Rectangle {
         for (var i = 0; i < list.length; ++i)
             sorted.push(list[i])
         sorted.sort(function(a, b) {
+            var fa = a.favorite ? 1 : 0
+            var fb = b.favorite ? 1 : 0
+            if (fa !== fb)
+                return fb - fa
             var ta = String(a.updatedAt || a.createdAt || "")
             var tb = String(b.updatedAt || b.createdAt || "")
             if (ta < tb)
@@ -114,7 +118,7 @@ Rectangle {
                 var origin = awayCard.mapToItem(host.contentItem, 0, 0)
                 App.openPageFromCover("away", host.x + origin.x, host.y + origin.y,
                                       awayCard.width, awayCard.height,
-                                      awayCard.radius, awayCard.color, "离开一下")
+                                      awayCard.radius, awayCard.color, "附近")
             }
             dragged = false
         }
@@ -135,7 +139,7 @@ Rectangle {
             id: awayTitle
             width: parent.width - 60
             elide: Text.ElideRight
-            text: "离开一下"
+            text: "附近"
             color: Expressive.content
         }
 
@@ -261,8 +265,10 @@ Rectangle {
                         anchors.top: parent.top
                         anchors.topMargin: 3
                         elide: Text.ElideRight
-                        text: modelData.peerName && modelData.peerName.length > 0
-                              ? modelData.peerName : modelData.peerDeviceId
+                        text: modelData.title && modelData.title.length > 0
+                              ? modelData.title
+                              : (modelData.peerName && modelData.peerName.length > 0
+                                 ? modelData.peerName : modelData.peerDeviceId)
                         color: Expressive.withAlpha(Expressive.content, 0.75)
                     }
 

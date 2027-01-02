@@ -313,7 +313,6 @@ set(QML_FILES
     qml/components/StartStateCard.qml
     qml/components/StartLockCard.qml
     qml/components/StartUsageCard.qml
-    qml/components/StartNearbyCard.qml
     qml/components/StartAwayCard.qml
     qml/components/StartHelpCard.qml
     qml/components/FileTitleBar.qml
@@ -343,7 +342,6 @@ set(QML_FILES
     qml/pages/TaskManagerPage.qml
     qml/pages/StateStatsPage.qml
     qml/pages/HelpPage.qml
-    qml/pages/NearbyPage.qml
     qml/pages/AwayPage.qml
     qml/pages/FeelPage.qml
     qml/components/TenderText.qml

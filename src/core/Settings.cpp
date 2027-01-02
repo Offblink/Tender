@@ -27,7 +27,7 @@ QStringList normalizeStartCardOrder(const QStringList &input)
         QStringLiteral("clock"), QStringLiteral("weather"),
         QStringLiteral("state"), QStringLiteral("reminder"),
         QStringLiteral("lock"), QStringLiteral("usage"),
-        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("help")
+        QStringLiteral("away"), QStringLiteral("help")
     };
     QStringList out;
     for (const QString &id : input) {
@@ -46,9 +46,8 @@ QStringList defaultStartCardLayout()
     return {
         QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
         QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
-        QStringLiteral("help:1119:0"), QStringLiteral("nearby:0:264"),
-        QStringLiteral("away:264:264"), QStringLiteral("usage:548:264"),
-        QStringLiteral("lock:827:264")
+        QStringLiteral("help:1119:0"), QStringLiteral("away:0:264"),
+        QStringLiteral("usage:264:264"), QStringLiteral("lock:548:264")
     };
 }
 
@@ -74,7 +73,7 @@ QStringList normalizeStartCardLayout(const QStringList &input)
 {
     static const QStringList allowed = {
         QStringLiteral("clock"), QStringLiteral("reminder"),
-        QStringLiteral("nearby"), QStringLiteral("away"), QStringLiteral("weather"),
+        QStringLiteral("away"), QStringLiteral("weather"),
         QStringLiteral("state"), QStringLiteral("lock"), QStringLiteral("usage"),
         QStringLiteral("help")
     };
@@ -1467,14 +1466,16 @@ void Settings::setCaptureTopBarPos(const QPoint &pos)
 
 bool Settings::nearbyEnabled() const
 {
-    return m_settings.value(QStringLiteral("nearby.enabled"), false).toBool();
+    // 附近文件传输始终有效（不再有总开关）；保留键只为兼容旧配置与探针。
+    return true;
 }
 
 void Settings::setNearbyEnabled(bool value)
 {
-    if (nearbyEnabled() == value)
+    Q_UNUSED(value);
+    if (m_settings.value(QStringLiteral("nearby.enabled"), true).toBool())
         return;
-    m_settings.setValue(QStringLiteral("nearby.enabled"), value);
+    m_settings.setValue(QStringLiteral("nearby.enabled"), true);
     m_settings.sync();
     emit nearbyChanged();
 }

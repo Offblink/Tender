@@ -33,9 +33,8 @@ Window {
             return "pages/UsagePage.qml"
         if (name === "help")
             return "pages/HelpPage.qml"
-        if (name === "nearby")
-            return "pages/NearbyPage.qml"
-        if (name === "away")
+        // 「附近」：原附近传输页面已并入附近（原离开一下）页面；旧入口仍指向同一页。
+        if (name === "nearby" || name === "away")
             return "pages/AwayPage.qml"
         return ""
     }
@@ -453,7 +452,7 @@ Window {
         // FeelPage owns Esc (fullscreen / drawer / rebindable action).
         // AwayPage owns Esc too (walk back through its sub-pages first).
         enabled: win.visible && App.page !== "" && App.page !== "feel"
-                 && App.page !== "away" && !win.animating
+                 && App.page !== "away" && App.page !== "nearby" && !win.animating
         onActivated: App.pageBack()
     }
 

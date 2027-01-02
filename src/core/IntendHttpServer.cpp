@@ -26,6 +26,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTcpSocket>
 #include <QUrl>
 
@@ -595,6 +596,50 @@ struct IntendHttpServer::Impl {
             sendJson(sock, 200, result);
             return;
         }
+        if (path == QLatin1String("/session/favorite")
+            || path == QLatin1String("/session/rename")
+            || path == QLatin1String("/session/delete")) {
+            if (method != QLatin1String("POST")) {
+                methodNotAllowed();
+                return;
+            }
+            if (!requireAway())
+                return;
+            QJsonParseError parseError{};
+            const QJsonDocument doc = QJsonDocument::fromJson(req.body, &parseError);
+            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+                sendErrorJson(sock, 400, QStringLiteral("invalid_session"),
+                              QStringLiteral("invalid json body"));
+                return;
+            }
+            const QJsonObject body = doc.object();
+            QJsonObject result;
+            QString auditOp;
+            if (path == QLatin1String("/session/favorite")) {
+                auditOp = QStringLiteral("session_favorite");
+                result = away->intendSetSessionFavoriteJson(body);
+            } else if (path == QLatin1String("/session/rename")) {
+                auditOp = QStringLiteral("session_rename");
+                result = away->intendSetSessionRenameJson(body);
+            } else {
+                auditOp = QStringLiteral("session_delete");
+                result = away->intendDeleteSessionJson(body);
+            }
+            const bool ok = result.value(QStringLiteral("ok")).toBool();
+            store.appendAudit(auditOp, ok ? QStringLiteral("ok") : QStringLiteral("error"),
+                              result.value(QStringLiteral("id")).toString(), QString(), -1,
+                              QString(), result.value(QStringLiteral("error")).toString());
+            if (!ok) {
+                const int status = result.value(QStringLiteral("code")).toString()
+                                           == QLatin1String("unknown_session")
+                                       ? 404
+                                       : 400;
+                sendJson(sock, status, result);
+                return;
+            }
+            sendJson(sock, 200, result);
+            return;
+        }
         if (path == QLatin1String("/messages")) {
             if (method != QLatin1String("POST")) {
                 methodNotAllowed();
@@ -650,6 +695,10 @@ struct IntendHttpServer::Impl {
         }
         if (path == QLatin1String("/upload")) {
             handleUpload(sock, req);
+            return;
+        }
+        if (path == QLatin1String("/fs")) {
+            handleFs(sock, req);
             return;
         }
         if (path == QLatin1String("/download")) {
@@ -949,11 +998,139 @@ struct IntendHttpServer::Impl {
                 out.insert(QStringLiteral("first"), true);
             store.appendAudit(QStringLiteral("upload"), QStringLiteral("ok"), result.landedName,
                               result.landedPath, result.landedSize);
-            if (away && !result.landedSessionId.isEmpty()) {
-                away->intendAppendUploadLine(result.landedSessionId, result.landedName,
-                                             result.landedPath, result.landedSize);
-            }
         }
+        sendJson(sock, 200, out);
+    }
+
+    /// Normalizes a Windows directory path for GET /fs. Returns an empty
+    /// string when it is not an absolute drive path (e.g. "relative", "C:x").
+    static QString normalizeFsDirPath(const QString &raw)
+    {
+        QString path = raw.trimmed();
+        if (path.isEmpty())
+            return {};
+        path.replace(QLatin1Char('/'), QLatin1Char('\\'));
+        if (path.size() < 2 || !path.at(0).isLetter() || path.at(1) != QLatin1Char(':'))
+            return {};
+        for (const QChar ch : path) {
+            if (ch.unicode() < 0x20)
+                return {};
+        }
+        if (path.size() == 2)
+            path += QLatin1Char('\\');
+        if (path.at(2) != QLatin1Char('\\'))
+            return {};
+        while (path.size() > 3 && path.endsWith(QLatin1Char('\\')))
+            path.chop(1);
+        return path;
+    }
+
+    /// GET /fs[?path=] — single-level directory listing (read-only, ACLs).
+    /// Empty path lists drive roots; entries are dirs first then files,
+    /// each group sorted case-insensitively, capped at 500 entries.
+    void handleFs(QTcpSocket &sock, const Request &req)
+    {
+        if (req.method != QLatin1String("GET")) {
+            sendErrorJson(sock, 405, QStringLiteral("method_not_allowed"),
+                          QStringLiteral("method not allowed"));
+            return;
+        }
+        QString raw = req.query.value(QStringLiteral("path"));
+        if (raw.trimmed() == QLatin1String("@desktop")) {
+            // Phone alias: the default "browse the PC" root is the Windows
+            // Desktop known folder (falls back to %USERPROFILE%\Desktop).
+            QString desktop =
+                QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+            if (desktop.trimmed().isEmpty())
+                desktop = QDir::home().filePath(QStringLiteral("Desktop"));
+            if (desktop.trimmed().isEmpty()) {
+                store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("400"), QString(),
+                                  QStringLiteral("@desktop"), -1, QString(),
+                                  QStringLiteral("invalid_path"));
+                sendErrorJson(sock, 400, QStringLiteral("invalid_path"),
+                              QStringLiteral("invalid path"));
+                return;
+            }
+            raw = desktop;
+        }
+        if (raw.trimmed().isEmpty()) {
+            QJsonArray entries;
+            for (const QFileInfo &drive : QDir::drives()) {
+                QString p = QDir::toNativeSeparators(drive.absoluteFilePath());
+                if (p.size() == 2 && p.at(1) == QLatin1Char(':'))
+                    p += QLatin1Char('\\');
+                entries.append(QJsonObject{{QStringLiteral("name"), p},
+                                           {QStringLiteral("path"), p},
+                                           {QStringLiteral("dir"), true}});
+            }
+            QJsonObject out;
+            out.insert(QStringLiteral("ok"), true);
+            out.insert(QStringLiteral("path"), QString());
+            out.insert(QStringLiteral("entries"), entries);
+            out.insert(QStringLiteral("truncated"), false);
+            store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("ok"));
+            sendJson(sock, 200, out);
+            return;
+        }
+        const QString path = normalizeFsDirPath(raw);
+        if (path.isEmpty()) {
+            store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("400"), QString(),
+                              raw.left(260), -1, QString(), QStringLiteral("invalid_path"));
+            sendErrorJson(sock, 400, QStringLiteral("invalid_path"),
+                          QStringLiteral("invalid path"));
+            return;
+        }
+        const QFileInfo info(path);
+        if (!info.exists() || !info.isDir()) {
+            store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("404"), QString(),
+                              path, -1, QString(), QStringLiteral("not_found"));
+            sendErrorJson(sock, 404, QStringLiteral("not_found"),
+                          QStringLiteral("not found"));
+            return;
+        }
+        QDir dir(path);
+        QFileInfoList sorted = dir.entryInfoList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::NoSort);
+        if (sorted.isEmpty() && !info.isReadable()) {
+            store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("403"), QString(),
+                              path, -1, QString(), QStringLiteral("access_denied"));
+            sendErrorJson(sock, 403, QStringLiteral("access_denied"),
+                          QStringLiteral("access denied"));
+            return;
+        }
+        std::sort(sorted.begin(), sorted.end(), [](const QFileInfo &a, const QFileInfo &b) {
+            if (a.isDir() != b.isDir())
+                return a.isDir();
+            const int cmp = QString::compare(a.fileName(), b.fileName(), Qt::CaseInsensitive);
+            if (cmp != 0)
+                return cmp < 0;
+            return QString::compare(a.fileName(), b.fileName(), Qt::CaseSensitive) < 0;
+        });
+        constexpr int kMaxFsEntries = 500;
+        const bool truncated = sorted.size() > kMaxFsEntries;
+        const int count = truncated ? kMaxFsEntries : int(sorted.size());
+        QJsonArray entries;
+        for (int i = 0; i < count; ++i) {
+            const QFileInfo &fi = sorted.at(i);
+            QJsonObject item;
+            item.insert(QStringLiteral("name"), fi.fileName());
+            item.insert(QStringLiteral("path"),
+                        QDir::toNativeSeparators(fi.absoluteFilePath()));
+            item.insert(QStringLiteral("dir"), fi.isDir());
+            if (!fi.isDir()) {
+                item.insert(QStringLiteral("size"), double(fi.size()));
+                item.insert(QStringLiteral("mtimeMs"),
+                            double(fi.lastModified().toMSecsSinceEpoch()));
+            }
+            entries.append(item);
+        }
+        QJsonObject out;
+        out.insert(QStringLiteral("ok"), true);
+        out.insert(QStringLiteral("path"), path);
+        out.insert(QStringLiteral("entries"), entries);
+        out.insert(QStringLiteral("truncated"), truncated);
+        store.appendAudit(QStringLiteral("fs_list"), QStringLiteral("ok"), QString(),
+                          path, -1);
         sendJson(sock, 200, out);
     }
 

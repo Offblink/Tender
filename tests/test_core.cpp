@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QStandardPaths>
 
 #include "core/AppRegistry.h"
 #include "core/AttentionTracker.h"
@@ -391,6 +392,7 @@ private slots:
     void awaySessionExpectedPeerRateLimitAndReject();
     void awayChatLoopback();
     void awayChatStreamLoopback();
+    void awayFileTransferMessages();
     void awayToolsPathAndReadWrite();
     void awayToolsMoveCopyRenameDelete();
     void awayToolsSearchAndErrors();
@@ -409,6 +411,8 @@ private slots:
     void intendMessagesAndCourierParity();
     void intendEventsTape();
     void intendRequestsRelay();
+    void intendSessionManage();
+    void intendFsList();
     void markdownRendererBasics();
     void hotkeyWinComboConsumedByWheel();
     void feelServiceMediaKindsAndSort();
@@ -673,9 +677,8 @@ void TestCore::settingsDefaultsAndPersistence()
         QCOMPARE(s.startCardLayout(),
                  (QStringList{QStringLiteral("clock:0:0"), QStringLiteral("weather:264:0"),
                               QStringLiteral("reminder:590:0"), QStringLiteral("state:854:0"),
-                              QStringLiteral("help:1119:0"), QStringLiteral("nearby:0:264"),
-                              QStringLiteral("away:264:264"), QStringLiteral("usage:548:264"),
-                              QStringLiteral("lock:827:264")}));
+                              QStringLiteral("help:1119:0"), QStringLiteral("away:0:264"),
+                              QStringLiteral("usage:264:264"), QStringLiteral("lock:548:264")}));
         QCOMPARE(s.startAppOrder(), QStringList());
         QCOMPARE(s.startCardOrder(), (QStringList{QStringLiteral("clock"),
                                                   QStringLiteral("weather"),
@@ -683,7 +686,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
-                                                  QStringLiteral("nearby"),
                                                   QStringLiteral("away"),
                                                   QStringLiteral("help")}));
         QCOMPARE(s.trayOrder(), (QStringList{QStringLiteral("volume"),
@@ -751,7 +753,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                   QStringLiteral("reminder"),
                                                   QStringLiteral("lock"),
                                                   QStringLiteral("usage"),
-                                                  QStringLiteral("nearby"),
                                                   QStringLiteral("away"),
                                                   QStringLiteral("help")}));
     }
@@ -800,7 +801,6 @@ void TestCore::settingsDefaultsAndPersistence()
                                                    QStringLiteral("reminder"),
                                                    QStringLiteral("lock"),
                                                    QStringLiteral("usage"),
-                                                   QStringLiteral("nearby"),
                                                    QStringLiteral("away"),
                                                    QStringLiteral("help")}));
     }
@@ -16629,7 +16629,8 @@ void TestCore::intendUploadWindows()
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), payload);
     }
-    // Landing appends a system line to the named session; never triggers the courier.
+    // Landing with a legacy X-Session-Id lands in the inbox only: no upload
+    // system line is appended to the session (phone also filters old rows).
     {
         const QJsonObject post = intendSendJson(
             port, "POST", "/messages",
@@ -16643,19 +16644,15 @@ void TestCore::intendUploadWindows()
         IntendResp r = uploadWindow("u8", 0, 300, fname, payload, {}, sessionId.toLatin1());
         QCOMPARE(r.status, 200);
         QVERIFY(intendJson(r).value("done").toBool());
-        const QString landedPath = intendJson(r).value("path").toString();
+        QCOMPARE(QFileInfo(intendJson(r).value("path").toString()).fileName(),
+                 QStringLiteral("上传落行.txt"));
         const IntendResp sr = intendRequest(
             port, "GET", "/session?id=" + sessionId.toLatin1() + "&after=0");
         const QJsonArray messages = intendJson(sr).value("messages").toArray();
-        QCOMPARE(messages.size(), 2);
-        const QJsonObject sys = messages.at(1).toObject();
-        QCOMPARE(sys.value("via").toString(), QStringLiteral("system"));
-        QCOMPARE(sys.value("sender").toString(), QStringLiteral("peer"));
-        QVERIFY(sys.value("text").toString().contains("手机上传：上传落行.txt"));
-        QVERIFY(sys.value("text").toString().contains("300"));
-        QCOMPARE(sys.value("kind").toString(), QStringLiteral("upload"));
-        QCOMPARE(sys.value("path").toString(), landedPath);
-        QVERIFY(sys.value("tickets").isUndefined());
+        QCOMPARE(messages.size(), 1);
+        QCOMPARE(messages.at(0).toObject().value("text").toString(),
+                 QStringLiteral("准备上传"));
+        QCOMPARE(intendJson(sr).value("total").toInt(), 1);
     }
     // Sidecar resume across a server restart, then TTL sweep.
     {
@@ -17712,6 +17709,503 @@ void TestCore::intendRequestsRelay()
         }
         QVERIFY(count >= 3);
     }
+}
+
+void TestCore::intendSessionManage()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+    const quint16 port = fx.port;
+
+    // Seed two phone sessions (courier off -> no auto reply).
+    const QJsonObject first = intendSendJson(
+        port, "POST", "/messages",
+        QJsonObject{{QStringLiteral("text"), QStringLiteral("第一条")},
+                    {QStringLiteral("phoneName"), QStringLiteral("我的手机")}});
+    QVERIFY(first.value("ok").toBool());
+    const QString sid1 = first.value("sessionId").toString();
+    const QJsonObject second = intendSendJson(
+        port, "POST", "/messages",
+        QJsonObject{{QStringLiteral("text"), QStringLiteral("另一个会话")},
+                    {QStringLiteral("phoneName"), QStringLiteral("我的手机")}});
+    QVERIFY(second.value("ok").toBool());
+    const QString sid2 = second.value("sessionId").toString();
+    QVERIFY(!sid1.isEmpty());
+    QVERIFY(sid1 != sid2);
+    QTest::qWait(80); // let queued emitChatUpdated refresh Away.sessions
+
+    auto findSessionJson = [&](const QString &id) -> QJsonObject {
+        const IntendResp r = intendRequest(port, "GET", "/sessions");
+        for (const QJsonValue &v : intendJson(r).value("sessions").toArray()) {
+            if (v.toObject().value("id").toString() == id)
+                return v.toObject();
+        }
+        return {};
+    };
+    auto postJson = [&](const char *path, const QJsonObject &body) {
+        return intendRequest(port, "POST", path, {{"Content-Type", "application/json"}},
+                             QJsonDocument(body).toJson(QJsonDocument::Compact));
+    };
+
+    // /sessions exposes favorite/title defaults; QML map matches.
+    {
+        const QJsonObject s = findSessionJson(sid1);
+        QVERIFY(!s.isEmpty());
+        QCOMPARE(s.value("favorite").toBool(), false);
+        QCOMPARE(s.value("title").toString(), QString());
+        bool saw = false;
+        for (const QVariant &v : fx.away->sessions()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("id").toString() != sid1)
+                continue;
+            saw = true;
+            QCOMPARE(m.value("favorite").toBool(), false);
+            QCOMPARE(m.value("title").toString(), QString());
+        }
+        QVERIFY(saw);
+    }
+
+    const QString updatedBefore = findSessionJson(sid1).value("updatedAt").toString();
+
+    // favorite true/false, idempotent, never touches updatedAt.
+    {
+        const IntendResp r =
+            postJson("/session/favorite", QJsonObject{{"id", sid1}, {"favorite", true}});
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("id").toString(), sid1);
+        QCOMPARE(o.value("favorite").toBool(), true);
+        QCOMPARE(findSessionJson(sid1).value("favorite").toBool(), true);
+        QCOMPARE(findSessionJson(sid1).value("updatedAt").toString(), updatedBefore);
+
+        const IntendResp again =
+            postJson("/session/favorite", QJsonObject{{"id", sid1}, {"favorite", true}});
+        QCOMPARE(again.status, 200);
+        QCOMPARE(intendJson(again).value("favorite").toBool(), true);
+
+        const IntendResp off =
+            postJson("/session/favorite", QJsonObject{{"id", sid1}, {"favorite", false}});
+        QCOMPARE(off.status, 200);
+        QCOMPARE(intendJson(off).value("favorite").toBool(), false);
+        QCOMPARE(findSessionJson(sid1).value("favorite").toBool(), false);
+
+        const IntendResp badValue = postJson(
+            "/session/favorite",
+            QJsonObject{{"id", sid1}, {"favorite", QStringLiteral("yes")}});
+        QCOMPARE(badValue.status, 400);
+        QCOMPARE(intendJson(badValue).value("code").toString(),
+                 QStringLiteral("invalid_favorite"));
+        QCOMPARE(postJson("/session/favorite", QJsonObject{{"favorite", true}}).status, 400);
+        const IntendResp missingFavorite =
+            postJson("/session/favorite", QJsonObject{{"id", sid1}});
+        QCOMPARE(missingFavorite.status, 400);
+        QCOMPARE(intendJson(missingFavorite).value("code").toString(),
+                 QStringLiteral("invalid_favorite"));
+        const IntendResp unknown = postJson(
+            "/session/favorite",
+            QJsonObject{{"id", QStringLiteral("0000000000000000")}, {"favorite", true}});
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(intendJson(unknown).value("code").toString(),
+                 QStringLiteral("unknown_session"));
+        const IntendResp badJson = intendRequest(
+            port, "POST", "/session/favorite", {{"Content-Type", "application/json"}},
+            QByteArray("not-json"));
+        QCOMPARE(badJson.status, 400);
+        QCOMPARE(intendJson(badJson).value("code").toString(),
+                 QStringLiteral("invalid_session"));
+        QCOMPARE(intendRequest(port, "GET", "/session/favorite").status, 405);
+        QCOMPARE(intendRequest(port, "GET", "/session/rename").status, 405);
+        QCOMPARE(intendRequest(port, "GET", "/session/delete").status, 405);
+    }
+
+    // rename: trims, truncates at 64, empty clears, never touches updatedAt.
+    {
+        const IntendResp r = postJson(
+            "/session/rename",
+            QJsonObject{{"id", sid1}, {"title", QStringLiteral("  工作群  ")}});
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("id").toString(), sid1);
+        QCOMPARE(o.value("title").toString(), QStringLiteral("工作群"));
+        QCOMPARE(findSessionJson(sid1).value("title").toString(), QStringLiteral("工作群"));
+        QCOMPARE(findSessionJson(sid1).value("updatedAt").toString(), updatedBefore);
+
+        const QString longTitle = QStringLiteral("长").repeated(90);
+        const IntendResp trunc =
+            postJson("/session/rename", QJsonObject{{"id", sid1}, {"title", longTitle}});
+        QCOMPARE(trunc.status, 200);
+        QCOMPARE(intendJson(trunc).value("title").toString().size(), 64);
+        QCOMPARE(findSessionJson(sid1).value("title").toString().size(), 64);
+
+        const IntendResp cleared = postJson(
+            "/session/rename",
+            QJsonObject{{"id", sid1}, {"title", QStringLiteral("   ")}});
+        QCOMPARE(cleared.status, 200);
+        QCOMPARE(intendJson(cleared).value("title").toString(), QString());
+        QCOMPARE(findSessionJson(sid1).value("title").toString(), QString());
+
+        const IntendResp missingTitle =
+            postJson("/session/rename", QJsonObject{{"id", sid1}});
+        QCOMPARE(missingTitle.status, 400);
+        QCOMPARE(intendJson(missingTitle).value("code").toString(),
+                 QStringLiteral("invalid_title"));
+        const IntendResp unknown = postJson(
+            "/session/rename",
+            QJsonObject{{"id", QStringLiteral("0000000000000000")},
+                        {"title", QStringLiteral("x")}});
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(intendJson(unknown).value("code").toString(),
+                 QStringLiteral("unknown_session"));
+    }
+
+    // Persistence in away.json + PC-side invokables share the same fields.
+    {
+        QCOMPARE(postJson("/session/favorite", QJsonObject{{"id", sid2}, {"favorite", true}})
+                     .status,
+                 200);
+        QCOMPARE(postJson("/session/rename",
+                          QJsonObject{{"id", sid2}, {"title", QStringLiteral("待办")}})
+                     .status,
+                 200);
+        AwayStore store(fx.cfgDir);
+        QString warning;
+        store.load(&warning);
+        const AwayChatSession *persisted = store.findSession(sid2);
+        QVERIFY(persisted);
+        QCOMPARE(persisted->favorite, true);
+        QCOMPARE(persisted->title, QStringLiteral("待办"));
+
+        QVERIFY(fx.away->setSessionFavorite(sid1, true));
+        QVERIFY(fx.away->renameSession(sid1, QStringLiteral("  PC 改名  ")));
+        bool saw = false;
+        for (const QVariant &v : fx.away->sessions()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("id").toString() != sid1)
+                continue;
+            saw = true;
+            QCOMPARE(m.value("favorite").toBool(), true);
+            QCOMPARE(m.value("title").toString(), QStringLiteral("PC 改名"));
+        }
+        QVERIFY(saw);
+    }
+
+    // delete: gone from /sessions and /session; second delete -> 404.
+    {
+        const IntendResp del = postJson("/session/delete", QJsonObject{{"id", sid1}});
+        QCOMPARE(del.status, 200);
+        QVERIFY(intendJson(del).value("ok").toBool());
+        QCOMPARE(intendJson(del).value("id").toString(), sid1);
+        QVERIFY(findSessionJson(sid1).isEmpty());
+        QCOMPARE(intendRequest(port, "GET", "/session?id=" + sid1.toLatin1() + "&after=0").status,
+                 404);
+        QCOMPARE(findSessionJson(sid2).value("id").toString(), sid2);
+        const IntendResp again = postJson("/session/delete", QJsonObject{{"id", sid1}});
+        QCOMPARE(again.status, 404);
+        QCOMPARE(intendJson(again).value("code").toString(), QStringLiteral("unknown_session"));
+        QCOMPARE(postJson("/session/delete", QJsonObject{}).status, 400);
+        // PC invokable delete.
+        QVERIFY(fx.away->deleteSession(sid2));
+        for (const QVariant &v : fx.away->sessions())
+            QVERIFY(v.toMap().value("id").toString() != sid2);
+    }
+
+    // Audit entries for all three operations.
+    {
+        bool sawFavorite = false;
+        bool sawRename = false;
+        bool sawDelete = false;
+        for (const QJsonObject &line : fx.auditLines()) {
+            const QString op = line.value("op").toString();
+            if (op == QLatin1String("session_favorite"))
+                sawFavorite = true;
+            else if (op == QLatin1String("session_rename"))
+                sawRename = true;
+            else if (op == QLatin1String("session_delete"))
+                sawDelete = true;
+        }
+        QVERIFY(sawFavorite);
+        QVERIFY(sawRename);
+        QVERIFY(sawDelete);
+    }
+}
+
+void TestCore::intendFsList()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true));
+    const quint16 port = fx.port;
+
+    // Root: drive letter list.
+    {
+        const IntendResp r = intendRequest(port, "GET", "/fs");
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("path").toString(), QString());
+        const QJsonArray entries = o.value("entries").toArray();
+        QVERIFY(!entries.isEmpty());
+        bool sawC = false;
+        for (const QJsonValue &v : entries) {
+            const QJsonObject e = v.toObject();
+            QCOMPARE(e.value("dir").toBool(), true);
+            const QString p = e.value("path").toString();
+            QCOMPARE(e.value("name").toString(), p);
+            QVERIFY(p.endsWith(QStringLiteral(":\\")));
+            if (p.compare(QStringLiteral("C:\\"), Qt::CaseInsensitive) == 0)
+                sawC = true;
+        }
+        QVERIFY(sawC);
+    }
+
+    // Temp tree: CJK dir + files, nested file.
+    const QString base = QDir(fx.root.path()).filePath(QStringLiteral("fs树"));
+    QVERIFY(QDir().mkpath(base + QStringLiteral("/子目录")));
+    QVERIFY(writeTestFile(base + QStringLiteral("/a.txt"), QByteArray("hello")));
+    QVERIFY(writeTestFile(base + QStringLiteral("/报表.xlsx"), QByteArray(10, 'x')));
+    QVERIFY(writeTestFile(base + QStringLiteral("/子目录/inner.md"), QByteArray("md")));
+    const QString normBase = QDir::toNativeSeparators(QFileInfo(base).absoluteFilePath());
+    const QString normSub = QDir::toNativeSeparators(
+        QFileInfo(base + QStringLiteral("/子目录")).absoluteFilePath());
+    auto fsGet = [&](const QString &path) {
+        const QByteArray target =
+            path.isEmpty() ? QByteArrayLiteral("/fs")
+                           : QByteArrayLiteral("/fs?path=") + QUrl::toPercentEncoding(path);
+        return intendRequest(port, "GET", target);
+    };
+
+    // Directory listing: dirs first, files after, case-insensitive names, sizes.
+    {
+        const IntendResp r = fsGet(normBase + QStringLiteral("\\")); // trailing slash normalized
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        QCOMPARE(o.value("path").toString(), normBase);
+        QCOMPARE(o.value("truncated").toBool(), false);
+        const QJsonArray entries = o.value("entries").toArray();
+        QCOMPARE(entries.size(), 3);
+        const QJsonObject d0 = entries.at(0).toObject();
+        QCOMPARE(d0.value("name").toString(), QStringLiteral("子目录"));
+        QCOMPARE(d0.value("dir").toBool(), true);
+        QCOMPARE(d0.value("path").toString(), normSub);
+        QVERIFY(!d0.contains(QStringLiteral("size")));
+        const QJsonObject f1 = entries.at(1).toObject();
+        QCOMPARE(f1.value("name").toString(), QStringLiteral("a.txt"));
+        QCOMPARE(f1.value("dir").toBool(), false);
+        QCOMPARE(qint64(f1.value("size").toDouble()), qint64(5));
+        QCOMPARE(f1.value("path").toString(),
+                 QDir::toNativeSeparators(QFileInfo(base + QStringLiteral("/a.txt"))
+                                              .absoluteFilePath()));
+        const QJsonObject f2 = entries.at(2).toObject();
+        QCOMPARE(f2.value("name").toString(), QStringLiteral("报表.xlsx"));
+        QCOMPARE(qint64(f2.value("size").toDouble()), qint64(10));
+    }
+
+    // Nested directory listing.
+    {
+        const IntendResp r = fsGet(normSub);
+        QCOMPARE(r.status, 200);
+        const QJsonArray entries = intendJson(r).value("entries").toArray();
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries.at(0).toObject().value("name").toString(),
+                 QStringLiteral("inner.md"));
+        QCOMPARE(qint64(entries.at(0).toObject().value("size").toDouble()), qint64(2));
+    }
+
+    // Errors: 404 for missing / non-directory, 400 for malformed paths, 405.
+    {
+        const IntendResp missing = fsGet(normBase + QStringLiteral("\\不存在"));
+        QCOMPARE(missing.status, 404);
+        QCOMPARE(intendJson(missing).value("code").toString(), QStringLiteral("not_found"));
+        const IntendResp fileAsDir = fsGet(normBase + QStringLiteral("\\a.txt"));
+        QCOMPARE(fileAsDir.status, 404);
+        QCOMPARE(intendJson(fileAsDir).value("code").toString(),
+                 QStringLiteral("not_found"));
+        const QStringList badPaths{QStringLiteral("relative\\dir"), QStringLiteral("?"),
+                                   QStringLiteral("C:relative")};
+        for (const QString &bad : badPaths) {
+            const IntendResp r = fsGet(bad);
+            QCOMPARE(r.status, 400);
+            QCOMPARE(intendJson(r).value("code").toString(),
+                     QStringLiteral("invalid_path"));
+        }
+        QCOMPARE(intendRequest(port, "POST", "/fs").status, 405);
+    }
+
+    // @desktop alias resolves the Windows Desktop folder (default PC root).
+    {
+        const IntendResp r = fsGet(QStringLiteral("@desktop"));
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QVERIFY(o.value("ok").toBool());
+        const QString resolved = o.value("path").toString();
+        QVERIFY(QFileInfo(resolved).isAbsolute());
+        QString expected = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+        if (expected.trimmed().isEmpty())
+            expected = QDir::home().filePath(QStringLiteral("Desktop"));
+        QCOMPARE(QFileInfo(resolved).canonicalFilePath(),
+                 QFileInfo(expected).canonicalFilePath());
+        QVERIFY(o.value("entries").isArray());
+        QVERIFY(o.contains(QStringLiteral("truncated")));
+    }
+
+    // >500 entries: capped at 500 with truncated=true.
+    {
+        const QString many = QDir(fx.root.path()).filePath(QStringLiteral("many"));
+        QVERIFY(QDir().mkpath(many));
+        for (int i = 0; i < 505; ++i) {
+            QVERIFY(writeTestFile(
+                many + QStringLiteral("/f%1.txt").arg(i, 3, 10, QLatin1Char('0')),
+                QByteArray("x")));
+        }
+        const IntendResp r =
+            fsGet(QDir::toNativeSeparators(QFileInfo(many).absoluteFilePath()));
+        QCOMPARE(r.status, 200);
+        const QJsonObject o = intendJson(r);
+        QCOMPARE(o.value("truncated").toBool(), true);
+        QCOMPARE(o.value("entries").toArray().size(), 500);
+    }
+
+    // Audit recorded.
+    {
+        bool saw = false;
+        for (const QJsonObject &line : fx.auditLines()) {
+            if (line.value("op").toString() == QLatin1String("fs_list")
+                && line.value("status").toString() == QLatin1String("ok"))
+                saw = true;
+        }
+        QVERIFY(saw);
+    }
+}
+
+void TestCore::awayFileTransferMessages()
+{
+    IntendFixture fx;
+    QVERIFY(fx.init(false, true, false));
+    const QString peerId = QStringLiteral("PEERDEV12345");
+    const QString peerName = QStringLiteral("对端");
+    {
+        NearbyStore store(fx.cfgDir);
+        QString warning;
+        store.load(&warning);
+        QVERIFY(store.trustPeer(peerId, peerName, QByteArray(32, '\x01')));
+        QVERIFY(store.save());
+    }
+    fx.away->refresh();
+
+    const QString src = QDir(fx.root.path()).filePath(QStringLiteral("报告.pdf"));
+    QVERIFY(writeTestFile(src, QByteArray("pdf-bytes")));
+
+    QSignalSpy sendSpy(fx.away.get(), &AwayService::fileSendRequested);
+    QSignalSpy recvSpy(fx.away.get(), &AwayService::peerMessageReceived);
+
+    // Outgoing: records a file message and requests the nearby send.
+    const QString sessionId = fx.away->beginFileSend(peerId, QString(), QStringList{src});
+    QVERIFY(!sessionId.isEmpty());
+    QCOMPARE(sendSpy.count(), 1);
+    QCOMPARE(sendSpy.at(0).at(2).toString(), peerId);
+    QCOMPARE(sendSpy.at(0).at(4).toStringList(),
+             QStringList{QFileInfo(src).absoluteFilePath()});
+    const QString messageId = sendSpy.at(0).at(1).toString();
+    QVERIFY(!messageId.isEmpty());
+
+    QVariantList sessions = fx.away->sessions();
+    QCOMPARE(sessions.size(), 1);
+    {
+        const QVariantMap session = sessions.first().toMap();
+        QCOMPARE(session.value(QStringLiteral("id")).toString(), sessionId);
+        QCOMPARE(session.value(QStringLiteral("lastText")).toString(),
+                 QStringLiteral("发送文件：报告.pdf"));
+        const QVariantList messages = session.value(QStringLiteral("messages")).toList();
+        QCOMPARE(messages.size(), 1);
+        const QVariantMap message = messages.first().toMap();
+        QCOMPARE(message.value(QStringLiteral("id")).toString(), messageId);
+        QCOMPARE(message.value(QStringLiteral("status")).toString(), QStringLiteral("sending"));
+        const QVariantList transfers = message.value(QStringLiteral("transfers")).toList();
+        QCOMPARE(transfers.size(), 1);
+        const QVariantMap transfer = transfers.first().toMap();
+        QCOMPARE(transfer.value(QStringLiteral("direction")).toString(), QStringLiteral("out"));
+        QCOMPARE(transfer.value(QStringLiteral("name")).toString(), QStringLiteral("报告.pdf"));
+        QCOMPARE(transfer.value(QStringLiteral("status")).toString(), QStringLiteral("sending"));
+    }
+
+    // Finished send: bubble card becomes delivered with sha256.
+    QVariantMap okResult;
+    okResult.insert(QStringLiteral("name"), QStringLiteral("报告.pdf"));
+    okResult.insert(QStringLiteral("size"), 8.0);
+    okResult.insert(QStringLiteral("done"), 8.0);
+    okResult.insert(QStringLiteral("ok"), true);
+    okResult.insert(QStringLiteral("status"), QStringLiteral("done"));
+    okResult.insert(QStringLiteral("path"), QStringLiteral("C:/peer/报告.pdf"));
+    okResult.insert(QStringLiteral("sha256"), QString(64, QLatin1Char('a')));
+    okResult.insert(QStringLiteral("error"), QString());
+    fx.away->finishFileSend(peerId, QVariantList{okResult}, QString());
+    sessions = fx.away->sessions();
+    {
+        const QVariantMap message =
+            sessions.first().toMap().value(QStringLiteral("messages")).toList().first().toMap();
+        QCOMPARE(message.value(QStringLiteral("status")).toString(), QStringLiteral("delivered"));
+        const QVariantMap transfer =
+            message.value(QStringLiteral("transfers")).toList().first().toMap();
+        QCOMPARE(transfer.value(QStringLiteral("status")).toString(), QStringLiteral("done"));
+        QCOMPARE(transfer.value(QStringLiteral("sha256")).toString(), QString(64, QLatin1Char('a')));
+    }
+
+    // Incoming files land in the same peer's latest session as a peer message.
+    QVariantMap inResult;
+    inResult.insert(QStringLiteral("name"), QStringLiteral("合同.docx"));
+    inResult.insert(QStringLiteral("size"), 12.0);
+    inResult.insert(QStringLiteral("done"), 12.0);
+    inResult.insert(QStringLiteral("ok"), true);
+    inResult.insert(QStringLiteral("status"), QStringLiteral("done"));
+    inResult.insert(QStringLiteral("path"),
+                    QDir(fx.inboxDir).filePath(QStringLiteral("合同.docx")));
+    inResult.insert(QStringLiteral("sha256"), QStringLiteral("bb"));
+    inResult.insert(QStringLiteral("error"), QString());
+    fx.away->recordIncomingFiles(peerId, peerName, QVariantList{inResult});
+    QCOMPARE(recvSpy.count(), 1);
+    QCOMPARE(recvSpy.at(0).at(0).toString(), sessionId);
+    sessions = fx.away->sessions();
+    QCOMPARE(sessions.size(), 1);
+    {
+        const QVariantList messages =
+            sessions.first().toMap().value(QStringLiteral("messages")).toList();
+        QCOMPARE(messages.size(), 2);
+        const QVariantMap msg = messages.at(1).toMap();
+        QCOMPARE(msg.value(QStringLiteral("sender")).toString(), QStringLiteral("peer"));
+        QCOMPARE(msg.value(QStringLiteral("unread")).toBool(), true);
+        const QVariantMap tr = msg.value(QStringLiteral("transfers")).toList().first().toMap();
+        QCOMPARE(tr.value(QStringLiteral("direction")).toString(), QStringLiteral("in"));
+        QCOMPARE(tr.value(QStringLiteral("status")).toString(), QStringLiteral("done"));
+        fx.away->markSessionRead(sessionId);
+    }
+
+    // Failure path: the outgoing card turns failed with the error text.
+    QVERIFY(!fx.away->beginFileSend(peerId, QString(), QStringList{src}).isEmpty());
+    fx.away->failFileSend(peerId, QStringLiteral("请先开启附近传输"));
+    sessions = fx.away->sessions();
+    bool sawFailed = false;
+    for (const QVariant &sv : sessions) {
+        const QVariantList messages = sv.toMap().value(QStringLiteral("messages")).toList();
+        if (messages.isEmpty())
+            continue;
+        const QVariantMap last = messages.last().toMap();
+        if (last.value(QStringLiteral("status")).toString() != QLatin1String("failed"))
+            continue;
+        const QVariantMap tr = last.value(QStringLiteral("transfers")).toList().first().toMap();
+        if (tr.value(QStringLiteral("error")).toString()
+            == QStringLiteral("请先开启附近传输"))
+            sawFailed = true;
+    }
+    QVERIFY(sawFailed);
+
+    // Untrusted peer is rejected without touching the nearby service.
+    const int before = sendSpy.count();
+    QVERIFY(fx.away->beginFileSend(QStringLiteral("UNKNOWN12345"), QString(),
+                                   QStringList{src})
+                .isEmpty());
+    QCOMPARE(sendSpy.count(), before);
 }
 
 QTEST_MAIN(TestCore)

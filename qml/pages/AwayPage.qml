@@ -15,6 +15,14 @@ Rectangle {
     property string requestDraft: ""
     readonly property var liveReply: Away.liveReply || ({})
     readonly property var remoteLive: Away.remoteLiveReply || ({})
+    readonly property string topError: Away.error.length > 0
+                                        ? Away.error
+                                        : (Nearby.error.length > 0 ? Nearby.error : "")
+    readonly property string composerError: Away.error.length > 0
+                                             ? Away.error
+                                             : (Nearby.error.length > 0 ? Nearby.error : "")
+    property string forgetPeerId: ""
+    property string deleteSessionId: ""
 
     readonly property var bellEase: [0.65, 0.0, 0.35, 1.0]
     readonly property int slideDuration: 160
@@ -278,6 +286,10 @@ Rectangle {
                 out.push(list[i])
         }
         out.sort(function(a, b) {
+            var fa = a.favorite ? 1 : 0
+            var fb = b.favorite ? 1 : 0
+            if (fa !== fb)
+                return fb - fa
             var ta = String(a.updatedAt || a.createdAt || "")
             var tb = String(b.updatedAt || b.createdAt || "")
             if (ta < tb)
@@ -305,7 +317,8 @@ Rectangle {
             out.push({
                 deviceId: trusted[i].deviceId,
                 name: trusted[i].name,
-                trusted: true
+                trusted: true,
+                online: page.nearbyDeviceOnline(trusted[i].deviceId)
             })
             seen[trusted[i].deviceId] = true
         }
@@ -319,7 +332,22 @@ Rectangle {
                 deviceId: id,
                 name: sessions[j].peerName && sessions[j].peerName.length > 0
                       ? sessions[j].peerName : id,
-                trusted: false
+                trusted: false,
+                online: page.nearbyDeviceOnline(id)
+            })
+        }
+        var devices = Nearby.devices || []
+        for (var k = 0; k < devices.length; ++k) {
+            var did = devices[k].deviceId
+            if (!did || seen[did])
+                continue
+            seen[did] = true
+            out.push({
+                deviceId: did,
+                name: devices[k].name && devices[k].name.length > 0 ? devices[k].name : did,
+                trusted: false,
+                discovered: true,
+                online: true
             })
         }
         return out
@@ -352,7 +380,36 @@ Rectangle {
             return "已完成"
         if (status === "error" || status === "failed")
             return "失败"
+        if (status === "sending")
+            return "发送中…"
+        if (status === "waiting")
+            return "等待中…"
+        if (status === "transferring")
+            return "传输中…"
+        if (status === "verifying")
+            return "校验中…"
         return status || ""
+    }
+
+    function nearbyDeviceOnline(deviceId) {
+        var list = Nearby.devices || []
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].deviceId === deviceId)
+                return true
+        }
+        return false
+    }
+
+    // Live progress entry for an in-flight outgoing file transfer.
+    function liveTransfer(name) {
+        if (Nearby.role !== "send" || !Nearby.busy)
+            return null
+        var list = Nearby.transfers || []
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].name === name)
+                return list[i]
+        }
+        return null
     }
 
     function toolLabel(op) {
@@ -422,6 +479,29 @@ Rectangle {
             if (edit)
                 edit.text = ""
         }
+    }
+
+    function canSendFile() {
+        return isTrustedPeer(selectedPeerId)
+                && selectedPeerId.indexOf("phone:") !== 0
+    }
+
+    function pickAndSendFile() {
+        if (!canSendFile())
+            return
+        if (Nearby.error.length > 0)
+            Nearby.clearError()
+        App.openPicker("openFile", "", "", "away.send")
+    }
+
+    function sendPickedFile(path) {
+        if (!path || !canSendFile())
+            return
+        if (Nearby.error.length > 0)
+            Nearby.clearError()
+        var sid = Away.beginFileSend(page.selectedPeerId, page.selectedSessionId, [path])
+        if (sid && sid.length > 0)
+            page.selectedSessionId = sid
     }
 
     // ---- In-page navigation (mirrors PageWindow's slide + fade) ----
@@ -544,6 +624,25 @@ Rectangle {
         page.navigateTo("detail", 1)
     }
 
+    function openRenameSession(sessionId, currentTitle) {
+        awayRenameDialog.show(sessionId, currentTitle || "")
+    }
+
+    function confirmDeleteSession(sessionId) {
+        page.deleteSessionId = sessionId
+        awayDeleteSessionDialog.show("删除会话",
+            "会话和其中的消息会从这台电脑上移除，无法恢复。", "删除", "取消")
+    }
+
+    function sessionExists(sessionId) {
+        var list = Away.sessions || []
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].id === sessionId)
+                return true
+        }
+        return false
+    }
+
     // Jump straight to the chat detail of a specific session (used by the
     // incoming-message notification). Works from any sub-page and even while
     // a slide animation is in flight.
@@ -610,10 +709,6 @@ Rectangle {
             App.openPage("settings")
             return
         }
-        if ((Away.trustedPeers || []).length === 0) {
-            App.openPage("nearby")
-            return
-        }
         awayEnableDialog.show("开启信使？",
             "开启后，已信任设备发来的消息会由本机信使自动处理：可通过模型请求读取、写入、移动、复制和删除本机文件。默认删除进回收站、覆盖/追加/永久删除前先写前备份，所有操作记录到审计。关闭信使后仍可正常收发消息，但不会自动处理或回复。可随时关闭。",
             "开启", "取消")
@@ -631,11 +726,26 @@ Rectangle {
     Connections {
         target: Away
         function onSessionsChanged() {
-            if (page.visible && page.view === "detail" && page.selectedSessionId.length > 0)
-                Away.markSessionRead(page.selectedSessionId)
+            if (!page.visible || page.view !== "detail" || page.selectedSessionId.length === 0)
+                return
+            if (!page.sessionExists(page.selectedSessionId)) {
+                // The open session was deleted (here or from the phone): leave the chat.
+                page.selectedSessionId = ""
+                page.navigateTo("sessions", -1)
+                return
+            }
+            Away.markSessionRead(page.selectedSessionId)
         }
         function onOpenRequestChanged() {
             page.applyOpenRequest()
+        }
+    }
+
+    Connections {
+        target: App
+        function onPickerResult(requester, accepted, path) {
+            if (requester === "away.send" && accepted && path.length > 0)
+                page.sendPickedFile(path)
         }
     }
 
@@ -716,6 +826,8 @@ Rectangle {
         context: Qt.ApplicationShortcut
         enabled: page.visible && !page.animating
                  && !awayEnableDialog.open && !awayClearPeerDialog.open
+                 && !awayForgetPeerDialog.open && !awayRenameDialog.open
+                 && !awayDeleteSessionDialog.open
         onActivated: page.handleBack()
     }
 
@@ -743,14 +855,14 @@ Rectangle {
 
                     PageHeader {
                         width: parent.width
-                        title: "离开一下"
+                        title: "附近"
                         showBack: true
                         onBackClicked: page.handleBack()
                     }
 
                     // ---------- Error banner ----------
                     Rectangle {
-                        visible: Away.error.length > 0
+                        visible: page.topError.length > 0
                         width: peersCol.width
                         height: peersErrorRow.implicitHeight + 24
                         radius: Expressive.shapeLg
@@ -768,14 +880,17 @@ Rectangle {
                                 role: "bodyMedium"
                                 width: parent.width - peersErrorClear.width - 12
                                 wrapMode: Text.Wrap
-                                text: Away.error
+                                text: page.topError
                                 color: Expressive.error
                             }
                             Button {
                                 id: peersErrorClear
                                 text: "知道了"
                                 buttonRole: 3
-                                onClicked: Away.clearError()
+                                onClicked: {
+                                    Away.clearError()
+                                    Nearby.clearError()
+                                }
                             }
                         }
                     }
@@ -803,13 +918,13 @@ Rectangle {
                                     role: "titleMedium"
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "离开一下"
+                                    text: "附近"
                                     color: Expressive.contentLight
                                 }
                                 Row {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 8
+                                    spacing: 6
                                     TenderText {
                                         role: "caption"
                                         anchors.verticalCenter: parent.verticalCenter
@@ -817,6 +932,7 @@ Rectangle {
                                         color: Expressive.contentVariantLight
                                     }
                                     Toggle {
+                                        objectName: "awayEnabledToggle"
                                         checked: Away.enabled
                                         onToggled: (c) => page.handleToggle(c)
                                     }
@@ -828,10 +944,18 @@ Rectangle {
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 text: {
+                                    if (Nearby.busy) {
+                                        var roleText = Nearby.role === "send" ? "正在发送文件" : "正在接收文件"
+                                        return roleText + " · " + (Nearby.statusText.length > 0 ? Nearby.statusText : "传输中")
+                                    }
+                                    if ((Away.trustedPeers || []).length === 0) {
+                                        var nearbyEmpty = Nearby.presenceActive
+                                                ? "附近传输始终开启 · 正在自动发现附近设备"
+                                                : "附近传输始终开启 · 正在准备发现…"
+                                        return nearbyEmpty + " · 让另一台电脑运行 Tender 并靠近，收发一次后自动信任"
+                                    }
                                     if (Away.busy || Away.activePeer.length > 0)
                                         return "处理中 · " + (Away.activePeer.length > 0 ? Away.activePeer : "请求中")
-                                    if ((Away.trustedPeers || []).length === 0)
-                                        return "需要先配对已信任设备：请到「附近传输」与另一台电脑完成配对。"
                                     if (Away.enabled) {
                                         if (!Away.apiConfigured)
                                             return "信使已开启但未配置 API：请到设置填写 API 地址、模型和 API Key。消息收发不受影响。"
@@ -854,7 +978,7 @@ Rectangle {
                                 role: "caption"
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "消息接收在 Tender 运行期间始终开启，仅接受已信任设备，不需要配置 API。开启信使后，收到的消息会由本机信使自动处理并回复。"
+                                text: "附近传输始终开启：靠近的设备会自动出现在下方，点进会话即可聊天或点聊天框右侧「发送文件」收发大文件（对方无需确认）。消息接收在 Tender 运行期间始终开启，仅接受已信任设备，不需要配置 API。开启信使后，收到的消息会由本机信使自动处理并回复。"
                                 color: Expressive.contentVariantLight
                             }
 
@@ -901,12 +1025,6 @@ Rectangle {
                                         App.settingsSection = "away"
                                         App.openPage("settings")
                                     }
-                                }
-                                Button {
-                                    text: "前往附近传输配对…"
-                                    buttonRole: 2
-                                    visible: (Away.trustedPeers || []).length === 0
-                                    onClicked: App.openPage("nearby")
                                 }
                             }
                         }
@@ -961,7 +1079,7 @@ Rectangle {
                                 role: "bodyMedium"
                                 width: parent.width
                                 wrapMode: Text.Wrap
-                                text: "还没有已信任设备。请先到「附近传输」与对端配对并信任；离开一下只会接收已信任设备的消息。"
+                                text: "还没有已信任设备。让另一台电脑运行 Tender 并靠近，收发一次文件或消息会自动信任并出现在这里。"
                                 color: Expressive.contentVariantLight
                             }
 
@@ -991,7 +1109,8 @@ Rectangle {
                                         id: peerMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
+                                        enabled: modelData.trusted || sessions.length > 0
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                         onClicked: page.openPeer(modelData.deviceId)
                                     }
 
@@ -1010,6 +1129,13 @@ Rectangle {
                                                       ? modelData.name : modelData.deviceId
                                                 color: Expressive.contentLight
                                                 font.weight: 500
+                                            }
+                                            TenderText {
+                                                visible: modelData.online === true
+                                                role: "caption"
+                                                text: "在线"
+                                                color: Expressive.primaryLight
+                                                anchors.verticalCenter: parent.verticalCenter
                                             }
                                             Rectangle {
                                                 visible: unreadCount > 0
@@ -1044,9 +1170,11 @@ Rectangle {
                                             text: (modelData.deviceId.indexOf("phone:") === 0 ? "手机 · " : "")
                                                    + modelData.deviceId
                                                    + (modelData.trusted ? ""
-                                                       : (modelData.deviceId.indexOf("phone:") === 0
-                                                           ? " · InTend 手机接入（HTTP）"
-                                                           : " · 仅历史（已不在信任设备）"))
+                                                       : (modelData.discovered === true
+                                                           ? " · 附近的设备（收发一次后自动信任）"
+                                                           : (modelData.deviceId.indexOf("phone:") === 0
+                                                               ? " · InTend 手机接入（HTTP）"
+                                                               : " · 仅历史（已不在信任设备）")))
                                             color: Expressive.contentVariantLight
                                         }
                                         Text {
@@ -1057,11 +1185,31 @@ Rectangle {
                                             text: latest && latest.lastText && latest.lastText.length > 0
                                                   ? page.senderLabelFrom(latest.lastSender, latest.lastVia)
                                                     + "：" + page.renderedPreview(latest.lastText)
-                                                  : "还没有会话，点击查看并新建会话"
+                                                  : (modelData.discovered === true
+                                                     ? "靠近的设备 · 收发一次文件或消息后自动信任"
+                                                     : "还没有会话，点击查看并新建会话")
                                             color: Expressive.contentVariantLight
                                             font.family: Expressive.fontFamily
                                             font.pixelSize: Expressive.type.caption.size
                                             font.weight: Expressive.type.caption.weight
+                                        }
+                                    }
+
+                                    Button {
+                                        visible: modelData.trusted === true
+                                                 && modelData.deviceId.indexOf("phone:") !== 0
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 30
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        height: 28
+                                        text: "忘记"
+                                        buttonRole: 3
+                                        onClicked: {
+                                            page.forgetPeerId = modelData.deviceId
+                                            awayForgetPeerDialog.show("忘记设备",
+                                                "将忘记「" + (modelData.name && modelData.name.length > 0 ? modelData.name : modelData.deviceId)
+                                                + "」。之后它不能再向你发消息或文件，直到再次收发一次自动重新信任。是否继续？",
+                                                "忘记", "取消")
                                         }
                                     }
 
@@ -1078,11 +1226,175 @@ Rectangle {
                         }
                     }
 
+                    // ---------- 附近传输（模式：自动发现 / 接收 / 进度） ----------
+                    Rectangle {
+                        visible: true
+                        width: peersCol.width
+                        height: nearbyCol.implicitHeight + 40
+                        radius: Expressive.shapeXl
+                        color: Expressive.surfaceContainerLowLight
+                        border.width: 1
+                        border.color: Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                        Column {
+                            id: nearbyCol
+                            x: 20
+                            y: 20
+                            width: parent.width - 40
+                            spacing: 10
+
+                            Item {
+                                width: parent.width
+                                height: 40
+                                TenderText {
+                                    role: "titleMedium"
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "附近传输"
+                                    color: Expressive.contentLight
+                                }
+                                Row {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 8
+                                    TenderText {
+                                        role: "caption"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Nearby.presenceActive ? "正在自动发现附近设备…"
+                                              : (Nearby.busy ? "传输中 · 发现已暂停" : "自动发现已暂停")
+                                        color: Expressive.contentVariantLight
+                                    }
+                                    Button {
+                                        visible: Nearby.busy
+                                        text: "取消"
+                                        buttonRole: 3
+                                        onClicked: Nearby.cancelCurrent()
+                                    }
+                                }
+                            }
+
+                            TenderText {
+                                role: "bodyMedium"
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                text: {
+                                    if (Nearby.busy) {
+                                        if (Nearby.state === "discovering")
+                                            return Nearby.sendTargetId.length > 0
+                                                   ? (Nearby.statusText.length > 0 ? Nearby.statusText : "正在通知目标设备自动开启接收…")
+                                                   : "正在扫描附近接收端…"
+                                        if (Nearby.state === "joining")
+                                            return "正在加入接收端热点（会暂时断开当前 Wi-Fi）…"
+                                        if (Nearby.state === "connecting")
+                                            return "正在连接接收端 " + Nearby.hostIp + " …"
+                                        if (Nearby.listening)
+                                            return Nearby.peerName.length > 0
+                                                   ? "与 " + Nearby.peerName + " 连接中 · " + Nearby.statusText
+                                                   : "等待发送端连接…"
+                                        return Nearby.statusText
+                                    }
+                                    if (Nearby.state === "done" && Nearby.summaryText.length > 0)
+                                        return Nearby.summaryText + (Nearby.role === "send" && !Nearby.wifiRestored ? " · 原 Wi-Fi 未恢复，请手动连接" : "")
+                                    return "始终开启：附近设备选中这台电脑发送时，会自动开启热点并接收，无需任何操作；在会话里点「发送文件」即可发文件给对方。"
+                                }
+                                color: Expressive.contentVariantLight
+                            }
+
+                            Row {
+                                width: parent.width
+                                spacing: 12
+                                TenderText {
+                                    role: "bodyMedium"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "接收目录"
+                                    color: Expressive.contentVariantLight
+                                }
+                                TenderText {
+                                    role: "caption"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - nearbyDirBtn.width - 110
+                                    elide: Text.ElideMiddle
+                                    text: Nearby.receiveDir
+                                    color: Expressive.contentLight
+                                }
+                                Button {
+                                    id: nearbyDirBtn
+                                    text: "更改…"
+                                    buttonRole: 2
+                                    enabled: !Nearby.busy
+                                    onClicked: App.openPicker("pickFolder", "", Nearby.receiveDir, "nearby.dir")
+                                }
+                            }
+
+                            Repeater {
+                                model: Nearby.transfers
+                                delegate: Rectangle {
+                                    width: nearbyCol.width
+                                    height: nearbyTrCol.implicitHeight + 20
+                                    radius: Expressive.shapeLg
+                                    color: Expressive.surfaceContainerHighLight
+
+                                    Column {
+                                        id: nearbyTrCol
+                                        x: 14
+                                        y: 10
+                                        width: parent.width - 28
+                                        spacing: 6
+
+                                        Row {
+                                            width: parent.width
+                                            spacing: 8
+                                            TenderText {
+                                                role: "bodyMedium"
+                                                width: parent.width - nearbyTrState.width - 12
+                                                elide: Text.ElideMiddle
+                                                text: modelData.name
+                                                color: Expressive.contentLight
+                                                font.weight: 500
+                                            }
+                                            TenderText {
+                                                id: nearbyTrState
+                                                role: "caption"
+                                                text: page.transferStatusLabel(modelData.status)
+                                                color: modelData.status === "error"
+                                                       ? Expressive.error
+                                                       : (modelData.status === "done"
+                                                          ? Expressive.primaryLight
+                                                          : Expressive.contentVariantLight)
+                                            }
+                                        }
+                                        ProgressBar {
+                                            width: parent.width
+                                            value: modelData.size > 0
+                                                   ? Math.min(1, Number(modelData.done || 0) / modelData.size)
+                                                   : (modelData.status === "done" ? 1 : 0)
+                                        }
+                                        TenderText {
+                                            role: "caption"
+                                            text: page.formatBytes(modelData.done || 0) + " / "
+                                                  + page.formatBytes(modelData.size || 0)
+                                            color: Expressive.contentVariantLight
+                                        }
+                                        TenderText {
+                                            role: "caption"
+                                            visible: modelData.status === "error"
+                                                     && modelData.error && modelData.error.length > 0
+                                            width: parent.width
+                                            wrapMode: Text.Wrap
+                                            text: modelData.error || ""
+                                            color: Expressive.error
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     TenderText {
                         role: "caption"
                         width: peersCol.width
                         wrapMode: Text.Wrap
-                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网。聊天不需要 API；打开信使后，收到的消息会由设置中配置的模型端点处理（可填本地端点完全离线），每次文件操作都会写入审计日志。"
+                        text: "提示：设备链路只走局域网 / 热点直连，不经过互联网。聊天与文件传输不需要 API；打开信使后，收到的消息会由设置中配置的模型端点处理（可填本地端点完全离线），每次文件操作都会写入审计日志。"
                         color: Expressive.muted
                     }
                 }
@@ -1177,7 +1489,14 @@ Rectangle {
                     Repeater {
                         model: page.selectedSessions
                         delegate: Rectangle {
+                            id: sesDelegate
                             readonly property int unreadCount: Number(modelData.unreadCount || 0)
+                            readonly property bool isFavorite: modelData.favorite === true
+                            readonly property string displayTitle:
+                                modelData.title && modelData.title.length > 0
+                                ? modelData.title
+                                : (modelData.peerName && modelData.peerName.length > 0
+                                   ? modelData.peerName : modelData.peerDeviceId)
                             width: sessionsCol.width
                             height: sesRowBody.implicitHeight + 20
                             radius: Expressive.shapeLg
@@ -1207,9 +1526,30 @@ Rectangle {
                                 id: sesRowBody
                                 x: 14
                                 y: 10
-                                width: parent.width - 28
+                                width: parent.width - sesRowActions.width - 44
                                 spacing: 3
 
+                                Row {
+                                    spacing: 6
+                                    width: parent.width
+                                    TenderText {
+                                        role: "bodyMedium"
+                                        width: Math.min(implicitWidth, parent.width)
+                                        elide: Text.ElideRight
+                                        wrapMode: Text.NoWrap
+                                        maximumLineCount: 1
+                                        text: sesDelegate.displayTitle
+                                        color: Expressive.contentLight
+                                        font.weight: 600
+                                    }
+                                    Icon {
+                                        visible: sesDelegate.isFavorite
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: "favoriteFilled"
+                                        size: 13
+                                        color: Expressive.primaryLight
+                                    }
+                                }
                                 Row {
                                     spacing: 8
                                     Rectangle {
@@ -1253,6 +1593,110 @@ Rectangle {
                                     font.family: Expressive.fontFamily
                                     font.pixelSize: Expressive.type.bodyMedium.size
                                     font.weight: Expressive.type.bodyMedium.weight
+                                }
+                            }
+
+                            // Always-visible actions on the right. Declared after
+                            // sesRowMouse (higher z) and each MouseArea consumes
+                            // the click so the card's open handler never fires.
+                            Row {
+                                id: sesRowActions
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+                                z: 2
+
+                                Rectangle {
+                                    width: 30
+                                    height: 30
+                                    radius: Expressive.shapeFull
+                                    color: favMouse.containsMouse
+                                           ? Expressive.withAlpha(Expressive.primaryLight, 0.14)
+                                           : "transparent"
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: sesDelegate.isFavorite ? "favoriteFilled" : "favorite"
+                                        size: 16
+                                        color: sesDelegate.isFavorite
+                                               ? Expressive.primaryLight
+                                               : (favMouse.containsMouse || sesRowMouse.containsMouse
+                                                  ? Expressive.contentLight
+                                                  : Expressive.contentVariantLight)
+                                    }
+                                    MouseArea {
+                                        id: favMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) {
+                                            mouse.accepted = true
+                                            Away.setSessionFavorite(modelData.id, !sesDelegate.isFavorite)
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 30
+                                    height: 30
+                                    radius: Expressive.shapeFull
+                                    color: renameMouse.containsMouse
+                                           ? Expressive.withAlpha(Expressive.contentLight, 0.10)
+                                           : "transparent"
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: "rename"
+                                        size: 16
+                                        color: renameMouse.containsMouse || sesRowMouse.containsMouse
+                                               ? Expressive.contentLight
+                                               : Expressive.contentVariantLight
+                                    }
+                                    MouseArea {
+                                        id: renameMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) {
+                                            mouse.accepted = true
+                                            page.openRenameSession(modelData.id, modelData.title || "")
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 30
+                                    height: 30
+                                    radius: Expressive.shapeFull
+                                    color: deleteMouse.containsMouse
+                                           ? Expressive.withAlpha(Expressive.error, 0.14)
+                                           : "transparent"
+                                    Behavior on color {
+                                        ColorAnimation { duration: App.reducedMotion ? 1 : Expressive.motionExpressiveFastEffects }
+                                    }
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: "delete"
+                                        size: 16
+                                        color: deleteMouse.containsMouse
+                                               ? Expressive.error
+                                               : (sesRowMouse.containsMouse
+                                                  ? Expressive.contentLight
+                                                  : Expressive.contentVariantLight)
+                                    }
+                                    MouseArea {
+                                        id: deleteMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) {
+                                            mouse.accepted = true
+                                            page.confirmDeleteSession(modelData.id)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1404,7 +1848,13 @@ Rectangle {
                                             buttonRole: 2
                                             height: 28
                                             anchors.verticalCenter: parent.verticalCenter
-                                            onClicked: Away.retryMessage(page.selectedSessionId, modelData.id)
+                                            onClicked: {
+                                                if (bubbleItem.transferCount > 0
+                                                        && (!modelData.text || modelData.text.length === 0))
+                                                    Away.retryFileSend(page.selectedSessionId, modelData.id)
+                                                else
+                                                    Away.retryMessage(page.selectedSessionId, modelData.id)
+                                            }
                                         }
                                     }
 
@@ -1562,6 +2012,7 @@ Rectangle {
                                     }
 
                                     Text {
+                                        visible: modelData.text && modelData.text.length > 0
                                         width: parent.width
                                         wrapMode: Text.Wrap
                                         textFormat: Text.RichText
@@ -1575,43 +2026,160 @@ Rectangle {
                                     Repeater {
                                         model: modelData.transfers && modelData.transfers.length > 0
                                                ? modelData.transfers : []
-                                        delegate: Column {
+                                        delegate: Rectangle {
+                                            id: fileCard
+                                            readonly property bool outbound: modelData.direction === "out"
+                                            readonly property bool active: modelData.status === "sending"
+                                            readonly property var live: active ? page.liveTransfer(modelData.name) : null
+                                            readonly property real totalBytes: Number(modelData.size || 0)
+                                            readonly property real doneBytes: live
+                                                ? Math.min(totalBytes || Number(live.size || 0),
+                                                           Number(live.done || 0))
+                                                : (modelData.status === "done" ? totalBytes : 0)
+                                            readonly property string statusLabel: active
+                                                ? (live && live.status ? page.transferStatusLabel(live.status)
+                                                                       : "准备中…")
+                                                : page.transferStatusLabel(modelData.status)
+                                            readonly property bool failed: modelData.status === "error"
+                                            readonly property bool done: modelData.status === "done"
+                                            readonly property string errorText: modelData.error && modelData.error.length > 0
+                                                ? modelData.error : (failed ? "传输失败" : "")
                                             width: bubbleCol.width
-                                            spacing: 1
-                                            TenderText {
-                                                role: "caption"
-                                                width: parent.width
-                                                elide: Text.ElideMiddle
-                                                text: (modelData.direction === "in" ? "↓ 接收 " : "↑ 发送 ")
-                                                      + modelData.name + " · " + page.formatBytes(modelData.size)
-                                                      + " · " + page.transferStatusLabel(modelData.status)
-                                                color: Expressive.contentLight
-                                            }
-                                            TenderText {
-                                                visible: modelData.path && modelData.path.length > 0
-                                                role: "caption"
-                                                width: parent.width
-                                                elide: Text.ElideMiddle
-                                                text: modelData.path
-                                                color: Expressive.contentVariantLight
-                                            }
-                                            Button {
-                                                visible: modelData.direction === "in"
-                                                         && modelData.status === "done"
-                                                         && modelData.path && modelData.path.length > 0
-                                                height: 28
-                                                text: "打开文件夹"
-                                                buttonRole: 2
-                                                onClicked: App.openFileLocation(modelData.path)
-                                            }
-                                            Text {
-                                                visible: modelData.sha256 && modelData.sha256.length > 0
-                                                width: parent.width
-                                                elide: Text.ElideMiddle
-                                                text: "SHA-256 " + modelData.sha256
-                                                color: Expressive.contentVariantLight
-                                                font.family: "Cascadia Mono"
-                                                font.pixelSize: Expressive.type.caption.size
+                                            height: fileCol.implicitHeight + 20
+                                            radius: Expressive.shapeMd
+                                            color: Expressive.withAlpha(Expressive.content, 0.06)
+                                            border.width: 1
+                                            border.color: failed
+                                                ? Expressive.withAlpha(Expressive.error, 0.45)
+                                                : Expressive.withAlpha(Expressive.outlineVariantLight, 0.5)
+
+                                            Column {
+                                                id: fileCol
+                                                x: 12
+                                                y: 10
+                                                width: parent.width - 24
+                                                spacing: 6
+
+                                                Row {
+                                                    width: parent.width
+                                                    spacing: 10
+
+                                                    Rectangle {
+                                                        width: 36
+                                                        height: 36
+                                                        radius: Expressive.shapeMd
+                                                        color: fileCard.failed
+                                                            ? Expressive.withAlpha(Expressive.error, 0.14)
+                                                            : Expressive.withAlpha(App.accentColor, 0.16)
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            text: "\uE8A5"
+                                                            color: fileCard.failed ? Expressive.error
+                                                                                   : Expressive.primaryLight
+                                                            font.family: "Segoe Fluent Icons"
+                                                            font.pixelSize: 18
+                                                        }
+                                                    }
+
+                                                    Column {
+                                                        width: parent.width - 46
+                                                        spacing: 2
+                                                        TenderText {
+                                                            role: "bodyMedium"
+                                                            width: parent.width
+                                                            elide: Text.ElideMiddle
+                                                            text: modelData.name
+                                                            color: Expressive.contentLight
+                                                            font.weight: 500
+                                                        }
+                                                        TenderText {
+                                                            role: "caption"
+                                                            width: parent.width
+                                                            elide: Text.ElideMiddle
+                                                            text: (fileCard.outbound ? "↑ 发送 " : "↓ 接收 ")
+                                                                  + page.formatBytes(fileCard.totalBytes)
+                                                                  + " · " + fileCard.statusLabel
+                                                            color: fileCard.failed
+                                                                ? Expressive.error
+                                                                : (fileCard.done ? Expressive.primaryLight
+                                                                                 : Expressive.contentVariantLight)
+                                                        }
+                                                    }
+                                                }
+
+                                                ProgressBar {
+                                                    visible: fileCard.active || fileCard.done
+                                                    width: parent.width
+                                                    value: fileCard.totalBytes > 0
+                                                        ? Math.min(1, fileCard.doneBytes / fileCard.totalBytes)
+                                                        : (fileCard.done ? 1 : 0)
+                                                }
+
+                                                TenderText {
+                                                    role: "caption"
+                                                    visible: fileCard.active || fileCard.done
+                                                    width: parent.width
+                                                    elide: Text.ElideRight
+                                                    text: page.formatBytes(fileCard.doneBytes) + " / "
+                                                          + page.formatBytes(fileCard.totalBytes)
+                                                          + (fileCard.active && fileCard.live
+                                                             && Number(fileCard.live.speed || 0) > 0
+                                                             ? " · " + page.formatBytes(fileCard.live.speed) + "/s"
+                                                             : "")
+                                                    color: Expressive.contentVariantLight
+                                                }
+
+                                                TenderText {
+                                                    role: "caption"
+                                                    visible: fileCard.failed && fileCard.errorText.length > 0
+                                                    width: parent.width
+                                                    wrapMode: Text.Wrap
+                                                    text: fileCard.errorText
+                                                    color: Expressive.error
+                                                }
+
+                                                Row {
+                                                    visible: modelData.path && modelData.path.length > 0
+                                                             && (fileCard.done || fileCard.outbound)
+                                                    width: parent.width
+                                                    height: 28
+                                                    spacing: 8
+
+                                                    Item {
+                                                        width: parent.width - (openFolderBtn.visible ? openFolderBtn.width + 8 : 0)
+                                                        height: parent.height
+
+                                                        TenderText {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: parent.width
+                                                            role: "caption"
+                                                            elide: Text.ElideMiddle
+                                                            text: modelData.path
+                                                            color: Expressive.contentVariantLight
+                                                        }
+                                                    }
+
+                                                    Button {
+                                                        id: openFolderBtn
+                                                        visible: !fileCard.outbound && fileCard.done
+                                                        height: 28
+                                                        text: "打开文件夹"
+                                                        buttonRole: 2
+                                                        onClicked: App.openFileLocation(modelData.path)
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: fileCard.done && modelData.sha256
+                                                             && modelData.sha256.length > 0
+                                                    width: parent.width
+                                                    elide: Text.ElideMiddle
+                                                    text: "SHA-256 " + modelData.sha256
+                                                    color: Expressive.contentVariantLight
+                                                    font.family: "Cascadia Mono"
+                                                    font.pixelSize: Expressive.type.caption.size
+                                                }
                                             }
                                         }
                                     }
@@ -1688,7 +2256,7 @@ Rectangle {
                     spacing: 8
 
                     Rectangle {
-                        visible: Away.error.length > 0
+                        visible: page.composerError.length > 0
                         width: parent.width
                         height: sesErrorRow.implicitHeight + 20
                         radius: Expressive.shapeLg
@@ -1706,72 +2274,96 @@ Rectangle {
                                 role: "bodyMedium"
                                 width: parent.width - sesErrorClear.width - 10
                                 wrapMode: Text.Wrap
-                                text: Away.error
+                                text: page.composerError
                                 color: Expressive.error
                             }
                             Button {
                                 id: sesErrorClear
                                 text: "知道了"
                                 buttonRole: 3
-                                onClicked: Away.clearError()
+                                onClicked: {
+                                    Away.clearError()
+                                    Nearby.clearError()
+                                }
                             }
                         }
                     }
 
                     TenderText {
-                        visible: Away.busy && Away.statusText.length > 0
+                        visible: (Away.busy && Away.statusText.length > 0)
+                                 || (Nearby.busy && Nearby.role === "send" && Nearby.statusText.length > 0)
                         role: "caption"
                         width: parent.width
                         elide: Text.ElideRight
-                        text: Away.statusText
+                        text: Nearby.busy && Nearby.role === "send" && Nearby.statusText.length > 0
+                              ? "附近传输 · " + Nearby.statusText
+                              : Away.statusText
                         color: Expressive.primaryLight
                     }
 
-                    Rectangle {
+                    Row {
                         width: parent.width
-                        height: 92
-                        radius: Expressive.shapeLg
-                        color: Expressive.surfaceContainerHighLight
-                        border.width: sessionEdit.activeFocus ? 1.5 : 0
-                        border.color: App.accentColor
+                        spacing: 8
 
-                        TextEdit {
-                            id: sessionEdit
-                            objectName: "awayRequestEdit"
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            color: Expressive.contentLight
-                            selectionColor: App.accentColor
-                            selectedTextColor: App.onAccentColor
-                            font.family: Expressive.fontFamily
-                            font.pixelSize: Expressive.type.body.size
-                            wrapMode: TextEdit.Wrap
-                            textFormat: TextEdit.PlainText
-                            selectByMouse: true
-                            clip: true
-                            text: page.requestDraft
-                            onTextChanged: page.requestDraft = text
-                            Keys.onPressed: (event) => {
-                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                        && (event.modifiers & Qt.ControlModifier)) {
-                                    page.sendFrom(sessionEdit)
-                                    event.accepted = true
+                        Rectangle {
+                            width: parent.width - sendFileBtn.width - 8
+                            height: 92
+                            radius: Expressive.shapeLg
+                            color: Expressive.surfaceContainerHighLight
+                            border.width: sessionEdit.activeFocus ? 1.5 : 0
+                            border.color: App.accentColor
+
+                            TextEdit {
+                                id: sessionEdit
+                                objectName: "awayRequestEdit"
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                color: Expressive.contentLight
+                                selectionColor: App.accentColor
+                                selectedTextColor: App.onAccentColor
+                                font.family: Expressive.fontFamily
+                                font.pixelSize: Expressive.type.body.size
+                                wrapMode: TextEdit.Wrap
+                                textFormat: TextEdit.PlainText
+                                selectByMouse: true
+                                clip: true
+                                text: page.requestDraft
+                                onTextChanged: page.requestDraft = text
+                                Keys.onPressed: (event) => {
+                                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                            && (event.modifiers & Qt.ControlModifier)) {
+                                        page.sendFrom(sessionEdit)
+                                        event.accepted = true
+                                    }
                                 }
+                            }
+
+                            TenderText {
+                                role: "bodyMedium"
+                                visible: sessionEdit.text.length === 0
+                                anchors.left: parent.left
+                                anchors.leftMargin: 16
+                                anchors.top: parent.top
+                                anchors.topMargin: 12
+                                text: "发消息给 " + page.peerLabel(page.selectedPeerId)
+                                      + "…（Ctrl+Enter 发送）"
+                                color: Expressive.contentVariantLight
                             }
                         }
 
-                        TenderText {
-                            role: "bodyMedium"
-                            visible: sessionEdit.text.length === 0
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            anchors.top: parent.top
-                            anchors.topMargin: 12
-                            text: page.currentSession !== null
-                                  ? "在本次会话中继续…（Ctrl+Enter 发送）"
-                                  : "描述想让 " + page.peerLabel(page.selectedPeerId)
-                                    + " 执行的文件操作…（Ctrl+Enter 发送）"
-                            color: Expressive.contentVariantLight
+                        Item {
+                            width: sendFileBtn.width
+                            height: 92
+
+                            Button {
+                                id: sendFileBtn
+                                objectName: "awaySendFileBtn"
+                                anchors.centerIn: parent
+                                text: "发送文件"
+                                buttonRole: 1
+                                enabled: page.canSendFile()
+                                onClicked: page.pickAndSendFile()
+                            }
                         }
                     }
 
@@ -1824,5 +2416,134 @@ Rectangle {
         anchors.fill: parent
         hasCancel: true
         onAccepted: Away.clearSessionsForPeer(page.selectedPeerId)
+    }
+
+    ConfirmDialog {
+        id: awayForgetPeerDialog
+        anchors.fill: parent
+        hasCancel: true
+        onAccepted: {
+            if (page.forgetPeerId.length > 0)
+                Nearby.forgetPeer(page.forgetPeerId)
+            page.forgetPeerId = ""
+            Away.refresh()
+        }
+    }
+
+    ConfirmDialog {
+        id: awayDeleteSessionDialog
+        anchors.fill: parent
+        hasCancel: true
+        destructive: true
+        onAccepted: {
+            if (page.deleteSessionId.length > 0)
+                Away.deleteSession(page.deleteSessionId)
+            page.deleteSessionId = ""
+        }
+    }
+
+    Item {
+        id: awayRenameDialog
+        property bool open: false
+        property string sessionId: ""
+        anchors.fill: parent
+        visible: open
+        z: 1000
+        focus: open
+
+        function show(sid, currentTitle) {
+            sessionId = sid
+            renameSessionInput.text = currentTitle || ""
+            open = true
+            forceActiveFocus()
+            renameSessionInput.forceFocus()
+        }
+        function close() {
+            open = false
+            sessionId = ""
+        }
+        function accept() {
+            if (sessionId.length === 0) {
+                close()
+                return
+            }
+            var sid = sessionId
+            var value = renameSessionInput.text
+            close()
+            Away.renameSession(sid, value)
+        }
+
+        Keys.onPressed: (event) => {
+            if (!awayRenameDialog.open)
+                return
+            if (event.key === Qt.Key_Escape) {
+                awayRenameDialog.close()
+                event.accepted = true
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: Expressive.withAlpha(Expressive.contentLight, 0.45)
+            MouseArea {
+                anchors.fill: parent
+                onClicked: awayRenameDialog.close()
+            }
+        }
+
+        Rectangle {
+            width: 460
+            height: 214
+            anchors.centerIn: parent
+            radius: Expressive.shapeXl
+            color: Expressive.surfaceContainerHighLight
+
+            Column {
+                x: 24
+                y: 24
+                width: parent.width - 48
+                spacing: 10
+
+                TenderText {
+                    role: "subtitle"
+                    width: parent.width
+                    text: "重命名会话"
+                    color: Expressive.contentLight
+                }
+                TenderText {
+                    role: "bodyMedium"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: "留空则恢复默认名称。"
+                    color: Expressive.contentVariantLight
+                }
+                InputField {
+                    id: renameSessionInput
+                    width: parent.width
+                    maxLength: 64
+                    placeholderText: "默认名称"
+                    onAccepted: awayRenameDialog.accept()
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: 24
+                anchors.bottomMargin: 20
+                spacing: 8
+
+                Button {
+                    text: "取消"
+                    buttonRole: 2
+                    onClicked: awayRenameDialog.close()
+                }
+                Button {
+                    text: "保存"
+                    buttonRole: 1
+                    onClicked: awayRenameDialog.accept()
+                }
+            }
+        }
     }
 }

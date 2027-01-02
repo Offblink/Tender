@@ -632,7 +632,9 @@ void ShellController::onAwayPeerMessage(const QString &sessionId, const QString 
 {
     if (sessionId.isEmpty())
         return;
-    const bool viewingThisSession = !lockActive() && m_page == QStringLiteral("away")
+    const bool viewingThisSession = !lockActive()
+                                    && (m_page == QStringLiteral("away")
+                                        || m_page == QStringLiteral("nearby"))
                                     && m_pageWindow && m_pageWindow->isVisible()
                                     && m_awayViewingSession == sessionId;
     if (viewingThisSession)
@@ -650,8 +652,9 @@ void ShellController::onAwayPeerMessage(const QString &sessionId, const QString 
     map.insert(QStringLiteral("id"), QVariant::fromValue<uint>(0));
     map.insert(QStringLiteral("appId"), QStringLiteral("Tender.Away"));
     map.insert(QStringLiteral("appName"),
-               via == QLatin1String("courier") ? QStringLiteral("离开一下 · 对方信使")
-                                               : QStringLiteral("离开一下"));
+               via == QLatin1String("courier") ? QStringLiteral("附近 · 对方信使")
+               : (via == QLatin1String("file") ? QStringLiteral("附近 · 文件")
+                                               : QStringLiteral("附近")));
     map.insert(QStringLiteral("title"),
                peerName.isEmpty() ? QStringLiteral("对方来信") : peerName);
     map.insert(QStringLiteral("body"), preview);

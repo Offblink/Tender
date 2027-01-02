@@ -24,8 +24,8 @@ Rectangle {
         { id: "capture", title: "输入与截屏", subtitle: "截屏录屏、OCR 与 Win+H 语音输入", group: "设置", icon: "\uE722" },
         { id: "desktop", title: "桌面与鼠标", subtitle: "任务栏、桌面图标与 Tender 光标", group: "设置", icon: "\uE7F4" },
         { id: "files", title: "文件与媒体", subtitle: "文件管理器接管与 Feel 媒体关联", group: "设置", icon: "folder" },
-        { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子、铜雀与附近传输", group: "扩展", icon: "\uE71B" },
-        { id: "away", title: "离开一下", subtitle: "Away 模型 API、接收目录与安全选项", group: "扩展", icon: "\uE724" },
+        { id: "extensions", title: "扩展与连接", subtitle: "壁纸、凤辣子与铜雀", group: "扩展", icon: "\uE71B" },
+        { id: "away", title: "附近", subtitle: "附近传输、聊天与信使模型 API", group: "扩展", icon: "\uE724" },
         { id: "intend", title: "InTend 手机接入", subtitle: "手机扫码配对、聊天与文件互传（HTTP 47658）", group: "扩展", icon: "\uE8EA" },
         { id: "about", title: "关于", subtitle: "版本、更新与许可信息", group: "其他", icon: "\uE946" }
     ]
@@ -91,21 +91,18 @@ Rectangle {
         { section: "extensions", key: "wallpaper", title: "壁纸", detail: "动态壁纸（GIF 动图）与静态图片", keywords: "壁纸 动态壁纸 GIF Dyn wallpaper" },
         { section: "extensions", key: "fenglazi", title: "凤辣子 · 使用时长统计", detail: "应用使用时长与今日统计", keywords: "凤辣子 使用时长 统计 时间 usage" },
         { section: "extensions", key: "lock", title: "铜雀 · 应用锁", detail: "为程序设置 PIN，切到该程序自动遮挡", keywords: "铜雀 应用锁 PIN 遮挡 解锁 lock" },
-        { section: "extensions", key: "awayConfig", title: "离开一下（Away）", detail: "模型 API、接收目录与写前备份", keywords: "离开一下 Away API 配置" },
-        { section: "extensions", key: "nearbyEnabled", title: "启用附近传输", detail: "局域网 / 热点附近文件传输", keywords: "附近传输 启用 nearby transfer" },
-        { section: "extensions", key: "nearbyBle", title: "蓝牙辅助发现", detail: "不可用时自动降级为 Wi-Fi 扫描", keywords: "附近传输 蓝牙 BLE 发现 nearby bluetooth" },
-        { section: "extensions", key: "nearbyAutoAccept", title: "已信任设备自动接受", detail: "自动接受已信任设备的传输", keywords: "附近传输 已信任 设备 自动接受 auto accept" },
-        { section: "extensions", key: "nearbyTrusted", title: "已信任设备管理", detail: "配对或忘记附近传输设备", keywords: "附近传输 已信任设备 配对 忘记 nearby peers trusted" },
-
-        { section: "away", key: "awayApiUrl", title: "Away API 地址", detail: "OpenAI 兼容完整端点", keywords: "离开一下 Away API 地址 端点 url endpoint" },
-        { section: "away", key: "awayModel", title: "Away 模型", detail: "例如 deepseek-chat / local-model", keywords: "离开一下 Away 模型 model" },
-        { section: "away", key: "awayApiKey", title: "Away API Key", detail: "使用 Windows DPAPI 加密保存", keywords: "离开一下 Away API Key 密钥 口令" },
-        { section: "away", key: "awayTest", title: "Away 测试连接", detail: "发送一次最小请求验证 API 配置", keywords: "离开一下 Away 测试 连接 test connection" },
-        { section: "away", key: "awayBackup", title: "写前备份", detail: "覆盖、追加、永久删除前先备份", keywords: "离开一下 Away 写前备份 备份 backup" },
-        { section: "away", key: "awayHotspot", title: "移动热点兜底", detail: "双方不在同一局域网时由本机提供热点", keywords: "离开一下 Away 热点 hotspot" },
-        { section: "away", key: "awayReceiveDir", title: "Away 接收目录", detail: "已信任设备发来的文件保存到此", keywords: "离开一下 Away 接收 目录 receive folder" },
-        { section: "away", key: "awayPeers", title: "Away 已信任设备管理", detail: "配对或忘记已信任设备", keywords: "离开一下 Away 已信任 设备 配对 peers" },
-        { section: "away", key: "awayClear", title: "清空 Away 对话记录", detail: "清空所有离开一下对话记录", keywords: "离开一下 Away 清空 对话 记录 clear history" },
+        { section: "away", key: "nearbyBle", title: "蓝牙辅助发现", detail: "不可用时自动降级为 Wi-Fi 扫描", keywords: "附近 附近传输 蓝牙 BLE 发现 nearby bluetooth" },
+        { section: "away", key: "nearbyAutoAccept", title: "已信任设备自动接受", detail: "自动接受已信任设备的传输", keywords: "附近 附近传输 已信任 设备 自动接受 auto accept" },
+        { section: "away", key: "awayPeers", title: "已信任设备管理", detail: "配对或忘记附近设备", keywords: "附近 附近传输 已信任设备 配对 忘记 nearby peers trusted" },
+        { section: "away", key: "nearbyReceiveDir", title: "附近接收目录", detail: "附近设备发来的文件保存到此", keywords: "附近 附近传输 接收 目录 receive folder" },
+        { section: "away", key: "awayApiUrl", title: "信使 API 地址", detail: "OpenAI 兼容完整端点", keywords: "附近 信使 Away API 地址 端点 url endpoint" },
+        { section: "away", key: "awayModel", title: "信使模型", detail: "例如 deepseek-chat / local-model", keywords: "附近 信使 Away 模型 model" },
+        { section: "away", key: "awayApiKey", title: "信使 API Key", detail: "使用 Windows DPAPI 加密保存", keywords: "附近 信使 Away API Key 密钥 口令" },
+        { section: "away", key: "awayTest", title: "信使测试连接", detail: "发送一次最小请求验证 API 配置", keywords: "附近 信使 Away 测试 连接 test connection" },
+        { section: "away", key: "awayBackup", title: "写前备份", detail: "覆盖、追加、永久删除前先备份", keywords: "附近 信使 Away 写前备份 备份 backup" },
+        { section: "away", key: "awayHotspot", title: "移动热点兜底", detail: "双方不在同一局域网时由本机提供热点", keywords: "附近 信使 Away 热点 hotspot" },
+        { section: "away", key: "awayReceiveDir", title: "信使接收目录", detail: "信使收发的文件保存到此", keywords: "附近 信使 Away 接收 目录 receive folder" },
+        { section: "away", key: "awayClear", title: "清空附近对话记录", detail: "清空所有附近会话记录", keywords: "附近 清空 对话 记录 clear history" },
 
         { section: "intend", key: "intendEnabled", title: "启用 InTend 手机接入", detail: "手机通过局域网 HTTP 连接本机", keywords: "InTend 手机 配对 HTTP 47658 接入 intend phone" },
         { section: "intend", key: "intendUrl", title: "InTend 配对二维码与地址", detail: "扫码配对、手输 URL 与重置令牌", keywords: "InTend 二维码 扫码 配对 token 令牌 url QR intend" },
@@ -601,7 +598,7 @@ Rectangle {
         }
         function onAwayClearRequested() {
             awayClearDialog.show("清空对话记录",
-                "将清空所有「离开一下」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
+                "将清空所有「附近」的对话记录（不影响审计日志、写前备份和已接收文件）。是否继续？",
                 "清空", "取消")
         }
         function onIntendResetRequested() {

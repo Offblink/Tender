@@ -134,6 +134,9 @@
 | `GET /peers` | A 的已信任 PC 列表（给「请求另一台 PC」用） | `{ok, peers:[{deviceId,name,lastSeen}]}` |
 | `GET /sessions` | 手机渠道会话列表 | `{ok, sessions:[...]}` |
 | `GET /session?id=<id>&after=N` | 会话消息（可增量） | `{ok, id, total, messages:[...]}` |
+| `POST /session/favorite` | 收藏/取消收藏手机会话 | `{ok, id, favorite}`；未知 404，非法 400 |
+| `POST /session/rename` | 重命名手机会话（trim、≤64；空=恢复默认） | `{ok, id, title}`；未知 404，非法 400 |
+| `POST /session/delete` | 删除手机会话及其消息 | `{ok, id}`；未知/已删 404 |
 | `GET /events?sessionId=<id>` | 信使流式 tape 重放 + 续流（NDJSON） | NDJSON 流 |
 | `POST /messages` | 手机发消息（触发信使同 PC） | `{ok, sessionId, messageId, courier}` |
 | `POST /requests` | 手机→A→B 中转请求（NDJSON 流） | NDJSON 流 |
@@ -142,6 +145,7 @@
 | `GET /upload?sid=<sid>` | 上传进度/缺段/落地结果 | 同上 |
 | `GET /download?path=<path>[&meta=1]` | **直连文件通道（只读）** | 200/206/416 文件体；meta JSON |
 | `GET /files/{ticketId}[?meta=1]` | **Agent 票据下载** | 同 Range 契约；meta JSON |
+| `GET /fs[?path=<dir>]` | **电脑目录浏览（只读单层）**；空 path=盘符根；`path=@desktop`=桌面 | `{ok, path, entries:[{name,path,dir,size?,mtimeMs?}], truncated}` |
 
 ---
 
@@ -191,6 +195,14 @@
 - **票据** = Agent 明确发出的文件（带 sha256、会话卡片、一次性记账；见 §7）。
 - 两者并存；票据接口不接受 `path` 参数。
 
+### 5.6 电脑目录浏览（`GET /fs`，2027-01-02 第二轮新增）
+
+- `GET /fs`（无 `path` 或空）→ 根：Windows 盘符列表 `{ok:true, path:"", entries:[{name:"C:\", path:"C:\", dir:true}, ...], truncated:false}`。
+- `GET /fs?path=<dir>` → 单层直接子项：`{ok:true, path:"<规范化绝对路径>", entries:[{name, path, dir, size?, mtimeMs?}], truncated:false}`；目录在前、文件在后，各自按名称不区分大小写排序；目录项无 `size`，文件项带 `size`（bytes）与 `mtimeMs`；`path` 规范化（`/`→`\`、去末尾多余 `\`、保留盘符根 `C:\`）并在响应中回传（手机端据此画面包屑）；单目录上限 500 条，超出 `truncated:true`。
+- `GET /fs?path=@desktop` → 桌面别名：解析 Windows 桌面已知文件夹（`QStandardPaths::DesktopLocation`，为空回退 `%USERPROFILE%\Desktop`）后按普通目录列举，`path` 为规范化后的绝对路径；解析失败 → `400 code=invalid_path`；桌面不存在 → `404 code=not_found`。手机端「访问 PC 默认地址 = 桌面」以此别名作为目录树根。
+- 错误：非法路径（非盘符绝对路径/相对路径）→ `400 code=invalid_path`；不存在或不是目录 → `404 code=not_found`；OS 拒绝（Access Denied）→ `403 code=access_denied`；非 GET → 405。
+- 权限与安全：只读、只列一层、不递归、不读文件内容；与 `/download` 同一权限模型（主人设备令牌；依 Windows ACL）；不跟随符号链接；每次调用写审计 `op:"fs_list"`（status/name/path/error）。
+
 ---
 
 ## 6. 手机→PC 上传（`/upload`，只入 inbox）
@@ -201,7 +213,7 @@
 
 - `GET /upload`（无 sid）→ `{ok:true, parts:true, min_part:4194304}`（能力探针）。
 - `POST /upload?sid=<sid>&offset=<n>&size=<total>`：
-  - 头：`X-Intend-Filename: <percent-encoded UTF-8 文件名>`（必需）、`Content-Type: application/octet-stream`（裸字节流，不 multipart）、可选 `X-Intend-Sha256: <hex64>`；可选 `X-Session-Id: <sessionId>`（落行目标会话；只在首窗需要）；
+  - 头：`X-Intend-Filename: <percent-encoded UTF-8 文件名>`（必需）、`Content-Type: application/octet-stream`（裸字节流，不 multipart）、可选 `X-Intend-Sha256: <hex64>`；可选 `X-Session-Id: <sessionId>`（历史兼容字段，**2027-01-02 第二轮起不再向会话落行**，见 §6.2）；
   - body = `[offset, offset+len)` 原始字节；`len = Content-Length`，要求 `0 ≤ offset < size` 且 `offset+len ≤ size` 且 `len > 0` 且单窗 ≤ 16 MiB，否则 400/413；
   - `sid` 必须匹配 `[A-Za-z0-9_-]{1,64}`，非法 **400**（绝不退化成「整文件」）；
   - 返回 `{ok:true, done, received, total, missing:[[lo,hi],...], path?}`；`done:true` 时附 `path`。
@@ -212,8 +224,7 @@
 - 内存会话 `{sid, name, total, spans(区间并集), partPath, sessionId, sha256?, createdAt, lastTouch}`；**同窗重发不重复计数**（并集）。
 - part 与 sidecar 放 `<inbox>/.intend-parts/`：`<sid>.part` + `<sid>.json`（`{v:1, name, total, sid, sha256?, ranges:[[lo,hi]...], sessionId?, createdAt}`，每窗完成后原子重写 sidecar）；跨 PC 重启/手机重载可按 sidecar 续传。
 - **落地两条件**（缺一不可）：`part 长度 == total` **且** `spans.covers(0, total)`；再（若声明了 sha256）计算整文件 sha256 比对，不符 → 删 part、`422 code=sha256_mismatch`；全过 → **此刻**用 `NearbyProtocol::keepBothName` 在 inbox 选名（不覆盖既有文件）→ 原子改名（需所有写句柄已关；Windows 打开的句柄上 `replace` 会失败，失败时保留 part 并返回 `done:false, missing:[]` 下次重试）→ 返回 `done:true, path, first:true`（只有落地那一窗 `first:true`）。
-- 落地后（best-effort）：若带 `sessionId`，向该会话追加一行提示消息：
-  `sender="peer", via="system", text="手机上传：<name>（<size>）", extra:{kind:"upload", path, name, size}`；**不触发信使**；写失败只记日志，不影响上传成功。无 `sessionId` 则不落行。
+- 落地后**不写会话**（2027-01-02 第二轮：手机端已不再发送 `X-Session-Id`，Tender 也移除了 `intendAppendUploadLine`；旧 `via="system", kind="upload"` 行由手机端过滤不显示）；上传只落 inbox + 审计 `op:"upload"`。`X-Session-Id` 仍被接受但忽略（不触发信使）。
 - 会话 TTL 30 分钟（无访问即从内存移除，part+sidecar 保留）；part 保留 7 天（启动/周期 sweep 删除过期 `.intend-parts/*`）；非法 sid 400；`POST` 同 sid 但 name/total 与既有 part 不符 → `409 code=sid_mismatch`。
 - 审计：落地写 `op:"upload"` 行。
 - 文件名：只取 basename + `NearbyProtocol::sanitizeFileName`；非法名 400。
@@ -242,11 +253,18 @@
 - 消息与 PC 侧同一数据模型（`AwayChatSession`/`AwayChatMessage`，存 `away.json` 的 `sessions`）：
   - 手机发来的消息：`sender="peer", via="human", status="delivered", unread=true`（PC 侧未读红点/通知照旧）；`extra.channel="http"`。
   - 信使回复：`sender="me", via="courier"`（现有字段：`reasoning`/`actions`/`transfers` 照旧，手机渠道多 `tickets`）。
-  - 上传/系统行：`via="system"`，`sender="peer"`，`extra.kind="upload"|"ticket-file"`（不触发信使）。
+  - 系统行：`via="system"`，`sender="peer"`，`extra.kind="ticket-file"`（不触发信使）；历史 `kind="upload"` 行不再新增（手机端过滤旧行）。
 
 ### 8.2 端点
 
-- `GET /sessions` → `{ok:true, sessions:[...]}`：**只返回手机渠道会话**（`peerDeviceId` 以 `phone:` 开头）；按 `updatedAt` 倒序；字段 = 现有 `AwayService` sessions map（`id, peerDeviceId, peerName, createdAt, updatedAt, unreadCount, lastText, lastAt, lastSender, lastVia, messageCount`）+ `channel:"http"`。不含 `messages` 数组（列表轻量）。
+- `GET /sessions` → `{ok:true, sessions:[...]}`：**只返回手机渠道会话**（`peerDeviceId` 以 `phone:` 开头）；按 `updatedAt` 倒序；字段 = 现有 `AwayService` sessions map（`id, peerDeviceId, peerName, createdAt, updatedAt, unreadCount, lastText, lastAt, lastSender, lastVia, messageCount`）+ `channel:"http"` + `favorite`（bool，缺省 false）+ `title`（string，缺省空，空=未重命名，显示 `title || peerName`）。不含 `messages` 数组（列表轻量）。
+- `POST /session/favorite` / `POST /session/rename` / `POST /session/delete`（2027-01-02 第二轮新增，body JSON）：
+  - 仅手机渠道会话；不存在或非手机渠道 → `404 code=unknown_session`；三者均幂等。
+  - favorite：`{id, favorite:bool}` → `{ok:true, id, favorite}`；缺/非 bool → `400 code=invalid_favorite`。
+  - rename：`{id, title:string}` → `{ok:true, id, title}`（trim、超 64 截断到 64；空串=清除自定义标题恢复默认）；缺/非 string → `400 code=invalid_title`。
+  - delete：`{id}` → `{ok:true, id}`；删除会话及其消息，随后 `/sessions` 不含、`GET /session?id=` 返回 404。
+  - 非 JSON/缺 id → `400 code=invalid_session`；favorite/rename **不改 `updatedAt`**；审计 `op:"session_favorite"|"session_rename"|"session_delete"`。
+  - 持久化：`AwayChatSession.favorite`/`.title` 写入 `away.json`（旧文件缺字段按默认值读）；PC 会话卡同步展示（收藏置顶、标题 `title || peerName`，右侧常驻收藏/重命名/删除按钮）。
 - `GET /session?id=<id>&after=N` → `{ok:true, id, total, messages:[...]}`；`after` 缺省/0 回全量，`after=N` 只回 `messages[N:]`；`messages` 字段 = `AwayStore::chatMessageToJson` 形状（`id, sender, via, text, at, status, unread, actions[], transfers[], reasoning 以及 extra` 里的 `tickets`/`kind`/`path` 等）。非手机渠道或不存在 → `404 code=unknown_session`；`after` 非法（负/非整数）→ 400。
 - `POST /messages`：
   - body JSON：`{sessionId?: <id>, text: <string>, msgId?: <16hex>, phoneName?: <string>}`；`text` 去空白后为空 → 400；`text` ≤ 8000 字；`msgId` 非法/重复处理见下。
@@ -363,7 +381,9 @@
 
 - `intendRangeParse`：无 Range/`bytes=a-b`/`bytes=a-`/起点越界 416/多段忽略/后缀忽略/`a>b` 忽略/末字节夹紧/空文件。
 - `intendAuthTokenAndRevoke`：无 token 403；错 token 403；`?t=` 200；Bearer 200；loopback 免；旋转 token 后旧 token 403、新 token 200。
-- `intendUploadWindows`：能力探针；乱序窗口逐字节；同窗重发不重复计数；缺段时终名下不存在且 `missing` 精确；截断窗口保留 part；落地时才选名（重名 ` (2)`）；非法 sid 400；sid 元数据不符 409；落地后会话落一行且不触发信使；TTL/重启恢复（sidecar）。
+- `intendUploadWindows`：能力探针；乱序窗口逐字节；同窗重发不重复计数；缺段时终名下不存在且 `missing` 精确；截断窗口保留 part；落地时才选名（重名 ` (2)`）；非法 sid 400；sid 元数据不符 409；落地落 inbox 且**不写会话行**（旧 `X-Session-Id` 也忽略）；TTL/重启恢复（sidecar）。
+- `intendSessionManage`：`/sessions` 的 `favorite/title` 缺省；favorite true/false/幂等/`invalid_favorite`/404；rename trim/64 截断/空串清除/`invalid_title`/404；favorite/rename 不改 `updatedAt`；`away.json` 重载持久；PC invokable `setSessionFavorite/renameSession/deleteSession`；delete 后 `/sessions` 不含、`/session` 404、二次删 404；审计三类 op。
+- `intendFsList`：根盘符列表；临时目录树（CJK + 嵌套）目录在前/文件在后/`size`；嵌套列举；404（不存在/非目录）与 400（非法路径）与 405；`path=@desktop` 解析到桌面绝对路径；>500 截断 `truncated:true`；审计 `fs_list`。
 - `intendDownloadDirect`：`?meta=1`；200 全量；206 窗口；416 越界；忽略多段当 200；CJK 文件名 `filename*`；404/403；审计行写入；并发上限 429。
 - `intendTickets`：`send_files` 假回合 → 票据生成 + 终稿 `extra.tickets`；`/files/{id}` meta/Range/410/404；完成登记 `transfers` 一次；重复下载不重复记账。
 - `intendMessagesAndCourierParity`：`POST /messages` 建会话/追加消息/msgId 幂等；`away.enabled` 关 → 不触发信使且 `courier:false`；开 + 假 LLM → 触发并落 courier 回复；`via=courier` 不自触发；手机配对满足 `setEnabled` 前置。
@@ -410,4 +430,5 @@
 - 实现说明（2027-01-02，Tender 侧）：`/events` 采用服务端内存 tape + 连接线程每 80ms 轮询（无跨线程信号）；`/requests` 完成状态依赖 GUI 线程 queued invoke，HTTP 测试用 pumped client；票据过期在 `expiresAt` 后即回 410，启动清理只移除过期超过 24h 的条目；二维码编码器为 `src/core/QrCodec.{h,cpp}`（字节模式/ECC M/版本 1-10，已与 python-qrcode 逐掩码比对）；测试 `tests/data/intend_qr_expected.json` 为期望矩阵。
 - 手机端大文件直连下载是否要 Range 断点续传：**已拍板做断点续传**（2027-01-02，用户）；Tender 侧已备 Range 契约，客户端策略待手机端实现时落地。
 - CORS 修复（2027-01-02）：此前 `IntendHttpServer` 无 `OPTIONS` 处理、响应无 `Access-Control-*`，手机 WebView（源 `http://localhost`）跨源 `fetch` 被 Chromium 拦截 → 扫码配对显示「无法连接」（已用 localhost 源无头页面复现 `TypeError: Failed to fetch`）。现 `OPTIONS` 任意路径 204 + 全响应 ACAO + 下载 Expose-Headers，认证语义不变；手机端 `www/` 未改，无需重打 APK。
+- 第二轮 PC 侧落地（2027-01-02）：`POST /session/favorite|rename|delete` + `/sessions` `favorite/title` + `away.json` 持久化；`GET /fs[?path=]`（含 `@desktop` 别名）；上传不再写会话行（移除 `intendAppendUploadLine`）；PC 会话卡右侧常驻收藏/重命名/删除（hover + 点击不吃卡片）；测试新增 `intendSessionManage`、`intendFsList`。契约来源 `InTend/docs/TENDER-SIDE-PENDING.md`。
 - 后续：TLS/ECDH（v2）、每手机令牌与吊销列表、跨网中继、手机端后台推送。

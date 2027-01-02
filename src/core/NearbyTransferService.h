@@ -38,6 +38,7 @@ class NearbyTransferService : public QObject
     Q_PROPERTY(QString hotspotSsid READ hotspotSsid NOTIFY stateChanged)
     Q_PROPERTY(QString hostIp READ hostIp NOTIFY stateChanged)
     Q_PROPERTY(QString peerName READ peerName NOTIFY stateChanged)
+    Q_PROPERTY(QString peerId READ peerId NOTIFY stateChanged)
     Q_PROPERTY(QString sasCode READ sasCode NOTIFY sasChanged)
     Q_PROPERTY(bool sasPending READ sasPending NOTIFY sasChanged)
     Q_PROPERTY(bool offerPending READ offerPending NOTIFY offerChanged)
@@ -89,6 +90,7 @@ public:
     QString hotspotSsid() const { return m_hotspotSsid; }
     QString hostIp() const { return m_hostIp; }
     QString peerName() const { return m_peerName; }
+    QString peerId() const { return m_peerId; }
     QString sasCode() const { return m_sasCode; }
     bool sasPending() const { return m_sasPending; }
     bool offerPending() const { return m_offerPending; }
@@ -154,6 +156,11 @@ signals:
     void sendFilesChanged();
     void targetChanged();
     void activeChanged();
+    /// Emitted on the GUI thread once a send/receive session finishes (after
+    /// `transfers` is updated). `results` entries: name, size, done, ok,
+    /// status, path, sha256, error. `errorText` is the session-level error.
+    void transferFinished(bool senderSide, const QString &peerId, const QString &peerName,
+                          const QVariantList &results, const QString &errorText);
 
 private:
     void receiveWorker(QString dir, const QString &localName, bool autoAccept, int listenSeconds,
@@ -167,7 +174,8 @@ private:
     void postState(const QString &state, const QString &status, const QString &error = QString());
     void postProgress(quint32 fileId, const QString &name, quint64 done, quint64 total);
     void postResults(const QVector<NearbyFileResult> &results, bool senderSide,
-                     const QString &errorText);
+                     const QString &errorText, const QString &peerId = QString(),
+                     const QString &peerName = QString());
     void postDevices(const QVariantList &devices);
     void resetSessionUi();
     void joinWorker();
@@ -200,6 +208,7 @@ private:
     QString m_hotspotSsid;
     QString m_hostIp;
     QString m_peerName;
+    QString m_peerId;
     QString m_sasCode;
     bool m_sasPending = false;
     bool m_offerPending = false;

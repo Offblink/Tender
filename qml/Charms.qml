@@ -334,14 +334,8 @@ Window {
                         }
 
                         CharmsTile {
-                            glyph: "\uE774"
-                            label: "附近传输"
-                            onActivated: win.runAction("nearby")
-                        }
-
-                        CharmsTile {
                             glyph: "\uE724"
-                            label: "离开一下"
+                            label: "附近"
                             onActivated: win.runAction("away")
                         }
 

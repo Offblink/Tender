@@ -282,6 +282,8 @@ struct AwayChatSession {
     QString peerName;
     QString createdAt;
     QString updatedAt;
+    bool favorite = false; // pinned at the top of the session list
+    QString title;         // custom display title; empty = use peerName
     QVector<AwayChatMessage> messages;
     QJsonObject extra;
 };
